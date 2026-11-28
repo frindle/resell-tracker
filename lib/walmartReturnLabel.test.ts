@@ -67,3 +67,22 @@ test('a raw Walmart return-label message carries returnLabel and is not an order
   assert.deepEqual(m?.returnLabel?.trackingNumbers, [FEDEX]);
   assert.equal(orderDigits(m?.returnLabel?.orderNumber), ORDER);
 });
+
+test('a FedEx return pickup confirmation (HTML only) carries the label tracking', async () => {
+  const html = `<html><head><style>.x { color: #000; }</style></head><body><p>Pickup scheduled between 9am - 7pm.</p>
+<h1>Your return pickup is scheduled</h1><p>Hi Sam, the return pickup you requested is scheduled for Tue, Dec 1.</p>
+<ol><li>Repackage the items.</li><li>Print and attach the prepaid label at the end of this email.</li><li>FedEx will stop by during the scheduled window.</li></ol>
+<p>Refund total $40.00</p><p>Order number 2000123-45678901</p><p>FedEx tracking number ${FEDEX}</p><p>Wireless Controller Qty: 2</p></body></html>`;
+  const raw = [
+    'From: Walmart <help@walmart.example.test>', 'To: sam@orders.example.test', 'Subject: Return pickup confirmation: Tue, Dec 1',
+    'Date: Thu, 26 Nov 2026 13:32:00 -0800', 'Message-ID: <rp-1@walmart.example.test>', 'MIME-Version: 1.0',
+    'Content-Type: text/html; charset=utf-8', '', html,
+  ].join('\r\n');
+  const m = await parseRawOrderEmail(raw, 'k2', { shared: true });
+  assert.equal(m?.platform, 'Walmart');
+  assert.deepEqual(m?.returnLabel?.trackingNumbers, [FEDEX]);
+  assert.equal(orderDigits(m?.returnLabel?.orderNumber), '200012345678901');
+  // The plain parser takes the subject alone too, and a pickup notice with no FedEx number stays null.
+  assert.deepEqual(parseWalmartReturnLabel({ platform: 'Walmart', subject: 'Your return pickup is scheduled', body: `Order number 2000123-45678901\nFedEx tracking number ${FEDEX}`, orderNumber: '2000123-45678901' })?.trackingNumbers, [FEDEX]);
+  assert.equal(parseWalmartReturnLabel({ platform: 'Walmart', subject: 'Return pickup confirmation', body: 'Pickup window Tue' }), null);
+});

@@ -1,6 +1,7 @@
 import { fedexFromLinks, fedexFromText } from './emailParse.ts';
 
-// A Walmart return-label email ("Your return label", "Print your return label", a QR code for a drop-off):
+// A Walmart return-label email ("Your return label", "Print your return label", a QR code for a drop-off,
+// "Return pickup confirmation" for a FedEx pickup):
 // the return's FedEx tracking number, so the order's return row gets its return-tracking field filled
 // without typing it. Pure; the DB write is lib/walmartReturnLabelDb.ts. The tracking number is read
 // only when the email is Walmart's, is about a return and names FedEx, so an order or delivery email
@@ -8,10 +9,11 @@ import { fedexFromLinks, fedexFromText } from './emailParse.ts';
 
 export type WalmartReturnLabel = { orderNumber: string; trackingNumbers: string[] };
 
-const RETURN_SUBJECT_RE = /\breturn(?:s|ed)?\b.*\b(?:label|shipping|drop[- ]?off|qr|instructions|ready|started|request)\b|\b(?:label|qr|drop[- ]?off)\b.*\breturn/i;
+// A FedEx pickup confirmation ("Return pickup confirmation: Tue, Dec 1") carries the same prepaid label.
+const RETURN_SUBJECT_RE = /\breturn(?:s|ed)?\b.*\b(?:label|shipping|drop[- ]?off|qr|instructions|ready|started|request|pick[- ]?up)\b|\b(?:label|qr|drop[- ]?off|pick[- ]?up)\b.*\breturn/i;
 // Mail about a return that is not a label: a refund notice, a "we received your return" notice.
 const NOT_LABEL_RE = /\b(?:refund(?:ed)?\s+(?:issued|processed|on its way)|we(?:'ve| have)? received your return|return (?:received|complete|completed))\b/i;
-const LABEL_BODY_RE = /\b(?:return label|shipping label|qr code|drop[- ]?off|print (?:the|your) label)\b/i;
+const LABEL_BODY_RE = /\b(?:return label|shipping label|prepaid label|qr code|drop[- ]?off|print (?:the|your) label|return pick[- ]?up)\b/i;
 
 /** Digits only, so "2000123-456789" and "2000123456789" compare equal. */
 export const orderDigits = (s: string | null | undefined): string => String(s ?? '').replace(/\D/g, '');
