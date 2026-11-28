@@ -33,11 +33,12 @@ export async function GET(req: NextRequest) {
     });
     const peerOf = new Map(peerRows.map(p => [p.id, { accountName: p.account.name, postedDate: p.postedDate }]));
     // The orders a suggestion or a link names, so the row can say which order it is (shop, number, date, items, total).
-    const ORDER_LINKS = new Set(['order_charge', 'cashback', 'payout', 'payout_shortfall', 'payout_bonus']);
+    // A personal link's refId is its blocked order (0 for a plain personal charge); a Darkbloom cost's is its order.
+    const ORDER_LINKS = new Set(['order_charge', 'cashback', 'payout', 'payout_shortfall', 'payout_bonus', 'personal', 'darkbloom_cost']);
     const orderIdsOf = (sg: unknown, links: { kind: string; refId: number }[]): number[] => {
       const ids: unknown[] = [];
       const g = sg as Record<string, unknown> | null;
-      if (g?.kind === 'order' && Array.isArray(g.orderIds)) ids.push(...g.orderIds);
+      if ((g?.kind === 'order' || g?.kind === 'personal_order' || g?.kind === 'darkbloom_cost') && Array.isArray(g.orderIds)) ids.push(...g.orderIds);
       if (g?.kind === 'split') ids.push(g.orderId);
       if (g?.kind === 'refund' && Array.isArray(g.returns)) for (const r of g.returns as { orderId?: unknown }[]) ids.push(r.orderId);
       if (g?.kind === 'cashback' && Array.isArray(g.options)) for (const o of g.options as { units?: { orderId?: unknown }[] }[]) for (const u of o.units ?? []) ids.push(u.orderId);
