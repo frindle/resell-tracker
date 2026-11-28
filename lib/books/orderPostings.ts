@@ -3,7 +3,7 @@
 // have, keyed by sourceKey. The reconciler diffs that against what is posted.
 //
 // Sales tax: P0 posts `cost` as-is (see the spec); no separate tax line.
-import { formatOrderDateIso } from '../formatOrderDate.ts';
+import { formatOrderDateIso, orderDay as calendarDay } from '../formatOrderDate.ts';
 import { cents } from './money.ts';
 import { expectedChargeCents } from './match.ts';
 import { laDay, dayBefore } from './dates.ts';
@@ -121,8 +121,11 @@ export function giftPaymentReceived(o: Pick<OrderForBooks, 'giftCards'>, now: Da
   });
 }
 
+// Resell orders post on their Los Angeles day (a date-only order keeps its stored day).
+// Darkbloom purchases are not orders and keep their UTC days (lib/books/bank/service.ts).
 export function orderDay(o: Pick<OrderForBooks, 'orderDate'>): string {
-  return formatOrderDateIso(o.orderDate);
+  const d = o.orderDate instanceof Date ? o.orderDate : new Date(o.orderDate);
+  return isNaN(d.getTime()) ? formatOrderDateIso(o.orderDate) : calendarDay(d);
 }
 
 /** The gift card rows as the books read them. Keeps `value`, which sets the submitted share (lib/giftCardShare.ts). */

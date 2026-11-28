@@ -9,7 +9,7 @@ import { exclusive } from './exclusive.ts';
 import { MemoryStore } from './memoryStore.ts';
 import { hashEntry } from './desired.ts';
 import { reconcileOrders, reconcileOpening } from './reconcile.ts';
-import { type OrderForBooks, desiredOrderEntries, returnShares, cashbackObs, nextCashbackStamp, giftCardsForBooks } from './orderPostings.ts';
+import { type OrderForBooks, desiredOrderEntries, returnShares, cashbackObs, nextCashbackStamp, giftCardsForBooks, orderDay } from './orderPostings.ts';
 import { submittedShare } from '../giftCardShare.ts';
 import { EMPTY_OPENING } from './opening.ts';
 import { type CostForBooks, reconcileCosts } from './costs.ts';
@@ -31,6 +31,18 @@ const mk = (o: Partial<OrderForBooks> & { id: number }): OrderForBooks => ({
 
 const rec = (s: MemoryStore, orders: OrderForBooks[], now: Date) => reconcileOrders(s, U, orders, { goLive: GO, now });
 const live = (s: MemoryStore) => s.entries.filter(e => e.source !== 'reversal' && !e.reversedAt);
+
+test('orderDay: a timestamped order takes its Los Angeles day, a date-only one keeps its own', () => {
+  const was = process.env.TZ;
+  try {
+    for (const tz of ['UTC', 'America/Los_Angeles', 'Asia/Tokyo']) {
+      process.env.TZ = tz;
+      assert.equal(orderDay({ orderDate: new Date('2027-01-01T04:00:00Z') }), '2026-12-31', tz);
+      assert.equal(orderDay({ orderDate: new Date('2027-01-01T00:00:00Z') }), '2027-01-01', tz);
+      assert.equal(orderDay({ orderDate: '2026-11-03' }), '2026-11-03', tz);
+    }
+  } finally { process.env.TZ = was; }
+});
 
 test('toCents: half-cent edges and negatives', () => {
   assert.equal(toCents(1.005), 101);
