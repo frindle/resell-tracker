@@ -7,7 +7,11 @@ export async function register() {
 
   // Run once on startup, then every 6 hours
   // Background jobs run only on the side the DR primary flag names (lib/primaryFlag.ts); a person's click in the UI never waits on it.
-  const bgReceiptSync = gated('bg-receipt-sync', () => runBgReceiptSync());
+  const bgReceiptSync = gated('bg-receipt-sync', async () => {
+    await runBgReceiptSync();
+    // Auto payment request (off unless BG_AUTO_PAYOUT is set); never throws into the sync.
+    try { await (await import('./lib/bgPayoutRun')).runBgAutoPayout(); } catch (e) { console.warn('[bg-payout] step failed:', String(e).slice(0, 80)); }
+  });
   void bgReceiptSync();
   setInterval(bgReceiptSync, 6 * 60 * 60 * 1000);
 
