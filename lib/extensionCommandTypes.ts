@@ -30,6 +30,9 @@ export const EXTENSION_COMMAND_TYPES = [
   'VISIT_AMAZON',
   // FedEx / UPS public tracking pages read for BG-bound shipments (lib/carrierPlan.ts).
   'TRACK_CARRIER',
+  // Extension-only (the sidecar does not claim it): opens the store's return-label page and posts the
+  // images to /api/extension/return-label (lib/amazonReturnLabelDb.ts).
+  'FETCH_RETURN_LABEL',
 ] as const;
 
 export type ExtensionCommandType = (typeof EXTENSION_COMMAND_TYPES)[number];

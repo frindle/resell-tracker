@@ -29,6 +29,7 @@ import { sameTerms, termsAfter } from '@/lib/bgPriceChange';
 import { repriceCommitmentOrders, previewCommitmentReprice, notifyPriceChange, worthTelling } from '@/lib/commitmentReprice';
 import { loopbackPost } from '@/lib/autoSync';
 import { applyWalmartReturnLabels } from '@/lib/walmartReturnLabelDb';
+import { queueAmazonReturnLabelFetches } from '@/lib/amazonReturnLabelDb';
 import { ingestEgiftEmails, sweepEgiftScrapes } from '@/lib/egiftIngestDb';
 import { recordRemittanceEmails } from '@/lib/remittanceRun';
 import { backfillEgiftFromArchive, egiftBackfillLine, EGIFT_BACKFILL_KEY } from '@/lib/egiftBackfill';
@@ -847,6 +848,12 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
         return raw ? extractLabelPdf(raw, filename) : null;
       },
     }).catch(e => console.error('[walmart-return-label] failed:', String(e).slice(0, 160)));
+    // Amazon's label is behind a login: queue the extension to fetch it (off unless AMAZON_RETURN_LABEL_FETCH=1).
+    try {
+      await queueAmazonReturnLabelFetches(emails);
+    } catch (e) {
+      console.error('[amazon-return-label] failed:', String(e).slice(0, 160));
+    }
     // Links saved while no recipient address was known: queue them once one is set.
     await sweepEgiftScrapes().catch(() => undefined);
     await alertHeld(plan.held, userIds);
