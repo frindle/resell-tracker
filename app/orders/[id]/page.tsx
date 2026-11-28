@@ -65,7 +65,7 @@ export default async function EditOrderPage({ params, searchParams }: { params: 
       {/* Always rendered: recording a partial return (N of M units on a line)
           has to be reachable BEFORE anything has flagged the order as a
           return, which is why order 832's returned unit had nowhere to go. */}
-      <DarkbloomPurchaseBar order={{ id: order.id, darkbloomCategory: order.darkbloomCategory, bloomEntryId: order.bloomEntryId, bloomPushNote: order.bloomPushNote }} />
+      <DarkbloomPurchaseBar order={{ id: order.id, darkbloomCategory: order.darkbloomCategory, bloomEntryId: order.bloomEntryId, bloomPushNote: order.bloomPushNote, buyerId: order.buyerId }} />
       <ReturnPanel orderId={order.id} locked={order.locked} />
       <OrderDetailShell
         returnTo={from}

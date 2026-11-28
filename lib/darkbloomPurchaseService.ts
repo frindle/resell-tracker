@@ -145,11 +145,14 @@ async function reclassBank(userId: number, orderId: number, to: 'darkbloom_cost'
 
 export type MarkResult = { marked: number; skipped: number };
 
-/** Mark orders as Darkbloom purchases. Keeps them out of resell's P&L (ignoredByRule), asks for item details when needed, then pushes. */
+/**
+ * Mark orders as Darkbloom purchases. Keeps them out of resell's P&L (ignoredByRule), asks for item details when needed, then pushes.
+ * An order assigned to a group (buyer) is a resale, never a Darkbloom purchase: it is skipped.
+ */
 export async function markPurchases(userId: number, ids: number[], category: string | undefined, machineId: string | undefined, d: Deps = envDeps()): Promise<MarkResult> {
   const cat: BloomCategory = category === undefined ? DEFAULT_CATEGORY : (isBloomCategory(category) ? category : (() => { throw new Error('unknown category'); })());
   const machine = cat === 'hardware' && machineId ? machineId.slice(0, 80) : null;
-  const rows = await prisma.order.findMany({ where: { id: { in: ids }, userId }, select: { id: true } });
+  const rows = await prisma.order.findMany({ where: { id: { in: ids }, userId, buyerId: null }, select: { id: true } });
   for (const r of rows) {
     await prisma.order.update({ where: { id: r.id }, data: { darkbloomCategory: cat, darkbloomMachineId: machine, ignoredByRule: true } });
     await reclassBank(userId, r.id, 'darkbloom_cost');

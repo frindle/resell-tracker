@@ -7,7 +7,12 @@ const CATEGORIES = [
   ['internet', 'Internet'], ['electricity', 'Electricity'], ['other', 'Other'],
 ] as const;
 
-export type DarkbloomFields = { id: number; darkbloomCategory: string | null; bloomEntryId: number | null; bloomPushNote: string | null };
+export type DarkbloomFields = { id: number; darkbloomCategory: string | null; bloomEntryId: number | null; bloomPushNote: string | null; buyerId?: number | null };
+
+/** An order assigned to a group is a resale: no Darkbloom action, unless it was already marked (so it can be undone). */
+export function offersDarkbloom(o: DarkbloomFields): boolean {
+  return o.buyerId == null || o.darkbloomCategory != null || o.bloomEntryId != null;
+}
 
 function statusText(o: DarkbloomFields): string {
   if (o.darkbloomCategory == null) return '';
@@ -44,6 +49,7 @@ export default function DarkbloomPurchase({ order, onDone }: { order: DarkbloomF
   }
 
   const status = statusText(order);
+  if (!offersDarkbloom(order)) return <span className="text-xs text-gray-600" title="Assigned to a group, so not a Darkbloom purchase">—</span>;
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
       <select value={category} onChange={e => setCategory(e.target.value)} disabled={busy} className="bg-gray-900 border border-gray-700 rounded px-1.5 py-1 text-gray-200" aria-label="Darkbloom category">
