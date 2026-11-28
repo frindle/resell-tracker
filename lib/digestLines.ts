@@ -44,6 +44,8 @@ export type DigestCounts = {
   /** Now: orders that need a person (lib/orderActions.ts). The section is left out when there are none. */
   actions?: ActionGroups;
   /** Unrecognized emails the local model finished that day and nobody has acted on, by recommendation (lib/inboxTriage.ts). */
+  /** BG payout watcher lines (lib/bgPayoutWatch.ts) and whether one is an alert. */
+  payout?: { lines: string[]; alert: boolean };
   triage?: { found: number; ignore: number; ingest: number; review: number };
 };
 
@@ -81,7 +83,8 @@ export function buildDigestLines(c: DigestCounts): { lines: string[]; needsYou: 
   // The action lines go on top (at most one per group); the count lines keep their order after them and the reset
   // lines share what is left, up to RESET_LINE_BUDGET.
   const actionLines = c.actions ? buildActionLines(c.actions).map(cutLine).filter(l => !lineLooksPrivate(l)) : [];
-  const counted = [...actionLines, ...lines.map(cutLine).filter(l => !lineLooksPrivate(l)).slice(0, MAX_LINES - actionLines.length)];
+  const payoutLines = (c.payout?.lines ?? []).map(cutLine).filter(l => !lineLooksPrivate(l));
+  const counted = [...actionLines, ...payoutLines, ...lines.map(cutLine).filter(l => !lineLooksPrivate(l)).slice(0, MAX_LINES - actionLines.length - payoutLines.length)];
   if (c.resets) counted.push(...buildResetLines(c.resets.day, c.resets.orders, Math.min(RESET_LINE_BUDGET, MAX_LINES - counted.length)));
 
   return {
@@ -90,7 +93,7 @@ export function buildDigestLines(c: DigestCounts): { lines: string[]; needsYou: 
     // An order past its ship-by date with no tracking is the one thing here
     // that costs money if nobody looks.
     // Any dispute or hand-handling order does too.
-    needsYou: c.pastShipBy > 0 || (!!c.actions && actionTotal({ ...c.actions, review: [] }) > 0),
+    needsYou: c.pastShipBy > 0 || !!c.payout?.alert || (!!c.actions && actionTotal({ ...c.actions, review: [] }) > 0),
   };
 }
 

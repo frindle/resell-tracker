@@ -1,6 +1,7 @@
 import { prisma } from './db';
 import { buildDigestLines, daysToPost, dayWindow, postDigestLines, type DigestCounts } from './digestLines';
 import { resetRanges, type ResetItem, type ResetOrder } from './resetLines.ts';
+import { watchLines, parseWatchState } from './bgPayoutWatch.ts';
 import { gated } from './primaryFlag.ts';
 import { classifyActionOrders, ACTION_WINDOW_DAYS, type ActionGroups, type ActionOrder, type ActionDelivery } from './orderActions.ts';
 import { openDepositShortfalls } from './books/payoutReview.ts';
@@ -134,6 +135,13 @@ export async function countsFor(start: Date, end: Date, now: Date): Promise<Dige
   };
 }
 
+export async function payoutDigestLines(now: Date): Promise<{ lines: string[]; alert: boolean } | undefined> {
+  const rows = await prisma.setting.findMany({ where: { key: 'bg_payout_watch' } });
+  const all = rows.map(r => watchLines(parseWatchState(r.value), now.getTime()));
+  const lines = all.flatMap(a => a.lines);
+  return lines.length ? { lines, alert: all.some(a => a.alert) } : undefined;
+}
+
 let running = false;
 
 export async function runDigestLines(now: Date = new Date()): Promise<void> {
@@ -142,12 +150,14 @@ export async function runDigestLines(now: Date = new Date()): Promise<void> {
   try {
     // The action section is as of now whichever day is posted; a failed query costs it, not the day's counts.
     const actions = await actionGroupsFor(now).catch(e => { console.warn('[digest-lines] action query failed:', String(e).slice(0, 160)); return undefined; });
+    // BG payout watcher lines, from the state the payout step saved; a failed read costs only these lines.
+    const payout = await payoutDigestLines(now).catch(() => undefined);
     for (const back of daysToPost(now)) {
       const { day, start, end } = dayWindow(now, back);
       const counts = await countsFor(start, end, now);
       // A failed reset query costs the reset lines, not the day's counts.
       const orders = await resetOrdersFor(day).catch(e => { console.warn('[digest-lines] reset query failed:', String(e).slice(0, 160)); return null; });
-      const { lines, needsYou } = buildDigestLines({ ...counts, ...(orders ? { resets: { day, orders } } : {}), ...(actions ? { actions } : {}) });
+      const { lines, needsYou } = buildDigestLines({ ...counts, ...(payout ? { payout } : {}), ...(orders ? { resets: { day, orders } } : {}), ...(actions ? { actions } : {}) });
       const r = await postDigestLines(day, lines, needsYou);
       if (r.result === 'failed') console.warn(`[digest-lines] ${day} not sent: ${r.status ?? 'no response'} ${r.error ?? ''}`.trim());
       if (r.result === 'skipped') break; // queue lacks the route or its key; try again next tick

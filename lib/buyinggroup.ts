@@ -107,7 +107,7 @@ export type BGCommitment = {
   [key: string]: unknown;
 };
 
-async function bgFetch(path: string, token: string, options?: RequestInit) {
+export async function bgFetch(path: string, token: string, options?: RequestInit) {
   // Retry once on transient upstream errors (502/503/504 or network failure).
   // BG's edge sporadically returns 502 even though the API is healthy.
   // A FormData body sets its own multipart Content-Type (with boundary).

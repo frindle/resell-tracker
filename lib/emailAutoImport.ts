@@ -23,6 +23,7 @@ import { kickSidecarPoll } from '@/lib/sidecarKick';
 import { commandTarget } from '@/lib/commandWorker';
 import { alertCouldNotGet } from '@/lib/fillFailureRun';
 import { runBgReceiptSync } from '@/lib/bgSync';
+import { runBgAutoPayout } from '@/lib/bgPayoutRun';
 import { unmatchedReceipts, shouldRunReceiptSync, freshAlerts, alertKey, receiptAlertText, planReceiptFailure, receiptSyncOutcome, dueUserFailAlerts, userSyncFailText, NO_RECEIPT_FAILURES, type ReceiptSyncSummary, type ReceiptFailState, type BgReceiptEmail } from '@/lib/bgReceiptEmail';
 import { gated } from './primaryFlag.ts';
 import { sameTerms, termsAfter } from '@/lib/bgPriceChange';
@@ -629,6 +630,8 @@ async function handleBgReceipts(receipts: BgReceiptEmail[], allUserIds: number[]
   let summary: ReceiptSyncSummary = { failed: 1, synced: 0, failedUserIds: [] };
   try {
     summary = await runBgReceiptSync();
+    // Auto payment request after a receipt (off unless BG_AUTO_PAYOUT is set).
+    try { await runBgAutoPayout(); } catch (e) { console.warn('[bg-payout] step failed:', String(e).slice(0, 80)); }
   } catch (e) {
     console.error('[bg-receipt-email] sync threw:', String(e).slice(0, 160));
   }
