@@ -2,6 +2,8 @@
 // so this only reads what the extension needs to fetch it (the contract and RMA ids) plus the facts shown on the
 // return. Pure; queueing and saving are lib/amazonReturnLabelDb.ts.
 
+import { htmlToText } from './emailParse.ts';
+
 export type AmazonReturn = {
   orderNumber: string | null;
   contractId: string;
@@ -51,9 +53,7 @@ function findIds(s: string): Ids | null {
   return null;
 }
 
-const htmlToPlain = (html: string): string =>
-  html.replace(/<(?:style|script)[\s\S]*?<\/(?:style|script)>/gi, ' ').replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
+const htmlToPlain = (html: string): string => htmlToText(html).replace(/\s+/g, ' ');
 
 /** "Drop off by Mon, Feb 1" names no year: the first such day on or after the day the email came. */
 function dropOffDate(text: string, receivedAt: Date): string | null {
