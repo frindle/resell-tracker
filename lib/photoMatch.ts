@@ -392,6 +392,8 @@ export function matchPhoto(
     // A receipt card that contradicts the order's card rules that order out.
     pool = pool.filter(o => !o.cardLast4s.length || o.cardLast4s.some(l => receipt.last4.includes(l)));
   }
+  // Runner-ups come from here: orders the receipt's card ruled out are not offered.
+  const ruledIn = pool;
   // An exact subtotal beats a total that only fits within the tax band.
   if (pool.length > 1 && receipt.subtotal != null) {
     const exactSub = pool.filter(o => subtotalFits(receipt.subtotal!, o));
@@ -400,15 +402,17 @@ export function matchPhoto(
 
   const amountText = receipt.subtotal != null ? `subtotal $${receipt.subtotal.toFixed(2)}` : `total $${receipt.total!.toFixed(2)}`;
   const when = receipt.date ? `dated ${receipt.date}` : 'photo date';
+  // A photo that shows gift codes is not a receipt just because it has a total.
+  const totalKind: PhotoKind = kind === 'unknown' ? 'receipt' : kind;
   if (pool.length === 1) {
     return {
-      ...base, kind: 'receipt', strength: 'likely', orderId: pool[0].id,
-      alternatives: fits.filter(o => o.id !== pool[0].id).map(o => o.id),
+      ...base, kind: totalKind, strength: 'likely', orderId: pool[0].id,
+      alternatives: ruledIn.filter(o => o.id !== pool[0].id).map(o => o.id),
       reason: `Receipt ${amountText}, ${when}${byCard ? `, card ending ${receipt.last4.join('/')}` : ''}`,
     };
   }
   if (pool.length > 1) {
-    return { ...base, kind: 'receipt', strength: 'ambiguous', orderId: null, alternatives: pool.map(o => o.id), reason: `${pool.length} orders fit the receipt ${amountText}, ${when}` };
+    return { ...base, kind: totalKind, strength: 'ambiguous', orderId: null, alternatives: pool.map(o => o.id), reason: `${pool.length} orders fit the receipt ${amountText}, ${when}` };
   }
-  return { ...base, kind: 'receipt', strength: 'none', orderId: null, reason: `No order fits the receipt ${amountText}, ${when}` };
+  return { ...base, kind: totalKind, strength: 'none', orderId: null, reason: `No order fits the receipt ${amountText}, ${when}` };
 }
