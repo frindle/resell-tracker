@@ -4,6 +4,7 @@ import { isBgSessionExpired } from '@/lib/bgAuthTokens';
 import { getAllReceipts, getAllOrders, getPayments, getActivities } from '@/lib/buyinggroup';
 import { buildPaymentLedger, heldReceiptKeys, receiptCreditsOf, bgRefKey, bgTime, toCents, orderCentsOfReceipts, type PaymentLedger, type ReceiptCredit } from '@/lib/bgPaymentLedger';
 import { syncBgReturns } from '@/lib/bgReturnsRun';
+import { submitBgTicketLabels } from '@/lib/bgTicketLabelRun';
 import { logApiError } from '@/lib/apiErrorLog';
 import { isOrderFullyCredited } from '@/lib/bgCredited';
 import { finalShortPay } from '@/lib/bgShortPaid';
@@ -324,6 +325,8 @@ export async function runBgReceiptSync(force = false): Promise<{ updated: number
         if (updated > 0) console.log(`[BG sync] user ${user.id}: updated ${updated} orders`);
         // Returns page tasks: its own try so a returns problem never fails the receipt sync.
         await syncBgReturns(user.id).catch(e => console.warn(`[BG sync] user ${user.id} returns sync failed:`, String(e).slice(0, 160)));
+        // Return-label PDFs to the BG support ticket (BG_TICKET_LABEL_SUBMIT, off by default): its own try too.
+        await submitBgTicketLabels(user.id, token).catch(e => console.warn(`[BG sync] user ${user.id} ticket label submit failed:`, String(e).slice(0, 160)));
         synced++;
       } catch (e) {
         failed++;
