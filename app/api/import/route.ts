@@ -42,6 +42,7 @@ type ImportRow = {
   shippingAddress?: string;
   trackingNumbers?: string[];
   paymentLast4?: string; // scraped from order's payment-method line — used to auto-assign card when matching exactly one saved card
+  replaceCard?: boolean; // the order's card was changed on the shop's page after it was saved: replace a stored card that was not hand-edited (lib/amazonCompare.ts)
   paymentRatePercent?: number; // scraped total "Earns X% back[, extra Y%]" rate — disambiguates last4 matches against multiple saved cards for the same physical card at different bonus-rate tiers (e.g. Amazon Store Card base/No-Rush/Amazon Day)
   taxAmount?: number | null;      // sales tax shown by the source (null/absent = not shown); kept apart from `cost`
   subtotalAmount?: number | null; // pre-tax total (cost - tax) when taxAmount is known
@@ -232,6 +233,12 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Orders that already have a bank charge linked: the bank has settled which card paid, so a page never swaps it.
+  const updateIds = toUpdate.map(u => u.id);
+  const chargedOrderIds = new Set(updateIds.length
+    ? (await prisma.bankMatch.findMany({ where: { kind: 'order_charge', refId: { in: updateIds } }, select: { refId: true } })).map(m => m.refId)
+    : []);
+
   // Build a last4 → cardId map so we can auto-assign a card on import when
   // the scraped payment-method line (paymentLast4) matches exactly one of
   // the user's saved cards. Cards without last4 set are ignored. If two
@@ -412,7 +419,13 @@ export async function POST(req: NextRequest) {
         // re-fires the buyer re-match against the NEW address.
         const syncFieldUpdate = resolveOrderSyncFields(existing, r, matchBuyerId);
         const resolvedBuyerId = syncFieldUpdate.resolvedBuyerId;
-        const resolvedCardId = existing.cardId ?? resolveCardId(r);
+        // A card changed on the shop after the order was saved replaces the stored one, unless the card was set by hand or
+        // a charge is already linked to the order (the bank has the final word on which card paid).
+        const swapTo = r.replaceCard && existing.cardId != null && !parseUserEditedFields(existing.userEditedFields).includes('cardId')
+          && !chargedOrderIds.has(id) ? resolveCardId(r) : null;
+        const cardSwapped = swapTo != null && swapTo !== existing.cardId;
+        const resolvedCardId = cardSwapped ? swapTo : existing.cardId ?? resolveCardId(r);
+        if (cardSwapped) console.log(`[import] card changed on page for ${r.platform} #${r.orderNumber}: card ${existing.cardId} -> ${swapTo}`);
         return prisma.order.update({
           where: { id },
           data: {
@@ -439,7 +452,10 @@ export async function POST(req: NextRequest) {
             ...(existing.cancelled !== true && existing.taxAmount == null && r.taxAmount != null ? { taxAmount: r.taxAmount, subtotalAmount: r.subtotalAmount ?? null } : {}),
             // Same for the Costco merchandise subtotal; the reward is re-figured from it below.
             ...(existing.cancelled !== true && existing.merchandiseSubtotal == null && r.merchandiseSubtotal != null ? { merchandiseSubtotal: r.merchandiseSubtotal } : {}),
-            cashbackAmount: existing.cashbackAmount !== 0 ? existing.cashbackAmount : resolveCashback(r, resolvedCardId),
+            // The cashback follows a swapped card, unless it was typed by hand.
+            cashbackAmount: cardSwapped && !parseUserEditedFields(existing.userEditedFields).includes('cashbackAmount')
+              ? resolveCashback(r, resolvedCardId)
+              : existing.cashbackAmount !== 0 ? existing.cashbackAmount : resolveCashback(r, resolvedCardId),
             skipAddressBlock: true,
             ...(r.cancelled === true ? { cancelled: true } : {}),
             ...(trackingMaterialChange ? { trackingSubmittedToBg: false } : {}),

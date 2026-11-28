@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { withBooks } from '@/lib/books/api';
+import { labeller } from '@/lib/books/bank/accountLabel';
 import { prisma } from '@/lib/db';
 import { txnListWhere } from '@/lib/books/bank/service';
 import { linksOffAmount } from '@/lib/books/bank/dedupe';
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
       where: txnListWhere(userId, { accountId: accountId ? Number(accountId) : null, status, hidePersonal: q.get('hidePersonal') === '1', hidePending: q.get('hidePending') === '1' }),
       orderBy: [{ postedDate: 'desc' }, { id: 'desc' }],
       take: limit,
-      include: { account: { select: { name: true, creditCardId: true, ledgerAccountId: true } }, links: true },
+      include: { account: { select: { name: true, last4: true, creditCardId: true, ledgerAccountId: true } }, links: true },
     });
     const parse = (s: string | null): { kind?: string; txnId?: number } | null => {
       try { return s ? JSON.parse(s) : null; } catch { return null; }
@@ -29,16 +30,17 @@ export async function GET(req: NextRequest) {
       for (const l of r.links) if (PEER_LINKS.has(l.kind) && l.refId) peerIds.add(l.refId);
     }
     const peerRows = peerIds.size === 0 ? [] : await prisma.bankTransaction.findMany({
-      where: { userId, id: { in: [...peerIds] } }, select: { id: true, postedDate: true, account: { select: { name: true } } },
+      where: { userId, id: { in: [...peerIds] } }, select: { id: true, postedDate: true, account: { select: { name: true, last4: true, creditCardId: true } } },
     });
-    const peerOf = new Map(peerRows.map(p => [p.id, { accountName: p.account.name, postedDate: p.postedDate }]));
+    const label = labeller(await prisma.creditCard.findMany({ where: { userId }, select: { id: true, name: true, last4: true } }));
+    const peerOf = new Map(peerRows.map(p => [p.id, { accountName: label(p.account), postedDate: p.postedDate }]));
     // The orders a suggestion or a link names, so the row can say which order it is (shop, number, date, items, total).
     const ORDER_LINKS = new Set(['order_charge', 'cashback', 'payout', 'payout_shortfall', 'payout_bonus']);
     const orderIdsOf = (sg: unknown, links: { kind: string; refId: number }[]): number[] => {
       const ids: unknown[] = [];
       const g = sg as Record<string, unknown> | null;
       if (g?.kind === 'order' && Array.isArray(g.orderIds)) ids.push(...g.orderIds);
-      if (g?.kind === 'split') ids.push(g.orderId);
+      if (g?.kind === 'split' || g?.kind === 'receipt_split') ids.push(g.orderId);
       if (g?.kind === 'refund' && Array.isArray(g.returns)) for (const r of g.returns as { orderId?: unknown }[]) ids.push(r.orderId);
       if (g?.kind === 'cashback' && Array.isArray(g.options)) for (const o of g.options as { units?: { orderId?: unknown }[] }[]) for (const u of o.units ?? []) ids.push(u.orderId);
       if (g?.kind === 'deposit' && Array.isArray(g.options)) for (const o of g.options as { parts?: { orderId?: unknown }[] }[]) for (const p of o.parts ?? []) ids.push(p.orderId);
@@ -65,7 +67,7 @@ export async function GET(req: NextRequest) {
       const orders: Record<number, NonNullable<ReturnType<typeof orderOf.get>>> = {};
       for (const id of orderIdsOf(suggestion, r.links)) { const o = orderOf.get(id); if (o) orders[id] = o; }
       return {
-        id: r.id, accountId: r.bankAccountId, accountName: r.account.name, postedDate: r.postedDate, amountCents: r.amountCents,
+        id: r.id, accountId: r.bankAccountId, accountName: label(r.account), postedDate: r.postedDate, amountCents: r.amountCents,
         description: r.description, pending: r.pending, source: r.source, matchStatus: r.matchStatus,
         mapped: r.account.creditCardId != null || r.account.ledgerAccountId != null,
         depositable: r.account.ledgerAccountId != null && r.account.creditCardId == null,

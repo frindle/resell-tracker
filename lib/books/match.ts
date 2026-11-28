@@ -51,6 +51,8 @@ export type MatchOrder = {
    * can land on different `orderDate` days. Absent: `orderDate` is used.
    */
   day?: string;
+  /** `cost` is the total the shop charged (an Amazon or Walmart order read from its order page): the charge is exactly cost. */
+  costIsTotal?: boolean;
 };
 
 /** A return with status 'refunded', for refund matching. */
@@ -70,6 +72,8 @@ export const TRANSFER_DAYS = 5;
 export const CHARGE_MIN_DAYS = 0;
 /** Charges to orders: 0-7 days after the order date, for one charge or a split shipment alike. */
 export const CHARGE_MAX_DAYS = 7;
+/** A late charge (an order that shipped late) is offered up to this many days after the order, exact amount and shop only. */
+export const LATE_CHARGE_MAX_DAYS = 21;
 /** Highest US combined sales tax rate we allow when an order's tax is unknown (a bit over the 10.25% LA-area rate). */
 export const TAX_WINDOW_RATE = 0.115;
 /** Split shipments: more than 8 candidate charges goes to the inbox. */
@@ -136,7 +140,10 @@ export function suggestTransfers(txns: MatchTxn[], accounts: MatchAccount[] = []
 // ---- Rule 2: card charge -> order ----
 
 export type ChargeCandidate = { orderId: number; exact: boolean };
-export type ChargeSuggestion = { txnId: number; candidates: ChargeCandidate[]; /** Set when pairTwins narrowed this charge to one of a set of interchangeable orders. */ twin?: boolean };
+export type ChargeSuggestion = {
+  txnId: number; candidates: ChargeCandidate[];
+  /** Set when pairTwins narrowed this charge to one of a set of interchangeable orders. */ twin?: boolean;
+};
 
 const RETAILER_WORDS: Record<string, RegExp> = {
   amazon: /amzn|amazon/i,
@@ -154,6 +161,11 @@ function retailerHit(platform: string, description: string): boolean {
   // "Sam's Club" vs "SAMSCLUB #4708": the letters and digits alone
   const c = p.replace(/[^a-z0-9]+/g, '');
   return c.length >= 4 && description.toLowerCase().replace(/[^a-z0-9]+/g, '').includes(c);
+}
+
+/** The description names a known shop (Amazon, Costco, ...) that is not this order's: never this order's charge. */
+export function namesOtherShop(platform: string, description: string): boolean {
+  return retailerHit2(description) != null && !retailerHit(platform, description);
 }
 
 function orderNumberHit(orderNumber: string | null, description: string): boolean {
@@ -194,7 +206,20 @@ export function expectedChargeCents(o: MatchOrder): { min: number; max: number; 
     return { min: v, max: v, exact: true };
   }
   const base = cents(o.cost) + extras;
+  if (o.costIsTotal) return { min: base, max: base, exact: true };
   return { min: base, max: base + Math.round(base * TAX_WINDOW_RATE), exact: false };
+}
+
+/**
+ * The order's cost is the total the shop charged: an Amazon or Walmart order read from its own order page, whose
+ * importer stores the page's grand total (tax included) as cost. Every such order linked so far was charged exactly that.
+ */
+export function costIsChargeTotal(platform: string, sourceUrl: string | null | undefined): boolean {
+  const p = platform.trim().toLowerCase();
+  const u = String(sourceUrl ?? '');
+  if (p === 'amazon') return /^https:\/\/(?:www\.)?amazon\.com\/(?:gp\/your-account|your-orders)\/order-details\b/.test(u);
+  if (p === 'walmart') return /^https:\/\/(?:www\.)?walmart\.com\/orders\/\d+/.test(u);
+  return false;
 }
 
 function sameCard(a: MatchAccount, cardId: number, cardLastFours: CardLastFours): boolean {
@@ -241,6 +266,7 @@ export function suggestCharges(
       if (o.cancelled || o.cardId == null || takenOrderIds.has(o.id) || orderCovered(o)) continue;
       if (!sameCard(a, o.cardId, cardLastFours)) continue;
       if (!inChargeWindow(o, t)) continue;
+      if (namesOtherShop(o.platform, t.description)) continue;
       const e = remainingChargeCents(o);
       if (charge < e.min || charge > e.max) continue;
       found.push({ orderId: o.id, exact: e.exact || charge === e.min, o });
@@ -270,6 +296,125 @@ export function suggestCharges(
     ordersOf.set(t.id, found.map(f => f.o));
   }
   return pairTwins(out, txns, ordersOf);
+}
+
+/**
+ * Charges with no order in the usual window: an order that shipped late is charged late (Amazon charges when it
+ * ships). Offered only when the order's amount is known exactly and matches to the cent, the shop's name is in the
+ * description, and the order is 8-21 days older than the charge. Runs after every other charge pass, so it only sees
+ * charges nothing else claimed, and skips orders already offered elsewhere. Never auto-accepted.
+ */
+export function suggestLateCharges(
+  txns: MatchTxn[], accounts: MatchAccount[], orders: MatchOrder[], cardLastFours: CardLastFours, skipOrderIds: Set<number> = new Set(),
+): ChargeSuggestion[] {
+  const acct = new Map(accounts.map(a => [a.id, a]));
+  const out: ChargeSuggestion[] = [];
+  for (const t of txns) {
+    if (!open(t) || t.amountCents >= 0) continue;
+    const a = acct.get(t.accountId);
+    if (!a || (a.creditCardId == null && !a.last4)) continue;
+    const charge = -t.amountCents;
+    const hits = orders.filter(o => {
+      if (o.cancelled || o.cardId == null || skipOrderIds.has(o.id) || orderCovered(o)) return false;
+      if (!sameCard(a, o.cardId, cardLastFours)) return false;
+      const d = dayDiff(o.day ?? o.orderDate, t.postedDate);
+      if (d <= CHARGE_MAX_DAYS || d > LATE_CHARGE_MAX_DAYS) return false;
+      const e = remainingChargeCents(o);
+      return e.exact && charge === e.min && retailerHit(o.platform, t.description);
+    }).sort((x, y) => x.id - y.id);
+    if (hits.length) out.push({ txnId: t.id, candidates: hits.map(o => ({ orderId: o.id, exact: true })) });
+  }
+  return out;
+}
+
+/** A receipt photo on an order: the TOTAL its OCR read (lib/receiptParse.ts) and the purchase day it shows, if read. */
+export type MatchReceipt = { orderId: number; totalCents: number; date: string | null };
+
+/** A charge that is a whole receipt: `orderCents` to the order, `personalCents` (the rest of the trip) Personal. */
+export type ReceiptSplit = { txnId: number; orderId: number; orderCents: number; personalCents: number; certain: boolean; from: 'total' | 'warehouse' };
+
+/** A Costco warehouse receipt number: 21, warehouse (4), register (3), transaction (4), YYMMDD, HHMM. */
+export function costcoReceiptNumber(orderNumber: string | null | undefined): { warehouse: string; day: string } | null {
+  const m = String(orderNumber ?? '').match(/^21(\d{4})\d{7}(\d{2})(\d{2})(\d{2})\d{4}$/);
+  return m ? { warehouse: m[1], day: `20${m[2]}-${m[3]}-${m[4]}` } : null;
+}
+
+/** The warehouse number on a Costco charge: "COSTCO WHSE #1320", "COSTCO WHSE#1320". */
+export function costcoWarehouseOf(description: string): string | null {
+  return description.match(/\bcostco\s+whse\s*#?\s*(\d{4})\b/i)?.[1] ?? null;
+}
+
+/** Days a warehouse charge posts after its receipt when no TOTAL was read (they post the next day). */
+export const WAREHOUSE_CHARGE_MAX_DAYS = 3;
+
+/**
+ * Charges that are a whole store receipt: the order's items and whatever else was bought on the same trip (a Costco
+ * warehouse receipt has the gift cards beside the groceries). The order takes what is still to be charged for it; the
+ * charge must be more than the order could be with tax (else it is the order alone). The rest is Personal.
+ *  - 'total': the charge is to the cent the TOTAL read off one of the order's receipt photos, on the order's card, the
+ *    shop's name is in the description, and it posted 0-7 days after the receipt. `certain` when the row fits that one
+ *    order and no other open row fits its receipt: it then links without asking.
+ *  - 'warehouse': no TOTAL was read. A "COSTCO WHSE #NNNN" charge from the warehouse in the order's receipt number, on
+ *    its card, 0-3 days after the receipt's day. Offered, never certain (the trip may have been two receipts).
+ * Orders in `takenOrderIds` are skipped; a row gets one order, the nearest in days, then the lowest id.
+ */
+export function suggestReceiptCharges(
+  txns: MatchTxn[], accounts: MatchAccount[], orders: MatchOrder[], receipts: MatchReceipt[], cardLastFours: CardLastFours,
+  takenOrderIds: Set<number> = new Set(), from: 'total' | 'warehouse' = 'total',
+): ReceiptSplit[] {
+  const acct = new Map(accounts.map(a => [a.id, a]));
+  const byId = new Map(orders.map(o => [o.id, o]));
+  const usable = (o: MatchOrder | undefined): o is MatchOrder => !!o && !o.cancelled && o.cardId != null && !takenOrderIds.has(o.id) && !orderCovered(o);
+  const receiptDay = (o: MatchOrder) => costcoReceiptNumber(o.orderNumber)?.day ?? o.day ?? o.orderDate;
+  const fits: { t: MatchTxn; o: MatchOrder; part: number; d: number }[] = [];
+  for (const t of txns) {
+    if (!open(t) || t.amountCents >= 0) continue;
+    const a = acct.get(t.accountId);
+    if (!a || (a.creditCardId == null && !a.last4)) continue;
+    const charge = -t.amountCents;
+    const seen = new Set<number>();
+    const consider = (o: MatchOrder, day: string, maxDays: number) => {
+      if (seen.has(o.id) || !sameCard(a, o.cardId!, cardLastFours)) return;
+      const d = dayDiff(day, t.postedDate);
+      if (d < 0 || d > maxDays) return;
+      // Within the order's own window (cost to cost plus tax) the charge is the order alone: 2a's, not a split.
+      const rem = remainingChargeCents(o), part = rem.min;
+      if (part <= 0 || charge <= rem.max) return;
+      seen.add(o.id);
+      fits.push({ t, o, part, d });
+    };
+    if (from === 'total') {
+      for (const r of receipts) {
+        const o = byId.get(r.orderId);
+        if (r.totalCents !== charge || !usable(o) || !retailerHit(o.platform, t.description)) continue;
+        consider(o, r.date ?? receiptDay(o), CHARGE_MAX_DAYS);
+      }
+    } else {
+      const wh = costcoWarehouseOf(t.description);
+      if (!wh) continue;
+      for (const o of orders) {
+        const rc = costcoReceiptNumber(o.orderNumber);
+        if (rc?.warehouse === wh && usable(o)) consider(o, rc.day, WAREHOUSE_CHARGE_MAX_DAYS);
+      }
+    }
+  }
+  const rowsOf = new Map<number, number>(), ordersOf = new Map<number, number>();
+  for (const f of fits) {
+    ordersOf.set(f.t.id, (ordersOf.get(f.t.id) ?? 0) + 1);
+    rowsOf.set(f.o.id, (rowsOf.get(f.o.id) ?? 0) + 1);
+  }
+  const out: ReceiptSplit[] = [];
+  const done = new Set<number>();
+  for (const f of [...fits].sort((x, y) => x.t.id - y.t.id || x.d - y.d || x.o.id - y.o.id)) {
+    if (done.has(f.t.id)) continue;
+    done.add(f.t.id);
+    const charge = -f.t.amountCents;
+    out.push({
+      txnId: f.t.id, orderId: f.o.id, orderCents: f.part, personalCents: charge - f.part, from,
+      certain: from === 'total' && ordersOf.get(f.t.id) === 1 && rowsOf.get(f.o.id) === 1,
+    });
+  }
+  return out;
 }
 
 /**
@@ -493,8 +638,11 @@ export function suggestPairs(txns: MatchTxn[], accounts: MatchAccount[]): PairSu
 /** Open cashback receivables of one order (cents): what its books carry less what bank links already cleared. */
 export type MatchRecv = { orderId: number; cardId: number | null; orderDate: string; cbCents: number; axCents: number; pcCents: number };
 export type CashbackUnit = { orderId: number; cb: number; ax: number; portal: number; cents: number };
-/** One way to read a credit. `aggregate`: several orders, oldest first (only ever suggested). */
-export type CashbackOption = { units: CashbackUnit[]; aggregate: boolean };
+/**
+ * One way to read a credit. `aggregate`: several orders, oldest first (only ever suggested). `partial`: a rewards
+ * redemption taken from the card's open cashback oldest first, the last order only in part (only ever suggested).
+ */
+export type CashbackOption = { units: CashbackUnit[]; aggregate: boolean; partial?: boolean };
 export type CashbackSuggestion = { txnId: number; portal: boolean; options: CashbackOption[] };
 /** Portal payments are late: look back this far from the credit. */
 export const PORTAL_LOOKBACK_DAYS = 120;
@@ -515,10 +663,33 @@ function oldestFirstSum(units: (CashbackUnit & { date: string })[], amount: numb
   return null;
 }
 
+/** A card credit that pays out rewards ("MANUAL REWARDS REDEMPTION", "CASH BACK REDEMPTION", "STATEMENT CREDIT"). */
+export const REWARDS_REDEMPTION = /\breward|\bcash\s*back\b|\bredemption\b|\bredeem|\bstatement\s+credit\b/i;
+
+/**
+ * Card cashback taken oldest first until `amount` is used up; the last order gives only what is left. Card rewards
+ * that pool as points (Amazon Store Card) are redeemed in any amount, so no order or prefix of orders fits exactly.
+ * null when the open cashback is less than the credit (the rest is rewards on spending outside the books).
+ */
+export function oldestFirstPartial(units: { orderId: number; cb: number; date: string }[], amount: number): CashbackUnit[] | null {
+  if (amount <= 0) return null;
+  const sorted = units.filter(u => u.cb > 0).sort((a, b) => a.date.localeCompare(b.date) || a.orderId - b.orderId);
+  const take: CashbackUnit[] = [];
+  let left = amount;
+  for (const u of sorted) {
+    const cb = Math.min(u.cb, left);
+    take.push(unit(u.orderId, cb, 0, 0));
+    left -= cb;
+    if (left === 0) return take;
+  }
+  return null;
+}
+
 /**
  * A credit on a card matches open `cashback_card_recv` / `amex_offer_recv` on that card: one order exact first (its card
  * cashback, its Amex offer, or both), else the oldest-first sum over the card's orders. Several single orders that fit
- * are all reported (the user picks). A sum is only ever suggested.
+ * are all reported (the user picks). A sum is only ever suggested. A
+ * rewards redemption that fits neither is offered as `oldestFirstPartial` (suggested, never auto-accepted).
  */
 export function suggestCashbackCredits(txns: MatchTxn[], accounts: MatchAccount[], recvs: MatchRecv[], cardLastFours: CardLastFours): CashbackSuggestion[] {
   const acct = new Map(accounts.map(a => [a.id, a]));
@@ -538,7 +709,11 @@ export function suggestCashbackCredits(txns: MatchTxn[], accounts: MatchAccount[
     }
     if (singles.length > 0) { out.push({ txnId: t.id, portal: false, options: singles }); continue; }
     const agg = oldestFirstSum(mine.map(r => ({ ...unit(r.orderId, r.cbCents, r.axCents, 0), date: r.orderDate })), t.amountCents);
-    if (agg) out.push({ txnId: t.id, portal: false, options: [{ units: agg, aggregate: true }] });
+    if (agg) { out.push({ txnId: t.id, portal: false, options: [{ units: agg, aggregate: true }] }); continue; }
+    // A rewards redemption in any amount: the card's open cashback, oldest first, the last order in part.
+    if (!REWARDS_REDEMPTION.test(t.description ?? '')) continue;
+    const fifo = oldestFirstPartial(mine.map(r => ({ orderId: r.orderId, cb: r.cbCents, date: r.orderDate })), t.amountCents);
+    if (fifo) out.push({ txnId: t.id, portal: false, options: [{ units: fifo, aggregate: true, partial: true }] });
   }
   return out;
 }
@@ -1048,13 +1223,15 @@ export function certainDepositOption(
 
 export type Suggestion =
   | { kind: 'transfer'; txnId: number }
-  | { kind: 'order'; orderIds: number[] }
+  | { kind: 'order'; orderIds: number[]; /** Charged after the usual window (suggestLateCharges): offered, never auto-accepted. */ late?: boolean }
   /** The charge for a Darkbloom purchase (an order marked Darkbloom): linked as a Darkbloom cost, not an order charge. */
   | { kind: 'darkbloom_cost'; orderIds: number[]; exact: boolean }
   /** The charge for a blocked order (personal, or a Darkbloom buy never imported as resell): linked Personal, remembering the order. */
   | { kind: 'personal_order'; orderIds: number[]; numbers: (string | null)[]; exact: boolean }
   /** Several charges for one order. `subsets` are alternatives (more than one means the user picks). `amounts`: txnId -> cents. */
   | { kind: 'split'; orderId: number; subsets: number[][]; amounts: Record<number, number> }
+  /** A whole store receipt (suggestReceiptCharges): `orderCents` to the order, `personalCents` Personal. `certain` links without asking. */
+  | { kind: 'receipt_split'; orderId: number; orderCents: number; personalCents: number; certain: boolean; from: 'total' | 'warehouse' }
   /** A refund; `partial` when the credit is only part of what is left of that return's refund. */
   | { kind: 'refund'; returns: { returnId: number; orderId: number; partial: boolean }[] }
   /** A charge and the refund of it on the same card (the other row). */
@@ -1074,6 +1251,8 @@ export type MatchExtras = {
   blockedOrders?: MatchOrder[];
   /** Buyers whose deposits can carry BuyingGroup's pre-scan bonus. */
   bonusBuyerIds?: Set<number>;
+  /** Receipt photos' TOTALs on resell orders: a charge of a whole receipt is split, the order's part and the rest Personal. */
+  receipts?: MatchReceipt[];
 };
 
 /**
@@ -1097,8 +1276,17 @@ export function suggestAll(
       out.set(s.txnId, { kind: 'darkbloom_cost', orderIds: s.candidates.map(c => c.orderId), exact: s.candidates.every(c => c.exact) });
     }
   }
+  // 2-r. a charge that is a whole receipt's TOTAL: the order's part, the rest Personal (before 2a: the receipt says so).
+  // An order a certain receipt split takes is not offered to another row.
+  const receiptTaken = new Set(takenOrderIds);
+  if (extras.receipts?.length) {
+    for (const r of suggestReceiptCharges(left(), accounts, orders, extras.receipts, cardLastFours, takenOrderIds, 'total')) {
+      out.set(r.txnId, { kind: 'receipt_split', orderId: r.orderId, orderCents: r.orderCents, personalCents: r.personalCents, certain: r.certain, from: r.from });
+      if (r.certain) receiptTaken.add(r.orderId);
+    }
+  }
   // 2a. charge -> order, 1:1
-  for (const s of suggestCharges(left(), accounts, orders, cardLastFours, takenOrderIds)) {
+  for (const s of suggestCharges(left(), accounts, orders, cardLastFours, receiptTaken)) {
     out.set(s.txnId, { kind: 'order', orderIds: s.candidates.map(c => c.orderId) });
   }
   // 2a-. charge -> blocked order (after normal orders: a real resell order of that amount wins)
@@ -1120,6 +1308,17 @@ export function suggestAll(
       const prev = out.get(id);
       if (!prev) out.set(id, { kind: 'split', orderId: s.orderId, subsets: s.subsets, amounts });
     }
+  }
+  // 2c. late charges: exact amount and shop, 8-21 days after the order, for charges nothing above claimed
+  const offered = new Set([...takenOrderIds, ...suggestedOrders]);
+  for (const v of out.values()) if (v.kind === 'split') offered.add(v.orderId);
+  for (const s of suggestLateCharges(left(), accounts, orders, cardLastFours, offered)) {
+    out.set(s.txnId, { kind: 'order', orderIds: s.candidates.map(c => c.orderId), late: true });
+  }
+  // 2d. a Costco warehouse charge with no TOTAL read: the receipt from that warehouse 0-3 days before, its part and the rest Personal
+  for (const v of out.values()) if (v.kind === 'order' || v.kind === 'receipt_split') for (const id of v.kind === 'order' ? v.orderIds : [v.orderId]) offered.add(id);
+  for (const r of suggestReceiptCharges(left(), accounts, orders, [], cardLastFours, offered, 'warehouse')) {
+    out.set(r.txnId, { kind: 'receipt_split', orderId: r.orderId, orderCents: r.orderCents, personalCents: r.personalCents, certain: false, from: r.from });
   }
   // 3a. refunds to returns
   for (const s of suggestRefunds(left(), accounts, extras.returns ?? [], cardLastFours, extras.takenReturnIds)) {

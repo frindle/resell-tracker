@@ -17,15 +17,16 @@ export default function TxnStatus({ t }: { t: Txn }) {
   const sg = t.matchStatus === 'suggested' ? t.suggestion : null;
   return (
     <div>{t.matchStatus}
-      {t.amountChanged && <div className="text-xs text-amber-400">amount changed when it posted, check the links (Undo to match again)</div>}
+      {t.amountChanged && <div className="text-xs text-amber-400">the links don't add up to the amount (it may have changed when it posted): check them, Undo to match again</div>}
       {sg?.kind === 'transfer' && <div className="text-xs text-gray-500">{t.amountCents < 0 ? 'transfer to' : 'transfer from'} {peerText(t, sg.txnId)}</div>}
       {sg?.kind === 'pair' && <div className="text-xs text-gray-500">charge and refund with {peerText(t, sg.txnId)}</div>}
-      {sg?.kind === 'order' && <div className="text-xs text-gray-500">order{sg.orderIds.length > 1 ? 's' : ''}: {sg.orderIds.map(o => `#${o}`).join(', ')}</div>}
+      {sg?.kind === 'order' && <div className="text-xs text-gray-500">order{sg.orderIds.length > 1 ? 's' : ''}: {sg.orderIds.map(o => `#${o}`).join(', ')}{sg.late ? ' (charged late: exact amount, 8-21 days after the order)' : ''}</div>}
       {sg?.kind === 'darkbloom_cost' && <div className="text-xs text-gray-500">Darkbloom purchase{sg.orderIds.length > 1 ? 's' : ''}: {sg.orderIds.map(o => `#${o}`).join(', ')} (links as a Darkbloom cost)</div>}
       {sg?.kind === 'personal_order' && <div className="text-xs text-gray-500">Personal: blocked order{sg.orderIds.length > 1 ? 's' : ''} {sg.orderIds.map((o, i) => `#${sg.numbers?.[i] ?? o}`).join(', ')}</div>}
       {sg?.kind === 'split' && <div className="text-xs text-gray-500">one of several charges for order #{sg.orderId}{sg.subsets.length > 1 ? ' (two sets fit, pick one)' : ''}</div>}
+      {sg?.kind === 'receipt_split' && <div className="text-xs text-gray-500">{sg.from === 'total' ? 'the whole receipt' : 'a warehouse trip'} for order #{sg.orderId}: {money(sg.orderCents)} to the order, {money(sg.personalCents)} personal{sg.from === 'warehouse' ? ' (same warehouse, no receipt total read: check the receipt)' : ''}</div>}
       {sg?.kind === 'refund' && <div className="text-xs text-gray-500">refund of return{sg.returns.length > 1 ? 's' : ''}: {sg.returns.map(r => `#${r.returnId} (order #${r.orderId}${r.partial ? ', part of it' : ''})`).join(', ')}</div>}
-      {sg?.kind === 'cashback' && sg.options?.length > 0 && <div className="text-xs text-gray-500">{sg.portal ? 'portal ' : ''}cashback for order{sg.options.length > 1 || sg.options[0].units.length > 1 ? 's' : ''}: {sg.options.map(o => o.units.map(u => `#${u.orderId}`).join('+')).join(' or ')}{sg.options.some(o => o.aggregate) ? ' (several orders, oldest first)' : ''}</div>}
+      {sg?.kind === 'cashback' && sg.options?.length > 0 && <div className="text-xs text-gray-500">{sg.portal ? 'portal ' : ''}cashback for order{sg.options.length > 1 || sg.options[0].units.length > 1 ? 's' : ''}: {sg.options.map(o => o.units.map(u => `#${u.orderId}`).join('+')).join(' or ')}{sg.options.some(o => o.partial) ? ' (rewards redemption: card cashback oldest first, the last order in part)' : sg.options.some(o => o.aggregate) ? ' (several orders, oldest first)' : ''}</div>}
       {sg?.kind === 'deposit' && sg.options?.length > 0 && <div className="text-xs text-gray-500">{sg.aliased ? 'known payee: ' : ''}payout for {sg.options.map(o => `${o.parts.map(p => `#${p.orderId}`).join('+')}${o.shortfallCents > 0 ? ` (short ${money(o.shortfallCents)})` : ''}${o.bonusCents ? ` (+ ${money(o.bonusCents)} bonus)` : ''}`).join(' or ')}{sg.options.some(o => o.how === 'near') ? ' (near miss, check the difference)' : ''}</div>}
       {t.orders && Object.keys(t.orders).length > 0 && <div className="mt-1 space-y-0.5 max-w-xs">
         {Object.entries(t.orders).slice(0, 3).map(([id, o]) => (

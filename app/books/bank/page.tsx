@@ -13,7 +13,7 @@ import TxnStatus from './TxnStatus';
 import type { Txn } from './txnTypes';
 
 type Acct = {
-  id: number; name: string; orgName: string | null; kind: string; last4: string | null; provider: string;
+  id: number; name: string; bankName?: string; orgName: string | null; kind: string; last4: string | null; provider: string;
   creditCardId: number | null; ledgerAccountId: number | null; balanceCents: number | null; balanceDate: string | null; hidden: boolean;
   closedOn?: string | null; leftoverCents?: number | null; leftoverMessage?: string | null; postCloseRows?: number; lastPostedDate?: string | null;
   counts: Record<string, number>;
@@ -42,7 +42,8 @@ export default function BankPage() {
   const [fAcct, setFAcct] = useState('');
   const [fStatus, setFStatus] = useState('');
   const [hidePersonal, setHidePersonal] = useState(true);
-  const [hidePending, setHidePending] = useState(false);
+  // Pending rows are hidden until they post (their amount and text can still change; matching waits for the posted row).
+  const [hidePending, setHidePending] = useState(true);
   const [busy, setBusy] = useState(false);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [rules, setRules] = useState<Rule[]>([]);
@@ -188,7 +189,7 @@ export default function BankPage() {
       <div className="space-y-2">
         <h2 className="text-sm font-medium text-white">Accounts</h2>
         <Table head={['Account', 'Kind', 'Last 4', 'Balance', 'Card', 'Ledger account', 'Open / suggested', '']} rows={shownAccts.map(a => [
-          <div key="n"><div>{a.name}{a.closedOn && <span className="ml-2 text-xs text-gray-400 border border-gray-600 rounded px-1">Closed {a.closedOn}</span>}</div><div className="text-xs text-gray-500">{a.orgName ?? a.provider}</div>
+          <div key="n"><div>{a.name}{a.closedOn && <span className="ml-2 text-xs text-gray-400 border border-gray-600 rounded px-1">Closed {a.closedOn}</span>}</div><div className="text-xs text-gray-500">{a.orgName ?? a.provider}{a.bankName && a.bankName !== a.name ? ` · ${a.bankName}` : ''}</div>
             {a.closedOn && a.leftoverMessage && <div className="text-xs text-amber-300">{a.leftoverMessage}{a.ledgerAccountId || a.creditCardId ? <> <button className="underline" onClick={() => writeOff(a)}>write off</button></> : null}</div>}
             {a.closedOn && !!a.postCloseRows && <div className="text-xs text-amber-300">{a.postCloseRows} row{a.postCloseRows === 1 ? '' : 's'} after the close, left for review</div>}</div>,
           a.kind,
