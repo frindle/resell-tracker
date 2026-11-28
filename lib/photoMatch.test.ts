@@ -72,6 +72,35 @@ test('receipt total with tax + date + card picks the one order (likely, not exac
   assert.equal(m.orderId, 1);
 });
 
+test('a photo with gift codes and a total keeps the gift card kind', () => {
+  const orders = [order({ id: 1, cost: 100, orderDate: '2026-10-21T00:00:00Z' })];
+  const m = matchPhoto(
+    { texts: ['Order total $100.00', '10/21/2026'], candidates: ['QX7K2M9PL4TR8WNB'], looksLikeReceipt: false },
+    orders, [],
+  );
+  assert.equal(m.strength, 'likely');
+  assert.equal(m.kind, 'gift_card');
+  // nothing to go on at all still reads as a receipt
+  const none = matchPhoto({ texts: ['Order total $100.00', '10/21/2026'], candidates: [], looksLikeReceipt: false }, [order({ id: 2, cost: 5 })], []);
+  assert.equal(none.strength, 'none');
+  assert.equal(none.kind, 'receipt');
+});
+
+test('a likely match does not offer orders the receipt card ruled out', () => {
+  const orders = [
+    order({ id: 1, cost: 499.99, orderDate: '2026-10-21T00:00:00Z', cardLast4s: ['4821'] }),
+    order({ id: 2, cost: 499.99, orderDate: '2026-10-21T00:00:00Z', cardLast4s: ['1111'] }),
+    order({ id: 3, cost: 499.99, orderDate: '2026-10-21T00:00:00Z' }),
+  ];
+  const m = matchPhoto(
+    { texts: ['TOTAL', '$544.36', 'VISA ****4821', '10/21/2026'], candidates: [], looksLikeReceipt: true },
+    orders, [],
+  );
+  assert.equal(m.strength, 'likely');
+  assert.equal(m.orderId, 1);
+  assert.deepEqual(m.alternatives, []);
+});
+
 test('a receipt naming one shop never matches another shop\'s order on amount and date', () => {
   const texts = ['COSTCO', 'WHOLESALE', 'SUBTOTAL 198.00', 'TOTAL 214.34', '10/20/2026'];
   const walmart = order({ id: 1, cost: 198, platform: 'Walmart' });
