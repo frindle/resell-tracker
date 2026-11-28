@@ -75,6 +75,20 @@ test('mark with generic items: asks for a capture, holds the push; once items ar
   assert.equal(r.bloomPushNote, null);
 });
 
+test('an order assigned to a group is never marked Darkbloom', async () => {
+  const { o } = await setup({ blockedAddressPattern: null, ignoredByRule: false });
+  const buyer = await prisma.buyer.create({ data: { name: 'Test Group' } });
+  await prisma.order.update({ where: { id: o.id }, data: { buyerId: buyer.id } });
+  const L = ledger(), caps: number[] = [];
+  const res = await svc.markPurchases(u, [o.id], 'supplies', undefined, L.deps('fake-key', caps));
+  assert.deepEqual(res, { marked: 0, skipped: 1 });
+  assert.deepEqual(caps, []);
+  assert.equal(L.calls.length, 0);
+  const r = await get(o.id);
+  assert.equal(r.darkbloomCategory, null);
+  assert.equal(r.ignoredByRule, false);
+});
+
 test('no token: pending push, nothing sent; a later token pushes it; a 401 leaves it pending', async () => {
   const { o } = await setup({ itemDescription: 'Mini PC' });
   const L = ledger();

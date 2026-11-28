@@ -17,6 +17,7 @@ type BlockedOrder = {
   darkbloomCategory: string | null;
   bloomEntryId: number | null;
   bloomPushNote: string | null;
+  buyerId: number | null;
   buyer: { name: string } | null;
   createdAt: string;
 };
