@@ -21,6 +21,7 @@ import { FILES_DIR, UNASSIGNED_DIR, moveAttachmentToOrder } from '@/lib/unassign
 import { linkOrderPhotos } from '@/lib/cardcenterImagesDeps';
 import { draftFromPhoto } from '@/lib/photoDraft';
 import { loadDraftCtx } from '@/lib/photoDraftCtx';
+import { rejectedDuringRead, rematchOutcome, waitingInQueue } from '@/lib/photoOcrPlan';
 
 const ORDER_WINDOW_DAYS = 400;
 
@@ -104,6 +105,11 @@ export function photoOcrEnabled(): boolean {
   return isGiftCardOcrEnabled();
 }
 
+/** True when the photo is waiting its turn (not the one being read right now). */
+export function isQueued(attachmentId: number): boolean {
+  return waitingInQueue(queued.has(attachmentId), current?.id === attachmentId);
+}
+
 /** Queue a photo for OCR + matching. With OCR off it only records the pending row. */
 export async function enqueuePhotoOcr(attachmentId: number, capturedAt?: Date | null): Promise<void> {
   // The row is written even with OCR off, so the photo date is kept and the
@@ -113,7 +119,8 @@ export async function enqueuePhotoOcr(attachmentId: number, capturedAt?: Date | 
     create: { attachmentId, status: 'pending', capturedAt: capturedAt ?? null },
     update: { status: 'pending', error: null, ...(capturedAt ? { capturedAt } : {}) },
   });
-  if (!photoOcrEnabled() || queued.has(attachmentId)) return;
+  // A photo being read now is queued once more: its read started before this request.
+  if (!photoOcrEnabled() || isQueued(attachmentId)) return;
   const ticket = nextTicket++;
   queued.set(attachmentId, ticket);
   chain = chain
@@ -259,6 +266,12 @@ async function readOrderPhoto(att: OcrAttachment, orderId: number): Promise<void
   }
 }
 
+/** A photo that reached an order while it was being read: link that order's cards to it. */
+async function linkIfOnOrder(attachmentId: number): Promise<void> {
+  const now = await prisma.orderAttachment.findUnique({ where: { id: attachmentId }, select: { orderId: true } });
+  if (now?.orderId != null) await linkOrderPhotos(now.orderId);
+}
+
 export async function runPhotoOcr(attachmentId: number): Promise<void> {
   const att = await loadOcrAttachment(attachmentId);
   if (!att) return;
@@ -287,10 +300,21 @@ export async function runPhotoOcr(attachmentId: number): Promise<void> {
     const best = await readBest(att, bytes, orders, giftCards, secs);
     const { texts, candidates, match: m } = best;
 
+    // The read takes minutes: look again at what the user did to the row meanwhile.
+    // An order rejected since the start: rejecting queued a new read without it,
+    // so this one is dropped. Set aside or a draft turned down: written as the row is now.
+    const fresh = await prisma.photoOcr.findUnique({ where: { attachmentId }, select: { rejectedOrderIds: true, manual: true, draftRejected: true } });
+    if (!fresh) return;
+    if (rejectedDuringRead(att.photoOcr?.rejectedOrderIds, fresh.rejectedOrderIds)) {
+      console.log(`[photo-ocr] ${attachmentId} order rejected while reading, result dropped`);
+      await linkIfOnOrder(attachmentId);
+      return;
+    }
+
     // Matched nothing: fill in a new order from the photo for the review
     // queue, unless the user already turned a draft for it down.
     // Set aside by hand in quick review: record the reading, suggest nothing.
-    if (att.photoOcr?.manual) {
+    if (fresh.manual) {
       await prisma.photoOcr.update({
         where: { attachmentId },
         data: {
@@ -299,10 +323,11 @@ export async function runPhotoOcr(attachmentId: number): Promise<void> {
           strength: 'none', suggestedOrderId: null, giftCardId: null, alternatives: '[]', draft: null,
         },
       });
+      await linkIfOnOrder(attachmentId);
       return;
     }
 
-    const draft = m.strength === 'none' && !att.photoOcr?.draftRejected
+    const draft = m.strength === 'none' && !fresh.draftRejected
       // Boxes as read (upright), so rows and columns line up.
       ? draftFromPhoto({ kind: m.kind, texts, candidates, capturedAt, boxes: best.boxes }, await loadDraftCtx(att.userId))
       : null;
@@ -321,7 +346,9 @@ export async function runPhotoOcr(attachmentId: number): Promise<void> {
 
     console.log(`[photo-ocr] ${attachmentId} done in ${secs()}s: ${m.kind}, ${m.strength}, turned ${best.rotation}, ${best.reads} reads`);
 
-    if (m.strength === 'exact' && m.orderId != null) await autoAssign(attachmentId, att.userId, m.orderId, m.giftCardId);
+    const assigned = m.strength === 'exact' && m.orderId != null && await autoAssign(attachmentId, att.userId, m.orderId, m.giftCardId);
+    // Assigned by hand while this was being read: the order's cards still need linking.
+    if (!assigned) await linkIfOnOrder(attachmentId);
   } catch (err) {
     console.error(`[photo-ocr] ${attachmentId} error after ${secs()}s: ${String(err).slice(0, 200)}`);
     await prisma.photoOcr.update({ where: { attachmentId }, data: { status: 'error', error: String(err).slice(0, 500) } });
@@ -329,16 +356,18 @@ export async function runPhotoOcr(attachmentId: number): Promise<void> {
 }
 
 /** Attach a photo to its exactly-matched order, when the user switched that on. */
-async function autoAssign(attachmentId: number, uid: number, orderId: number, giftCardId: number | null): Promise<void> {
+async function autoAssign(attachmentId: number, uid: number, orderId: number, giftCardId: number | null): Promise<boolean> {
   const auto = await getSetting(uid, 'photo_auto_assign');
-  if (auto?.value !== 'true') return;
+  if (auto?.value !== 'true') return false;
   const order = await prisma.order.findFirst({ where: { id: orderId, userId: uid }, select: { id: true } });
   // Re-read: the user may have sorted it by hand while OCR ran.
   const still = await prisma.orderAttachment.findFirst({ where: { id: attachmentId, orderId: null } });
-  if (order && still) {
-    await moveAttachmentToOrder(still, orderId, giftCardId);
-    await prisma.photoOcr.update({ where: { attachmentId }, data: { autoAssigned: true } });
-  }
+  if (!order || !still) return false;
+  await moveAttachmentToOrder(still, orderId, giftCardId);
+  await prisma.photoOcr.update({ where: { attachmentId }, data: { autoAssigned: true } });
+  // The move names one card; the photo may show several of the order's cards.
+  await linkOrderPhotos(orderId);
+  return true;
 }
 
 /**
@@ -369,14 +398,9 @@ export async function rematchUnmatched(uid: number): Promise<number> {
       loaded.orders.filter(o => !rejected.has(o.id)),
       loaded.giftCards.filter(g => !rejected.has(g.orderId)),
     );
-    if (m.strength === 'none') continue;
-    // An ambiguous row is only rewritten when the answer changed.
-    if (r.strength === 'ambiguous') {
-      const same = m.strength === r.strength && m.orderId === r.suggestedOrderId && m.giftCardId === r.giftCardId
-        && m.reason === r.reason && JSON.stringify(m.alternatives) === (r.alternatives ?? '[]');
-      if (same) continue;
-    }
-    found++;
+    const out = rematchOutcome(r, m);
+    if (!out.write) continue;
+    if (out.found) found++;
     await prisma.photoOcr.update({
       where: { attachmentId: r.attachmentId },
       data: {

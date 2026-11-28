@@ -1,5 +1,6 @@
 import { safeServeHeaders, sniffUpload } from '@/lib/uploadSniff';
-import { enqueuePhotoOcr, photoOcrEnabled } from '@/lib/photoOcrRun';
+import { enqueuePhotoOcr, isQueued, photoOcrEnabled } from '@/lib/photoOcrRun';
+import { assignFollowUp } from '@/lib/photoOcrPlan';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
@@ -200,11 +201,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ at
   const giftCardId = ocr?.suggestedOrderId === orderId ? ocr.giftCardId : null;
   const updated = await moveAttachmentToOrder(attachment, orderId, giftCardId);
   // Link it to this order's cards whose codes it shows. A photo not read yet
-  // is read now; one still waiting in the queue is read on the order when its turn comes.
+  // is read now; one still waiting in the queue is read on the order when its
+  // turn comes. One being read right now, or never queued (uploaded with OCR
+  // off), is queued again so it is read on the order.
   if (attachment.mimeType.startsWith('image/')) {
     try {
-      if (ocr?.status === 'done') await linkOrderPhotos(orderId);
-      else if (ocr?.status !== 'pending' && photoOcrEnabled()) await enqueuePhotoOcr(attachment.id);
+      const next = assignFollowUp(ocr?.status, isQueued(attachment.id), photoOcrEnabled());
+      if (next === 'link') await linkOrderPhotos(orderId);
+      else if (next === 'enqueue') await enqueuePhotoOcr(attachment.id);
     } catch (e) { console.warn(`[photo-links] attachment ${attachment.id}: ${String(e).slice(0, 200)}`); }
   }
   return Response.json(updated);
