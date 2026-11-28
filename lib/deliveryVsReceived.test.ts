@@ -199,19 +199,19 @@ test('a package the group already received drops the carrier "unknown"', () => {
   assert.equal(deliveryLine(delivered), 'Delivered Nov 25 (UPS) · Received by BG Nov 26');
 });
 
-test('a new order with tracking numbers but no carrier result reads "Pending shipment"; an old one "Delivery unknown"', () => {
+test('a new order with tracking numbers but no carrier result reads "Shipped"; an old one "Delivery unknown"', () => {
   // Live: orders 1101, 1117 and 1118 (2 to 4 days old, Amazon TBA and USPS numbers, no carrier row) read "Delivery unknown".
   const run = (orderDate: Date | null, rows: DeliveryRow[] = [], received: GroupReceipt = notYet) =>
     deliveryVsReceived({ trackingNumbers: ['TBA1'], rows, received, now: NOW, orderDate });
   const fresh = run(new Date('2026-11-25T10:00:00Z'));
-  assert.equal(fresh.delivered.state, 'pending_shipment');
-  assert.equal(deliveryLine(fresh), 'Pending shipment');
-  assert.equal(deliveryDisplay(fresh)?.deliveredShort, 'Pending shipment');
+  assert.equal(fresh.delivered.state, 'shipped');
+  assert.equal(deliveryLine(fresh), 'Shipped');
+  assert.equal(deliveryDisplay(fresh)?.deliveredShort, 'Shipped');
   assert.equal(receivedLabel(fresh), null);
-  assert.equal(deliveryDisplay(run(new Date('2026-11-25T10:00:00Z'), [], { state: 'unknown' }))?.delivered, 'Pending shipment');
+  assert.equal(deliveryDisplay(run(new Date('2026-11-25T10:00:00Z'), [], { state: 'unknown' }))?.delivered, 'Shipped');
   // 14 days and older: silence means the carrier side is not tracked.
   assert.equal(run(new Date('2026-11-14T15:00:00Z')).delivered.state, 'unknown');
-  assert.equal(run(new Date('2026-11-14T15:00:01Z')).delivered.state, 'pending_shipment');
+  assert.equal(run(new Date('2026-11-14T15:00:01Z')).delivered.state, 'shipped');
   // No order date: cannot tell.
   assert.equal(run(null).delivered.state, 'unknown');
   // Moving or delivered wins.
@@ -222,9 +222,9 @@ test('a new order with tracking numbers but no carrier result reads "Pending shi
   assert.equal(deliveryDisplay(gotIt)?.delivered, null);
 });
 
-test('the merchant\'s expected date stands in for "Pending shipment" too', () => {
+test('the merchant\'s expected date stands in for "Shipped" too', () => {
   const v = deliveryVsReceived({ trackingNumbers: ['TBA1'], rows: [], received: notYet, now: NOW, orderDate: new Date('2026-11-25T10:00:00Z') });
-  assert.equal(v.delivered.state, 'pending_shipment');
+  assert.equal(v.delivered.state, 'shipped');
   assert.equal(deliveryDisplay(v, exp('2026-11-30'), NOW)?.deliveredShort, 'Arriving Nov 30');
-  assert.equal(deliveryDisplay(v, null, NOW)?.deliveredShort, 'Pending shipment');
+  assert.equal(deliveryDisplay(v, null, NOW)?.deliveredShort, 'Shipped');
 });
