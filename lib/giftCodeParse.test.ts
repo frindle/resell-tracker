@@ -43,6 +43,15 @@ test('dedupes the same code read by two variants', () => {
   assert.equal(readGiftCodes(['QWRT 7K2M PLXV 9NBH', 'QWRT 7K2M PLXV 9NBH']).length, 1);
 });
 
+test('a leading word or serial before the groups is not part of the code', () => {
+  assert.deepEqual(readGiftCodes(['GIFT CARD 7K2M QWRT PLXV 9NBH']).map(c => c.code), ['7K2MQWRTPLXV9NBH']);
+  assert.deepEqual(readGiftCodes(['S/N 1234 QWRT PLXV 9NBH 7K2M']).map(c => c.code), ['QWRTPLXV9NBH7K2M']);
+  // Two codes side by side: the first group is code-like, so nothing shifts.
+  assert.deepEqual(readGiftCodes(['QWRT 7K2M PLXV 9NBH ZXCV B4N7 MLKJ H8GF']).map(c => c.code), ['QWRT7K2MPLXV9NBH', 'ZXCVB4N7MLKJH8GF']);
+  // A code whose first group is all letters keeps it, even with a group after it.
+  assert.deepEqual(readGiftCodes(['QWRT 7K2M PLXV 9NBH ZX4V']).map(c => c.code), ['QWRT7K2MPLXV9NBH']);
+});
+
 test('plausibleCode', () => {
   assert.equal(plausibleCode('QWRT7K2MPLXV9NBH'), true);
   assert.equal(plausibleCode('1234567890123456'), false);

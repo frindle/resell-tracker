@@ -178,7 +178,7 @@ export function checkCardAgainstOcr(
     if (expected.includes(cand.pin)) {
       return {
         verdict: 'CONFIRMED',
-        reason: `OCR read the entered code (${cand.agreement} of ${ocr.variants.length} variants agreed)`,
+        reason: `OCR read the entered code (${cand.agreement} of ${cand.variantCount ?? ocr.variants.length} variants agreed)`,
         expected,
         matched: cand.pin,
         matchedAgreement: cand.agreement,
@@ -285,7 +285,10 @@ export function verifyOrderCards(
     long_edge: images[0]?.ocr.long_edge ?? 0,
     elapsed_s: images.reduce((n, i) => n + (i.ocr.elapsed_s || 0), 0),
     variants: images.flatMap(i => i.ocr.variants ?? []),
-    candidates: dedupeCandidates(images.flatMap(i => i.ocr.candidates ?? [])),
+    // Each candidate remembers its own image's variant count: "N of M" must
+    // not count variants that ran on other photos.
+    candidates: dedupeCandidates(images.flatMap(i =>
+      (i.ocr.candidates ?? []).map(c => ({ ...c, variantCount: (i.ocr.variants ?? []).length })))),
     texts: images.flatMap(i => i.ocr.texts ?? []),
     consensus: Array.from(new Set(images.flatMap(i => i.ocr.consensus ?? []))),
   };

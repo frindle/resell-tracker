@@ -53,6 +53,8 @@ export type GiftCardOcrCandidate = {
   /** variants.length — how many variants agreed. */
   agreement: number;
   region?: GiftCardOcrRegion | null;
+  /** How many variants ran on the image this came from; set when images are pooled, so "N of M" stays per image. */
+  variantCount?: number;
 };
 
 export type GiftCardOcrResult = {

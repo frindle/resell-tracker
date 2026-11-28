@@ -41,7 +41,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!codes.length) return Response.json({ error: 'no codes submitted' }, { status: 400 });
 
     const { created, skipped } = await applyAcceptedCodes({
-      existingNumbers: async () => (await prisma.giftCard.findMany({ where: { orderId }, select: { cardNumber: true } })).map(c => c.cardNumber),
+      existingCards: async () => (await prisma.giftCard.findMany({
+        where: { order: { userId } },
+        select: { cardNumber: true, orderId: true, order: { select: { orderNumber: true } } },
+      })).map(c => ({
+        cardNumber: c.cardNumber,
+        ...(c.orderId === orderId ? {} : { otherOrder: c.order.orderNumber ?? String(c.orderId) }),
+      })),
       findAttachment: (attachmentId) => prisma.orderAttachment.findFirst({ where: { id: attachmentId, orderId }, select: { id: true, giftCardId: true } }),
       createCard: (data) => prisma.giftCard.create({ data: { orderId, ...data } }),
       linkAttachment: (attachmentId, giftCardId) => linkPhotoToCard(attachmentId, giftCardId),

@@ -28,6 +28,7 @@ import {
   verifyOrderCards,
   type ExpectedCard,
 } from '@/lib/giftCardOcrVerify';
+import { suggestionStanding } from '@/lib/giftCardOcrApply';
 import { orderCardDefaults, suggestionValue } from '@/lib/giftCardDefaults';
 import { cardBrand } from '@/lib/cardBrand';
 
@@ -190,7 +191,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
             attachmentId: img.attachmentId,
             // Both variants read it identically — the strong signal, and the
             // only case the UI pre-selects. Disagreement means the user chooses.
-            strong: c.agreement >= (img.ocr.variants.length || 2),
+            // A code already saved on another order is flagged and never pre-selected.
+            ...suggestionStanding(c.pin, c.agreement, img.ocr.variants.length, knownCodes),
             merchant: brand.brand,
             merchantFrom: brand.from,
             otherBrands: brand.others,
