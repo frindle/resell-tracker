@@ -48,7 +48,8 @@ export function linksOffAmount(t: { amountCents: number; matchStatus: string }, 
 const DAY_MS = 86_400_000;
 const dayGap = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS);
 /** The merchant words of a description: no numbers, no short tokens, no "pending"/"pos"-style noise. */
-const NOISE = new Set(['pending', 'pos', 'purchase', 'debit', 'credit', 'card', 'auth', 'authorization', 'ach', 'web', 'online', 'recurring']);
+// "www" and "com" are in most web shops' descriptions ("WWW COSTCO COM", "WWW.AMAZON.CO"): they never tell two shops apart.
+const NOISE = new Set(['pending', 'pos', 'purchase', 'debit', 'credit', 'card', 'auth', 'authorization', 'ach', 'web', 'online', 'recurring', 'www', 'com', 'net', 'org', 'http', 'https']);
 const merchantWords = (s: string) => normDesc(s).split(' ').filter(w => w.length > 2 && !/\d/.test(w) && !NOISE.has(w));
 export function sameMerchant(a: string, b: string): boolean {
   const A = merchantWords(a).slice(0, 2), B = new Set(merchantWords(b));
@@ -129,4 +130,24 @@ export function planIngest(existing: ExistingTxn[], incoming: BankTxnIn[], windo
     }
   }
   return plan;
+}
+
+export type CopyRow = { id: number; accountId: number; postedDate: string; amountCents: number; description: string };
+
+/**
+ * Posted rows that are the bank's posted copy of a pending row the user or a rule already matched, while the bank still
+ * sends both: same account, same amount, the same merchant, posted 1 day before to 10 days after the pending date. Such a
+ * row must not be offered anything else (the order it is for is already taken by the pending row); the pending row's
+ * links move to it when the bank drops the pending row (planIngest). Each pending row claims at most one posted row, the
+ * nearest by date, then the lowest id.
+ */
+export function postedCopies(open: CopyRow[], linkedPending: CopyRow[]): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const p of [...linkedPending].sort((a, b) => a.postedDate.localeCompare(b.postedDate) || a.id - b.id)) {
+    const hits = open.filter(o => !out.has(o.id) && o.accountId === p.accountId && o.amountCents === p.amountCents
+      && dayGap(p.postedDate, o.postedDate) >= -1 && dayGap(p.postedDate, o.postedDate) <= 10 && sameMerchant(p.description, o.description))
+      .sort((a, b) => Math.abs(dayGap(p.postedDate, a.postedDate)) - Math.abs(dayGap(p.postedDate, b.postedDate)) || a.id - b.id);
+    if (hits[0]) out.set(hits[0].id, p.id);
+  }
+  return out;
 }

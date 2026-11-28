@@ -5,10 +5,31 @@
 // Pure, no I/O.
 
 import { canonicalGiftBrand } from './giftBrand.ts';
+import { isCostcoItemLine } from './costcoGiftLines.ts';
 
 export type Box = [number, number, number, number];
 export type BrandLine = { text: string; box?: Box | null };
 export type BrandMention = { brand: string; box: Box | null };
+
+// A Costco receipt photographed beside the cards names what was bought:
+// "DOORDASH GC   ACTIVATED" on the summary receipt, "124 DOORDASH GC 79.99"
+// on the warehouse one. Those lines are not a card, so they never give a code
+// its brand or count as a brand the photo shows. Receipts print in capitals;
+// card fine print says "activated" in lower case, so the match keeps case.
+const RECEIPT_MARK = /\bGC\b|\bACTIVATED\b/;
+const ACTIVATED_ONLY = /^\s*ACTIVATED\b/;
+
+/** A receipt line: marked on the line itself, or with "ACTIVATED" read as its own box to its right on the same row. */
+export function isReceiptLine(line: BrandLine, lines: readonly BrandLine[]): boolean {
+  const t = String(line.text ?? '');
+  if (RECEIPT_MARK.test(t) || isCostcoItemLine(t)) return true;
+  const b = line.box;
+  if (!b) return false;
+  const h = Math.max(1e-4, b[3] - b[1]);
+  const cy = (b[1] + b[3]) / 2;
+  return lines.some(o => o !== line && !!o.box && ACTIVATED_ONLY.test(String(o.text ?? ''))
+    && o.box[0] > b[0] && Math.abs((o.box[1] + o.box[3]) / 2 - cy) < 0.6 * h);
+}
 
 export const MERCHANTS: [RegExp, string][] = [
   [/\buber\s*eats\b|\buber\b/i, 'Uber Eats'],
@@ -102,7 +123,7 @@ export function cardBrand(
   known: readonly string[],
   codes?: readonly string[],
 ): CardBrand {
-  const mentions = brandMentions(lines, known);
+  const mentions = brandMentions(lines.filter(l => !isReceiptLine(l, lines)), known);
   const distinct = new Map<string, string>();
   for (const m of mentions) if (!distinct.has(m.brand.toLowerCase())) distinct.set(m.brand.toLowerCase(), m.brand);
   const othersOf = (brand: string | null) =>

@@ -145,3 +145,12 @@ test('a category placeholder name is replaced by the page title, never by anothe
     stored({ itemDescription: 'Wearable Technology (1 items)', userEditedFields: '["itemDescription"]' }), ctx);
   assert.equal(c.changes.length, 0);
 });
+test('a card changed on the order page to a saved card is taken, unless the card was hand-edited', () => {
+  const both = { savedCardLast4s: new Set(['1234', '5678']) };
+  const a = compareOrder(page({ paymentLast4: '5678' }), stored(), both);
+  assert.equal(a.changes.some(c => c.field === 'cardId'), true);
+  assert.equal(a.discrepancies.some(d => d.field === 'card'), false);
+  const b = compareOrder(page({ paymentLast4: '5678' }), stored({ userEditedFields: JSON.stringify(['cardId']) }), both);
+  assert.equal(b.changes.some(c => c.field === 'cardId'), false);
+  assert.equal(b.discrepancies.some(d => d.field === 'card'), true);
+});
