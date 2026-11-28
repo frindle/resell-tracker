@@ -6,6 +6,7 @@ import type { PayPalReceipt } from './paypalReceipt.ts';
 import { classifyNonOrder, parseBgExpiry, type NoiseClass, type BgExpiry } from './emailNoise.ts';
 import { parseBgPriceChange, type BgPriceChange } from './bgPriceChange.ts';
 import { parseWalmartReturnLabel, type WalmartReturnLabel } from './walmartReturnLabel.ts';
+import { pickLabelPdfs, labelPdfMeta, type LabelPdfMeta } from './walmartLabelPdf.ts';
 import { parseExpectedDelivery } from './expectedDelivery.ts';
 import { chooseEmailDate, emailDeliveredAt, type DateSource } from './orderedAt.ts';
 import { deliveryRecipient, extractEgiftDelivery, type EgiftDelivery } from './egiftDelivery.ts';
@@ -57,7 +58,7 @@ export type ParsedEmailOrder = {
   payment?: PayPalReceipt; // PayPal payment receipts (kind 'payment'): merchant, amount, card, transaction id
   orderLink?: string; // Amazon order/shipping emails: a safe link to the order's detail page (lib/amazonOrderLink.ts)
   merchandiseSubtotal?: number; // Costco order emails: merchandise after discounts, before tax and shipping
-  returnLabel?: WalmartReturnLabel; // a Walmart return-label email: the return's FedEx tracking (lib/walmartReturnLabelDb.ts)
+  returnLabel?: WalmartReturnLabel & { labelPdfs?: LabelPdfMeta[] }; // a Walmart return-label email: the return's FedEx tracking (lib/walmartReturnLabelDb.ts)
   // Costco eGift delivery emails: the secret delivery link. NON-ENUMERABLE on purpose, so it never
   // reaches JSON.stringify (the /api/email/sync response) or a spread copy. Read only by lib/egiftIngest.
   readonly egiftDelivery?: EgiftDelivery;
@@ -168,7 +169,10 @@ export async function parseRawOrderEmail(
     toAddress: deliveryRecipient([...(p.forwardedTo ?? []), ...headerTo], inbox),
     inbox,
   });
-  const returnLabel = parseWalmartReturnLabel({ platform: p.platform, subject: p.subject, body: p.body, html, orderNumber: p.orderNumber });
+  const labelParse = parseWalmartReturnLabel({ platform: p.platform, subject: p.subject, body: p.body, html, orderNumber: p.orderNumber });
+  // Metadata only: parsed rows are cached across polls, so the PDF bytes are fetched again when saved.
+  const labelPdfs = labelParse ? labelPdfMeta(pickLabelPdfs(parsed.attachments)) : [];
+  const returnLabel = labelParse && { ...labelParse, ...(labelPdfs.length ? { labelPdfs } : {}) };
   if (opts.shared && !isOrderEmail(p) && !egift) return null;
 
   // A forward's own Date is when it was forwarded; the retailer's is in the
