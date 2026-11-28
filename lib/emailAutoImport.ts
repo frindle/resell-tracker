@@ -2,7 +2,8 @@ import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { sendPushover } from '@/lib/pushover';
 import { scheduleBooksReconcile } from '@/lib/books/service';
 import { cloudflareCreds, INBOX_MODE_KEY } from '@/lib/emailCreds';
-import { fetchCloudflareOrderEmails, deleteCloudflareMessages, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
+import { extractLabelPdf } from '@/lib/walmartLabelPdf';
+import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessages, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
 import { mergeEmailImportRows } from '@/lib/emailParse';
 import { planAutoImport, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, type HeldEmail, type ShippedNoTracking, type UserBatch, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail } from '@/lib/emailAutoImportPlan';
 import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
@@ -839,7 +840,13 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     await recordRemittanceEmails(plan.remittances).catch(e => console.error('[group-remittance] failed:', String(e).slice(0, 160)));
     // Costco eGift delivery emails: save the link, then queue the card scrape (counts only in the log).
     await ingestEgiftEmails(emails);
-    await applyWalmartReturnLabels(emails).catch(e => console.error('[walmart-return-label] failed:', String(e).slice(0, 160)));
+    // The label PDF is not in the cached rows: re-read the raw message for it, only when it is not saved yet.
+    await applyWalmartReturnLabels(emails, {
+      loadPdf: async (email, filename) => {
+        const raw = await fetchCloudflareRaw(cf, String(email.uid));
+        return raw ? extractLabelPdf(raw, filename) : null;
+      },
+    }).catch(e => console.error('[walmart-return-label] failed:', String(e).slice(0, 160)));
     // Links saved while no recipient address was known: queue them once one is set.
     await sweepEgiftScrapes().catch(() => undefined);
     await alertHeld(plan.held, userIds);

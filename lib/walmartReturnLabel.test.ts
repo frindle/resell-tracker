@@ -86,3 +86,24 @@ test('a FedEx return pickup confirmation (HTML only) carries the label tracking'
   assert.deepEqual(parseWalmartReturnLabel({ platform: 'Walmart', subject: 'Your return pickup is scheduled', body: `Order number 2000123-45678901\nFedEx tracking number ${FEDEX}`, orderNumber: '2000123-45678901' })?.trackingNumbers, [FEDEX]);
   assert.equal(parseWalmartReturnLabel({ platform: 'Walmart', subject: 'Return pickup confirmation', body: 'Pickup window Tue' }), null);
 });
+
+test('a pickup email with a document/pdf attachment lists the label PDF, not the inline image', async () => {
+  const html = `<html><body><p>Print and attach the prepaid label at the end of this email.</p><p>Order number 2000123-45678901</p>
+<p>FedEx tracking number ${FEDEX}</p><img src="cid:logo@example.test"></body></html>`;
+  const pdf = Buffer.from('%PDF-1.4 test');
+  const png = Buffer.from('not really a png');
+  const raw = [
+    'From: Walmart <help@walmart.example.test>', 'To: sam@orders.example.test', 'Subject: Return pickup confirmation: Tue, Dec 1',
+    'Date: Thu, 26 Nov 2026 13:32:00 -0800', 'Message-ID: <rp-2@walmart.example.test>', 'MIME-Version: 1.0',
+    'Content-Type: multipart/mixed; boundary="b1"', '',
+    '--b1', 'Content-Type: text/html; charset=utf-8', '', html,
+    '--b1', 'Content-Type: image/png; name="logo.png"', 'Content-Transfer-Encoding: base64', 'Content-ID: <logo@example.test>',
+    'Content-Disposition: inline; filename="logo.png"', '', png.toString('base64'),
+    '--b1', 'Content-Type: document/pdf; name="3f2b8c1e-5d4a-4e7b-9a10-0c1d2e3f4a5b.pdf"', 'Content-Transfer-Encoding: base64',
+    'Content-Disposition: attachment; filename="3f2b8c1e-5d4a-4e7b-9a10-0c1d2e3f4a5b.pdf"', '', pdf.toString('base64'),
+    '--b1--', '',
+  ].join('\r\n');
+  const m = await parseRawOrderEmail(raw, 'k3', { shared: true });
+  assert.deepEqual(m?.returnLabel?.trackingNumbers, [FEDEX]);
+  assert.deepEqual(m?.returnLabel?.labelPdfs, [{ filename: '3f2b8c1e-5d4a-4e7b-9a10-0c1d2e3f4a5b.pdf', size: pdf.length }]);
+});
