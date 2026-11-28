@@ -247,6 +247,24 @@ export async function getAllReturnTasks(token: string): Promise<unknown[]> {
   );
 }
 
+export type BgChatMessage = { key?: string; type?: string; chat_message?: string; file_url_new?: string; user?: unknown; created_dt?: string };
+
+// One page (10, newest first) of a support ticket's chat. Pass the last message's key as lastChat for the next page.
+export async function getTicketChat(token: string, ticket: string, lastChat: string): Promise<BgChatMessage[]> {
+  const f = new FormData();
+  f.set('ticket', ticket);
+  f.set('last_chat', lastChat);
+  const data = await bgFetch('/ticket/get_ticket_chat', token, { method: 'POST', body: f });
+  const msgs = data?.payload?.messages;
+  return Array.isArray(msgs) ? msgs : [];
+}
+
+// Posts a chat message (with a file part) to a support ticket. Throws unless BG answers status SUCCESS.
+export async function saveTicketMessage(token: string, body: FormData): Promise<void> {
+  const data = await bgFetch('/ticket/save_message', token, { method: 'POST', body });
+  if (data?.status !== 'SUCCESS') throw new Error('BuyingGroup save_message not successful');
+}
+
 export async function getReceiptDetails(token: string, receiptId: number): Promise<BGReceipt> {
   return bgFetch('/receipt/get_details', token, {
     method: 'POST',
