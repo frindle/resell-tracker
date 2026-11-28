@@ -2,7 +2,7 @@
 // Everything posts through applyDesired, so a second run changes nothing, an undone link reverses its entry,
 // and a link in a locked month is redated by postEntry (redateForLocks).
 import { prisma, getSetting } from '../../db';
-import { formatOrderDateIso } from '../../formatOrderDate.ts';
+import { orderDay } from '../../formatOrderDate.ts';
 import { PrismaStore } from '../prismaStore.ts';
 import { applyDesired, type ReconcileResult } from '../reconcile.ts';
 import { desiredBankEntries, accountRef, type BankAcctForBooks } from '../bankPostings.ts';
@@ -29,7 +29,7 @@ export async function reconcileBankRows(userId: number, goLive: string, now: Dat
     rows: rows.map(r => ({ id: r.id, accountId: r.bankAccountId, postedDate: r.postedDate, amountCents: r.amountCents, pending: r.pending, description: r.description })),
     links: links.map(l => ({ txnId: l.txnId, kind: l.kind, refId: l.refId, amountCents: l.amountCents, note: l.note })),
     accounts,
-    orderDays: new Map(orders.map(o => [o.id, formatOrderDateIso(o.orderDate)])),
+    orderDays: new Map(orders.map(o => [o.id, orderDay(o.orderDate)])),
     goLive,
   });
   return applyDesired(new PrismaStore(), userId, desired, { prefix: 'bank:' }, now);
@@ -69,7 +69,7 @@ export async function reconcileGrid(userId: number, month: string, goLive: strin
     let purchases: RecPurchase[] = [];
     if (a.creditCardId != null) {
       const orders = await prisma.order.findMany({ where: { userId, cardId: a.creditCardId, cancelled: false } });
-      purchases = orders.map(o => ({ orderId: o.id, day: formatOrderDateIso(o.orderDate), purchaseCents: cents((o.cost ?? 0) + (o.shippingCost ?? 0) + (o.insuranceCost ?? 0)), charges: [] as RecPurchase['charges'] }))
+      purchases = orders.map(o => ({ orderId: o.id, day: orderDay(o.orderDate), purchaseCents: cents((o.cost ?? 0) + (o.shippingCost ?? 0) + (o.insuranceCost ?? 0)), charges: [] as RecPurchase['charges'] }))
         .filter(p => p.day >= goLive);
       const byOrder = new Map(purchases.map(p => [p.orderId, p]));
       for (const l of links) {
