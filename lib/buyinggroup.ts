@@ -107,7 +107,7 @@ export type BGCommitment = {
   [key: string]: unknown;
 };
 
-async function bgFetch(path: string, token: string, options?: RequestInit) {
+export async function bgFetch(path: string, token: string, options?: RequestInit) {
   // Retry once on transient upstream errors (502/503/504 or network failure).
   // BG's edge sporadically returns 502 even though the API is healthy.
   // A FormData body sets its own multipart Content-Type (with boundary).
@@ -245,6 +245,24 @@ export async function getAllReturnTasks(token: string): Promise<unknown[]> {
     'tasks',
     (r) => String((r as { key?: unknown }).key ?? JSON.stringify(r)),
   );
+}
+
+export type BgChatMessage = { key?: string; type?: string; chat_message?: string; file_url_new?: string; user?: unknown; created_dt?: string };
+
+// One page (10, newest first) of a support ticket's chat. Pass the last message's key as lastChat for the next page.
+export async function getTicketChat(token: string, ticket: string, lastChat: string): Promise<BgChatMessage[]> {
+  const f = new FormData();
+  f.set('ticket', ticket);
+  f.set('last_chat', lastChat);
+  const data = await bgFetch('/ticket/get_ticket_chat', token, { method: 'POST', body: f });
+  const msgs = data?.payload?.messages;
+  return Array.isArray(msgs) ? msgs : [];
+}
+
+// Posts a chat message (with a file part) to a support ticket. Throws unless BG answers status SUCCESS.
+export async function saveTicketMessage(token: string, body: FormData): Promise<void> {
+  const data = await bgFetch('/ticket/save_message', token, { method: 'POST', body });
+  if (data?.status !== 'SUCCESS') throw new Error('BuyingGroup save_message not successful');
 }
 
 export async function getReceiptDetails(token: string, receiptId: number): Promise<BGReceipt> {
