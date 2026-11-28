@@ -10,6 +10,18 @@ function stripWs(s: string) {
   return s.replace(/\s+/g, '');
 }
 
+/**
+ * What the review screen needs to know about one suggested code: whether it is
+ * already saved on another order (knownCodes) and whether to pre-select it. A
+ * code saved elsewhere is never strong, however well it was read.
+ */
+export function suggestionStanding(
+  pin: string, agreement: number, variantCount: number, knownCodes: Map<string, string>,
+): { savedOn: string | null; strong: boolean } {
+  const savedOn = knownCodes.get(normalizeCode(pin)) ?? null;
+  return { savedOn, strong: savedOn == null && agreement >= (variantCount || 2) };
+}
+
 export type AcceptedCode = {
   /** What the user is actually saving. Authoritative. */
   cardNumber: string;
@@ -25,7 +37,8 @@ export type AcceptedCode = {
 };
 
 export interface ApplyDeps<T extends { id: number } = { id: number }> {
-  existingNumbers(): Promise<string[]>;
+  /** Every card the user has, so a code saved on another order is not saved twice. otherOrder is that order's number; absent for this order. */
+  existingCards(): Promise<{ cardNumber: string; otherOrder?: string }[]>;
   /** Looks the attachment up scoped to THIS order; null when it is not on it. */
   findAttachment(attachmentId: number): Promise<{ id: number; giftCardId: number | null } | null>;
   createCard(data: {
@@ -39,7 +52,13 @@ export async function applyAcceptedCodes<T extends { id: number }>(
   deps: ApplyDeps<T>,
   codes: AcceptedCode[],
 ): Promise<{ created: T[]; skipped: { cardNumber: string; reason: string }[] }> {
-  const already = new Set((await deps.existingNumbers()).map(normalizeCode));
+  // code -> the other order's number, or null when it is on this order.
+  const already = new Map<string, string | null>();
+  for (const e of await deps.existingCards()) {
+    const n = normalizeCode(e.cardNumber);
+    if (e.otherOrder == null) already.set(n, null);
+    else if (!already.has(n)) already.set(n, e.otherOrder);
+  }
   const created: T[] = [];
   const skipped: { cardNumber: string; reason: string }[] = [];
 
@@ -49,8 +68,9 @@ export async function applyAcceptedCodes<T extends { id: number }>(
       skipped.push({ cardNumber: c.cardNumber, reason: 'empty' });
       continue;
     }
-    if (already.has(normalizeCode(cardNumber))) {
-      skipped.push({ cardNumber, reason: 'already on this order' });
+    const have = already.get(normalizeCode(cardNumber));
+    if (have !== undefined) {
+      skipped.push({ cardNumber, reason: have === null ? 'already on this order' : `already on order #${have}` });
       continue;
     }
     if (!c.merchant?.trim() || !(Number(c.value) > 0)) {
@@ -87,7 +107,7 @@ export async function applyAcceptedCodes<T extends { id: number }>(
       codeOcrAgreement: suggested ? (c.agreement ?? null) : null,
     });
     created.push(card);
-    already.add(normalizeCode(cardNumber));
+    already.set(normalizeCode(cardNumber), null);
     // A photo showing several cards links to every card it produced (the first
     // also fills the legacy single link; the dep handles that).
     if (attachment) await deps.linkAttachment(attachment.id, card.id);

@@ -43,6 +43,15 @@ const SEP = '[\\s,.:;\\-]*';
 const G = '([A-Z0-9]{4})';
 const FOUR = new RegExp(`(?:^|[^A-Z0-9])${G}${SEP}${G}${SEP}${G}${SEP}${G}`, 'g');
 
+// Printed words that can sit in front of a code's groups ("GIFT CARD 7K2M ...").
+// A real code starting with one of these is a 1-in-36^4 chance; a code starting
+// with any all-letter group is about 1 in 4, so only these words shift.
+const LEAD_WORDS = new Set(['GIFT', 'CARD', 'CODE', 'CASH', 'VISA', 'SCAN', 'HERE', 'YOUR', 'THIS', 'FROM', 'WITH', 'GOOD']);
+const leadNoise = (g: string) => /^\d{4}$/.test(g) || LEAD_WORDS.has(g);
+
+// A fifth group right after a match (it needs a separator, so a label's tail is not one).
+const NEXT = new RegExp(`^[\\s,.:;\\-]+${G}(?![A-Z0-9])`);
+
 export function readGiftCodes(
   texts: string[],
   opts: { boxes?: { t: string; b: [number, number, number, number] }[]; known?: readonly string[] } = {},
@@ -57,8 +66,30 @@ export function readGiftCodes(
     // Codes are printed in capitals; matching case-sensitively keeps
     // lowercase prose ("the QR code or visit") from forming groups.
     const cleaned = line.replace(LABEL, ' ');
+    let consumed = 0;
     for (const m of cleaned.matchAll(FOUR)) {
-      const code = m.slice(1, 5).join('');
+      if ((m.index ?? 0) < consumed) continue;
+      // The first four groups may start with a word or a serial ("GIFT CARD
+      // 7K2M QWRT PLXV 9NBH"). While the first group is a known printed word or
+      // a number and another group follows, the code is the window one group
+      // later. Only when that leaves no group behind: two codes side by side
+      // keep the first.
+      let groups = m.slice(1, 5);
+      let end = (m.index ?? 0) + m[0].length;
+      let sg = groups;
+      let se = end;
+      for (;;) {
+        if (!leadNoise(sg[0])) break;
+        const next = cleaned.slice(se).match(NEXT);
+        if (!next) break;
+        const shifted = [...sg.slice(1), next[1]];
+        if (!plausibleCode(shifted.join(''))) break;
+        sg = shifted;
+        se += next[0].length;
+      }
+      if (se > end && !NEXT.test(cleaned.slice(se))) { groups = sg; end = se; }
+      consumed = end;
+      const code = groups.join('');
       if (!plausibleCode(code) || seen.has(code)) continue;
       seen.add(code);
       found.push({ code, label });
