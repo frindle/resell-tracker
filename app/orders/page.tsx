@@ -415,6 +415,8 @@ function OrdersPageInner() {
   const [sortBy, setSortBy] = useState<SortKey>(() => loadPref<SortKey>('sortBy', 'date'));
   const [sortDir, setSortDir] = useState<SortDir>(() => loadPref<SortDir>('sortDir', 'desc'));
   const [dateWindow, setDateWindow] = useState<DateWindow>(() => loadPref<DateWindow>('dateWindow', 'all'));
+  // Cancelled orders are hidden unless asked for; a search still finds them.
+  const [hideCancelled, setHideCancelled] = useState<boolean>(() => loadPref<boolean>('hideCancelled', true));
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [locking, setLocking] = useState(false);
@@ -457,6 +459,7 @@ function OrdersPageInner() {
   useEffect(() => { savePref('sortBy', sortBy); }, [sortBy]);
   useEffect(() => { savePref('sortDir', sortDir); }, [sortDir]);
   useEffect(() => { savePref('dateWindow', dateWindow); }, [dateWindow]);
+  useEffect(() => { savePref('hideCancelled', hideCancelled); }, [hideCancelled]);
 
   useEffect(() => {
     // Opt in to unpaginated: /orders does client-side filtering (search,
@@ -465,7 +468,7 @@ function OrdersPageInner() {
     fetch('/api/orders?all=1').then(r => r.json()).then(setOrders);
   }, []);
 
-  useEffect(() => { setSelected(new Set()); }, [platform, statuses, search, groupFilter, sortBy]);
+  useEffect(() => { setSelected(new Set()); }, [platform, statuses, search, groupFilter, sortBy, hideCancelled]);
 
   function handleSort(col: SortKey) {
     if (sortBy === col) {
@@ -481,6 +484,7 @@ function OrdersPageInner() {
   const windowStart = windowStartDate(dateWindow);
 
   const filtered = orders.filter(o => {
+    if (hideCancelled && o.cancelled && !search) return false;
     if (windowStart && new Date(o.orderDate) < windowStart) return false;
     if (platform === 'Other' && (o.platform === 'Amazon' || o.platform === 'Walmart')) return false;
     if (platform !== 'All' && platform !== 'Other' && o.platform !== platform) return false;
@@ -529,6 +533,7 @@ function OrdersPageInner() {
 
   // Badge counts reflect current date/platform/group/search filters but not the status filter
   const forBadges = orders.filter(o => {
+    if (hideCancelled && o.cancelled && !search) return false;
     if (windowStart && new Date(o.orderDate) < windowStart) return false;
     if (platform === 'Other' && (o.platform === 'Amazon' || o.platform === 'Walmart')) return false;
     if (platform !== 'All' && platform !== 'Other' && o.platform !== platform) return false;
@@ -1095,11 +1100,16 @@ function OrdersPageInner() {
           </select>
         )}
 
+        <label className="ml-auto flex items-center gap-1.5 text-sm text-gray-400" title="A search still finds cancelled orders">
+          <input type="checkbox" checked={hideCancelled} onChange={e => setHideCancelled(e.target.checked)} className="accent-blue-500" />
+          Hide cancelled
+        </label>
+
         {/* Date window */}
         <select
           value={dateWindow}
           onChange={e => setDateWindow(e.target.value as DateWindow)}
-          className="ml-auto bg-gray-900 border border-gray-700 rounded-md px-2 py-1.5 text-sm text-gray-300 focus:outline-none focus:border-blue-500"
+          className="bg-gray-900 border border-gray-700 rounded-md px-2 py-1.5 text-sm text-gray-300 focus:outline-none focus:border-blue-500"
         >
           {DATE_WINDOWS.map(w => <option key={w.value} value={w.value}>{w.label}</option>)}
         </select>
