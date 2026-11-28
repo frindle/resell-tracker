@@ -155,3 +155,47 @@ test('no boxes at all: one brand is the photo\'s, two brands are none', () => {
   assert.deepEqual(cardBrand(A, [{ text: 'Starbucks' }, { text: 'Amazon' }, { text: 'ABCD1234EFGH5678' }], []),
     { brand: null, from: null, others: ['Amazon', 'Starbucks'] });
 });
+
+const bx = (x0: number, y0: number, x1: number, y1: number): [number, number, number, number] => [x0, y0, x1, y1];
+
+test('a Costco receipt beside the cards is not a brand the photo shows', () => {
+  // Summary receipt on the left (OCR reads "ACTIVATED" as its own box), one pack on the right.
+  const lines = [
+    { text: 'DOORDASH GC', box: bx(0.10, 0.20, 0.20, 0.23) },
+    { text: 'ACTIVATED', box: bx(0.27, 0.20, 0.36, 0.23) },
+    { text: 'UBER EATS', box: bx(0.10, 0.50, 0.20, 0.53) },
+    { text: 'ACTIVATED', box: bx(0.27, 0.50, 0.36, 0.53) },
+    { text: 'uber.com/gifts/redeem', box: bx(0.60, 0.28, 0.75, 0.31) },
+    { text: 'GIFT CODE: ABCD 1234 EFGH 5678', box: bx(0.52, 0.50, 0.85, 0.54) },
+  ];
+  assert.deepEqual(cardBrand(A, lines, []), { brand: 'Uber Eats', from: 'card', others: [] });
+});
+
+test('receipt lines are dropped without boxes too, and on the warehouse receipt', () => {
+  const lines = [
+    { text: 'DOORDASH GC ACTIVATED' },
+    { text: '124 DOORDASH GC 79.99' },
+    { text: 'To redeem visit uber.com/gifts' },
+    { text: 'GIFT CODE: ABCD 1234 EFGH 5678' },
+  ];
+  assert.deepEqual(cardBrand(A, lines, []), { brand: 'Uber Eats', from: 'photo', others: [] });
+});
+
+test('card fine print saying "activated" in lower case still counts as the card', () => {
+  const lines = [
+    { text: 'Not valid until purchased and activated. Use in the DoorDash app.' },
+    { text: 'GIFT CODE: ABCD 1234 EFGH 5678' },
+  ];
+  assert.deepEqual(cardBrand(A, lines, []), { brand: 'DoorDash', from: 'photo', others: [] });
+});
+
+test('two real packs still list each other', () => {
+  const lines = [
+    { text: 'DOORDASH', box: bx(0.1, 0.2, 0.3, 0.25) },
+    { text: 'ABCD 1234 EFGH 5678', box: bx(0.1, 0.5, 0.3, 0.55) },
+    { text: 'Uber Eats', box: bx(0.7, 0.2, 0.9, 0.25) },
+    { text: 'WXYZ 9876 QRST 4321', box: bx(0.7, 0.5, 0.9, 0.55) },
+    { text: 'DOORDASH GC', box: bx(0.4, 0.8, 0.5, 0.83) },
+  ];
+  assert.deepEqual(cardBrand(B, lines, []), { brand: 'Uber Eats', from: 'card', others: ['DoorDash'] });
+});

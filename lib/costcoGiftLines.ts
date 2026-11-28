@@ -44,6 +44,11 @@ function itemOf(text: string): { name: string; price: number | null } | null {
   return { name, price: m[2] ? Number(m[2]) : null };
 }
 
+/** A warehouse receipt's item line ("282 UBER EATS", "124 DOORDASH GC 79.99"). */
+export function isCostcoItemLine(text: string): boolean {
+  return itemOf(text) != null;
+}
+
 const cy = (b: OcrBox) => (b.box[1] + b.box[3]) / 2;
 const h = (b: OcrBox) => Math.max(1e-4, b.box[3] - b.box[1]);
 
