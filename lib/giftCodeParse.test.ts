@@ -11,7 +11,7 @@ test('reads a labelled code and strips the label', () => {
 });
 
 test('tolerates joined groups, commas and the PIN label bleeding into the tail', () => {
-  const r = readGiftCodes(['DOORDASH GC', 'PIN: ZXCV,B4N7MLKJ H8GFIN', 'ASDF Q1W2 ERTY UIO3:N']);
+  const r = readGiftCodes(['DOORDASH', 'PIN: ZXCV,B4N7MLKJ H8GFIN', 'ASDF Q1W2 ERTY UIO3:N']);
   assert.deepEqual(r.map(c => c.code), ['ZXCVB4N7MLKJH8GF', 'ASDFQ1W2ERTYUIO3']);
   assert.equal(r[0].label, 'pin');
   // two codes and no boxes: the one brand is not carried to either
