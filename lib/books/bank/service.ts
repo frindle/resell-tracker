@@ -11,18 +11,19 @@ import { postEntry } from '../ledger.ts';
 import { laDay } from '../dates.ts';
 import { cents } from '../money.ts';
 import { isMapped, accountRef, parseCashbackNote, cashbackNote } from '../bankPostings.ts';
+import { labeller } from './accountLabel.ts';
 import { COST_CATEGORIES } from '../chart.ts';
 import { MOVE_ACTIONS, isMove, moveRefusal, type MoveAction } from './moves.ts';
 import { darkbloomAutoPick, personalOrderAutoPick } from '../../darkbloomPurchase.ts';
 import { claimSetupToken, fetchAccounts, SimpleFinError, dateWindows, type ClientOpts } from './simplefin.ts';
 import { pruneRequestLog, budgetAllows, syncRange, MIN_MANUAL_SYNC_GAP_MS } from './window.ts';
-import { planIngest } from './dedupe.ts';
+import { planIngest, postedCopies } from './dedupe.ts';
 import { transferRefusal } from './transferPair.ts';
 import { groupMerchants } from './merchants.ts';
 import { parseOfx, looksLikeOfx, MAX_OFX_BYTES } from './ofx.ts';
 import {
-  suggestAll, closedTwinPairs, expectedChargeCents, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName, BONUS_MAX_CENTS_PER_ORDER,
-  type MatchPayout, type MatchGroupPayment, type DepositPart, type DepositOption, type MatchTxn, type MatchAccount, type MatchOrder, type MatchReturn, type MatchRecv, type CardLastFours, type CashbackOption,
+  suggestAll, closedTwinPairs, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName, BONUS_MAX_CENTS_PER_ORDER,
+  type MatchPayout, type MatchGroupPayment, type DepositPart, type DepositOption, type MatchTxn, type MatchAccount, type MatchOrder, type MatchReturn, type MatchRecv, type CardLastFours, type CashbackOption, type MatchReceipt, type Suggestion,
 } from '../match.ts';
 import { closedOnRefusal, isPostClose, leftoverCents, leftoverMessage } from './closed.ts';
 import { checkSplit, mergeLinks, type SplitPart } from './split.ts';
@@ -233,7 +234,12 @@ async function runMatchingInner(userId: number) {
   ]);
   // Rows dated after a closed account's closedOn are kept for review but never auto-matched.
   const closedOnById = new Map(accts.map(a => [a.id, a.closedOn]));
-  const txnRows = allTxnRows.filter(t => !isPostClose(closedOnById.get(t.bankAccountId), t.postedDate));
+  // A posted row whose matched pending copy the bank still sends is left alone (dedupe.ts postedCopies).
+  const linkedPending = await prisma.bankTransaction.findMany({ where: { userId, pending: true, matchStatus: { in: ['matched', 'ignored'] } }, select: { id: true, bankAccountId: true, postedDate: true, amountCents: true, description: true } });
+  const asCopy = (t: { id: number; bankAccountId: number; postedDate: string; amountCents: number; description: string }) => ({ id: t.id, accountId: t.bankAccountId, postedDate: t.postedDate, amountCents: t.amountCents, description: t.description });
+  const copies = postedCopies(allTxnRows.filter(t => !t.pending).map(asCopy), linkedPending.map(asCopy));
+  // Pending rows wait until they post: the amount and text can still change, and the posted row replaces them.
+  const txnRows = allTxnRows.filter(t => !t.pending && !isPostClose(closedOnById.get(t.bankAccountId), t.postedDate) && !copies.has(t.id));
   const charged = new Map(chargeSums.map(g => [g.refId, g._sum.amountCents ?? 0]));
   const refunded = new Map(refundSums.map(g => [g.refId, g._sum.amountCents ?? 0]));
   const txns: MatchTxn[] = txnRows.map(t => ({ id: t.id, accountId: t.bankAccountId, postedDate: t.postedDate, amountCents: t.amountCents, description: t.description, matchStatus: t.matchStatus }));
@@ -249,6 +255,7 @@ async function runMatchingInner(userId: number) {
   const orders: MatchOrder[] = orderRows.map(o => ({
     id: o.id, platform: o.platform, orderNumber: o.orderNumber, orderDate: formatOrderDateIso(o.orderDate), cardId: o.cardId,
     cost: o.cost, shippingCost: o.shippingCost, insuranceCost: o.insuranceCost, taxAmount: o.taxAmount, subtotalAmount: o.subtotalAmount, cancelled: o.cancelled,
+    costIsTotal: costIsChargeTotal(o.platform, o.sourceUrl),
     linkedCents: charged.get(o.id) ?? 0, paypal: notesShowPayPal(o.notes), shipDay: shipDayOf(o),
     // Resell orders only: Darkbloom purchases keep their UTC days.
     day: isDateOnlyOrderDate(o.orderDate) ? formatOrderDateIso(o.orderDate) : laDay(o.orderDate),
@@ -257,16 +264,20 @@ async function runMatchingInner(userId: number) {
   const darkbloomOrders: MatchOrder[] = dbOrderRows.map(o => ({
     id: o.id, platform: o.platform, orderNumber: o.orderNumber, orderDate: formatOrderDateIso(o.orderDate), cardId: o.cardId,
     cost: o.cost, shippingCost: o.shippingCost, insuranceCost: o.insuranceCost, taxAmount: o.taxAmount, subtotalAmount: o.subtotalAmount, cancelled: o.cancelled,
+    costIsTotal: costIsChargeTotal(o.platform, o.sourceUrl),
     linkedCents: dbCharged.get(o.id) ?? 0,
   }));
   const personalLinked = new Map(personalSums.map(g => [g.refId, g._sum.amountCents ?? 0]));
   const blockedOrders: MatchOrder[] = blockedRows.map(o => ({
     id: o.id, platform: o.platform, orderNumber: o.orderNumber, orderDate: formatOrderDateIso(o.orderDate), cardId: o.cardId,
     cost: o.cost, shippingCost: o.shippingCost, insuranceCost: o.insuranceCost, taxAmount: o.taxAmount, subtotalAmount: o.subtotalAmount, cancelled: o.cancelled,
+    costIsTotal: costIsChargeTotal(o.platform, o.sourceUrl),
     linkedCents: personalLinked.get(o.id) ?? 0,
   }));
   const lastFours: CardLastFours = new Map(cards.map(c => [c.id, new Set([...(c.last4 ? [c.last4] : []), ...c.lastFours.map(l => l.last4)])]));
   const taken = new Set(orders.filter(orderCovered).map(o => o.id));
+  // Receipt photos' TOTALs on open resell orders (photo OCR, lib/receiptParse.ts): a charge of a whole receipt is split.
+  const receipts = await loadReceiptTotals(userId, new Set(orders.filter(o => !o.cancelled && !taken.has(o.id)).map(o => o.id)));
   const events = await new PrismaStore().eventDates([...new Set(returnRows.map(r => r.orderId))]);
   const returns: MatchReturn[] = returnRows.map(r => ({
     id: r.id, orderId: r.orderId, cardId: r.order.cardId, refundCents: cents(r.refundAmount ?? 0),
@@ -296,7 +307,7 @@ async function runMatchingInner(userId: number) {
     groupPayments = await loadGroupPayments(userId);
     bonusBuyerIds = new Set((await prisma.buyer.findMany({ select: { id: true, name: true } })).filter(b => isBuyingGroupName(b.name)).map(b => b.id));
   }
-  const sug = suggestAll(txns, accts as MatchAccount[], orders, lastFours, taken, { returns, takenReturnIds, recvs, depositAccountIds, payouts, aliases, groupPayments, bonusBuyerIds, darkbloomOrders, blockedOrders });
+  const sug = suggestAll(txns, accts as MatchAccount[], orders, lastFours, taken, { returns, takenReturnIds, recvs, depositAccountIds, payouts, aliases, groupPayments, bonusBuyerIds, darkbloomOrders, blockedOrders, receipts });
 
   // Step 8, user rules, on rows nothing else claimed. A rule acts at once (rules are always auto-accepted); portal rules
   // only narrow the row to portal cashback, which is suggested. A row the user undid is never re-ruled (noRule).
@@ -365,6 +376,13 @@ async function runMatchingInner(userId: number) {
       try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'personal', refId: pick, amountCents: Math.abs(t.amountCents), note: `Blocked order ${sg.numbers[0] ?? `#${pick}`}` }], 'matched', undefined, 'auto:personal_order'); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
     }
   }
+  // A charge that is to the cent a receipt's TOTAL, one order and one row, links at once: the order's part and the rest Personal.
+  for (const [id, sg] of [...sug]) {
+    if (sg.kind !== 'receipt_split' || !sg.certain || ruled.has(id) || noRule.has(id)) continue;
+    const t = hitTxn.get(id);
+    if (!t || sg.orderCents + sg.personalCents !== Math.abs(t.amountCents)) continue;
+    try { await writeLinks(t.id, userId, receiptSplitLinks(t.id, sg), 'matched', undefined, 'auto:receipt_total', true); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
+  }
   // A closed set of interchangeable twins (N charges, N identical orders, nothing else in play) links one-to-one.
   if ((await getSetting(userId, 'accounting.autoMatch'))?.value === 'true') {
     for (const p of closedTwinPairs(txns, accts as MatchAccount[], orders, lastFours, taken)) {
@@ -397,6 +415,8 @@ async function runMatchingInner(userId: number) {
     }
   }
   const ops = [];
+  // Pending rows and posted copies left out above: no suggestion of their own.
+  for (const t of allTxnRows) if ((t.pending || copies.has(t.id)) && (t.matchStatus !== 'unmatched' || t.suggestion != null)) ops.push(prisma.bankTransaction.update({ where: { id: t.id }, data: { matchStatus: 'unmatched', suggestion: null } }));
   for (const t of txnRows) {
     if (ruled.has(t.id)) continue;
     const s = sug.get(t.id);
@@ -431,6 +451,36 @@ export type MatchAction =
   | { action: 'shortfall'; choice: 'fee' | 'returns' | 'more' };
 
 type Link = { txnId: number; kind: string; refId: number; amountCents: number; note?: string };
+
+/** A whole receipt's charge: the order's part and the rest of the trip Personal (the Personal link is left out when it is 0). */
+function receiptSplitLinks(txnId: number, s: { orderId: number; orderCents: number; personalCents: number }): Link[] {
+  const links: Link[] = [{ txnId, kind: 'order_charge', refId: s.orderId, amountCents: s.orderCents }];
+  if (s.personalCents > 0) links.push({ txnId, kind: 'personal', refId: 0, amountCents: s.personalCents, note: 'Rest of the receipt' });
+  return links;
+}
+
+/**
+ * The TOTAL read off each receipt photo on these orders: photos OCR took for a receipt, or marked as one, and never
+ * marked not a receipt. A photo with no TOTAL read is left out.
+ */
+async function loadReceiptTotals(userId: number, orderIds: Set<number>): Promise<MatchReceipt[]> {
+  if (!orderIds.size) return [];
+  const rows = await prisma.photoOcr.findMany({
+    where: { status: 'done', receipt: { not: null }, attachment: { orderId: { not: null }, order: { userId } }, OR: [{ kind: 'receipt' }, { attachment: { receipt: true } }] },
+    select: { receipt: true, attachment: { select: { orderId: true, receipt: true } } },
+  });
+  const out: MatchReceipt[] = [];
+  for (const r of rows) {
+    const orderId = r.attachment.orderId;
+    if (orderId == null || !orderIds.has(orderId) || r.attachment.receipt === false) continue;
+    let p: { total?: unknown; date?: unknown } | null = null;
+    try { p = JSON.parse(r.receipt ?? 'null'); } catch { p = null; }
+    const total = typeof p?.total === 'number' && Number.isFinite(p.total) && p.total > 0 ? cents(p.total) : 0;
+    if (total <= 0) continue;
+    out.push({ orderId, totalCents: total, date: typeof p?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date : null });
+  }
+  return out;
+}
 const sameSet = (a: number[], b: number[]) => a.length === b.length && [...a].sort((x, y) => x - y).join() === [...b].sort((x, y) => x - y).join();
 
 /** Re-run the reconcile (orders, costs, bank rows) when bank posting is on. Inside the caller's lock. */
@@ -538,6 +588,13 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         const rows = await prisma.bankTransaction.findMany({ where: { userId, id: { in: pick } } });
         if (rows.length !== pick.length || !rows.every(open)) throw new HttpError(409, 'one of those charges is no longer open');
         for (const r of rows) await writeLinks(r.id, userId, [{ txnId: r.id, kind: 'order_charge', refId: s.orderId, amountCents: Math.abs(r.amountCents) }], 'matched');
+      } else if (s.kind === 'receipt_split' && s.orderId != null) {
+        const rs = s as unknown as Extract<Suggestion, { kind: 'receipt_split' }>;
+        if (rs.orderCents + rs.personalCents !== abs) throw new HttpError(409, 'that suggestion no longer fits this charge');
+        const o = await findOrder(userId, { orderId: rs.orderId });
+        if (o.cancelled) throw new HttpError(409, 'that order is cancelled');
+        await assertOrderOpen(userId, o.id);
+        await writeLinks(t.id, userId, receiptSplitLinks(t.id, rs), 'matched', undefined, 'user', true);
       } else if (s.kind === 'refund' && s.returns?.length) {
         const pick = act.action === 'accept' ? (act.returnId ?? (s.returns.length === 1 ? s.returns[0].returnId : null)) : null;
         if (pick == null || !s.returns.some(r => r.returnId === pick)) throw new HttpError(400, 'choose one of the suggested returns');
@@ -929,16 +986,18 @@ async function readReviewed(userId: number): Promise<string[]> {
 
 /** Open (unmatched or suggested) debits grouped by merchant, largest total first. Merchants marked "resell, keep" are left out unless `withKept`; each group says `kept`. */
 export async function listMerchants(userId: number, withKept = false) {
-  const [rows, accts, rules, reviewed] = await Promise.all([
+  const [rows, accts, rules, reviewed, cards] = await Promise.all([
     prisma.bankTransaction.findMany({ where: { userId, matchStatus: { in: ['unmatched', 'suggested'] }, amountCents: { lt: 0 }, account: { hidden: false } }, select: { id: true, bankAccountId: true, postedDate: true, amountCents: true, description: true } }),
-    prisma.bankAccount.findMany({ where: { userId }, select: { id: true, name: true, creditCardId: true, ledgerAccountId: true } }),
+    prisma.bankAccount.findMany({ where: { userId }, select: { id: true, name: true, last4: true, creditCardId: true, ledgerAccountId: true } }),
     prisma.matchRule.findMany({ where: { userId, enabled: true }, orderBy: { id: 'asc' } }),
     readReviewed(userId),
+    prisma.creditCard.findMany({ where: { userId }, select: { id: true, name: true, last4: true } }),
   ]);
+  const label = labeller(cards);
   const kept = new Set(reviewed);
   const groups = groupMerchants(
     rows.map(r => ({ id: r.id, accountId: r.bankAccountId, postedDate: r.postedDate, amountCents: r.amountCents, description: r.description })),
-    accts.map(a => ({ id: a.id, name: a.name, mapped: isMapped(a) })),
+    accts.map(a => ({ id: a.id, name: label(a), mapped: isMapped(a) })),
     rules,
   ).map(g => ({ ...g, kept: kept.has(g.key) }));
   return { groups: withKept ? groups : groups.filter(g => !g.kept) };

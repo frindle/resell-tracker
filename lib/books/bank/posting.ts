@@ -10,6 +10,7 @@ import { reconcileMonth, recOk, type RecResult, type RecPurchase, type RecTransf
 import { lastDayOfMonth } from '../dates.ts';
 import { cents } from '../money.ts';
 import { checkDueForMonth } from './closed.ts';
+import { labeller } from './accountLabel.ts';
 import { listOpenShortfalls, type OpenShortfall } from './payouts.ts';
 
 export async function bankPostingEnabled(userId: number): Promise<boolean> {
@@ -47,10 +48,12 @@ export type RecAccount = RecResult & { accountName: string; kind: string; openRo
 
 export async function reconcileGrid(userId: number, month: string, goLive: string): Promise<RecAccount[]> {
   const monthEnd = lastDayOfMonth(month);
-  const [accts, posting] = await Promise.all([
+  const [accts, posting, cards] = await Promise.all([
     prisma.bankAccount.findMany({ where: { userId }, include: { balances: true } }),
     bankPostingEnabled(userId),
+    prisma.creditCard.findMany({ where: { userId }, select: { id: true, name: true, last4: true } }),
   ]);
+  const label = labeller(cards);
   // A closed account has nothing to reconcile in the months after it closed.
   const mapped = accts.filter(a => accountRef(a as BankAcctForBooks) != null && checkDueForMonth(a.closedOn, month));
   const out: RecAccount[] = [];
@@ -94,7 +97,7 @@ export async function reconcileGrid(userId: number, month: string, goLive: strin
       booksCents, purchases, transfers,
     });
     const openRows = rec.items.filter(i => i.kind === 'open_row').length;
-    out.push({ ...rec, accountName: a.name, kind: a.kind, openRows });
+    out.push({ ...rec, accountName: label(a), kind: a.kind, openRows });
   }
   return out;
 }

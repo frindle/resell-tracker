@@ -3,7 +3,8 @@
 //  - not stored            -> create (if the page has enough to create from)
 //  - stored, locked        -> leave alone
 //  - stored, blank field   -> propose filling only that field
-//  - stored, different     -> never overwrite; report a discrepancy
+//  - stored, different     -> never overwrite; report a discrepancy (one exception: a card changed on
+//                             Amazon after the order was saved is taken, unless the card was hand-edited)
 // Fields the user hand-edited (userEditedFields) are never touched.
 import type { ParsedOrder } from './amazonPageParse.ts';
 import { taxFields } from './amazonTax.ts';
@@ -124,7 +125,13 @@ export function compareOrder(page: ParsedOrder, existing: ExistingOrder | null, 
         changes.push({ field: 'cardId', from: null, to: `card ending ${page.paymentLast4}${page.paymentRatePercent != null ? ` (${page.paymentRatePercent}%)` : ''}` });
       }
     } else if (existing.cardLast4s.length && !existing.cardLast4s.includes(page.paymentLast4)) {
-      discrepancies.push({ field: 'card', stored: `ending ${existing.cardLast4s.join('/')}`, page: `ending ${page.paymentLast4}` });
+      // The order's payment method was changed on Amazon after it was saved: the page is the newer truth. Take it
+      // unless the card was set by hand or the page's card is not a saved one; otherwise report it.
+      if (!edited.has('cardId') && ctx.savedCardLast4s.has(page.paymentLast4)) {
+        changes.push({ field: 'cardId', from: `ending ${existing.cardLast4s.join('/')}`, to: `card ending ${page.paymentLast4}${page.paymentRatePercent != null ? ` (${page.paymentRatePercent}%)` : ''}` });
+      } else {
+        discrepancies.push({ field: 'card', stored: `ending ${existing.cardLast4s.join('/')}`, page: `ending ${page.paymentLast4}` });
+      }
     }
   }
 

@@ -24,6 +24,8 @@ export interface ImportRowLike {
   trackingNumbers?: string[];
   paymentLast4?: string;
   paymentRatePercent?: number;
+  /** The stored card differs from the page's and was not hand-edited: the import replaces it. */
+  replaceCard?: boolean;
   taxAmount?: number | null;
   subtotalAmount?: number | null;
   noRushBonusPercent?: number;
@@ -83,6 +85,7 @@ export function buildImportRow(page: ParsedOrder, existing: ExistingOrder | null
   if (create || has('shippingAddress')) row.shippingAddress = page.shippingAddress;
   if (create || has('trackingNumbers')) row.trackingNumbers = page.trackingNumbers;
   if (create || has('cardId')) { row.paymentLast4 = page.paymentLast4; row.paymentRatePercent = page.paymentRatePercent; }
+  if (!create && has('cardId') && existing!.cardId != null) row.replaceCard = true;
   if (create || has('taxAmount')) {
     row.taxAmount = page.taxAmount ?? null;
     row.subtotalAmount = page.subtotalAmount ?? null;

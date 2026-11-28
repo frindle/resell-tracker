@@ -1,6 +1,7 @@
 import { withBooks } from '@/lib/books/api';
 import { connectionStatus } from '@/lib/books/bank/service';
 import { prisma } from '@/lib/db';
+import { labeller } from '@/lib/books/bank/accountLabel';
 import { closedLast, leftoverCents, leftoverMessage, isPostClose } from '@/lib/books/bank/closed';
 
 /** Connection status, accounts (with links) and the cards / ledger accounts they can link to. No secrets. */
@@ -22,10 +23,12 @@ export async function GET() {
       const left = leftoverCents(a.balanceCents, a.balanceDate, rows, a.closedOn);
       return { leftoverCents: left, leftoverMessage: leftoverMessage(left), postCloseRows: rows.filter(r => isPostClose(a.closedOn, r.postedDate)).length, lastPostedDate: rows.filter(r => !r.pending).map(r => r.postedDate).sort().pop() ?? null };
     };
+    const label = labeller(cards);
+    const named = accounts.map(a => ({ a, label: label(a) })).sort((x, y) => x.label.localeCompare(y.label));
     return Response.json({
       ...status,
-      accounts: closedLast(accounts).map(a => ({
-        id: a.id, name: a.name, orgName: a.orgName, kind: a.kind, last4: a.last4, currency: a.currency, provider: a.provider,
+      accounts: closedLast(named.map(n => ({ ...n.a, label: n.label }))).map(a => ({
+        id: a.id, name: a.label, bankName: a.name, orgName: a.orgName, kind: a.kind, last4: a.last4, currency: a.currency, provider: a.provider,
         creditCardId: a.creditCardId, ledgerAccountId: a.ledgerAccountId, balanceCents: a.balanceCents, balanceDate: a.balanceDate, hidden: a.hidden, closedOn: a.closedOn, ...(a.closedOn ? closedInfo(a) : {}),
         counts: Object.fromEntries(counts.filter(c => c.bankAccountId === a.id).map(c => [c.matchStatus, c._count])),
       })),

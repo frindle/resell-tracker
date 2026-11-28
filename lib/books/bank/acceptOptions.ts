@@ -2,11 +2,12 @@
 // Pure, so the table row and the review card share one list (and the keyboard can pick the nth option).
 
 export type Suggestion =
-  | { kind: 'transfer'; txnId: number } | { kind: 'order'; orderIds: number[] } | { kind: 'darkbloom_cost'; orderIds: number[]; exact: boolean } | { kind: 'personal_order'; orderIds: number[]; numbers: (string | null)[]; exact: boolean }
+  | { kind: 'transfer'; txnId: number } | { kind: 'order'; orderIds: number[]; late?: boolean } | { kind: 'darkbloom_cost'; orderIds: number[]; exact: boolean } | { kind: 'personal_order'; orderIds: number[]; numbers: (string | null)[]; exact: boolean }
   | { kind: 'split'; orderId: number; subsets: number[][]; amounts: Record<string, number> }
+  | { kind: 'receipt_split'; orderId: number; orderCents: number; personalCents: number; certain: boolean; from: 'total' | 'warehouse' }
   | { kind: 'refund'; returns: { returnId: number; orderId: number; partial?: boolean }[] }
   | { kind: 'pair'; txnId: number }
-  | { kind: 'cashback'; portal: boolean; options: { aggregate: boolean; units: { orderId: number; cents: number }[] }[] }
+  | { kind: 'cashback'; portal: boolean; options: { aggregate: boolean; partial?: boolean; units: { orderId: number; cents: number }[] }[] }
   | { kind: 'deposit'; buyerId: number | null; aliased: boolean; options: { how: string; parts: { orderId: number; cents: number }[]; totalCents: number; shortfallCents: number; bonusCents?: number }[] };
 
 export type AcceptOption = { key: string; label: string; body: Record<string, unknown> };
@@ -47,6 +48,8 @@ export function acceptOptions(sg: Suggestion | null | undefined, fmt: (cents: nu
       return sg.subsets.map((sub, i) => ({
         key: `s${i}`, label: `Accept ${sub.length} charges (${fmt(sub.reduce((x, id) => x + (sg.amounts[String(id)] ?? 0), 0))})`, body: { action: 'accept', txnIds: sub },
       }));
+    case 'receipt_split':
+      return [{ key: 'one', label: `Accept (${fmt(sg.orderCents)} order, ${fmt(sg.personalCents)} personal)`, body: plain }];
     case 'refund':
       return sg.returns.length > 1
         ? sg.returns.map(r => ({ key: `r${r.returnId}`, label: `Accept return #${r.returnId}`, body: { action: 'accept', returnId: r.returnId } }))
