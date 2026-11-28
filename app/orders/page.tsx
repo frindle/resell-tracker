@@ -23,6 +23,12 @@ import DeliveryBadge from '@/components/DeliveryBadge';
 import type { DeliveryDisplay } from '@/lib/deliveryVsReceived';
 import { commandTarget, commandWorker } from '@/lib/commandWorker';
 
+/** The tracker's own order number (the id in /orders/<id>), typed as "1056" or "#1056". */
+function matchesTrackerId(id: number, q: string): boolean {
+  const t = q.trim().replace(/^#/, '');
+  return /^\d+$/.test(t) && String(id) === t;
+}
+
 type Order = {
   id: number;
   platform: string;
@@ -514,7 +520,8 @@ function OrdersPageInner() {
         !o.orderNumber?.toLowerCase().includes(q) &&
         !o.trackingNumbers?.toLowerCase().includes(q) &&
         !cardMatch &&
-        !creditCardMatch
+        !creditCardMatch &&
+        !matchesTrackerId(o.id, q)
       ) return false;
     }
     return true;
@@ -543,7 +550,8 @@ function OrdersPageInner() {
         !o.orderNumber?.toLowerCase().includes(q) &&
         !o.trackingNumbers?.toLowerCase().includes(q) &&
         !cardMatch &&
-        !creditCardMatch
+        !creditCardMatch &&
+        !matchesTrackerId(o.id, q)
       ) return false;
     }
     return true;
