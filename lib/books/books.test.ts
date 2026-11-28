@@ -175,6 +175,11 @@ test('gift card order keeps its sale and payout when a new batch of cards is sub
   assert.equal(s.balance(U, 'undeposited_payouts'), 40000);
   assert.equal(s.balance(U, 'sales_resell'), -40000);
   assert.equal(s.entries.filter(e => e.source === 'reversal' && e.sourceKey === 'order:20:paid').length, 0);
+  // parity reads the stamped events too, so the order is judged sold, as the books post it
+  const o2 = mk({ ...base, giftCards: second });
+  const events = await s.eventDates([20]);
+  assert.doesNotMatch(parityCheck([o2], await s.ledgerLines(U), GO, T2, events)[0].note, /not sold yet/);
+  assert.match(parityCheck([o2], await s.ledgerLines(U), GO, T2)[0].note, /not sold yet/);
 });
 
 test('opening balances with mixed pre-go-live orders and a later sale', async () => {
