@@ -56,24 +56,29 @@ export function photoBundles(photos: BundlePhoto[]): PhotoBundle[] {
     if (p.suggestedOrderId != null && (p.strength === 'exact' || p.strength === 'likely')) key.set(p.id, `o:${p.suggestedOrderId}`);
   }
   // Drafted new orders: one purchase when the order numbers agree.
-  const anchors: { key: string; at: number }[] = [];
+  // A Costco draft's key carries the receipt date: transaction numbers repeat
+  // across days, so the same numbers on another day are another purchase.
+  const anchors: { txn: string; key: string; at: number }[] = [];
   for (const p of open) {
     const n = p.draft?.orderNumber;
     if (key.has(p.id) || p.suggestedOrderId != null || !n) continue;
     const t = parseCostcoBarcode(n);
-    const k = t ? txnKey(t) : `n:${norm(n)}`;
+    const k = t ? `${txnKey(t)}:${t.date}` : `n:${norm(n)}`;
     key.set(p.id, k);
-    if (t) anchors.push({ key: k, at: +new Date(p.createdAt) });
+    if (t) anchors.push({ txn: txnKey(t), key: k, at: +new Date(p.createdAt) });
   }
   // Photos with nothing else to go on that print a drafted receipt's Costco
   // transaction. Transaction numbers repeat across days, so only near the
-  // receipt's upload.
+  // receipt's upload; the nearest anchor wins and its full key is taken.
   for (const p of open) {
     if (key.has(p.id) || p.suggestedOrderId != null) continue;
     const k = soleTxnKey(p.lines);
     if (!k) continue;
     const at = +new Date(p.createdAt);
-    if (anchors.some(a => a.key === k && Math.abs(a.at - at) <= 3 * DAY)) key.set(p.id, k);
+    const near = anchors
+      .filter(a => a.txn === k && Math.abs(a.at - at) <= 3 * DAY)
+      .sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0];
+    if (near) key.set(p.id, near.key);
   }
   // No drafted receipt for them: the rest that print one transaction, run
   // together when each was uploaded within a few days of the one before.

@@ -138,6 +138,15 @@ test('order roll-up pools candidates across photos before judging any card', () 
   assert.deepEqual(out.results.map(r => r.verdict), ['CONFIRMED', 'CONFIRMED']);
 });
 
+test('order roll-up reports agreement against the matching image\'s own variants', () => {
+  const cards = [{ id: 1, cardNumber: 'AAAAAAAAAAAAAAA1', pin: null }];
+  const out = verifyOrderCards(cards, [
+    { id: 10, name: 'a.heic', ocr: ocr([['AAAAAAAAAAAAAAA1', 2]]) },
+    { id: 11, name: 'b.heic', ocr: ocr([['BBBBBBBBBBBBBBB2', 2]]) },
+  ]);
+  assert.match(out.results[0].reason, /2 of 2 variants/);
+});
+
 test('order roll-up counts only MISMATCH/WRONG_CARD as flagged', () => {
   const cards = [
     { id: 1, cardNumber: 'AAAAAAAAAAAAAAA1', pin: null },
