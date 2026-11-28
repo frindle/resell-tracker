@@ -39,13 +39,14 @@ export function statsFor(o: OrderForBooks) {
 
 const analyticsExcluded = (o: OrderForBooks) => o.cancelled || o.ignoredByRule;
 
-export function parityCheck(orders: OrderForBooks[], lines: LedgerLineRow[], goLive: string, now: Date): ParityRow[] {
+/** `events` is the reconciler's stamped events per order, so a gift card order that stays sold once stamped is judged as the books post it. */
+export function parityCheck(orders: OrderForBooks[], lines: LedgerLineRow[], goLive: string, now: Date, events?: ReadonlyMap<number, ReadonlyMap<string, string>>): ParityRow[] {
   const byOrder = new Map<number, LedgerLineRow[]>();
   for (const l of lines) if (l.orderId != null) (byOrder.get(l.orderId) ?? byOrder.set(l.orderId, []).get(l.orderId)!).push(l);
   const rows: ParityRow[] = [];
   for (const o of orders) {
     if (analyticsExcluded(o) || orderDay(o) < goLive) continue;
-    const st = orderState(o, now);
+    const st = orderState(o, now, events?.get(o.id));
     const ls = (byOrder.get(o.id) ?? []).filter(l => PNL.has(l.type));
     const actual = ls.filter(l => !isKnownTag(l.memo)).reduce((s, l) => s + l.amountCents, 0);
     const known = (byOrder.get(o.id) ?? []).filter(l => KNOWN_TYPES.has(l.type) && isKnownTag(l.memo)).reduce((s, l) => s + l.amountCents, 0);

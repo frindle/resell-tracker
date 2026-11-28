@@ -6,8 +6,10 @@ import { parityCheck, periodView } from '@/lib/books/parity';
 export async function GET() {
   return withBooks(async userId => {
     const goLive = await getGoLive(userId);
-    const [orders, lines] = await Promise.all([loadOrders(userId), new PrismaStore().ledgerLines(userId)]);
-    const rows = parityCheck(orders, lines, goLive, new Date());
+    const store = new PrismaStore();
+    const [orders, lines] = await Promise.all([loadOrders(userId), store.ledgerLines(userId)]);
+    const events = await store.eventDates(orders.map(o => o.id));
+    const rows = parityCheck(orders, lines, goLive, new Date(), events);
     return Response.json({
       goLive,
       counts: {
