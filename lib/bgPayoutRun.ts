@@ -2,20 +2,25 @@
 // shadow (reads everything, logs what it would request, never posts) or on. The decision is lib/bgPayout.ts.
 //
 // Safety: one post per run, no retry (the next run re-reads get_payments and lib/bgPayout.ts skips for a payment
-// in the last 24h), and a per-process guard on top. Logs carry mode, action and reason only, never keys, names or ids.
+// in the last 24h plus timezone slack). On top: a process-wide guard on globalThis (instrumentation and route
+// handlers load this module as separate copies) and a Setting row written BEFORE the post, so a restart or a crash
+// mid-post never allows a second request. Logs carry mode, action and reason only, never keys, names or ids.
 // Never calls set_ach_default, convert_points or a void endpoint.
 
 import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { getBgAccessToken, isBgConfigured } from '@/lib/bgAuth';
 import { bgFetch, getPayments, type BGPayment } from '@/lib/buyinggroup';
 import {
-  RECENT_MS, parseMode, parseMax, planPayout, requestFields, confirmNewPayment,
+  RECENT_MS, TZ_SLACK_MS, parseMode, parseMax, planPayout, requestFields, confirmNewPayment,
   type AchAccount, type PayoutPlan,
 } from '@/lib/bgPayout';
 import { advanceWatch, parseWatchState } from '@/lib/bgPayoutWatch';
 
 export const WATCH_SETTING = 'bg_payout_watch';
-const lastPostAt = new Map<number, number>();
+export const LAST_POST_SETTING = 'bg_payout_last_post';
+const GUARD_MS = RECENT_MS + TZ_SLACK_MS;
+const g = globalThis as typeof globalThis & { __bgPayoutLastPost?: Map<number, number> };
+const lastPostAt = (g.__bgPayoutLastPost ??= new Map<number, number>());
 
 type BgReply = { status?: string; message?: string; payload?: Record<string, unknown> } | null;
 const ok = (r: BgReply) => !!r && r.status === 'SUCCESS';
@@ -52,10 +57,15 @@ async function runForUser(userId: number, mode: 'shadow' | 'on'): Promise<void> 
 
   if (plan.action === 'request' && mode === 'on') {
     const last = lastPostAt.get(userId);
-    if (last != null && now - last < RECENT_MS) {
+    // Set synchronously, before any await, so a concurrent run in this process sees it.
+    if (last == null || now - last >= GUARD_MS) lastPostAt.set(userId, now);
+    const saved = Number((await getSetting(userId, LAST_POST_SETTING))?.value);
+    if (last != null && now - last < GUARD_MS) {
       outcome = 'skip reason=already-posted-by-this-process';
+    } else if (Number.isFinite(saved) && saved > 0 && now - saved < GUARD_MS) {
+      outcome = 'skip reason=already-posted';
     } else {
-      lastPostAt.set(userId, now);
+      await upsertSetting(userId, LAST_POST_SETTING, String(now));
       try {
         const res = (await bgFetch('/payment/save_request', token, { method: 'POST', body: form(requestFields(plan)) })) as BgReply;
         if (!ok(res)) outcome = 'post-failed';

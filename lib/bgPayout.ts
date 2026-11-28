@@ -5,17 +5,20 @@
 
 import { bgTime } from './bgPaymentLedger.ts';
 
-/** The only payment type this feature ever sends. Never E-CHECK, WIRE TRANSFER or BG_POINTS. */
 /** BG time, also in the "MM-DD-YYYY, HH:MM:SS" form (bgTime alone does not take the comma). */
 export function payTime(v: unknown): number | null {
   return bgTime(String(v ?? '').replace(',', ''));
 }
 
+/** The only payment type this feature ever sends. Never E-CHECK, WIRE TRANSFER or BG_POINTS. */
 export const ACH_PAYMENT_TYPE = 'ACH';
 export const PAYOUT_MEMO = 'Auto request';
 export const MIN_PAYOUT_FLOOR = 100;
 export const DEFAULT_PAYOUT_MAX = 10000;
 export const RECENT_MS = 24 * 3600 * 1000;
+/** BG's created_dt has no zone and is read as UTC; if BG writes US local time it reads up to ~10h early.
+ *  The recent-payment check widens by this so a request made yesterday evening never looks a day old. */
+export const TZ_SLACK_MS = 12 * 3600 * 1000;
 
 export type PayoutMode = 'off' | 'shadow' | 'on';
 export type AchAccount = { key: string; default: boolean };
@@ -101,7 +104,9 @@ export function planPayout(i: PlanInput): PayoutPlan {
   if (cents < Math.round(threshold * 100)) return skip('below-threshold');
   const recent = i.payments.some(p => {
     const at = payTime(p.created_dt);
-    return at != null && at > i.now - RECENT_MS;
+    // An open request whose date cannot be read counts as recent: never risk a second one.
+    if (at == null) return String(p.status ?? '').trim().toUpperCase() === 'REQUESTED';
+    return at > i.now - RECENT_MS - TZ_SLACK_MS;
   });
   if (recent) return skip('already-today');
   if (cents > Math.round(i.maxCap * 100)) return skip('over-cap');

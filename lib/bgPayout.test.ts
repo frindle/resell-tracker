@@ -33,8 +33,16 @@ test('missing or non-numeric minimum skips', () => {
 test('a payment in the last 24 hours skips, whatever its type', () => {
   const recent = { payment_id: 'p2', type: 'E-CHECK', status: 'VOIDED', created_dt: '01-19-2026, 13:00:00' };
   assert.equal(skip({ payments: [old, recent] }), 'already-today');
-  const older = { payment_id: 'p3', created_dt: '01-19-2026, 11:00:00', pay_to: 'Test Buyer' };
+  const older = { payment_id: 'p3', created_dt: '01-18-2026, 23:00:00', pay_to: 'Test Buyer' };
   assert.equal(skip({ payments: [older] }), 'request:123.45');
+});
+test('the recent check has timezone slack: 30 hours ago still skips', () => {
+  const p = { payment_id: 'p4', created_dt: '01-19-2026, 06:00:00', pay_to: 'Test Buyer' };
+  assert.equal(skip({ payments: [p] }), 'already-today');
+});
+test('an open request with an unreadable date skips; a paid one does not', () => {
+  assert.equal(skip({ payments: [old, { payment_id: 'p5', status: 'REQUESTED', created_dt: 'soon' }] }), 'already-today');
+  assert.equal(skip({ payments: [old, { payment_id: 'p6', status: 'PAID', created_dt: '' }] }), 'request:123.45');
 });
 test('over the cap skips', () => {
   assert.equal(skip({ balance: 500, maxCap: 400 }), 'over-cap');
