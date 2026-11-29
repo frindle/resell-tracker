@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { money } from '../ui';
-import { acceptOptions, darkbloomPurchaseOptions, linkBody } from '@/lib/books/bank/acceptOptions';
+import { acceptOptions, darkbloomPurchaseOptions } from '@/lib/books/bank/acceptOptions';
 import { isOpenTxn, type Txn } from './txnTypes';
+import LinkPicker from './LinkPicker';
 
 export type RowHandlers = {
   act: (id: number, body: Record<string, unknown>) => unknown;
@@ -21,7 +22,6 @@ export type RowHandlers = {
 export default function RowActions({ t, h, inline = false }: { t: Txn; h: RowHandlers; inline?: boolean }) {
   const { act, startPick, startRule, startCost, startSplit, startDarkbloom } = h;
   const [open, setOpen] = useState(false);
-  const [linkTo, setLinkTo] = useState('');
   const ref = useRef<HTMLSpanElement>(null);
   // The dropdown closes on Esc, a click outside it, its x or any action in it.
   useEffect(() => {
@@ -35,11 +35,7 @@ export default function RowActions({ t, h, inline = false }: { t: Txn; h: RowHan
   const isOpen = isOpenTxn(t);
   const menu = (
     <>
-      {t.amountCents !== 0 && <form className="flex gap-1" onSubmit={e => { e.preventDefault(); if (linkTo.trim()) { setOpen(false); act(t.id, linkBody(linkTo)); } }}>
-        <input className="input w-52" value={linkTo} onChange={e => setLinkTo(e.target.value)}
-          placeholder={t.amountCents < 0 ? 'order no., #id or t#row' : 'order no., #id, r#return or t#row'} />
-        <button className="text-blue-400">Link</button>
-      </form>}
+      {t.amountCents !== 0 && (open || inline) && <LinkPicker t={t} focus={!inline} onPick={body => { setOpen(false); act(t.id, body); }} />}
       {t.amountCents > 0 && t.depositable && <button className="text-blue-400 block" onClick={() => startPick(t)}>Pick orders this paid</button>}
       {t.amountCents > 0 && t.mapped && <button className="text-blue-400 block" onClick={() => { if (confirm('Link this credit as a Darkbloom payout?')) act(t.id, { action: 'darkbloom' }); }}>Darkbloom payout (link only)</button>}
       {t.amountCents > 0 && t.mapped && <button className="text-blue-400 block" onClick={() => act(t.id, { action: 'interest' })}>Interest earned</button>}
