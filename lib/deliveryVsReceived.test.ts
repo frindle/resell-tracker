@@ -83,6 +83,15 @@ test('BG receipt is commitment level; partial fills are unknown', () => {
   assert.equal(groupReceiptFor('BG', {}).state, 'unknown');
 });
 
+test('a full BG commitment with more units linked than it holds does not say any linked order was received', () => {
+  const at = new Date('2026-11-26T00:00:00Z');
+  // 5 orders of 2 units on a commitment of 6 that the group shows 6 of 6: 2 orders were not counted, and which is unknown
+  assert.equal(groupReceiptFor('BG', { commitments: [{ fulfilled: 6, count: 6, fulfilledAt: at, linked: 10 }] }).state, 'unknown');
+  assert.deepEqual(groupReceiptFor('BG', { commitments: [{ fulfilled: 6, count: 6, fulfilledAt: at, linked: 6 }] }), { state: 'received', group: 'BG', at });
+  assert.equal(groupReceiptFor('BG', { commitments: [{ fulfilled: 6, count: 6, fulfilledAt: at, linked: 4 }] }).state, 'received');
+  assert.equal(groupReceiptFor('BG', { commitments: [{ fulfilled: 0, count: 6, fulfilledAt: null, linked: 10 }] }).state, 'not_yet');
+});
+
 test('BigSky receipt comes from a scan naming the order', () => {
   const d = new Date('2026-11-26T00:00:00Z');
   assert.deepEqual(groupReceiptFor('BigSky', { bigSkyScanDates: [d] }), { state: 'received', group: 'BigSky', at: d });
