@@ -80,8 +80,10 @@ export function receiptAlertText(kind: 'fail' | 'nomatch', receiptIds: readonly 
     : `BuyingGroup receipt ${ids}: its tracking matches no order in the tracker. Check it on the BuyingGroup page.`;
 }
 
-/** What runBgReceiptSync reported. */
-export type ReceiptSyncSummary = { failed: number; synced: number; failedUserIds: readonly number[] };
+/** What runBgReceiptSync reported. `expiredUserIds` are users awaiting a browser login (lib/bgAuth.ts): deliberately
+ * NOT counted in `failed`, so one expired login never makes the run read as failed (which would eventually delete the
+ * receipt emails). They still get the per-user re-login nudge. */
+export type ReceiptSyncSummary = { failed: number; synced: number; failedUserIds: readonly number[]; expiredUserIds?: readonly number[] };
 
 /**
  * Receipt emails are not tied to a user, so one user's broken login must not
