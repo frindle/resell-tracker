@@ -1100,15 +1100,19 @@ export function suggestDeposits(
   const openPayouts = payouts.filter(p => p.openCents > 0);
   const openBy = new Map(openPayouts.map(p => [p.orderId, p]));
   const allBy = new Map(payouts.map(p => [p.orderId, p]));
+  // An order a group payment lists is paid by that payment: it matches a deposit only through it (4-0), never by an amount
+  // that happens to fit (a single, a batch, a subset or a bonus guess), so a deposit is never put on another payment's orders.
+  const listed = new Set(groupPayments.flatMap(g => g.orders.filter(o => o.cents > 0).map(o => o.orderId)));
+  const guessable = openPayouts.filter(p => !listed.has(p.orderId));
   for (const t of txns) {
     if (!open(t) || t.amountCents <= 0 || !depositAccountIds.has(t.accountId)) continue;
     const tok = genericPayee(t.description) ? '' : payeeToken(t.description);
     const alias = tok ? aliases.get(tok) ?? null : null;
     // a stored payment with no order list (BG): the deposit is labeled as it, and only orders the group has paid are searched, by what it paid
     const label = labeledPayment(t, alias, groupPayments);
-    const labeled = label != null ? searchLabeled(t, label, openPayouts, label.group === 'bg' || (label.buyerId != null && bonusBuyerIds.has(label.buyerId))) : [];
+    const labeled = label != null ? searchLabeled(t, label, guessable, label.group === 'bg' || (label.buyerId != null && bonusBuyerIds.has(label.buyerId))) : [];
     if (labeled.length > 0) { out.push({ txnId: t.id, buyerId: label!.buyerId, aliased: true, fromGroup: true, options: labeled.slice(0, DEPOSIT_MAX_OPTIONS) }); continue; }
-    const pool = alias != null ? openPayouts.filter(p => p.buyerId === alias) : openPayouts;
+    const pool = alias != null ? guessable.filter(p => p.buyerId === alias) : guessable;
     const A = t.amountCents;
     const done = (options: DepositOption[]) => { const s: DepositSuggestion = { txnId: t.id, buyerId: alias, aliased: alias != null, options: options.slice(0, DEPOSIT_MAX_OPTIONS) }; out.push(s); return s; };
     // 4-0. a group's payment of exactly this amount: its own orders, no guessing
@@ -1197,7 +1201,8 @@ export const CERTAIN_DEPOSIT_DAYS = 30;
 
 /**
  * An option that needs neither autoMatch nor a group payment record: a known payee, exactly one option, exact (a payment, one
- * order, a batch, a subset or a BuyingGroup bonus; never a near miss, never a shortfall), every order paid by the group itself
+ * order, a batch or a BuyingGroup bonus; never a near miss, never a shortfall, never a subset: one subset that adds up is
+ * still a guess at which orders were paid), every order paid by the group itself
  * (`groupPaid`, a real paid day) 0-30 days before the deposit, and none of its orders in another open deposit's options (`contended`).
  */
 export function certainDepositOption(
@@ -1205,7 +1210,7 @@ export function certainDepositOption(
 ): DepositOption | null {
   if (!s.aliased || s.options.length !== 1) return null;
   const o = s.options[0];
-  if (o.how === 'near' || o.shortfallCents !== 0 || o.parts.length === 0) return null;
+  if (o.how === 'near' || o.how === 'subset' || o.shortfallCents !== 0 || o.parts.length === 0) return null;
   for (const p of o.parts) {
     const m = payouts.get(p.orderId);
     if (!m || m.groupPaid !== true || contended(p.orderId)) return null;

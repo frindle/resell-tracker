@@ -345,3 +345,28 @@ test('bfmr day payments: one per day with per-order cents, a day with an unlinke
   assert.deepEqual(days.map(d => [d.ref, d.amountCents, d.exact]), [['bfmr-2027-03-01', 19050, true], ['bfmr-2027-03-02', 6500, false]]);
   assert.deepEqual(days[0].orders, [{ orderId: 1, cents: 10050 }, { orderId: 2, cents: 4500 }, { orderId: 3, cents: 4500 }]);
 });
+
+// ---- only what is known: a listed order is matched through its payment, and a subset is never certain ----
+test('listed orders: an order a payment lists is not guessed into another deposit by amount; unlisted orders still are', () => {
+  const ps = [gpo(201, '2027-03-01', 30000), gpo(202, '2027-03-01', 20000), gpo(203, '2027-03-02', 50000)];
+  const pay = gp({ id: 21, paidDay: '2027-03-01', orders: [{ orderId: 201, cents: 30000 }, { orderId: 202, cents: 20000 }] });
+  // the payment's own total matches its orders
+  assert.deepEqual(suggestDeposits([dep(50000, '2027-03-03', FAKE)], DEP, ps, FG, [pay])[0].options.map(o => [o.how, o.parts.map(p => p.orderId)]),
+    [['payment', [201, 202]]]);
+  // a deposit of one listed order's amount is not put on it; 30000 fits nothing else
+  assert.equal(suggestDeposits([dep(30000, '2027-03-03', FAKE)], DEP, ps, FG, [pay])[0], undefined);
+  // without the payment record the same deposit is the old single-order guess
+  assert.equal(suggestDeposits([dep(30000, '2027-03-03', FAKE)], DEP, ps, FG, [])[0].options[0].parts[0].orderId, 201);
+  // 203 is listed by no payment: still found by amount
+  assert.deepEqual(suggestDeposits([dep(50000, '2027-03-04', FAKE)], DEP, [ps[2]], FG, [pay])[0].options.map(o => o.parts.map(p => p.orderId)), [[203]]);
+  // a subset mixing a listed order with an unlisted one is not offered
+  assert.equal(suggestDeposits([dep(80000, '2027-03-04', FAKE)], DEP, ps, FG, [pay])[0], undefined);
+});
+
+test('certain: one subset that adds up is still a guess, so it is suggested, never certain', () => {
+  const ps = [gpo(301, '2027-03-01', 2000), gpo(302, '2027-03-02', 3000), gpo(303, '2027-03-03', 9000)];
+  const t = dep(5000, '2027-03-05', FAKE);
+  const s = suggestDeposits([t], DEP, ps, FG)[0];
+  assert.deepEqual(s.options.map(o => [o.how, o.parts.map(p => p.orderId)]), [['subset', [301, 302]]]);
+  assert.equal(certainDepositOption(asSuggestion(s), t.postedDate, byId(ps), () => false), null);
+});
