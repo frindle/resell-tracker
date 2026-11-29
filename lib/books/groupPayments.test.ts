@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { suggestDeposits, depositAutoOption, certainDepositOption, subsetSums, SUBSET_HIT_CAP, type MatchPayout, type MatchTxn, type MatchGroupPayment, type DepositSuggestion } from './match.ts';
-import { paymentDay, cardNetPrice, commonBuyerId, dayOf, bfmrBatches, bfmrDayPayments, type BfmrPaidRes } from '../groupPaymentDay.ts';
+import { paymentDay, cardNetPrice, commonBuyerId, dayOf, bfmrBatches, bfmrDayPayments, bfmrPaidCents, type BfmrPaidRes } from '../groupPaymentDay.ts';
 
 const DEP = new Set([2]);
 let nid = 900;
@@ -108,6 +108,46 @@ test('bfmr batch: total_payout only where amount_paid is absent, and said so; an
   assert.equal(b.orders.reduce((a, o) => a + o.cents, 0), 7500); // the unlinked 10.00 is in the total only
   assert.equal(paidByOrder.has(1), false); // fallback is not an actual paid amount
   assert.equal(paidByOrder.get(2), 2500);
+});
+
+test('bfmr batch: amount_paid is the whole package\'s payment, counted once and split by what each item was worth', () => {
+  // BFMR puts one package's payment on every item in it: three items in one box all read 4118.00
+  const { batches, paidByOrder } = bfmrBatches([
+    res(1, '2027-03-01', 4118, [[1, 3]], { box: 'pkg-1', weight: 1164 }),
+    res(2, '2027-03-01', 4118, [[2, 3]], { box: ' PKG-1 ', weight: 1173 }),
+    res(3, '2027-03-01', 4118, [[3, 2]], { box: 'pkg-1', weight: 578 }),
+    res(4, '2027-03-01', 264, [[4, 3]], { box: 'pkg-2', weight: 264 }),
+  ]);
+  const b = batches.find(x => x.ref === 'bfmr:2027-03-01')!;
+  assert.equal(b.amountCents, 438200); // 4118 + 264, not 4118 x 3 + 264
+  assert.deepEqual(b.orders, [{ orderId: 1, cents: 164437 }, { orderId: 2, cents: 165708 }, { orderId: 3, cents: 81655 }, { orderId: 4, cents: 26400 }]);
+  assert.equal(paidByOrder.get(3), 81655);
+});
+
+test('bfmr package: a short receipt lands on its own item; equal amounts in two packages, or with no package, are added', () => {
+  const short = bfmrPaidCents([
+    res(5, '2027-03-02', 2471, [[5, 3]], { box: 'pkg-3', weight: 1887 }),
+    res(6, '2027-03-02', 2471, [[6, 3]], { box: 'pkg-3', weight: 584 }), // 2 of 3 received
+  ]);
+  assert.deepEqual([short.get(5), short.get(6)], [188700, 58400]);
+  const two = bfmrPaidCents([res(7, '2027-03-02', 599, [[7, 1]], { box: 'pkg-4' }), res(8, '2027-03-02', 599, [[8, 1]], { box: 'pkg-5' })]);
+  assert.deepEqual([two.get(7), two.get(8)], [59900, 59900]);
+  const none = bfmrPaidCents([res(9, '2027-03-02', 50, [[9, 1]]), res(10, '2027-03-02', 50, [[10, 1]])]);
+  assert.deepEqual([none.get(9), none.get(10)], [5000, 5000]);
+  // the same package paid on two days is two payments
+  const days = bfmrPaidCents([res(11, '2027-03-02', 80, [[11, 1]], { box: 'pkg-6' }), res(12, '2027-03-03', 80, [[12, 1]], { box: 'pkg-6' })]);
+  assert.deepEqual([days.get(11), days.get(12)], [8000, 8000]);
+});
+
+test('bfmr package: with no received value the split falls back to total_payout, then quantity', () => {
+  const byPayout = bfmrPaidCents([
+    res(1, '2027-03-04', 300, [[1, 1]], { box: 'pkg-7', totalPayout: 100 }),
+    res(2, '2027-03-04', 300, [[2, 1]], { box: 'pkg-7', totalPayout: 200 }),
+  ]);
+  assert.deepEqual([byPayout.get(1), byPayout.get(2)], [10000, 20000]);
+  const byQty = bfmrPaidCents([res(3, '2027-03-04', 300, [[3, 1]], { box: 'pkg-8' }), res(4, '2027-03-04', 300, [[4, 2]], { box: 'pkg-8' })]);
+  assert.deepEqual([byQty.get(3), byQty.get(4)], [10000, 20000]);
+  assert.equal(bfmrPaidCents([res(5, '2027-03-04', 0, [[5, 1]], { box: 'pkg-9' })]).size, 0);
 });
 
 test('bfmr batch: a batch paid across midnight is also offered as the two days together', () => {

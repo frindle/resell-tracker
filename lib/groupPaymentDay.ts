@@ -49,14 +49,52 @@ export type BfmrPaidRes = {
   /** total_payout, dollars: used only when amount_paid is absent. */
   totalPayout: number | null;
   links: { orderId: number; quantity: number }[];
+  /** The package's tracking number: BFMR's amount_paid is the whole package's payment, repeated on each item in it. */
+  box?: string | null;
+  /** What the item was worth as received (payout_price x qty_received), dollars: its share of a package's payment. */
+  weight?: number | null;
 };
 export type BfmrBatch = { ref: string; day: string; amountCents: number; orders: { orderId: number; cents: number }[]; usedPayoutFallback: boolean };
 
 const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
 /**
- * BFMR pays the reservations paid on one day as one batch: the batch total is the sum of their amount_paid (total_payout only
- * for a reservation without amount_paid). Each reservation's cents go to its linked orders by quantity; a reservation whose links
+ * BFMR's amount_paid is per package, not per item: every item shipped in one package and paid on one day carries the package's
+ * whole payment. So items with the same package, day and amount_paid share that amount once, split by what each was worth as
+ * received (weight, then total_payout, then quantity); an item with its own amount (an adjustment line) or no package counts alone.
+ * Returns cents per reservation id, for reservations with a positive amount_paid only.
+ */
+export function bfmrPaidCents(rs: BfmrPaidRes[]): Map<number, number> {
+  const out = new Map<number, number>();
+  const boxes = new Map<string, { cents: number; items: BfmrPaidRes[] }>();
+  for (const r of rs) {
+    if (r.amountPaid == null || !(r.amountPaid > 0)) continue;
+    const cents = Math.round(r.amountPaid * 100);
+    const box = String(r.box ?? '').trim().toUpperCase();
+    if (!box) { out.set(r.id, cents); continue; }
+    const k = JSON.stringify([r.day, box, cents]);
+    (boxes.get(k) ?? boxes.set(k, { cents, items: [] }).get(k)!).items.push(r);
+  }
+  const pos = (n: number | null | undefined) => (n != null && n > 0 ? n : 0);
+  for (const { cents, items } of boxes.values()) {
+    const sorted = [...items].sort((a, b) => a.id - b.id);
+    let w = sorted.map(r => pos(r.weight) || pos(r.totalPayout) || pos(r.qty));
+    const sum = w.reduce((a, x) => a + x, 0);
+    if (!(sum > 0)) w = sorted.map(() => 1);
+    const total = sum > 0 ? sum : sorted.length;
+    let given = 0;
+    sorted.forEach((r, i) => {
+      const share = i === sorted.length - 1 ? cents - given : Math.floor(cents * w[i] / total);
+      given += share;
+      out.set(r.id, share);
+    });
+  }
+  return out;
+}
+
+/**
+ * BFMR pays the reservations paid on one day as one batch: the batch total is the sum of their amount_paid, each package's
+ * counted once (bfmrPaidCents; total_payout only for a reservation without amount_paid). Each reservation's cents go to its linked orders by quantity; a reservation whose links
  * do not cover its quantity adds to the total but to no order, so that batch is not exact. `paidByOrder` is what BFMR actually
  * paid per order (only orders whose reservations are all paid, with amount_paid, and fully linked). date_paid is a timestamp,
  * so a batch that crosses midnight is also offered as the two days together (day = the later one).
@@ -66,11 +104,11 @@ export function bfmrBatches(rs: BfmrPaidRes[]): { batches: BfmrBatch[]; paidByOr
   const days = new Map<string, Day>();
   const paidByOrder = new Map<number, number>();
   const unclean = new Set<number>();
+  const paidCents = bfmrPaidCents(rs);
   for (const r of rs) {
-    const hasPaid = r.amountPaid != null && r.amountPaid > 0;
-    const dollars = hasPaid ? r.amountPaid! : r.totalPayout != null && r.totalPayout > 0 ? r.totalPayout : null;
-    if (dollars == null) continue;
-    const cents = Math.round(dollars * 100);
+    const hasPaid = paidCents.has(r.id);
+    const cents = hasPaid ? paidCents.get(r.id)! : r.totalPayout != null && r.totalPayout > 0 ? Math.round(r.totalPayout * 100) : null;
+    if (cents == null) continue;
     const d = days.get(r.day) ?? days.set(r.day, { cents: 0, fallback: false, orders: new Map() }).get(r.day)!;
     d.cents += cents;
     if (!hasPaid) d.fallback = true;
