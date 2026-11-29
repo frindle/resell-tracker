@@ -32,7 +32,10 @@ export default function DarkbloomPurchase({ order, onDone }: { order: DarkbloomF
   const [machines, setMachines] = useState<{ id: string; label: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [editing, setEditing] = useState(false);
   const marked = order.darkbloomCategory != null;
+  // Already in bloom-ledger with nothing left to push: one line saying so; Change opens the controls again.
+  const sent = marked && order.bloomEntryId != null && !order.bloomPushNote;
 
   useEffect(() => {
     if (category !== 'hardware') return;
@@ -44,12 +47,22 @@ export default function DarkbloomPurchase({ order, onDone }: { order: DarkbloomF
     try {
       const r = await fetch('/api/orders/darkbloom', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [order.id], ...body }) });
       const d = await r.json();
-      if (d.error) setErr(d.error); else onDone();
+      if (d.error) setErr(d.error); else { setEditing(false); onDone(); }
     } catch (e) { setErr(String(e)); } finally { setBusy(false); }
   }
 
   const status = statusText(order);
   if (!offersDarkbloom(order)) return <span className="text-xs text-gray-600" title="Assigned to a group, so not a Darkbloom purchase">—</span>;
+  if (sent && !editing) {
+    const label = CATEGORIES.find(([v]) => v === order.darkbloomCategory)?.[1].replace(/ \(.*\)$/, '') ?? order.darkbloomCategory;
+    return (
+      <div className="flex items-center gap-2 text-xs whitespace-nowrap">
+        <span className="text-emerald-400">✓ Sent to bloom-ledger</span>
+        <span className="text-gray-500">{label} · entry {order.bloomEntryId}</span>
+        <button onClick={() => setEditing(true)} className="text-blue-400 hover:underline">Change</button>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
       <select value={category} onChange={e => setCategory(e.target.value)} disabled={busy} className="bg-gray-900 border border-gray-700 rounded px-1.5 py-1 text-gray-200" aria-label="Darkbloom category">
@@ -67,7 +80,8 @@ export default function DarkbloomPurchase({ order, onDone }: { order: DarkbloomF
       </button>
       {marked && <button disabled={busy} onClick={() => send({ action: 'unmark' })} className="bg-gray-700 hover:bg-gray-600 disabled:opacity-40 text-white px-2.5 py-1 rounded">Not Darkbloom</button>}
       {marked && order.bloomEntryId == null && <button disabled={busy} onClick={() => send({ action: 'items' })} className="text-blue-400 hover:underline disabled:opacity-40">Fetch item details</button>}
-      {status && <span className="text-gray-400">{status}</span>}
+      {sent && <button disabled={busy} onClick={() => setEditing(false)} className="text-gray-400 hover:underline disabled:opacity-40">Cancel</button>}
+      {status && <span className="basis-full text-gray-400">{status}</span>}
       {err && <span className="text-red-400">{err}</span>}
     </div>
   );

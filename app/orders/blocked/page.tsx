@@ -20,7 +20,11 @@ type BlockedOrder = {
   buyerId: number | null;
   buyer: { name: string } | null;
   createdAt: string;
+  /** Bank rows already linked to the order: its charge, a Personal link that remembers it, or a Darkbloom cost. */
+  charges: { txnId: number; postedDate: string; kind: string; cents: number }[];
 };
+
+const CHARGE_LABEL: Record<string, string> = { order_charge: 'charge', personal: 'Personal', darkbloom_cost: 'Darkbloom' };
 
 function fmt(n: number) {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
@@ -158,6 +162,7 @@ export default function BlockedOrdersPage() {
                 <th className="px-3 py-2 text-left">Date</th>
                 <th className="px-3 py-2 text-left">Item</th>
                 <th className="px-3 py-2 text-right">Cost</th>
+                <th className="px-3 py-2 text-left">Bank</th>
                 <th className="px-3 py-2 text-left">Address</th>
                 <th className="px-3 py-2 text-left">Matched pattern</th>
                 <th className="px-3 py-2 text-left">Darkbloom</th>
@@ -176,15 +181,24 @@ export default function BlockedOrdersPage() {
                   <td className="px-3 py-2 text-gray-300">{o.platform}</td>
                   <td className="px-3 py-2 font-mono text-xs"><Link href={`/orders/${o.id}`} className="text-blue-400 hover:underline">{o.orderNumber ?? `#${o.id}`}</Link></td>
                   <td className="px-3 py-2 text-gray-400 text-xs whitespace-nowrap">{fmtDate(o.orderDate)}</td>
-                  <td className="px-3 py-2 text-gray-300 max-w-xs truncate" title={o.itemDescription ?? ''}>{o.itemDescription ?? '—'}</td>
+                  <td className="px-3 py-2 text-gray-300 max-w-[14rem] truncate" title={o.itemDescription ?? ''}>{o.itemDescription ?? '—'}</td>
                   <td className="px-3 py-2 text-right text-gray-300">{fmt(o.cost)}</td>
-                  <td className="px-3 py-2 text-gray-400 text-xs max-w-xs truncate" title={o.shippingAddress ?? ''}>{o.shippingAddress ?? '—'}</td>
-                  <td className="px-3 py-2">
-                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-yellow-900/50 text-yellow-300 font-mono">
+                  <td className="px-3 py-2 text-xs whitespace-nowrap">
+                    {(o.charges ?? []).length === 0 ? <span className="text-gray-600">not linked</span> : (o.charges ?? []).map(c => (
+                      <div key={`${c.txnId}:${c.kind}`} title={`Bank row t#${c.txnId}, ${c.postedDate}`}>
+                        <span className="text-emerald-400">{CHARGE_LABEL[c.kind] ?? c.kind}</span>{' '}
+                        <span className="text-gray-400">{fmt(c.cents / 100)}</span>{' '}
+                        <span className="text-gray-600">t#{c.txnId}</span>
+                      </div>
+                    ))}
+                  </td>
+                  <td className="px-3 py-2 text-gray-400 text-xs max-w-[12rem] truncate" title={o.shippingAddress ?? ''}>{o.shippingAddress ?? '—'}</td>
+                  <td className="px-3 py-2 max-w-[9rem]">
+                    <span className="block truncate px-1.5 py-0.5 rounded text-xs font-medium bg-yellow-900/50 text-yellow-300 font-mono" title={o.blockedAddressPattern ?? ''}>
                       {o.blockedAddressPattern}
                     </span>
                   </td>
-                  <td className="px-3 py-2"><DarkbloomPurchase order={o} onDone={load} /></td>
+                  <td className="px-3 py-2 min-w-[17rem]"><DarkbloomPurchase order={o} onDone={load} /></td>
                 </tr>
               ))}
             </tbody>

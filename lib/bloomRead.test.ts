@@ -56,3 +56,14 @@ test('summary: nothing to read is ok; a missing entry is unavailable; worst stat
   assert.equal(summarizeReads([none, stale]).state, 'stale');
   assert.equal(summarizeReads([none, good]).state, 'ok');
 });
+
+test('a recent good figure is served while a new read runs; a failed, empty-handed or old one is not', async () => {
+  const { canServeWhileRefreshing, READ_SERVE_STALE_MS } = await import('./bloomRead.ts');
+  const money = { month: '2027-03', grossCents: 100, otherIncomeCents: 0, feesCents: 0, costsCents: 0, netCents: 100 };
+  const good: ReadEntry = { good: money, goodAt: T0, checkedAt: T0, failed: false };
+  assert.equal(canServeWhileRefreshing(good, T0 + READ_TTL_MS + 1), true);
+  assert.equal(canServeWhileRefreshing(good, T0 + READ_SERVE_STALE_MS + 1), false);
+  assert.equal(canServeWhileRefreshing({ ...good, failed: true }, T0 + READ_TTL_MS + 1), false);
+  assert.equal(canServeWhileRefreshing({ good: null, goodAt: null, checkedAt: T0, failed: false }, T0 + 1), false);
+  assert.equal(canServeWhileRefreshing(undefined, T0), false);
+});

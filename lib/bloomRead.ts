@@ -19,6 +19,11 @@ export type BloomStatus = { state: BloomState; /** ISO time of the figure shown,
 
 export const READ_TTL_MS = 5 * 60_000;
 export const READ_FAIL_TTL_MS = 60_000;
+/** A good figure this recent is shown at once while a new read runs in the background (the ledger can take 10-30 s to
+ *  tally a month, longer right after it restarts). Older than this, the page waits for the read. */
+export const READ_SERVE_STALE_MS = 30 * 60_000;
+/** How long one live read may take before it counts as failed. */
+export const READ_TIMEOUT_MS = 30_000;
 
 export function isEmptyMoney(v: InvoiceMoney): boolean {
   return v.grossCents === 0 && v.otherIncomeCents === 0 && v.netCents === 0;
@@ -37,6 +42,12 @@ export function applyRead(prev: ReadEntry | undefined, outcome: ReadOutcome, now
 /** Whether the entry is recent enough to skip a new read. A failure is retried sooner. */
 export function isFresh(e: ReadEntry | undefined, now: number): boolean {
   return !!e && now - e.checkedAt < (e.failed ? READ_FAIL_TTL_MS : READ_TTL_MS);
+}
+
+/** Whether a page can use this entry now and let the new read finish in the background: the last read succeeded and its
+ *  figure is under READ_SERVE_STALE_MS old. A failed entry is never served this way, so its "could not be read" note stays. */
+export function canServeWhileRefreshing(e: ReadEntry | undefined, now: number): boolean {
+  return !!e && !e.failed && !!e.good && e.goodAt != null && now - e.goodAt < READ_SERVE_STALE_MS;
 }
 
 /** The figure to count in the P&L: the last good one, even when the latest read failed; null when there is none or it is empty. */
