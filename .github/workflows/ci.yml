@@ -50,6 +50,24 @@ jobs:
         env:
           DATABASE_URL: file:./ci.db
 
+      - name: Books DB tests
+        run: npm run test:books-db
+
+      - name: BG returns DB tests
+        run: npm run test:bg-returns-db
+
+      - name: Expected delivery DB tests
+        run: npm run test:expected-delivery-db
+
+      - name: Order returns check
+        run: npm run test:order-returns-check
+
+      # A test file that no npm script names never runs, so a failure in it goes unseen.
+      - name: Every test file is run by a script
+        run: |
+          missing=$(git ls-files '*.test.ts' '*.test.js' '*.test.mjs' '*.check.ts' | grep -v '^sidecar/' | while read -r f; do grep -qF "$f" package.json || echo "$f"; done)
+          if [ -n "$missing" ]; then echo "Test files that no npm script runs:"; echo "$missing"; exit 1; fi
+
       - name: Sidecar tests
         working-directory: sidecar
         run: |
