@@ -163,6 +163,10 @@ export default function BankPage() {
       <p className="text-sm text-gray-400">Read-only feed from SimpleFIN Bridge, plus OFX/QFX file upload for any bank it cannot reach. Accepting a suggestion links the transaction; it posts to the books only when bank posting is on (Reconcile tab). Ignore is for accounts that are not in your books; on a mapped account use Personal.</p>
       {!ov.encryptionConfigured && <div className="text-sm text-amber-300 border border-amber-700 rounded-md p-3">The server has no valid <code>EXTENSION_DATA_KEY</code> (64 hex characters), so a SimpleFIN connection cannot be saved. File upload still works.</div>}
       {msg && <div className="text-xs text-gray-400 break-all">{msg}</div>}
+      {/* A failed row action used to show only up here, out of sight of the row: repeat it where it is seen. */}
+      {msg && / failed: /.test(msg) && <div role="alert" className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] text-sm text-red-200 bg-red-950 border border-red-700 rounded-md px-3 py-2 shadow-lg flex gap-3">
+        <span className="break-words">{msg}</span><button className="text-red-300" aria-label="Dismiss" onClick={() => setMsg('')}>×</button>
+      </div>}
 
       <div className="space-y-2">
         <h2 className="text-sm font-medium text-white">SimpleFIN</h2>

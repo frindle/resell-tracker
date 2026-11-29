@@ -48,7 +48,7 @@ export default function RowActions({ t, h, inline = false }: { t: Txn; h: RowHan
       <button className="text-blue-400 block" onClick={() => startRule(t)}>Make a rule from this</button>
       {t.amountCents < 0 && t.mapped && <button className="text-blue-400 block" onClick={() => startCost(t)}>Make a cost entry</button>}
       {t.amountCents !== 0 && <button className="text-blue-400 block" onClick={() => startSplit(t)}>Split into parts</button>}
-      <div className="text-gray-500 max-w-56">{t.amountCents < 0 ? 'Pays part or all of one order.' : 'Part or all of a return\'s refund.'}</div>
+      <div className="text-gray-500 max-w-56">{t.amountCents < 0 ? 'Pays part or all of one order.' : 'A return\'s refund, or the sale\'s payment for an order with no return (marks a direct sale paid).'}</div>
       {t.mapped
         ? <>
             <div className="text-amber-300 max-w-56">This account is in your books. Ignoring hides real money; use Personal or link it. Duplicates only.</div>
