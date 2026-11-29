@@ -510,8 +510,12 @@ export type MatchAction =
   | { action: 'reset' }
   /** Split an open row into parts (order / return, Personal, cost entry) that add up to its amount. `parts` is checked by checkSplit. */
   | { action: 'split'; parts: unknown }
-  /** Link a credit to payout orders by hand (any number of orders; the deposit may cover less than they are owed). */
-  | { action: 'deposit'; orderIds: number[] }
+  /**
+   * Link a credit to payout orders by hand (any number of orders; the deposit may cover less than they are owed). `parts`
+   * (optional) gives each order's cents, for a group payment that paid part of an order; with them, `bonusCents` is
+   * BuyingGroup's pre-scan bonus (at most 5 cents an order). Parts and bonus must add up to the deposit.
+   */
+  | { action: 'deposit'; orderIds: number[]; parts?: unknown; bonusCents?: number }
   /** One link on a mapped account (lib/books/bank/moves.ts): a Darkbloom payout, top-up or cost, or interest earned. */
   | { action: MoveAction }
   /** Classify the shortfall of a deposit linked to payouts. */
@@ -549,6 +553,15 @@ async function loadReceiptTotals(userId: number, orderIds: Set<number>): Promise
   return out;
 }
 const sameSet = (a: number[], b: number[]) => a.length === b.length && [...a].sort((x, y) => x - y).join() === [...b].sort((x, y) => x - y).join();
+
+/** Deposit parts given by hand: one { orderId, cents } per chosen order, in whole cents above 0. */
+function depositParts(raw: unknown, orderIds: number[]): DepositPart[] {
+  const ok = Array.isArray(raw) && raw.length > 0 && raw.every(p => p && typeof p === 'object'
+    && Number.isInteger((p as DepositPart).orderId) && Number.isInteger((p as DepositPart).cents) && (p as DepositPart).cents > 0);
+  const parts = ok ? (raw as DepositPart[]).map(p => ({ orderId: p.orderId, cents: p.cents })) : [];
+  if (!ok || !sameSet(parts.map(p => p.orderId), [...new Set(orderIds)])) throw new HttpError(400, 'parts: one { orderId, cents } per chosen order, in whole cents above 0');
+  return parts;
+}
 
 /** Re-run the reconcile (orders, costs, bank rows) when bank posting is on. Inside the caller's lock. */
 async function postAfterChange(userId: number) {
@@ -604,7 +617,13 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
       await writeLinks(t.id, userId, [{ txnId: t.id, kind: act.action, refId: 0, amountCents: abs }], 'matched');
     } else if (act.action === 'deposit') {
       if (!open(t)) throw new HttpError(409, 'this transaction is already linked; undo it first');
-      await linkDeposit(userId, t, act.orderIds, 'user');
+      const parts = act.parts === undefined ? undefined : depositParts(act.parts, act.orderIds ?? []);
+      // the bonus is never assumed: it is whatever the deposit holds above what the orders were paid, 0 to 5 cents an order
+      const bonus = act.bonusCents ?? 0;
+      if (bonus !== 0 && !parts) throw new HttpError(400, 'a bonus needs the parts');
+      if (parts && (!Number.isInteger(bonus) || bonus < 0 || bonus > BONUS_MAX_CENTS_PER_ORDER * parts.length)) throw new HttpError(400, `a bonus is 0 to ${BONUS_MAX_CENTS_PER_ORDER} cents an order`);
+      if (parts && t.amountCents > 0 && parts.reduce((a, p) => a + p.cents, 0) + bonus !== t.amountCents) throw new HttpError(400, 'the parts and the bonus must add up to the deposit');
+      await linkDeposit(userId, t, act.orderIds, 'user', parts, bonus, parts !== undefined);
     } else if (act.action === 'shortfall') {
       await classifyShortfall(userId, t.id, act.choice);
     } else if (act.action === 'link') {
@@ -735,7 +754,7 @@ async function splitRow(userId: number, t: { id: number; amountCents: number; ac
 }
 
 /** Link a credit to payout orders: checks the credit and the orders, shares the cash, learns the payee. Inside the caller's lock. */
-async function linkDeposit(userId: number, t: { id: number; amountCents: number; description: string; account: { creditCardId: number | null; ledgerAccountId: number | null } }, orderIds: number[], by: string, exact?: DepositPart[], bonusCents?: number) {
+async function linkDeposit(userId: number, t: { id: number; amountCents: number; description: string; account: { creditCardId: number | null; ledgerAccountId: number | null } }, orderIds: number[], by: string, exact?: DepositPart[], bonusCents?: number, strict = false) {
   if (t.amountCents <= 0) throw new HttpError(400, 'a deposit is a credit');
   if (t.account.ledgerAccountId == null || t.account.creditCardId != null) throw new HttpError(409, 'this account is not a bank account in your books; map it first');
   const ids = [...new Set(orderIds ?? [])];
@@ -746,6 +765,8 @@ async function linkDeposit(userId: number, t: { id: number; amountCents: number;
   // a negative part (a fee clawed back from an order an earlier deposit paid) needs only a paid order, whose open amount is spent
   const clawback = new Set((exact ?? []).filter(e => e.cents < 0).map(e => e.orderId));
   if (picks.some((p, i) => !p || (p.openCents <= 0 && !clawback.has(ids[i])))) throw new HttpError(409, 'one of those orders is not paid and waiting for a deposit');
+  // parts given by hand are used as given or refused, never spread pro rata instead
+  if (strict && exact?.some(e => e.cents > by2.get(e.orderId)!.openCents)) throw new HttpError(409, 'a part is more than that order is still owed');
   await writeDepositLinks(userId, t.id, t.amountCents, t.description, picks as MatchPayout[], by, exact, bonusCents);
 }
 
