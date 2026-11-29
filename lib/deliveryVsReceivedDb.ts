@@ -32,11 +32,21 @@ export async function loadDeliveryVsReceived(uid: number | null, orders: readonl
       : Promise.resolve([] as DeliveryRow[]),
     prisma.orderCommitmentLink.findMany({
       where: { orderId: { in: ids } },
-      select: { orderId: true, commitment: { select: { count: true, fulfilled: true, fulfilledAt: true } } },
+      select: { orderId: true, commitment: { select: { id: true, count: true, fulfilled: true, fulfilledAt: true } } },
     }),
     prisma.orderBfmrLink.findMany({ where: { orderId: { in: ids } }, select: { orderId: true, reservation: { select: { status: true } } } }),
     prisma.orderBigSkyLink.findMany({ where: { orderId: { in: ids } }, select: { orderId: true } }),
   ]);
+
+  // Units linked to each of those commitments from every order, not only these: a full commitment with more units
+  // linked than it holds cannot say which orders it counted.
+  const commitmentIds = [...new Set(bgLinks.map(l => l.commitment.id))];
+  const linkedUnits = new Map(
+    (commitmentIds.length
+      ? await prisma.orderCommitmentLink.groupBy({ by: ['commitmentId'], where: { commitmentId: { in: commitmentIds } }, _sum: { quantity: true } })
+      : []
+    ).map(g => [g.commitmentId, g._sum.quantity ?? 0]),
+  );
 
   const bigSkyOrderIds = new Set(bigSkyLinks.map(l => l.orderId));
   const wantsBigSky = orders.some(o => bigSkyOrderIds.has(o.id) || /big\s*sky/i.test(o.buyer?.name ?? ''));
@@ -63,7 +73,7 @@ export async function loadDeliveryVsReceived(uid: number | null, orders: readonl
       bfmrReceived: o.bfmrReceived,
       bfmrStatus: o.bfmrStatus,
       reservationStatuses: bf.map(l => l.reservation.status),
-      commitments: bg.map(l => l.commitment),
+      commitments: bg.map(l => ({ ...l.commitment, linked: linkedUnits.get(l.commitment.id) ?? 0 })),
       bigSkyScanDates: mine.map(f => { const d = new Date(f.date); return Number.isFinite(d.getTime()) ? d : null; }),
     });
     out.set(o.id, deliveryVsReceived({ trackingNumbers: numbers, rows, received, now, orderDate: o.orderDate ? new Date(o.orderDate) : null }));

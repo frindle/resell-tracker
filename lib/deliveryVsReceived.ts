@@ -286,7 +286,8 @@ export const bfmrStatusReceived = (s: string | null | undefined) => BFMR_RECEIVE
  * What the group says about receiving the order.
  * BFMR: only a flag and a status, no received date.
  * BG: commitment-level counts; fully filled = received (at the date the sync first saw it filled), none filled =
- *   not yet, partly filled = unknown (cannot tell which order's units were counted).
+ *   not yet, partly filled = unknown (cannot tell which order's units were counted). A full commitment with more units
+ *   linked to it than it holds (`linked`, every order's units) is unknown too: some linked units were not counted.
  * BigSky: a scan whose box carries one of the order's tracking numbers = received on the scan's date.
  */
 export function groupReceiptFor(
@@ -295,7 +296,7 @@ export function groupReceiptFor(
     bfmrReceived?: boolean | null;
     bfmrStatus?: string | null;
     reservationStatuses?: readonly string[];
-    commitments?: readonly { fulfilled: number; count: number; fulfilledAt: Date | null }[];
+    commitments?: readonly { fulfilled: number; count: number; fulfilledAt: Date | null; linked?: number }[];
     bigSkyScanDates?: readonly (Date | null)[];
   },
 ): GroupReceipt {
@@ -313,7 +314,7 @@ export function groupReceiptFor(
   }
   const cs = facts.commitments ?? [];
   if (!cs.length) return { state: 'unknown', group };
-  if (cs.every(c => c.count > 0 && c.fulfilled >= c.count)) {
+  if (cs.every(c => c.count > 0 && c.fulfilled >= c.count && (c.linked ?? 0) <= c.count)) {
     const times = cs.map(c => c.fulfilledAt).filter((d): d is Date => !!d).map(d => d.getTime());
     return { state: 'received', group, at: times.length ? new Date(Math.max(...times)) : null };
   }
