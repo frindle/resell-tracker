@@ -7,11 +7,14 @@ import { classifyActionOrders, ACTION_WINDOW_DAYS, type ActionGroups, type Actio
 import { openDepositShortfalls } from './books/payoutReview.ts';
 import { loadDeliveryVsReceived } from './deliveryVsReceivedDb';
 import { OPEN_RETURN_STATUSES } from './returnStatus.ts';
+import { getOwnerUserId } from './owner.ts';
+import { mineUserWhere, mineAnd } from './digestScope.ts';
 
 // Hourly: posts count-only lines for the homelab digest email's "Resell"
 // section (see lib/digestLines.ts). Does nothing unless DIGEST_QUEUE_URL and
-// DIGEST_QUEUE_TOKEN are both set. Counts cover every user; this is a
-// one-household install.
+// DIGEST_QUEUE_TOKEN are both set. The digest is the owner's view (getOwnerUserId
+// / lib/digestScope.ts): their rows plus untagged (null-user) rows, never another
+// household member's. Infra-wide counts with no user (inbox triage) stay global.
 
 const TICK_MS = 60 * 60 * 1000;
 
@@ -28,17 +31,17 @@ const waitingToShip = {
 // Orders whose purchase limit resets on the day after `day` (see lib/resetLines.ts). Amazon and Walmart count
 // from the order time, Costco from the eGift email's delivery time. Per-item titles come from the Amazon
 // package captures when they have them.
-export async function resetOrdersFor(day: string): Promise<ResetOrder[]> {
+export async function resetOrdersFor(day: string, ownerId: number | null): Promise<ResetOrder[]> {
   const r = resetRanges(day);
   const rows = await prisma.order.findMany({
-    where: {
+    where: mineAnd(ownerId, {
       cancelled: false,
       OR: [
         { platform: 'Amazon', orderedAt: { gte: r.Amazon.from, lt: r.Amazon.to } },
         { platform: 'Walmart', orderedAt: { gte: r.Walmart.from, lt: r.Walmart.to } },
         { platform: 'Costco', egiftDeliveredAt: { gte: r.Costco.from, lt: r.Costco.to } },
       ],
-    },
+    }),
     select: {
       platform: true, itemDescription: true, cancelled: true, orderedAt: true, egiftDeliveredAt: true,
       packages: { where: { itemsKnown: true }, select: { itemsJson: true } },
@@ -58,8 +61,8 @@ export async function resetOrdersFor(day: string): Promise<ResetOrder[]> {
 
 const STALE_RETURN_DAYS = 14; // as lib/deadlineReminders.ts
 
-// Orders that need a person (lib/orderActions.ts), across every user. Reads only.
-export async function actionGroupsFor(now: Date): Promise<ActionGroups> {
+// Orders that need a person (lib/orderActions.ts), scoped to the owner. Reads only.
+export async function actionGroupsFor(now: Date, ownerId: number | null): Promise<ActionGroups> {
   const since = new Date(now.getTime() - ACTION_WINDOW_DAYS * 86400000);
   const staleBefore = new Date(now.getTime() - STALE_RETURN_DAYS * 86400000);
   const links = await prisma.bankMatch.findMany({ where: { kind: { in: ['payout', 'payout_shortfall'] } } });
@@ -69,7 +72,7 @@ export async function actionGroupsFor(now: Date): Promise<ActionGroups> {
   // "More coming" clears nothing, so it stays on the list until it arrives.
   for (const l of links) if (l.kind === 'payout_shortfall' && l.note === 'shortfall:more') shortfalls.set(l.refId, (shortfalls.get(l.refId) ?? 0) + l.amountCents);
   const rows = await prisma.order.findMany({
-    where: { cancelled: false, ignoredByRule: false, blockedAddressPattern: null, OR: [{ orderDate: { gte: since } }, { id: { in: [...shortfalls.keys()] } }] },
+    where: mineAnd(ownerId, { cancelled: false, ignoredByRule: false, blockedAddressPattern: null, OR: [{ orderDate: { gte: since } }, { id: { in: [...shortfalls.keys()] } }] }),
     select: {
       id: true, userId: true, orderNumber: true, platform: true, buyerId: true, orderDate: true, cost: true, salePrice: true, salePriceSynced: true,
       bgExpectedPayout: true, bgPaidAmount: true, bgPaidAt: true, bgCredited: true, bfmrStatus: true, buyerMismatch: true, overdueAt: true,
@@ -108,17 +111,18 @@ export async function actionGroupsFor(now: Date): Promise<ActionGroups> {
   return classifyActionOrders(orders, shortfalls, now);
 }
 
-export async function countsFor(start: Date, end: Date, now: Date): Promise<DigestCounts> {
+export async function countsFor(start: Date, end: Date, now: Date, ownerId: number | null): Promise<DigestCounts> {
   const inDay = { gte: start, lt: end };
   const [byPlatform, addedWithoutCard, syncs, cardsSubmitted, waiting, pastShipBy, unseenErrors, triaged] = await Promise.all([
-    prisma.order.groupBy({ by: ['platform'], where: { createdAt: inDay, cancelled: false }, _count: { _all: true } }),
-    prisma.order.count({ where: { createdAt: inDay, cancelled: false, cardId: null } }),
-    prisma.syncEvent.aggregate({ where: { createdAt: inDay }, _count: { _all: true }, _sum: { imported: true, updated: true } }),
-    prisma.giftCard.count({ where: { ccSubmittedAt: inDay } }),
-    prisma.order.count({ where: waitingToShip }),
-    prisma.order.count({ where: { ...waitingToShip, deliveryDeadline: { lt: now } } }),
-    prisma.apiError.count({ where: { seen: false } }),
-    // Finished in the day (updatedAt is when the answer came in) and still waiting for a person.
+    prisma.order.groupBy({ by: ['platform'], where: { ...mineUserWhere(ownerId), createdAt: inDay, cancelled: false }, _count: { _all: true } }),
+    prisma.order.count({ where: { ...mineUserWhere(ownerId), createdAt: inDay, cancelled: false, cardId: null } }),
+    prisma.syncEvent.aggregate({ where: { ...mineUserWhere(ownerId), createdAt: inDay }, _count: { _all: true }, _sum: { imported: true, updated: true } }),
+    prisma.giftCard.count({ where: { ...(ownerId == null ? {} : { order: mineUserWhere(ownerId) }), ccSubmittedAt: inDay } }),
+    prisma.order.count({ where: mineAnd(ownerId, waitingToShip) }),
+    prisma.order.count({ where: mineAnd(ownerId, { ...waitingToShip, deliveryDeadline: { lt: now } }) }),
+    prisma.apiError.count({ where: { ...mineUserWhere(ownerId), seen: false } }),
+    // Finished in the day (updatedAt is when the answer came in) and still waiting for a person. Inbox triage has no
+    // user (it is the shared mailbox), so this count stays household-wide.
     prisma.inboxTriage.groupBy({ by: ['recommend'], where: { status: 'done', decision: null, updatedAt: inDay }, _count: { _all: true } }),
   ]);
   const triageBy = (r: string) => triaged.find(t => t.recommend === r)?._count._all ?? 0;
@@ -148,15 +152,18 @@ export async function runDigestLines(now: Date = new Date()): Promise<void> {
   if (!process.env.DIGEST_QUEUE_URL || !process.env.DIGEST_QUEUE_TOKEN || running) return;
   running = true;
   try {
+    // The owner's id scopes the digest to their rows plus untagged ones (lib/digestScope.ts); a failed lookup
+    // falls back to null, i.e. the old all-user counts, rather than an empty digest.
+    const ownerId = await getOwnerUserId().catch(() => null);
     // The action section is as of now whichever day is posted; a failed query costs it, not the day's counts.
-    const actions = await actionGroupsFor(now).catch(e => { console.warn('[digest-lines] action query failed:', String(e).slice(0, 160)); return undefined; });
+    const actions = await actionGroupsFor(now, ownerId).catch(e => { console.warn('[digest-lines] action query failed:', String(e).slice(0, 160)); return undefined; });
     // BG payout watcher lines, from the state the payout step saved; a failed read costs only these lines.
     const payout = await payoutDigestLines(now).catch(() => undefined);
     for (const back of daysToPost(now)) {
       const { day, start, end } = dayWindow(now, back);
-      const counts = await countsFor(start, end, now);
+      const counts = await countsFor(start, end, now, ownerId);
       // A failed reset query costs the reset lines, not the day's counts.
-      const orders = await resetOrdersFor(day).catch(e => { console.warn('[digest-lines] reset query failed:', String(e).slice(0, 160)); return null; });
+      const orders = await resetOrdersFor(day, ownerId).catch(e => { console.warn('[digest-lines] reset query failed:', String(e).slice(0, 160)); return null; });
       const { lines, needsYou } = buildDigestLines({ ...counts, ...(payout ? { payout } : {}), ...(orders ? { resets: { day, orders } } : {}), ...(actions ? { actions } : {}) });
       const r = await postDigestLines(day, lines, needsYou);
       if (r.result === 'failed') console.warn(`[digest-lines] ${day} not sent: ${r.status ?? 'no response'} ${r.error ?? ''}`.trim());
