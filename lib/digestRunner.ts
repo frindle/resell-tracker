@@ -93,7 +93,7 @@ export async function actionGroupsFor(now: Date): Promise<ActionGroups> {
   for (const [uid, list] of byUser) {
     // Only orders that could be flagged for delivery need the carrier lookup.
     const need = list.filter(o => o.trackingNumbers && !o.salePriceSynced && !o.lost);
-    const dv = await loadDeliveryVsReceived(uid, need.map(o => ({ id: o.id, trackingNumbers: o.trackingNumbers, orderDate: o.orderDate, bfmrReceived: o.bfmrReceived, bfmrStatus: o.bfmrStatus, buyer: o.buyer }))).catch(() => new Map());
+    const dv = await loadDeliveryVsReceived(uid, need.map(o => ({ id: o.id, trackingNumbers: o.trackingNumbers, orderDate: o.orderDate, bfmrReceived: o.bfmrReceived, bfmrStatus: o.bfmrStatus, bgCredited: o.bgCredited, bgPaidAt: o.bgPaidAt, bgPaidAmount: o.bgPaidAmount, buyer: o.buyer }))).catch(() => new Map());
     for (const [id, v] of dv) delivery.set(id, { state: v.delivered.state, daysSinceDelivered: v.daysSinceDelivered, lateReceipt: v.lateReceipt });
   }
   const orders: ActionOrder[] = rows.map(o => ({

@@ -285,9 +285,10 @@ export const bfmrStatusReceived = (s: string | null | undefined) => BFMR_RECEIVE
 /**
  * What the group says about receiving the order.
  * BFMR: only a flag and a status, no received date.
- * BG: commitment-level counts; fully filled = received (at the date the sync first saw it filled), none filled =
- *   not yet, partly filled = unknown (cannot tell which order's units were counted). A full commitment with more units
- *   linked to it than it holds (`linked`, every order's units) is unknown too: some linked units were not counted.
+ * BG: the order's own receipt. BG writes a receipt when it checks a package in, and the sync ties it to the order
+ *   (lib/bgReceiptAttribution.ts): in balance (`bgCredited`) or paid (`bgPaidAt`, the day BG credited it;
+ *   `bgPaidAmount`) = received, else not yet. A commitment's fulfilled count is not used: it is a count for the whole
+ *   commitment and does not say which orders' packages BG checked in.
  * BigSky: a scan whose box carries one of the order's tracking numbers = received on the scan's date.
  */
 export function groupReceiptFor(
@@ -296,7 +297,9 @@ export function groupReceiptFor(
     bfmrReceived?: boolean | null;
     bfmrStatus?: string | null;
     reservationStatuses?: readonly string[];
-    commitments?: readonly { fulfilled: number; count: number; fulfilledAt: Date | null; linked?: number }[];
+    bgCredited?: boolean | null;
+    bgPaidAt?: Date | null;
+    bgPaidAmount?: number | null;
     bigSkyScanDates?: readonly (Date | null)[];
   },
 ): GroupReceipt {
@@ -312,12 +315,7 @@ export function groupReceiptFor(
     const real = dates.filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime());
     return { state: 'received', group, at: real[0] ?? null };
   }
-  const cs = facts.commitments ?? [];
-  if (!cs.length) return { state: 'unknown', group };
-  if (cs.every(c => c.count > 0 && c.fulfilled >= c.count && (c.linked ?? 0) <= c.count)) {
-    const times = cs.map(c => c.fulfilledAt).filter((d): d is Date => !!d).map(d => d.getTime());
-    return { state: 'received', group, at: times.length ? new Date(Math.max(...times)) : null };
-  }
-  if (cs.every(c => c.fulfilled === 0)) return { state: 'not_yet', group };
-  return { state: 'unknown', group };
+  const at = facts.bgPaidAt && Number.isFinite(facts.bgPaidAt.getTime()) ? facts.bgPaidAt : null;
+  if (facts.bgCredited || at || (facts.bgPaidAmount ?? 0) > 0) return { state: 'received', group, at };
+  return { state: 'not_yet', group };
 }
