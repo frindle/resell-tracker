@@ -221,7 +221,7 @@ function SortHeader({
 /** Paid, processed or lost: the group already has the item, so its delivery is old news. */
 function pastDelivery(o: Order): boolean {
   const ps = paymentStatus(o);
-  if (ps === 'paid' || ps === 'short' || ps === 'partial' || ps === 'lost' || displayPaymentStatus(ps, o) === 'processed') return true;
+  if (ps === 'paid' || ps === 'short' || ps === 'partial' || ps === 'lost' || ps === 'returned' || displayPaymentStatus(ps, o) === 'processed') return true;
   if (o.bfmrStatus === 'processed' || (o.bgCredited && !o.salePriceSynced)) return true;
   // BFMR's own "Received" badge already says it.
   if (o.bfmrStatus === 'received' || o.bfmrStatus === 'pkg_received' || o.bfmrStatus === 'pkg received' || (o.bfmrReceived && !o.bfmrStatus)) return true;
@@ -238,6 +238,10 @@ function StatusBadges({ o }: { o: Order }) {
       {(() => {
         const ps = paymentStatus(o);
         if (ps === 'lost') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Lost</span>;
+        // Fully returned: the return badge below is the status (open return or Refunded); a plain tag only when it shows nothing.
+        if (ps === 'returned') return (o.returns ?? []).some(r => r.status === 'refunded' || OPEN_RETURN_STATUSES.includes(r.status))
+          ? null
+          : <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Returned</span>;
         if (ps === 'paid') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-green-900/50 text-green-300">Paid</span>;
         if (ps === 'short') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-amber-900/50 text-amber-300" title="BG paid in full but under the expected payout">Paid · short {fmt(o.bgShortPaid ?? 0)}</span>;
         if (ps === 'partial') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-blue-900/50 text-blue-300">Partial {o.bgPaidAmount != null ? fmt(o.bgPaidAmount) : ''}</span>;
@@ -374,7 +378,7 @@ function GroupWarningChips({ o }: { o: Order }) {
         </span>
       )}
       {/* CardCenter wants the Costco receipt and the card photo(s): at least two images. Once paid, nothing is left to send. */}
-      {!o.cancelled && paymentStatus(o) !== 'paid' && /costco/i.test(o.platform) && /card\s*center/i.test(o.buyer?.name ?? '') && o._count != null && o._count.attachments < 2 && (
+      {!o.cancelled && paymentStatus(o) !== 'paid' && paymentStatus(o) !== 'returned' && /costco/i.test(o.platform) && /card\s*center/i.test(o.buyer?.name ?? '') && o._count != null && o._count.attachments < 2 && (
         <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-red-900/50 text-red-300 w-fit" title={`CardCenter Costco order has ${o._count.attachments} image${o._count.attachments === 1 ? '' : 's'}; needs at least 2`}>
           Needs photos ({o._count.attachments}/2)
         </span>
