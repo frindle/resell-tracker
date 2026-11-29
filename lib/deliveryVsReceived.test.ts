@@ -153,9 +153,9 @@ test('expected delivery stands in for "Delivery unknown" and for no delivery dat
   assert.equal(deliveryDisplay(v)?.deliveredShort, undefined);
   const d = deliveryDisplay(v, exp('2026-11-30'), NOW);
   assert.deepEqual([d?.deliveredShort, d?.expected?.late], ['Arriving 11/30', false]);
-  assert.match(d?.expected?.tooltip ?? '', /Amazon page, seen 11/27/);
+  assert.match(d?.expected?.tooltip ?? '', /Amazon page, seen 11\/27/);
   const none = deliveryDisplay(null, exp('2026-11-28', '2026-12-02'), NOW);
-  assert.equal(none?.deliveredShort, 'Expected 11/28\u2013Dec 2');
+  assert.equal(none?.deliveredShort, 'Expected 11/28\u201312/2');
   const late = deliveryDisplay(null, exp('2026-11-25'), NOW);
   assert.deepEqual([late?.deliveredShort, late?.expected?.late], ['Late \u00b7 expected 11/25', true]);
 });
