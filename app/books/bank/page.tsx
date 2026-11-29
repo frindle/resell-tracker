@@ -9,6 +9,7 @@ import Payees from './Payees';
 import Merchants, { type MerchantGroup } from './Merchants';
 import RowActions from './RowActions';
 import Review from './Review';
+import DarkbloomCostForm from './DarkbloomCostForm';
 import TxnStatus from './TxnStatus';
 import type { Txn } from './txnTypes';
 
@@ -57,6 +58,7 @@ export default function BankPage() {
   const [showPreFeed, setShowPreFeed] = useState(false);
   const [pick, setPick] = useState<{ id: number; amountCents: number; rows: PayoutRow[]; chosen: Set<number> } | null>(null);
   const [splitFor, setSplitFor] = useState<Txn | null>(null);
+  const [dbFor, setDbFor] = useState<Txn | null>(null);
   const [costFor, setCostFor] = useState<{ id: number; category: string; business: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -135,7 +137,8 @@ export default function BankPage() {
   };
   const startCost = (t: Txn) => setCostFor({ id: t.id, category: cats[0] ?? '', business: 'resell' });
   const startSplit = (t: Txn) => setSplitFor(t);
-  const rowHandlers = { act, startPick, startRule, startCost, startSplit };
+  const startDarkbloom = (t: Txn) => setDbFor(t);
+  const rowHandlers = { act, startPick, startRule, startCost, startSplit, startDarkbloom };
   const toggle = (id: number) => setSel(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   async function upload(file: File | null) {
@@ -224,7 +227,7 @@ export default function BankPage() {
       </div>
       {tab === 'shortfalls' && <Shortfalls onChanged={load} />}
       {tab === 'payees' && <Payees onChanged={load} />}
-      {tab === 'review' && <Review rows={rvRows} h={rowHandlers} busy={busy} paused={!!(pick || costFor || draft || splitFor)} onExit={() => setTab('txns')} />}
+      {tab === 'review' && <Review rows={rvRows} h={rowHandlers} busy={busy} paused={!!(pick || costFor || draft || splitFor || dbFor)} onExit={() => setTab('txns')} />}
       {tab === 'merchants' && <Merchants onRule={startMerchantRule} onChanged={load} reloadKey={merchKey} />}
 
       {tab === 'txns' && <>
@@ -289,6 +292,8 @@ export default function BankPage() {
 
       {splitFor && <SplitEditor key={splitFor.id} row={splitFor} cats={cats} busy={busy} onCancel={() => setSplitFor(null)} onSubmit={parts => { const id = splitFor.id; setSplitFor(null); act(id, { action: 'split', parts }); }} />}
 
+      {dbFor && <DarkbloomCostForm key={dbFor.id} row={dbFor} onCancel={() => setDbFor(null)} onDone={m => { setDbFor(null); setMsg(m); load(); }} />}
+
       {costFor && (
         <div className="border border-gray-700 rounded-md p-3 space-y-2 text-sm">
           <div className="font-medium text-white">Make a cost entry from row #{costFor.id}</div>
@@ -333,7 +338,7 @@ export default function BankPage() {
             <input className="input w-20" placeholder="max $" value={draft.max} onChange={e => setDraft({ ...draft, max: e.target.value })} />
             <select className="input" value={draft.action} onChange={e => setDraft({ ...draft, action: e.target.value })}>
               <option value="personal">Personal</option><option value="ignore">Ignore (accounts not in your books)</option><option value="cost">Make a cost entry</option>
-              <option value="darkbloom">Darkbloom payout</option><option value="darkbloom_topup">Darkbloom top-up</option><option value="darkbloom_cost">Darkbloom cost (in bloom-ledger)</option><option value="interest">Interest earned</option><option value="cashback_portal">Portal cashback payment</option>
+              <option value="darkbloom">Darkbloom payout (link only)</option><option value="darkbloom_topup">Darkbloom top-up (link only)</option><option value="darkbloom_cost">Darkbloom cost (link only: already in bloom-ledger)</option><option value="interest">Interest earned</option><option value="cashback_portal">Portal cashback payment</option>
               {ov.accounts.map(a => <option key={a.id} value={`transfer_to:${a.id}`}>Transfer to {a.name}</option>)}
             </select>
             {draft.action === 'cost' && <>

@@ -107,6 +107,7 @@ export function purchaseStatus(o: { darkbloomCategory: string | null; bloomEntry
   if (o.darkbloomCategory == null) return o.bloomEntryId != null ? { state: 'void-pending', text: 'Unmarked; the ledger entry still has to be voided' } : { state: 'none', text: '' };
   if (o.bloomEntryId != null && !o.bloomPushNote) return { state: 'synced', text: `In bloom-ledger as entry ${o.bloomEntryId}` };
   const n = o.bloomPushNote ?? '';
+  if (n.startsWith('receipt') && o.bloomEntryId != null) return { state: 'error', text: `In bloom-ledger as entry ${o.bloomEntryId}, but the receipt is not uploaded yet (${n})` };
   if (n === 'items') return { state: 'waiting-items', text: 'Waiting for item details from the merchant page' };
   if (n === 'no-key' || n === 'no-ledger') return { state: 'pending-push', text: 'Pending push: set the bloom-ledger address and key' };
   if (n === 'auth') return { state: 'pending-push', text: 'Pending push: the ledger refused the key (missing or revoked)' };

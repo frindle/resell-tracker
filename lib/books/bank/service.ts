@@ -15,6 +15,9 @@ import { labeller } from './accountLabel.ts';
 import { COST_CATEGORIES } from '../chart.ts';
 import { MOVE_ACTIONS, isMove, moveRefusal, type MoveAction } from './moves.ts';
 import { darkbloomAutoPick, personalOrderAutoPick } from '../../darkbloomPurchase.ts';
+import { buildBankEntry, cleanCostInput, formRefusal, type CostInput } from './darkbloomCost.ts';
+import { envDeps, type Deps as LedgerDeps } from '../../darkbloomPurchaseService.ts';
+import { findCandidates, postEntry as postBloomEntry, releaseEntry, storeReceipt, uploadBankReceipt } from './darkbloomCostLedger.ts';
 import { claimSetupToken, fetchAccounts, SimpleFinError, dateWindows, type ClientOpts } from './simplefin.ts';
 import { pruneRequestLog, budgetAllows, syncRange, MIN_MANUAL_SYNC_GAP_MS } from './window.ts';
 import { planIngest, postedCopies } from './dedupe.ts';
@@ -492,13 +495,16 @@ async function postAfterChange(userId: number) {
  * Accept / ignore / personal / reset one transaction. Writes BankMatch links (never the old matchedOrderId /
  * matchedTxnId columns). With accounting.bankPosting on, the books are reconciled right after, in the same lock.
  */
-export async function applyMatchAction(userId: number, txnId: number, act: MatchAction) {
+export async function applyMatchAction(userId: number, txnId: number, act: MatchAction, ledger?: LedgerDeps) {
   return exclusive(userId, async () => {
     const t = await prisma.bankTransaction.findFirst({ where: { id: txnId, userId }, include: { account: { select: { id: true, creditCardId: true, ledgerAccountId: true } } } });
     if (!t) throw new HttpError(404, 'not found');
     const abs = Math.abs(t.amountCents);
     const open = (x: { matchStatus: string }) => x.matchStatus === 'unmatched' || x.matchStatus === 'suggested';
     if (act.action === 'reset') {
+      // A ledger entry this tracker posted for the row is voided first; if that fails nothing is undone, so Undo can be pressed again.
+      const rel = await releaseEntry(t.id, ledger ?? envDeps());
+      if (!rel.ok) throw new HttpError(rel.status, rel.error);
       if (await resetLinks(userId, t.id)) await reconcileInner(userId, new Date()); // a cost entry made from this row is voided: reverse it
     } else if (act.action === 'ignore') {
       if (!open(t)) throw new HttpError(409, 'this transaction is already linked; undo it first');
@@ -1162,5 +1168,63 @@ export function writeOffClosedBalance(userId: number, accountId: number) {
     });
     await prisma.bankAccount.update({ where: { id: a.id }, data: { balanceCents: 0, balanceDate: a.closedOn } });
     return { ok: true, writtenOffCents: left };
+  });
+}
+
+// ---- Darkbloom cost with its own ledger entry (a bank row with no order) ----
+
+export type DarkbloomCostRequest =
+  | ({ mode: 'post'; receipt: Buffer | null; postAnyway?: boolean } & CostInput)
+  | { mode: 'link'; entryId: number };
+
+export type DarkbloomCostResult = { entryId: number; linked: boolean; receipt: 'uploaded' | 'pending' | 'none'; note: string | null };
+
+/**
+ * "Darkbloom cost" on a debit that no order explains: post a cost entry to bloom-ledger (ref resell:bank:<id>[:rN], the
+ * row's date and amount), attach the receipt, record the entry on the row and link the row as a Darkbloom cost. Or, with
+ * mode 'link', link the row to an entry the ledger already has (nothing is posted). Safe to repeat: a duplicate ref gives
+ * the same entry, and a receipt that fails is a note the timer retries.
+ */
+export async function postDarkbloomCost(userId: number, txnId: number, req: DarkbloomCostRequest, d: LedgerDeps = envDeps()): Promise<DarkbloomCostResult & { candidates?: unknown }> {
+  return exclusive(userId, async () => {
+    const t = await prisma.bankTransaction.findFirst({ where: { id: txnId, userId }, include: { account: { select: { id: true, creditCardId: true, ledgerAccountId: true } } } });
+    if (!t) throw new HttpError(404, 'not found');
+    if (!(t.matchStatus === 'unmatched' || t.matchStatus === 'suggested')) throw new HttpError(409, 'this transaction is already linked; undo it first');
+    const why = moveRefusal('darkbloom_cost', t.amountCents, isMapped(t.account));
+    if (why) throw new HttpError(why.status, why.error);
+    let sg: { kind?: string; orderIds?: number[] } | null = null;
+    try { sg = t.suggestion ? JSON.parse(t.suggestion) : null; } catch { sg = null; }
+    const refused = formRefusal({ amountCents: t.amountCents, suggestionKind: t.matchStatus === 'suggested' ? sg?.kind ?? null : null, suggestionOrderIds: sg?.orderIds ?? [], bloomEntryId: t.bloomEntryId });
+    if (refused) throw new HttpError(409, refused);
+    if (!d.url || !d.token) throw new HttpError(503, 'set the bloom-ledger address and key first');
+    const abs = Math.abs(t.amountCents);
+    const finish = async (data: Record<string, unknown>) => {
+      await prisma.bankTransaction.update({ where: { id: t.id }, data });
+      try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'darkbloom_cost', refId: 0, amountCents: abs, note: 'Darkbloom cost' }], 'matched'); }
+      catch (e) { await releaseEntry(t.id, d).catch(() => undefined); throw e; }
+    };
+
+    if (req.mode === 'link') {
+      const found = await findCandidates(t, d);
+      if (!found.entries.some(e => e.id === req.entryId)) throw new HttpError(409, found.listing === 'ok' ? 'that ledger entry does not fit this row (amount, date) or is already used' : 'the ledger entries cannot be listed with this key, so nothing can be linked');
+      await finish({ bloomEntryId: req.entryId, bloomLinked: true, bloomReceiptDone: true, bloomReceiptFile: null, bloomNote: null });
+      return { entryId: req.entryId, linked: true, receipt: 'none', note: null };
+    }
+
+    const c = cleanCostInput(req);
+    if (!c.ok) throw new HttpError(400, c.error);
+    if (!req.receipt) throw new HttpError(400, 'attach the receipt file');
+    if (!req.postAnyway) {
+      const found = await findCandidates(t, d);
+      if (found.entries.length) throw Object.assign(new HttpError(409, 'the ledger already has an entry with this amount and date: link to it, or post a new one anyway'), { candidates: found.entries });
+    }
+    const stored = await storeReceipt(t.id, req.receipt, d);
+    if (!stored.ok) throw new HttpError(400, stored.error);
+    const posted = await postBloomEntry(buildBankEntry(t, c.input), d);
+    if (!posted.ok) throw new HttpError(posted.status, posted.error);
+    await finish({ bloomEntryId: posted.id, bloomLinked: false, bloomReceiptFile: stored.rel, bloomReceiptDone: false, bloomNote: null });
+    const done = await uploadBankReceipt(t.id, d).catch(() => false);
+    const after = await prisma.bankTransaction.findUnique({ where: { id: t.id }, select: { bloomNote: true } });
+    return { entryId: posted.id, linked: false, receipt: done ? 'uploaded' : 'pending', note: after?.bloomNote ?? null };
   });
 }
