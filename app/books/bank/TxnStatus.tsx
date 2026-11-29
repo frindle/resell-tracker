@@ -1,12 +1,7 @@
 import { money } from '../ui';
 import type { Txn } from './txnTypes';
+import { LINK_LABEL } from '@/lib/books/bank/orderLinks';
 
-const LINK_LABEL: Record<string, string> = {
-  order_charge: 'order', order_refund: 'refund of return', transfer: 'transfer with', reversal_pair: 'charge and refund with',
-  personal: 'personal', ignore: 'ignored', cashback: 'cashback for order', darkbloom: 'Darkbloom payout (link only)', darkbloom_topup: 'Darkbloom top-up (link only)', darkbloom_cost: 'Darkbloom cost',
-  interest: 'interest earned', cost: 'cost entry',
-  payout: 'payout of order', payout_shortfall: 'shortfall of order', payout_bonus: 'pre-scan bonus on order',
-};
 // "Savings - 2022, 2026-11-27" for the other row of a transfer or pair; its id only when the list does not have it.
 const peerText = (t: Txn, id: number) => { const p = t.peers?.[id]; return p ? `${p.accountName}, ${p.postedDate}` : `row #${id}`; };
 // Who made a match: rules and auto matches get a badge (the Undo button is on every matched row).

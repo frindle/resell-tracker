@@ -12,17 +12,23 @@ test('no suggestion, no accept options', () => {
 
 test('Darkbloom purchase: one button per blocked order, naming it when there are several; none for other suggestions', () => {
   assert.deepEqual(darkbloomPurchaseOptions({ kind: 'personal_order', orderIds: [5], numbers: ['111-1'], exact: true }).map(o => [o.label, o.body]),
-    [['Darkbloom purchase', { action: 'darkbloom_purchase', orderId: 5 }]]);
+    [['Darkbloom purchase: 111-1', { action: 'darkbloom_purchase', orderId: 5 }]]);
   assert.deepEqual(darkbloomPurchaseOptions({ kind: 'personal_order', orderIds: [5, 6], numbers: ['111-1', null], exact: false }).map(o => o.label),
     ['Darkbloom purchase: 111-1', 'Darkbloom purchase: #6']);
   for (const sg of [null, { kind: 'order', orderIds: [5] }, { kind: 'darkbloom_cost', orderIds: [5], exact: true }] as (Suggestion | null)[]) assert.deepEqual(darkbloomPurchaseOptions(sg), []);
 });
 
-test('a single order, transfer or pair is one plain Accept', () => {
-  for (const sg of [{ kind: 'order', orderIds: [5] }, { kind: 'transfer', txnId: 9 }, { kind: 'pair', txnId: 9 }] as Suggestion[]) {
+test('a single order, return, transfer or pair is one plain Accept; a single order or return names itself', () => {
+  for (const [sg, label] of [
+    [{ kind: 'order', orderIds: [5] }, 'Accept #5'], [{ kind: 'transfer', txnId: 9 }, 'Accept'], [{ kind: 'pair', txnId: 9 }, 'Accept'],
+    [{ kind: 'darkbloom_cost', orderIds: [5], exact: true }, 'Accept #5 as Darkbloom cost'],
+    [{ kind: 'personal_order', orderIds: [5], numbers: ['111-1'], exact: true }, 'Accept as personal: 111-1'],
+    [{ kind: 'personal_order', orderIds: [6], numbers: [null], exact: true }, 'Accept as personal: #6'],
+    [{ kind: 'refund', returns: [{ returnId: 3, orderId: 5 }] }, 'Accept return #3'],
+  ] as [Suggestion, string][]) {
     const o = acceptOptions(sg, fmt);
     assert.equal(o.length, 1);
-    assert.deepEqual([o[0].label, o[0].body], ['Accept', { action: 'accept' }]);
+    assert.deepEqual([o[0].label, o[0].body], [label, { action: 'accept' }]);
   }
 });
 

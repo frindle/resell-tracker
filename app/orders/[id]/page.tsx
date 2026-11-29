@@ -11,6 +11,7 @@ import BgCommitmentLinker from '@/components/BgCommitmentLinker';
 import BigSkyCommitmentLinker from '@/components/BigSkyCommitmentLinker';
 import BfmrReservationLinker from '@/components/BfmrReservationLinker';
 import PaymentInfo from '@/components/PaymentInfo';
+import OrderBankHistory from '@/components/OrderBankHistory';
 import QuarantineBanner from '@/components/QuarantineBanner';
 import DarkbloomPurchaseBar from '@/components/DarkbloomPurchaseBar';
 import BelowCostBanner from '@/components/BelowCostBanner';
@@ -108,6 +109,7 @@ export default async function EditOrderPage({ params, searchParams }: { params: 
       {isBigSky && <BigSkyCommitmentLinker orderId={order.id} itemDescription={order.itemDescription} />}
       {isBfmr && <BfmrReservationLinker orderId={order.id} trackingNumbers={order.trackingNumbers} itemDescription={order.itemDescription} />}
       <PaymentInfo orderId={order.id} />
+      {order.userId != null && <OrderBankHistory orderId={order.id} userId={order.userId} orderTotalCents={Math.round((order.cost + order.shippingCost + order.insuranceCost) * 100)} />}
     </div>
   );
 }
