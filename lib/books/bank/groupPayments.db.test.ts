@@ -69,14 +69,16 @@ test('stored payment: refreshing replaces the order list; a payment with a fee l
   assert.ok(l.some(x => x.note === 'short=500'));
 });
 
-test('no stored payment match: the old suggestion stays, and a deposit outside the 7 days is not matched to the payment', async () => {
+test('a deposit outside the 7 days is not matched to the payment, nor guessed onto its orders by amount', async () => {
   const { buyer, row, order } = await setup();
   const a = await order('N-1', 70), b = await order('N-2', 30);
   await gpay.recordGroupPayment(u, 'cardcenter', 'P3-20270301', 100, '2027-03-01', new Map([[a.id, 70], [b.id, 30]]));
   const d = await row('n1', 10000, '2027-03-12', `ACH: ${buyer.name}`);
   await svc.runMatching(u);
   const t = await prisma.bankTransaction.findUniqueOrThrow({ where: { id: d.id } });
-  assert.equal(JSON.parse(t.suggestion!).options[0].how, 'batch');
+  // the orders belong to that payment: a same-day batch guess would put this deposit on them (it was one before)
+  assert.equal(t.matchStatus, 'unmatched');
+  assert.equal(t.suggestion, null);
 });
 
 test('bfmr: reservations paid the same day make one batch; a deposit of the amount_paid total is auto-accepted and records the fee', async () => {
