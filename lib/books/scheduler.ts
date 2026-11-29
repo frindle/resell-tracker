@@ -15,10 +15,9 @@ export function startBooks() {
   setInterval(() => { void reconcile(); }, 10 * 60 * 1000);
 
   // Darkbloom tally: once a day, the first tick at or after 06:00 Los Angeles time.
-  // Bank feed (SimpleFIN): once a day, first tick at or after 07:00 LA (one request a day against a ~24/day quota;
-  // a no-op for users with the books off or no connection).
+  // Bank feed (SimpleFIN): once per 6-hour LA slot (00:00, 06:00, 12:00, 18:00), decided from the stored last sync so
+  // a restart never adds one (about one request each against a ~24/day quota; a no-op with the books off or no connection).
   let lastTallyDay = '';
-  let lastBankDay = '';
   const tick = async () => {
     if (!(await shouldRunBackground('books-daily')).run) return;
     const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
@@ -28,10 +27,7 @@ export function startBooks() {
       lastTallyDay = day;
       tallyAllUsers().catch(e => console.error('[books] tally:', e));
     }
-    if (Number(g('hour')) >= 7 && day !== lastBankDay) {
-      lastBankDay = day;
-      syncAllBankUsers().catch(e => console.error('[books] bank sync:', e instanceof Error ? e.message : 'error'));
-    }
+    syncAllBankUsers().catch(e => console.error('[books] bank sync:', e instanceof Error ? e.message : 'error'));
   };
   setTimeout(tick, 3 * 60 * 1000);
   setInterval(tick, 10 * 60 * 1000);
