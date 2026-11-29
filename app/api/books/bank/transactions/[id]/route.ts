@@ -1,16 +1,31 @@
 import { NextRequest } from 'next/server';
 import { withBooks } from '@/lib/books/api';
 import { applyMatchAction, HttpError, type MatchAction } from '@/lib/books/bank/service';
+import { markRowPurchase } from '@/lib/darkbloomPurchaseService';
+import { isBloomCategory } from '@/lib/darkbloomPurchase';
 
 /**
  * Body { action: 'accept' | 'link' | 'ignore' | 'personal' | 'transfer' (partnerId) | 'cost' | 'split' (parts) | 'reset' | 'deposit' | 'darkbloom' | 'darkbloom_topup' | 'darkbloom_cost' | 'interest' | 'shortfall', orderId?, orderIds?, choice?, orderNumber?, txnIds?, returnId?, duplicate?, parts?, bonusCents? }.
  * For 'deposit', parts (optional) are [{ orderId, cents }] per chosen order and bonusCents the BG bonus the deposit holds (0-5c an order).
  * Writes BankMatch links; the books change only when accounting.bankPosting is on.
+ * 'darkbloom_purchase' (orderId, category?, machineId?) links a debit to one of its suggested orders and marks that order
+ * a Darkbloom purchase, which posts it to bloom-ledger. 'cost' with business 'darkbloom' is refused: those go to bloom-ledger.
  */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   return withBooks(async userId => {
     const { id } = await params;
     const body = await req.json().catch(() => ({}));
+    if (body.action === 'darkbloom_purchase') {
+      // Link the charge to its order and mark the order a Darkbloom purchase: the order's items and cost go to bloom-ledger.
+      if (!Number.isInteger(body.orderId)) return Response.json({ error: 'orderId is required' }, { status: 400 });
+      if (body.category !== undefined && !isBloomCategory(body.category)) return Response.json({ error: 'unknown Darkbloom category' }, { status: 400 });
+      try {
+        return Response.json(await markRowPurchase(userId, Number(id), body.orderId, body.category, typeof body.machineId === 'string' ? body.machineId : undefined));
+      } catch (e) {
+        if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status });
+        throw e;
+      }
+    }
     if (!['accept', 'link', 'ignore', 'personal', 'transfer', 'cost', 'reset', 'deposit', 'darkbloom', 'darkbloom_topup', 'darkbloom_cost', 'interest', 'shortfall', 'split'].includes(body.action)) return Response.json({ error: 'action must be accept, link, ignore, personal, transfer, cost, split, reset, deposit, darkbloom, a Darkbloom top-up or cost, interest or shortfall' }, { status: 400 });
     const ints = (v: unknown) => (Array.isArray(v) && v.every(x => Number.isInteger(x)) ? (v as number[]) : undefined);
     const act = {
@@ -24,7 +39,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(Number.isInteger(body.partnerId) ? { partnerId: body.partnerId } : {}),
       ...(body.duplicate === true ? { duplicate: true } : {}),
       ...(typeof body.category === 'string' ? { category: body.category } : {}),
-      ...(body.business === 'shared' || body.business === 'resell' ? { business: body.business } : {}),
+      ...(body.business === 'shared' || body.business === 'resell' || body.business === 'darkbloom' ? { business: body.business } : {}),
       ...(typeof body.vendor === 'string' ? { vendor: body.vendor.slice(0, 120) } : {}),
       ...(typeof body.purpose === 'string' ? { purpose: body.purpose.slice(0, 200) } : {}),
       ...(Array.isArray(body.parts) ? { parts: body.parts.slice(0, 50) } : {}),

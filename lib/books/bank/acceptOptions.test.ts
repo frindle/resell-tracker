@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { depositLabel, acceptOptions, linkBody, type Suggestion } from './acceptOptions.ts';
+import { depositLabel, acceptOptions, darkbloomPurchaseOptions, linkBody, type Suggestion } from './acceptOptions.ts';
 import { transferRefusal } from './transferPair.ts';
 import { hideRefusal } from './hide.ts';
 
@@ -8,6 +8,14 @@ const fmt = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 test('no suggestion, no accept options', () => {
   assert.deepEqual(acceptOptions(null, fmt), []);
+});
+
+test('Darkbloom purchase: one button per blocked order, naming it when there are several; none for other suggestions', () => {
+  assert.deepEqual(darkbloomPurchaseOptions({ kind: 'personal_order', orderIds: [5], numbers: ['111-1'], exact: true }).map(o => [o.label, o.body]),
+    [['Darkbloom purchase', { action: 'darkbloom_purchase', orderId: 5 }]]);
+  assert.deepEqual(darkbloomPurchaseOptions({ kind: 'personal_order', orderIds: [5, 6], numbers: ['111-1', null], exact: false }).map(o => o.label),
+    ['Darkbloom purchase: 111-1', 'Darkbloom purchase: #6']);
+  for (const sg of [null, { kind: 'order', orderIds: [5] }, { kind: 'darkbloom_cost', orderIds: [5], exact: true }] as (Suggestion | null)[]) assert.deepEqual(darkbloomPurchaseOptions(sg), []);
 });
 
 test('a single order, transfer or pair is one plain Accept', () => {

@@ -245,6 +245,52 @@ test('marking a blocked order Darkbloom moves its personal link to a Darkbloom c
   assert.equal(lines.filter(l => l[0] === '3200').length, 2);
 });
 
+test('row "Darkbloom purchase": the charge links to the blocked order as a Darkbloom cost and the order posts with its items and order link', async () => {
+  const { user, mk, row } = await blockedSetup();
+  const o = await mk('000-0000000-0000013', 108.11);
+  const t = await row('b9', -10811);
+  await bank.runMatching(user);
+  const L = ledger();
+  const res = await svc.markRowPurchase(user, t.id, o.id, undefined, undefined, L.deps());
+  assert.deepEqual(res, { marked: 1, skipped: 0 });
+  assert.deepEqual((await prisma.bankMatch.findMany({ where: { txnId: t.id } })).map(x => [x.kind, x.refId, x.amountCents]), [['darkbloom_cost', o.id, 10811]]);
+  const lines = await bankLines(user);
+  assert.equal(lines.filter(l => l[0] === '2500' && l[1] === 10811).length, 1);
+  assert.equal(lines.filter(l => l[0] === '3200').length, 0); // no owner draw
+  const r = await get(o.id);
+  assert.deepEqual([r.darkbloomCategory, r.ignoredByRule, r.bloomEntryId != null], ['supplies', true, true]);
+  const posts = L.calls.filter(c => c.path === '/v1/accounting/entries' && c.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body?.note, 'Order 000-0000000-0000013\nhttps://www.amazon.com/gp/your-account/order-details?orderID=000-0000000-0000013\n1 × Mini PC');
+  assert.equal(posts[0].body?.amount_cents, 10811);
+});
+
+test('row "Darkbloom purchase" refuses an order not suggested for the row, a group order and a linked row, and writes nothing', async () => {
+  const { user, mk, row } = await blockedSetup();
+  const o = await mk('000-0000000-0000014', 64);
+  const other = await mk('000-0000000-0000015', 99);
+  const t = await row('b11', -6400);
+  await bank.runMatching(user);
+  const L = ledger();
+  await assert.rejects(svc.markRowPurchase(user, t.id, other.id, undefined, undefined, L.deps()), /suggested/);
+  const buyer = await prisma.buyer.create({ data: { name: 'Test Group' } });
+  await prisma.order.update({ where: { id: o.id }, data: { buyerId: buyer.id } });
+  await assert.rejects(svc.markRowPurchase(user, t.id, o.id, undefined, undefined, L.deps()), /resale/);
+  await prisma.order.update({ where: { id: o.id }, data: { buyerId: null } });
+  await bank.applyMatchAction(user, t.id, { action: 'personal' });
+  await assert.rejects(svc.markRowPurchase(user, t.id, o.id, undefined, undefined, L.deps()), /already linked/);
+  assert.deepEqual((await prisma.bankMatch.findMany({ where: { txnId: t.id } })).map(x => [x.kind, x.refId]), [['personal', 0]]);
+  assert.equal(L.calls.length, 0);
+  assert.equal((await get(o.id)).darkbloomCategory, null);
+});
+
+test('a row cost entry for Darkbloom is refused: bloom-ledger keeps those', async () => {
+  const { user, row } = await blockedSetup();
+  const t = await row('b12', -2500);
+  await assert.rejects(bank.applyMatchAction(user, t.id, { action: 'cost', category: 'supplies', business: 'darkbloom' }), /bloom-ledger/);
+  assert.equal(await prisma.bankMatch.count({ where: { txnId: t.id } }), 0);
+});
+
 test('split row: only the personal part tied to the order moves; the other part stays', async () => {
   const { user, la, mk, row } = await blockedSetup();
   const o = await mk('000-0000000-0000013', 108.11);

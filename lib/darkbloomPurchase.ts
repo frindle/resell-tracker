@@ -19,6 +19,7 @@ export type PurchaseOrder = {
   darkbloomCategory: string | null; darkbloomMachineId: string | null;
   bloomEntryId: number | null; bloomPushedSig: string | null; bloomRev: number;
   cancelled: boolean;
+  orderUrl?: string | null; // the store's page for the order (merchantUrl), kept in the entry's note
 };
 
 /**
@@ -60,9 +61,15 @@ export type CostEntry = {
 
 export const entryRef = (orderId: number, rev: number) => `resell:order:${orderId}${rev > 0 ? `:r${rev}` : ''}`;
 
-/** The body of POST /v1/accounting/entries. The caller has checked the order is ready (amount and items known). */
+const LINK_LINE = /^https:\/\/\S+$/;
+
+/**
+ * The body of POST /v1/accounting/entries. The caller has checked the order is ready (amount and items known).
+ * The note is the order number, the store's order page (when there is one) and the item lines.
+ */
 export function buildEntry(o: PurchaseOrder, lines: readonly ItemLine[]): CostEntry {
-  const note = [o.orderNumber ? `Order ${o.orderNumber}` : `Order #${o.id}`, ...lines.map(lineText)].join('\n').slice(0, 1000);
+  const link = o.orderUrl && LINK_LINE.test(o.orderUrl) && o.orderUrl.length <= 300 ? [o.orderUrl] : [];
+  const note = [o.orderNumber ? `Order ${o.orderNumber}` : `Order #${o.id}`, ...link, ...lines.map(lineText)].join('\n').slice(0, 1000);
   const category = isBloomCategory(o.darkbloomCategory) ? o.darkbloomCategory : DEFAULT_CATEGORY;
   return {
     kind: 'cost', date: o.orderDate, amount_cents: chargeCents(o), category, vendor: o.platform.slice(0, 120), note,
@@ -72,8 +79,11 @@ export function buildEntry(o: PurchaseOrder, lines: readonly ItemLine[]): CostEn
   };
 }
 
-/** A short stable string of what the entry says (not its ref), to tell whether a pushed entry is out of date. */
-export const entrySig = (e: CostEntry): string => JSON.stringify([e.date, e.amount_cents, e.category, e.vendor, e.note, e.purpose, e.machine_id ?? null]);
+/**
+ * A short stable string of what the entry says (not its ref), to tell whether a pushed entry is out of date. The order
+ * page link is left out, so entries posted before the link was added are not voided and posted again just for it.
+ */
+export const entrySig = (e: CostEntry): string => JSON.stringify([e.date, e.amount_cents, e.category, e.vendor, e.note.split('\n').filter(l => !LINK_LINE.test(l)).join('\n'), e.purpose, e.machine_id ?? null]);
 
 export type PushPlan =
   | { do: 'none' }                        // not a Darkbloom purchase and nothing pushed

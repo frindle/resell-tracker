@@ -27,6 +27,19 @@ export function depositLabel(ids: number[], all: number[][]): string {
 /** " + $0.05 bonus" on an option that holds BuyingGroup's pre-scan bonus. */
 const bonusText = (cents: number | undefined, fmt: (c: number) => string) => (cents ? ` + ${fmt(cents)} bonus` : '');
 
+/**
+ * "Darkbloom purchase" buttons for a charge suggested as a blocked (personal) order: one per order. Each links the charge
+ * to that order and marks the order a Darkbloom purchase, so its items and cost go to bloom-ledger. The row shows them
+ * only on an account in the books (a Darkbloom cost is a move on a mapped account).
+ */
+export function darkbloomPurchaseOptions(sg: Suggestion | null | undefined): AcceptOption[] {
+  if (!sg || sg.kind !== 'personal_order') return [];
+  return sg.orderIds.map((o, i) => ({
+    key: `db${o}`, label: sg.orderIds.length > 1 ? `Darkbloom purchase: ${sg.numbers[i] ?? `#${o}`}` : 'Darkbloom purchase',
+    body: { action: 'darkbloom_purchase', orderId: o },
+  }));
+}
+
 /** One entry per Accept button, in the order the row shows them. `fmt` formats cents (the page passes its money()). */
 export function acceptOptions(sg: Suggestion | null | undefined, fmt: (cents: number) => string): AcceptOption[] {
   if (!sg) return [];

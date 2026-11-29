@@ -59,7 +59,7 @@ export default function BankPage() {
   const [pick, setPick] = useState<{ id: number; amountCents: number; rows: PayoutRow[]; chosen: Set<number> } | null>(null);
   const [splitFor, setSplitFor] = useState<Txn | null>(null);
   const [dbFor, setDbFor] = useState<Txn | null>(null);
-  const [costFor, setCostFor] = useState<{ id: number; category: string; business: string } | null>(null);
+  const [costFor, setCostFor] = useState<{ id: number; category: string; business: string; row: Txn } | null>(null);
 
   const load = useCallback(async () => {
     const r = await api<Overview>('/api/books/bank');
@@ -135,7 +135,7 @@ export default function BankPage() {
     if (r.ok) setPick({ id: t.id, amountCents: t.amountCents, rows: r.data.payouts, chosen: new Set() });
     else setMsg(`Could not load orders: ${(r.data as { error?: string }).error ?? 'error'}`);
   };
-  const startCost = (t: Txn) => setCostFor({ id: t.id, category: cats[0] ?? '', business: 'resell' });
+  const startCost = (t: Txn) => setCostFor({ id: t.id, category: cats[0] ?? '', business: 'resell', row: t });
   const startSplit = (t: Txn) => setSplitFor(t);
   const startDarkbloom = (t: Txn) => setDbFor(t);
   const rowHandlers = { act, startPick, startRule, startCost, startSplit, startDarkbloom };
@@ -301,7 +301,11 @@ export default function BankPage() {
           <div className="flex flex-wrap gap-2">
             <select className="input" value={costFor.category} onChange={e => setCostFor({ ...costFor, category: e.target.value })}>{cats.map(k => <option key={k} value={k}>{k}</option>)}</select>
             <select className="input" value={costFor.business} onChange={e => setCostFor({ ...costFor, business: e.target.value })}><option value="resell">Resell</option><option value="darkbloom">Darkbloom</option><option value="shared">Shared</option></select>
-            <button disabled={busy || !costFor.category} className="bg-blue-600 text-white px-3 py-1 rounded-md disabled:opacity-50" onClick={() => { const c = costFor; setCostFor(null); act(c.id, { action: 'cost', category: c.category, business: c.business }); }}>Create cost</button>
+            {costFor.business === 'darkbloom'
+              // Darkbloom's costs live in bloom-ledger (the books read them from there), so this posts to the ledger instead
+              ? <button disabled={busy} className="bg-blue-600 text-white px-3 py-1 rounded-md disabled:opacity-50" title="Darkbloom costs are kept in bloom-ledger. For a charge suggested as a blocked order, use Darkbloom purchase on the row: it takes the order's items and cost."
+                  onClick={() => { const r = costFor.row; setCostFor(null); setDbFor(r); }}>Post to bloom-ledger…</button>
+              : <button disabled={busy || !costFor.category} className="bg-blue-600 text-white px-3 py-1 rounded-md disabled:opacity-50" onClick={() => { const c = costFor; setCostFor(null); act(c.id, { action: 'cost', category: c.category, business: c.business }); }}>Create cost</button>}
             <button className="text-gray-400" onClick={() => setCostFor(null)}>Cancel</button>
           </div>
         </div>
