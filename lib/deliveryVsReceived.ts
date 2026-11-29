@@ -156,10 +156,10 @@ export function receivedLabel(v: DeliveryVsReceived): string | null {
 /** "Not received by BG yet" is the one worth acting on: delivered, and the group has not counted it. */
 export const showNotReceived = (v: DeliveryVsReceived) => v.received.state === 'not_yet' && v.delivered.state === 'delivered';
 
-/** "11/27": the calendar day of a date stored as UTC, for tight spaces. */
-export const shortDay = (d: Date) => `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+/** "Nov 27": the same day format as the expected-delivery badge ("Arriving Nov 30"), so the status column reads one way. */
+export const shortDay = dayLabel;
 
-/** Short forms for a table cell: "Delivered 11/27", "1/2 delivered", "In transit", ... */
+/** Short forms for a table cell: "Delivered Nov 27", "1/2 delivered", "In transit", ... */
 export function deliveredShort(d: Delivered): string {
   switch (d.state) {
     case 'delivered': return `Delivered ${shortDay(d.at)}`;
@@ -172,7 +172,7 @@ export function deliveredShort(d: Delivered): string {
   }
 }
 
-/** "Received 11/26", "Not received (3d)", "Receipt unknown"; null when receivedLabel is. */
+/** "Received Nov 26", "Not received (3d)", "Receipt unknown"; null when receivedLabel is. */
 export function receivedShort(v: DeliveryVsReceived): string | null {
   if (receivedLabel(v) == null) return null;
   const r = v.received;

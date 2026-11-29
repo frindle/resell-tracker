@@ -120,6 +120,10 @@ services:
       # Either unset: does nothing.
       DIGEST_QUEUE_URL: ${DIGEST_QUEUE_URL:-}
       DIGEST_QUEUE_TOKEN: ${DIGEST_QUEUE_TOKEN:-}
+      # Optional. The queue's prompt-jobs token (the same value as QUEUE_PROMPT_TOKEN in the
+      # queue's own .env). Inbox triage sends unrecognized mail, redacted, to the local model
+      # through it. Unset: triage stays off even when switched on in Settings.
+      QUEUE_PROMPT_TOKEN: ${QUEUE_PROMPT_TOKEN:-}
       # bloom-ledger base URL (http://<address>:8787): the books' Darkbloom
       # tally and the monthly Bloom invoices pull from it. Unset: both off.
       BLOOM_LEDGER_URL: ${BLOOM_LEDGER_URL:-}

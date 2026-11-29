@@ -125,10 +125,10 @@ test('"Not received" shows only when the carrier says delivered', () => {
 test('short labels for the table cell', () => {
   const v = deliveryVsReceived({ trackingNumbers: ['A'], rows: [row('A')], received: notYet, now: NOW });
   const d = deliveryDisplay(v);
-  assert.equal(d?.deliveredShort, 'Delivered 11/25');
+  assert.equal(d?.deliveredShort, 'Delivered Nov 25');
   assert.equal(d?.receivedShort, 'Not received (3d)');
   const r = deliveryDisplay(deliveryVsReceived({ trackingNumbers: ['A'], rows: [row('A')], received: got, now: NOW }));
-  assert.equal(r?.receivedShort, 'Received 11/26');
+  assert.equal(r?.receivedShort, 'Received Nov 26');
 });
 
 test('a delivered date before the order or in the future does not count as delivered', () => {
@@ -166,7 +166,7 @@ test('a carrier status or a delivery always wins over the expected date', () => 
   assert.equal(deliveryDisplay(transit, e, NOW)?.deliveredShort, 'In transit');
   assert.equal(deliveryDisplay(transit, e, NOW)?.expected, undefined);
   const delivered = deliveryVsReceived({ trackingNumbers: ['1Z1'], rows: [row('1Z1')], received: notYet, now: NOW });
-  assert.equal(deliveryDisplay(delivered, exp('2026-11-20'), NOW)?.deliveredShort, 'Delivered 11/25');
+  assert.equal(deliveryDisplay(delivered, exp('2026-11-20'), NOW)?.deliveredShort, 'Delivered Nov 25');
   const exception = deliveryVsReceived({ trackingNumbers: ['1Z1'], rows: [row('1Z1', { status: 'exception', deliveredAt: null })], received: { state: 'unknown' }, now: NOW });
   assert.equal(deliveryDisplay(exception, e, NOW)?.deliveredShort, 'Delivery problem');
   // The group already has it: nothing left to expect.
@@ -191,7 +191,7 @@ test('a package the group already received drops the carrier "unknown"', () => {
   assert.equal(deliveryLine(unknown), 'Received by BG Nov 26');
   assert.equal(deliveryDisplay(unknown)?.delivered, null);
   assert.equal(deliveryDisplay(unknown)?.deliveredShort, null);
-  assert.equal(deliveryDisplay(unknown)?.receivedShort, 'Received 11/26');
+  assert.equal(deliveryDisplay(unknown)?.receivedShort, 'Received Nov 26');
   const none = deliveryVsReceived({ trackingNumbers: [], rows: [], received: got, now: NOW });
   assert.equal(deliveryLine(none), 'Received by BG Nov 26');
   // A real carrier fact is still shown next to the receipt.
