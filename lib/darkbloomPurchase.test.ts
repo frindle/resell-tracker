@@ -100,7 +100,7 @@ test('a card charge matching a Darkbloom purchase is suggested as a Darkbloom co
   const s = suggestAll([txn()], [acct], [], lastFours, new Set(), { darkbloomOrders: [mo()] }).get(1);
   assert.deepEqual(s, { kind: 'darkbloom_cost', orderIds: [7], exact: true });
   const o = acceptOptions(s as never, String);
-  assert.deepEqual(o.map(x => x.label), ['Accept as Darkbloom cost']);
+  assert.deepEqual(o.map(x => x.label), ['Accept #7 as Darkbloom cost']);
 });
 
 test('outside the date window or amount, no suggestion; an inexact fit is not auto-pickable', () => {
