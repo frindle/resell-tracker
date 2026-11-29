@@ -243,6 +243,37 @@ test('link by hand: by order number or #id; an order takes charges until paid, t
   await svc.applyMatchAction(u3, c.id, { action: 'link', orderId: o.id }); // part paid again: room for it
 });
 
+test('a credit linked to an order with no return is the sale payment: a direct sale is marked paid and linked; a bare number is the order id', async () => {
+  const { mapped, row } = await setup3();
+  const mk = (n: string, extra: Record<string, unknown> = {}) => prisma.order.create({ data: { userId: u3, platform: 'Made Up Mint', orderNumber: n, orderDate: new Date('2027-02-01T20:00:00Z'), cost: 50, salePrice: 57, ...extra } });
+  const o = await mk('MADEUP-300');
+  const t = await row(mapped.id, 'ds1', 5700);
+  await svc.applyMatchAction(u3, t.id, { action: 'link', orderNumber: String(o.id) }); // typed without the #
+  const links = await prisma.bankMatch.findMany({ where: { txnId: t.id } });
+  assert.deepEqual(links.map(l => [l.kind, l.refId, l.amountCents]), [['payout', o.id, 5700]]);
+  const after = await prisma.order.findUniqueOrThrow({ where: { id: o.id } });
+  assert.equal(after.bgPaidAmount, 57);
+  assert.equal(after.bgPaidAt?.toISOString().slice(0, 10), DAY);
+  const again = await row(mapped.id, 'ds2', 100);
+  await assert.rejects(svc.applyMatchAction(u3, again.id, { action: 'link', orderId: o.id }), /already linked to a deposit/);
+  // too big for the sale: refused, and the order is put back unpaid
+  const big = await mk('MADEUP-301');
+  const tb = await row(mapped.id, 'ds3', 9000);
+  await assert.rejects(svc.applyMatchAction(u3, tb.id, { action: 'link', orderId: big.id }), /owed less/);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: big.id } })).bgPaidAmount, null);
+  assert.equal(await prisma.bankMatch.count({ where: { txnId: tb.id } }), 0);
+  // a group's order, an order with no sale price, a gift card order: refused, nothing written
+  for (const [ord, re] of [[await mk('MADEUP-302', { bfmrStatus: 'received' }), /group marks it paid/], [await mk('MADEUP-303', { salePrice: null }), /no sale price/], [await mk('MADEUP-304', { platform: 'Made Up Gift Card Shop' }), /gift card/]] as const) {
+    await assert.rejects(svc.applyMatchAction(u3, tb.id, { action: 'link', orderId: ord.id }), re);
+    assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: ord.id } })).bgPaidAmount, null);
+  }
+  // an order with a return still takes the credit as its refund
+  const withRet = await mk('MADEUP-305');
+  await prisma.orderReturn.create({ data: { orderId: withRet.id, itemName: 'made up item', status: 'refunded', refundAmount: 90, refundedAt: new Date('2027-02-08T20:00:00Z') } });
+  await svc.applyMatchAction(u3, tb.id, { action: 'link', orderId: withRet.id });
+  assert.equal((await prisma.bankMatch.findFirstOrThrow({ where: { txnId: tb.id } })).kind, 'order_refund');
+});
+
 test('a card charge is refused for an order on another card', async () => {
   const { row } = await setup3();
   const c1 = await prisma.creditCard.create({ data: { userId: u3, name: 'Card one', last4: '1111' } });

@@ -10,6 +10,7 @@ import { PrismaStore } from '../prismaStore.ts';
 import { postEntry } from '../ledger.ts';
 import { laDay, DAY_RE } from '../dates.ts';
 import { cents } from '../money.ts';
+import { isGiftCardOrder } from '../orderPostings.ts';
 import { isMapped, accountRef, parseCashbackNote, cashbackNote } from '../bankPostings.ts';
 import { labeller } from './accountLabel.ts';
 import { COST_CATEGORIES } from '../chart.ts';
@@ -639,9 +640,14 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         await assertOrderOpen(userId, o.id);
         await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_charge', refId: o.id, amountCents: abs }], 'matched');
       } else if (t.amountCents > 0) {
-        const returnId = act.returnId ?? await pickReturn(userId, (await findOrder(userId, act)).id, abs);
-        await assertReturnRoom(userId, returnId, abs);
-        await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_refund', refId: returnId, amountCents: abs }], 'matched');
+        // A credit is a return's refund, or, for an order with no return, the sale's payment.
+        const o = act.returnId == null ? await findOrder(userId, act) : null;
+        if (o && await prisma.orderReturn.count({ where: { orderId: o.id } }) === 0) await linkSalePayment(userId, t, o);
+        else {
+          const returnId = act.returnId ?? await pickReturn(userId, o!.id, abs);
+          await assertReturnRoom(userId, returnId, abs);
+          await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_refund', refId: returnId, amountCents: abs }], 'matched');
+        }
       } else throw new HttpError(400, 'a zero row has nothing to link');
     } else {
       let s: { kind?: string; txnId?: number; orderIds?: number[]; numbers?: (string | null)[]; orderId?: number; subsets?: number[][]; returns?: { returnId: number; orderId: number }[]; options?: CashbackOption[] } | null = null;
@@ -902,7 +908,12 @@ async function findOrder(userId: number, act: { orderId?: number; orderNumber?: 
   const num = act.orderNumber?.trim();
   if (!num) throw new HttpError(400, 'give an order number or #id');
   const os = await prisma.order.findMany({ where: { userId, orderNumber: num }, take: 2 });
-  if (os.length === 0) throw new HttpError(404, `no order has the number ${num}`);
+  if (os.length === 0) {
+    // A bare number no order carries is taken as the order's id (#id), as people type it from the orders list.
+    const byId = /^\d{1,9}$/.test(num) ? await prisma.order.findFirst({ where: { id: Number(num), userId } }) : null;
+    if (byId) return byId;
+    throw new HttpError(404, `no order has the number ${num}`);
+  }
   if (os.length > 1) throw new HttpError(409, `several orders have the number ${num}; use #id`);
   return os[0];
 }
@@ -911,6 +922,42 @@ const refundLeft = async (userId: number, r: { id: number; refundAmount: number 
   const g = await prisma.bankMatch.aggregate({ where: { userId, kind: 'order_refund', refId: r.id }, _sum: { amountCents: true } });
   return r.refundAmount == null ? null : cents(r.refundAmount) - (g._sum.amountCents ?? 0); // null: amount not entered yet
 };
+
+type SaleOrder = { id: number; cancelled: boolean; salePrice: number | null; bgPaidAmount: number | null; bgExpectedPayout: number | null; bfmrStatus: string | null; platform: string };
+
+/** Why a credit cannot mark this unpaid sale paid, or null. A group's sync marks its own orders paid; a gift card order has its own rules. */
+export function saleMarkRefusal(o: SaleOrder, giftCards: number): string | null {
+  if (o.cancelled) return 'that order is cancelled';
+  if (o.salePrice == null || o.salePrice <= 0) return 'that order has no sale price; enter it on the order first';
+  if (o.bfmrStatus != null || o.bgExpectedPayout != null) return "that order's group marks it paid; link the deposit once it shows as paid";
+  if (isGiftCardOrder({ platform: o.platform, giftCards: new Array(giftCards) })) return 'a gift card order is marked paid on the order';
+  return null;
+}
+
+/**
+ * A credit linked by hand to an order with no return: the sale's payment. An order already waiting for a deposit takes it as
+ * a payout link. A sale nobody has marked paid (a direct sale) is marked paid at its sale price on the row's day, then linked;
+ * if the link is refused the order is put back as it was.
+ */
+async function linkSalePayment(userId: number, t: Parameters<typeof linkDeposit>[1] & { postedDate: string }, o: SaleOrder) {
+  const { all } = await loadPayoutOrders(userId);
+  const waiting = all.find(p => p.orderId === o.id);
+  if (waiting) {
+    if (waiting.openCents <= 0) throw new HttpError(409, "that order's payment is already linked to a deposit");
+    await linkDeposit(userId, t, [o.id], 'user');
+    return;
+  }
+  if (o.bgPaidAmount != null) throw new HttpError(409, 'that order is marked paid but is not waiting for a deposit');
+  const why = saleMarkRefusal(o, await prisma.giftCard.count({ where: { orderId: o.id } }));
+  if (why) throw new HttpError(409, why);
+  await prisma.order.update({ where: { id: o.id }, data: { bgPaidAmount: o.salePrice, bgPaidAt: new Date(`${t.postedDate}T12:00:00Z`) } });
+  try {
+    await linkDeposit(userId, t, [o.id], 'user');
+  } catch (e) {
+    await prisma.order.update({ where: { id: o.id }, data: { bgPaidAmount: null, bgPaidAt: null } });
+    throw e;
+  }
+}
 
 /** For a credit linked to an order: the order's return with room for it, preferring one where it is exactly what is left. */
 async function pickReturn(userId: number, orderId: number, cents: number) {
