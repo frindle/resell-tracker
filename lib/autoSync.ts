@@ -83,8 +83,18 @@ export async function runAutoSync(): Promise<void> {
       // after an edit), so a voided or fulfilled commitment stayed stale until someone clicked. Same 6h cadence
       // as the BigSky pull and the BG receipt sync that already runs on the same login.
       if (u.bg) {
-        await loopbackPost('/api/buyinggroup/sync-commitments', u.uid).catch(e =>
-          console.warn(`[auto-sync] uid=${u.uid} BuyingGroup commitments sync failed:`, String(e).slice(0, 200)));
+        await loopbackPost('/api/buyinggroup/sync-commitments', u.uid).catch(e => {
+          // An expired BuyingGroup session needs a browser login (CAPTCHA) and is alerted once when found
+          // (lib/bgAuth.ts). The commitments route answers 401 for it, which loopbackPost turns into a thrown
+          // Error carrying "BgSessionExpiredError"; every cycle would warn the same way, so skip it quietly.
+          // Not isBgSessionExpired(e): that predicate the receipt-sync/payout classification keys on only matches
+          // the live error object, not this wrapped-and-stringified 401, so match the class name in the text here.
+          if (/BgSessionExpiredError/.test(String(e))) {
+            console.log(`[auto-sync] uid=${u.uid} BuyingGroup commitments skipped: session expired, awaiting a browser login`);
+            return;
+          }
+          console.warn(`[auto-sync] uid=${u.uid} BuyingGroup commitments sync failed:`, String(e).slice(0, 200));
+        });
       }
       if (u.bigsky) {
         await loopbackPost('/api/bigsky/sync-orders', u.uid, { fetch: true }).catch(e =>
