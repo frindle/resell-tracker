@@ -8,15 +8,18 @@ import { booksEnabled, reconcileInner } from '../service.ts';
 import { bankPostingEnabled } from './posting.ts';
 import { PrismaStore } from '../prismaStore.ts';
 import { postEntry } from '../ledger.ts';
-import { laDay } from '../dates.ts';
+import { laDay, DAY_RE } from '../dates.ts';
 import { cents } from '../money.ts';
 import { isMapped, accountRef, parseCashbackNote, cashbackNote } from '../bankPostings.ts';
 import { labeller } from './accountLabel.ts';
 import { COST_CATEGORIES } from '../chart.ts';
 import { MOVE_ACTIONS, isMove, moveRefusal, type MoveAction } from './moves.ts';
 import { darkbloomAutoPick, personalOrderAutoPick } from '../../darkbloomPurchase.ts';
+import { buildBankEntry, cleanCostInput, formRefusal, type CostInput } from './darkbloomCost.ts';
+import { envDeps, type Deps as LedgerDeps } from '../../darkbloomPurchaseService.ts';
+import { findCandidates, postEntry as postBloomEntry, releaseEntry, storeReceipt, uploadBankReceipt } from './darkbloomCostLedger.ts';
 import { claimSetupToken, fetchAccounts, SimpleFinError, dateWindows, type ClientOpts } from './simplefin.ts';
-import { pruneRequestLog, budgetAllows, syncRange, MIN_MANUAL_SYNC_GAP_MS } from './window.ts';
+import { pruneRequestLog, budgetAllows, syncRange, MIN_MANUAL_SYNC_GAP_MS, scheduleSlot, scheduledSyncDue, historyGap, historyStart } from './window.ts';
 import { planIngest, postedCopies } from './dedupe.ts';
 import { transferRefusal } from './transferPair.ts';
 import { groupMerchants } from './merchants.ts';
@@ -151,9 +154,9 @@ export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; m
     const nWindows = dateWindows(range.startDay, range.endDay).length;
     const log = pruneRequestLog(await readLog(userId), now.getTime());
     if (!budgetAllows(log, now.getTime(), nWindows)) throw new Error('SimpleFIN daily request budget (24) used up; try again later');
-    let result;
+    let result, accessUrl: string;
     try {
-      const accessUrl = decryptRequired(conn.accessUrlEnc);
+      accessUrl = decryptRequired(conn.accessUrlEnc);
       result = await fetchAccounts(accessUrl, range, opts);
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'sync failed';
@@ -167,6 +170,8 @@ export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; m
       const r = await ingestAccount(userId, conn.id, 'simplefin', 'simplefin', a, { windowStart: range.startDay, windowEnd: range.endDay });
       sum.inserted += r.inserted; sum.updated += r.updated; sum.removed += r.removed; sum.moved += r.moved;
     }
+    const back = await backfillHistory(userId, conn.id, accessUrl!, result.accounts.map(a => a.providerAccountId), range.startDay, [...log, ...Array(result.requests).fill(now.getTime())], now, opts);
+    sum.inserted += back.inserted; sum.requests += back.requests;
     await prisma.bankConnection.update({
       where: { id: conn.id },
       data: { lastSyncAt: now, lastError: null, lastErrors: result.errors.length ? JSON.stringify(result.errors) : null },
@@ -177,12 +182,74 @@ export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; m
   });
 }
 
-export async function syncAllBankUsers(): Promise<void> {
-  const rows = await prisma.bankConnection.findMany({ where: { provider: 'simplefin' }, select: { userId: true } });
+const HISTORY_KEY = 'bank.simplefin.history';
+
+/**
+ * Every account's history reaches back to historyStart (2026-01-01). A sync fetches only a few days, so an account the
+ * bridge starts sending after the first sync, or one stored before this existed, would never get its older rows (card
+ * payments from checking then have no other side and stay open). Once per account, fetch [historyStart, this sync's
+ * window) for the ones that lack it; the setting records the first day fetched per account. When the budget is short or
+ * the request fails it is tried again next sync; it never fails the sync. The first sync's own window counts.
+ */
+async function backfillHistory(
+  userId: number, connId: number, accessUrl: string, seen: string[], syncStart: string, log: number[], now: Date, opts: ClientOpts,
+): Promise<{ inserted: number; requests: number }> {
+  const none = { inserted: 0, requests: 0 };
+  let covered: Record<string, string> = {};
+  try {
+    const v = JSON.parse((await getSetting(userId, HISTORY_KEY))?.value ?? '{}');
+    if (v && typeof v === 'object' && !Array.isArray(v)) covered = Object.fromEntries(Object.entries(v).filter(([, d]) => typeof d === 'string' && DAY_RE.test(d as string))) as Record<string, string>;
+  } catch { /* unreadable: fetch again */ }
+  const save = (ids: string[], day: string) => upsertSetting(userId, HISTORY_KEY, JSON.stringify({ ...covered, ...Object.fromEntries(ids.map(id => [id, day])) }));
+  // This sync's own window already reaches back far enough (the first sync): record it.
+  const reached = seen.filter(id => !covered[id] || covered[id] > syncStart);
+  if (reached.length) { await save(reached, syncStart); for (const id of reached) covered[id] = syncStart; }
+  const gap = historyGap(covered, seen, historyStart(now), syncStart);
+  if (!gap) return none;
+  const n = dateWindows(gap.startDay, gap.endDay).length;
+  if (!budgetAllows(log, now.getTime(), n)) {
+    console.warn(`[bank/sync] history for ${gap.accountIds.length} account(s) waits for request budget`);
+    return none;
+  }
+  let res;
+  try {
+    res = await fetchAccounts(accessUrl, gap, opts);
+  } catch (e) {
+    await upsertSetting(userId, REQ_LOG_KEY, JSON.stringify([...log, ...Array(n).fill(now.getTime())]));
+    console.warn(`[bank/sync] history for ${gap.accountIds.length} account(s) failed, trying again next sync: ${e instanceof SimpleFinError ? e.message : 'error'}`);
+    return { inserted: 0, requests: n };
+  }
+  await upsertSetting(userId, REQ_LOG_KEY, JSON.stringify([...log, ...Array(res.requests).fill(now.getTime())]));
+  let inserted = 0;
+  for (const a of res.accounts) {
+    if (!gap.accountIds.includes(a.providerAccountId)) continue; // a bridge that ignores the filter sends every account
+    // No window: the history fetch only adds and refreshes rows. Clearing vanished pending rows stays with the live
+    // sync, whose window reaches today (this one ends where that one starts, so it would wrongly clear its edge).
+    inserted += (await ingestAccount(userId, connId, 'simplefin', 'simplefin', a, null)).inserted;
+  }
+  // Done unless the bridge reported a problem with that account (or left it out while reporting one); those try again.
+  const returned = new Set(res.accounts.map(a => a.providerAccountId));
+  const retry = gap.accountIds.filter(id => res.errors.some(e => e.accountId === id) || (!returned.has(id) && res.errors.length > 0));
+  await save(gap.accountIds.filter(id => !retry.includes(id)), gap.startDay);
+  console.log(`[bank/sync] history from ${gap.startDay} for ${gap.accountIds.length} account(s): ${inserted} row(s)${retry.length ? `, ${retry.length} to retry` : ''}`);
+  return { inserted, requests: res.requests };
+}
+
+/**
+ * The scheduled sync, run from a 10-minute tick: once per 6-hour LA slot (00:00, 06:00, 12:00, 18:00) per user.
+ * Whether a slot is done comes from the stored lastSyncAt, so a restart never starts an extra sync, and a manual sync
+ * inside the slot counts. A failed sync is not retried until the next slot (the bridge's quota is about 24 a day).
+ */
+const triedSlot = new Map<number, string>();
+export async function syncAllBankUsers(now = new Date(), opts: ClientOpts = {}): Promise<void> {
+  const rows = await prisma.bankConnection.findMany({ where: { provider: 'simplefin' }, select: { userId: true, lastSyncAt: true } });
+  const slot = scheduleSlot(now);
   for (const r of rows) {
     try {
+      if (!scheduledSyncDue(r.lastSyncAt, now) || triedSlot.get(r.userId) === slot) continue;
       if (!(await booksEnabled(r.userId))) continue;
-      await syncSimpleFin(r.userId);
+      triedSlot.set(r.userId, slot);
+      await syncSimpleFin(r.userId, { ...opts, now });
     } catch (e) { console.error('[books] bank sync failed for user', r.userId, e instanceof Error ? e.message : 'error'); }
   }
 }
@@ -492,13 +559,16 @@ async function postAfterChange(userId: number) {
  * Accept / ignore / personal / reset one transaction. Writes BankMatch links (never the old matchedOrderId /
  * matchedTxnId columns). With accounting.bankPosting on, the books are reconciled right after, in the same lock.
  */
-export async function applyMatchAction(userId: number, txnId: number, act: MatchAction) {
+export async function applyMatchAction(userId: number, txnId: number, act: MatchAction, ledger?: LedgerDeps) {
   return exclusive(userId, async () => {
     const t = await prisma.bankTransaction.findFirst({ where: { id: txnId, userId }, include: { account: { select: { id: true, creditCardId: true, ledgerAccountId: true } } } });
     if (!t) throw new HttpError(404, 'not found');
     const abs = Math.abs(t.amountCents);
     const open = (x: { matchStatus: string }) => x.matchStatus === 'unmatched' || x.matchStatus === 'suggested';
     if (act.action === 'reset') {
+      // A ledger entry this tracker posted for the row is voided first; if that fails nothing is undone, so Undo can be pressed again.
+      const rel = await releaseEntry(t.id, ledger ?? envDeps());
+      if (!rel.ok) throw new HttpError(rel.status, rel.error);
       if (await resetLinks(userId, t.id)) await reconcileInner(userId, new Date()); // a cost entry made from this row is voided: reverse it
     } else if (act.action === 'ignore') {
       if (!open(t)) throw new HttpError(409, 'this transaction is already linked; undo it first');
@@ -1162,5 +1232,63 @@ export function writeOffClosedBalance(userId: number, accountId: number) {
     });
     await prisma.bankAccount.update({ where: { id: a.id }, data: { balanceCents: 0, balanceDate: a.closedOn } });
     return { ok: true, writtenOffCents: left };
+  });
+}
+
+// ---- Darkbloom cost with its own ledger entry (a bank row with no order) ----
+
+export type DarkbloomCostRequest =
+  | ({ mode: 'post'; receipt: Buffer | null; postAnyway?: boolean } & CostInput)
+  | { mode: 'link'; entryId: number };
+
+export type DarkbloomCostResult = { entryId: number; linked: boolean; receipt: 'uploaded' | 'pending' | 'none'; note: string | null };
+
+/**
+ * "Darkbloom cost" on a debit that no order explains: post a cost entry to bloom-ledger (ref resell:bank:<id>[:rN], the
+ * row's date and amount), attach the receipt, record the entry on the row and link the row as a Darkbloom cost. Or, with
+ * mode 'link', link the row to an entry the ledger already has (nothing is posted). Safe to repeat: a duplicate ref gives
+ * the same entry, and a receipt that fails is a note the timer retries.
+ */
+export async function postDarkbloomCost(userId: number, txnId: number, req: DarkbloomCostRequest, d: LedgerDeps = envDeps()): Promise<DarkbloomCostResult & { candidates?: unknown }> {
+  return exclusive(userId, async () => {
+    const t = await prisma.bankTransaction.findFirst({ where: { id: txnId, userId }, include: { account: { select: { id: true, creditCardId: true, ledgerAccountId: true } } } });
+    if (!t) throw new HttpError(404, 'not found');
+    if (!(t.matchStatus === 'unmatched' || t.matchStatus === 'suggested')) throw new HttpError(409, 'this transaction is already linked; undo it first');
+    const why = moveRefusal('darkbloom_cost', t.amountCents, isMapped(t.account));
+    if (why) throw new HttpError(why.status, why.error);
+    let sg: { kind?: string; orderIds?: number[] } | null = null;
+    try { sg = t.suggestion ? JSON.parse(t.suggestion) : null; } catch { sg = null; }
+    const refused = formRefusal({ amountCents: t.amountCents, suggestionKind: t.matchStatus === 'suggested' ? sg?.kind ?? null : null, suggestionOrderIds: sg?.orderIds ?? [], bloomEntryId: t.bloomEntryId });
+    if (refused) throw new HttpError(409, refused);
+    if (!d.url || !d.token) throw new HttpError(503, 'set the bloom-ledger address and key first');
+    const abs = Math.abs(t.amountCents);
+    const finish = async (data: Record<string, unknown>) => {
+      await prisma.bankTransaction.update({ where: { id: t.id }, data });
+      try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'darkbloom_cost', refId: 0, amountCents: abs, note: 'Darkbloom cost' }], 'matched'); }
+      catch (e) { await releaseEntry(t.id, d).catch(() => undefined); throw e; }
+    };
+
+    if (req.mode === 'link') {
+      const found = await findCandidates(t, d);
+      if (!found.entries.some(e => e.id === req.entryId)) throw new HttpError(409, found.listing === 'ok' ? 'that ledger entry does not fit this row (amount, date) or is already used' : 'the ledger entries cannot be listed with this key, so nothing can be linked');
+      await finish({ bloomEntryId: req.entryId, bloomLinked: true, bloomReceiptDone: true, bloomReceiptFile: null, bloomNote: null });
+      return { entryId: req.entryId, linked: true, receipt: 'none', note: null };
+    }
+
+    const c = cleanCostInput(req);
+    if (!c.ok) throw new HttpError(400, c.error);
+    if (!req.receipt) throw new HttpError(400, 'attach the receipt file');
+    if (!req.postAnyway) {
+      const found = await findCandidates(t, d);
+      if (found.entries.length) throw Object.assign(new HttpError(409, 'the ledger already has an entry with this amount and date: link to it, or post a new one anyway'), { candidates: found.entries });
+    }
+    const stored = await storeReceipt(t.id, req.receipt, d);
+    if (!stored.ok) throw new HttpError(400, stored.error);
+    const posted = await postBloomEntry(buildBankEntry(t, c.input), d);
+    if (!posted.ok) throw new HttpError(posted.status, posted.error);
+    await finish({ bloomEntryId: posted.id, bloomLinked: false, bloomReceiptFile: stored.rel, bloomReceiptDone: false, bloomNote: null });
+    const done = await uploadBankReceipt(t.id, d).catch(() => false);
+    const after = await prisma.bankTransaction.findUnique({ where: { id: t.id }, select: { bloomNote: true } });
+    return { entryId: posted.id, linked: false, receipt: done ? 'uploaded' : 'pending', note: after?.bloomNote ?? null };
   });
 }

@@ -182,9 +182,10 @@ export function dateWindows(startDay: string, endDay: string): { start: string; 
 /**
  * Fetch accounts and transactions for [startDay, endDay) (YYYY-MM-DD, end exclusive), one request per 90-day window.
  * Accounts from later windows merge into earlier ones (transactions concatenated, newest balance wins).
+ * `accountIds` limits the request to those accounts (`account=` may repeat; it has its own quota at the bridge).
  * Throws SimpleFinError for 402/403/other HTTP failures; the message never contains the Access URL.
  */
-export async function fetchAccounts(accessUrl: string, range: { startDay: string; endDay: string }, opts: ClientOpts = {}): Promise<AccountsResult> {
+export async function fetchAccounts(accessUrl: string, range: { startDay: string; endDay: string; accountIds?: string[] }, opts: ClientOpts = {}): Promise<AccountsResult> {
   const { base, auth } = parseAccessUrl(accessUrl, opts);
   const f = opts.fetch ?? realFetch;
   const windows = dateWindows(range.startDay, range.endDay);
@@ -194,7 +195,8 @@ export async function fetchAccounts(accessUrl: string, range: { startDay: string
   const seenErr = new Set<string>();
   let requests = 0;
   for (const w of windows) {
-    const qs = `version=2&pending=1&start-date=${epoch(w.start)}&end-date=${epoch(w.end)}`;
+    const only = (range.accountIds ?? []).map(id => `&account=${encodeURIComponent(id)}`).join('');
+    const qs = `version=2&pending=1&start-date=${epoch(w.start)}&end-date=${epoch(w.end)}${only}`;
     let res;
     requests++;
     try {

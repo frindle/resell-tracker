@@ -9,7 +9,7 @@ import { claimSetupToken, decodeSetupToken, fetchAccounts, normalizeAccountSet, 
 import { parseOfx, ofxDate, OfxError } from './ofx.ts';
 import { assignHashIds, planIngest, postedTwin, linksOffAmount, type ExistingTxn } from './dedupe.ts';
 import type { BankTxnIn } from './types.ts';
-import { budgetAllows, syncRange } from './window.ts';
+import { budgetAllows, syncRange, scheduleSlot, scheduledSyncDue, historyGap, historyStart } from './window.ts';
 import { suggestTransfers, suggestCharges, closedTwinPairs, suggestAll, expectedChargeCents, type MatchTxn, type MatchOrder, type MatchAccount } from '../match.ts';
 
 // ---- money ----
@@ -94,6 +94,9 @@ test('SimpleFIN: accounts sent with Basic auth and window params, errors surface
     assert.match(f.gets[0].path, /version=2/);
     assert.match(f.gets[0].path, /pending=1/);
     assert.match(f.gets[0].path, new RegExp(`start-date=${Math.floor(Date.parse('2026-11-01T00:00:00Z') / 1000)}`));
+    assert.doesNotMatch(f.gets[0].path, /account=/);
+    await fetchAccounts(accessUrl, { startDay: '2026-11-01', endDay: '2026-11-12', accountIds: ['A1', 'B 2'] }, LOCAL);
+    assert.match(f.gets[1].path, /&account=A1&account=B%202/);
     assert.ok(r.errors.some(e => e.code === 'con.auth' && e.connId === 'C1'));
     assert.ok(r.errors.some(e => /daily request limit/.test(e.msg)));
     assert.equal(r.errors.filter(e => /Sign in again/.test(e.msg)).length, 1); // deprecated duplicate not repeated
@@ -154,6 +157,30 @@ test('request budget and sync window', () => {
   const next = syncRange(new Date(now - 86400000), new Date(now));
   assert.equal(next.startDay, '2026-11-06'); // 1 day + 5 days overlap
   assert.equal(dateWindows(next.startDay, next.endDay).length, 1);
+});
+
+test('schedule: one sync per 6-hour LA slot; a restart or a manual sync inside the slot adds none', () => {
+  assert.equal(scheduleSlot(new Date('2026-11-12T20:00:00Z')), '2026-11-12T12'); // 12:00 PST
+  assert.equal(scheduleSlot(new Date('2026-11-12T13:59:00Z')), '2026-11-12T00'); // 05:59
+  assert.equal(scheduleSlot(new Date('2026-11-12T14:00:00Z')), '2026-11-12T06'); // 06:00
+  assert.equal(scheduleSlot(new Date('2026-11-13T07:30:00Z')), '2026-11-12T18'); // 23:30, still the 12th in LA
+  assert.equal(scheduleSlot(new Date('2026-07-01T07:00:00Z')), '2026-07-01T00'); // 00:00 PDT
+  const now = new Date('2026-11-12T20:10:00Z');
+  assert.equal(scheduledSyncDue(null, now), true);
+  assert.equal(scheduledSyncDue(new Date('2026-11-12T19:59:00Z'), now), true); // last one in the 06 slot
+  assert.equal(scheduledSyncDue(new Date('2026-11-12T20:01:00Z'), now), false); // this slot is done (a restart changes nothing)
+  assert.equal(scheduledSyncDue(new Date('2026-11-12T21:00:00Z'), now), false); // a stored time ahead of the clock never triggers one
+});
+
+test('history gap: accounts fetched only a few days back get [history start, this sync window)', () => {
+  assert.equal(historyStart(new Date('2026-11-12T20:00:00Z')), '2026-01-01');
+  assert.equal(historyStart(new Date('2027-06-01T20:00:00Z')), '2026-06-01'); // never more than 365 days back
+  assert.deepEqual(
+    historyGap({ A: '2026-01-01', B: '2026-11-20', C: '2025-12-01' }, ['A', 'B', 'C', 'D'], '2026-01-01', '2026-11-20'),
+    { accountIds: ['B', 'D'], startDay: '2026-01-01', endDay: '2026-11-20' },
+  );
+  assert.equal(historyGap({ A: '2026-01-01' }, ['A'], '2026-01-01', '2026-11-20'), null);
+  assert.equal(historyGap({}, ['A'], '2026-01-01', '2025-12-01'), null); // the sync window already reaches back
 });
 
 // ---- OFX ----

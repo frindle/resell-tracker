@@ -684,3 +684,62 @@ test('a linked pending row re-issued under a new id keeps its links: rekeyed in 
   assert.equal(await prisma.bankMatch.count({ where: { txnId: t3.id } }), 1);
   assert.equal(await prisma.bankMatch.count({ where: { txnId: p3.id } }), 1);
 });
+
+test('an account the bridge starts sending later gets its history back to 2026-01-01 once; scheduled syncs keep to the 6-hour slots', async () => {
+  const u4 = (await prisma.user.create({ data: { name: 'four' } })).id;
+  await upsertSetting(u4, 'accounting.enabled', 'true');
+  const urls: string[] = [];
+  let accts: { id: string; txns: { id: string; day: string; amount: string; pending?: boolean }[] }[] = [];
+  const dated = async (url: string, init?: { method?: string }) => {
+    if (init?.method === 'POST') return resp(200, ACCESS);
+    urls.push(url);
+    const q = new URL(url).searchParams;
+    const from = Number(q.get('start-date')), to = Number(q.get('end-date')), only = q.getAll('account');
+    return resp(200, JSON.stringify({ errlist: [], connections: [], accounts: accts.filter(a => !only.length || only.includes(a.id)).map(a => ({
+      id: a.id, name: `Fake ${a.id}`, conn_id: 'C9', currency: 'USD', balance: '0.00', 'balance-date': E('2026-11-19'),
+      transactions: a.txns.filter(t => E(t.day) >= from && E(t.day) < to).map(t => t.pending
+        ? { id: t.id, posted: 0, pending: true, transacted_at: E(t.day), amount: t.amount, description: `FAKE ${t.id}` }
+        : { id: t.id, posted: E(t.day), amount: t.amount, description: `FAKE ${t.id}` }),
+    })) }));
+  };
+  await svc.connectSimpleFin(u4, TOKEN, { fetch: dated });
+  const conn = () => prisma.bankConnection.findFirstOrThrow({ where: { userId: u4 } });
+  const days = async (pid: string) => {
+    const a = await prisma.bankAccount.findFirstOrThrow({ where: { userId: u4, providerAccountId: pid } });
+    return (await prisma.bankTransaction.findMany({ where: { bankAccountId: a.id }, orderBy: { postedDate: 'asc' } })).map(t => t.postedDate);
+  };
+  // first sync: a year back for the one account it sends; no extra history request
+  accts = [{ id: 'H1', txns: [{ id: 'h1a', day: '2026-02-10', amount: '-5.00' }, { id: 'h1b', day: '2026-11-18', amount: '-6.00' }] }];
+  const t0 = new Date('2026-11-19T20:00:00Z');
+  await svc.syncSimpleFin(u4, { fetch: dated, now: t0 });
+  assert.ok(urls.length > 1 && urls.every(u => !u.includes('account=')));
+  assert.deepEqual(await days('H1'), ['2026-02-10', '2026-11-18']);
+  // a card shows up a day later: this sync's short window, then its history in its own requests
+  // h2p: a hold on the first day of this sync's window, which the history requests (end exclusive) leave out: it stays
+  accts.push({ id: 'H2', txns: [{ id: 'h2a', day: '2026-03-05', amount: '-70.00' }, { id: 'h2p', day: '2026-11-14', amount: '-9.00', pending: true }, { id: 'h2b', day: '2026-11-19', amount: '-8.00' }] });
+  urls.length = 0;
+  const t1 = new Date(t0.getTime() + 86400_000);
+  const s1 = await svc.syncSimpleFin(u4, { fetch: dated, now: t1 });
+  const hist = urls.filter(u => u.includes('account='));
+  assert.equal(urls.length - hist.length, 1);
+  assert.ok(hist.length >= 1 && hist.every(u => /account=H2(&|$)/.test(u) && !u.includes('account=H1')));
+  assert.match(hist[0], new RegExp(`start-date=${Date.parse('2026-01-01T00:00:00Z') / 1000}`));
+  assert.equal(s1.requests, urls.length);
+  assert.deepEqual(await days('H2'), ['2026-03-05', '2026-11-14', '2026-11-19']);
+  // done once: the next sync asks for no history
+  urls.length = 0;
+  await svc.syncSimpleFin(u4, { fetch: dated, now: new Date(t1.getTime() + 6 * 3600_000) });
+  assert.equal(urls.filter(u => u.includes('account=')).length, 0);
+
+  // scheduled: nothing inside the slot of the last sync (a restart changes nothing), one sync in a new slot, no retry in it
+  const last = (await conn()).lastSyncAt!;
+  urls.length = 0;
+  await svc.syncAllBankUsers(new Date(last.getTime() + 60_000), { fetch: dated });
+  assert.equal((await conn()).lastSyncAt!.getTime(), last.getTime());
+  const later = new Date(last.getTime() + 6 * 3600_000);
+  await svc.syncAllBankUsers(later, { fetch: dated });
+  assert.equal((await conn()).lastSyncAt!.getTime(), later.getTime());
+  await prisma.bankConnection.updateMany({ where: { userId: u4 }, data: { lastSyncAt: last } });
+  await svc.syncAllBankUsers(later, { fetch: dated }); // already tried this slot
+  assert.equal((await conn()).lastSyncAt!.getTime(), last.getTime());
+});

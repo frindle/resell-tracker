@@ -7,6 +7,7 @@ export type Txn = {
   peers?: Record<number, { accountName: string; postedDate: string }>; // the other row of a transfer or a pair
   orders?: Record<number, { platform: string; orderNumber: string | null; orderDate: string; items: string | null; buyer: string | null; totalCents: number }>;
   amountChanged?: boolean; // the links no longer add up to the amount: it changed when the row posted
+  bloom?: { entryId: number; linked: boolean; receiptDone: boolean; note: string | null } | null; // the ledger entry of a Darkbloom cost made from this row
   suggestion: Suggestion | null;
 };
 export const isOpenTxn = (t: Pick<Txn, 'matchStatus'>) => t.matchStatus === 'unmatched' || t.matchStatus === 'suggested';

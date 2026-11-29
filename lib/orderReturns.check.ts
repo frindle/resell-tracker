@@ -1,6 +1,6 @@
 // Self-check for the partial-return money math. Pure functions only — no DB.
 // Run: npx tsc --noEmit (types) and `npx next build` compile it; to execute:
-//   npx tsx lib/orderReturns.check.ts     (or paste into a node REPL)
+//   npm run test:order-returns-check (CI runs it)
 // Kept framework-free on purpose; the DB paths are verified end-to-end
 // through /api/orders/:id/returns.
 import assert from 'node:assert/strict';
