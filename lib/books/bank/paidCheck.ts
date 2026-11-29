@@ -14,6 +14,19 @@ export type PaidMismatch = {
   payments: { group: string | null; paidDay: string; cents: number }[];
 };
 
+/** BG pays each receipt's total plus a 5 cent tracking reward per package; the tracker's paid amount leaves the reward out. */
+export const BG_REWARD_CENTS = 5;
+/** At most this much reward on one order (10 packages) is taken as reward, not a mismatch. */
+const BG_REWARD_MAX_CENTS = 50;
+
+/** A BFMR batch rebuilt from two paid days together (`bfmr:D1+D2`): a guess for deposit matching that repeats the single days. */
+const isBfmrTwoDay = (p: MatchGroupPayment) => p.group === 'bfmr' && /^bfmr:\d{4}-\d{2}-\d{2}\+/.test(p.ref ?? '');
+
+/**
+ * Orders whose paid amount in the tracker differs from what the groups' payments name for them. Compared: payments paid in the
+ * last PAID_CHECK_DAYS days up to today (a payment dated later is scheduled, not paid), never BFMR's two-day guesses. A BG-only
+ * order paid more than the tracker by a multiple of the 5 cent tracking reward (up to 50 cents) is not reported.
+ */
 export function paidMismatches(
   payments: readonly MatchGroupPayment[],
   orders: readonly { orderId: number; paidCents: number }[],
@@ -23,7 +36,7 @@ export function paidMismatches(
   const tracker = new Map(orders.map(o => [o.orderId, o.paidCents]));
   const by = new Map<number, { sum: number; payments: PaidMismatch['payments'] }>();
   for (const p of payments) {
-    if (p.paidDay < since) continue;
+    if (p.paidDay < since || p.paidDay > today || isBfmrTwoDay(p)) continue;
     for (const o of p.orders) {
       const e = by.get(o.orderId) ?? { sum: 0, payments: [] };
       e.sum += o.cents;
@@ -35,6 +48,8 @@ export function paidMismatches(
   for (const [orderId, e] of by) {
     const t = tracker.get(orderId) ?? null;
     if (t !== null && t === e.sum) continue;
+    const reward = t !== null ? e.sum - t : 0;
+    if (reward > 0 && reward <= BG_REWARD_MAX_CENTS && reward % BG_REWARD_CENTS === 0 && e.payments.every(x => x.group === 'bg')) continue;
     out.push({
       orderId, trackerCents: t, groupCents: e.sum, diffCents: e.sum - (t ?? 0),
       payments: e.payments.sort((a, b) => a.paidDay.localeCompare(b.paidDay)),
