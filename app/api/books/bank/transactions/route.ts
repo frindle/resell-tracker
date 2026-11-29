@@ -4,6 +4,7 @@ import { labeller } from '@/lib/books/bank/accountLabel';
 import { prisma } from '@/lib/db';
 import { txnListWhere } from '@/lib/books/bank/service';
 import { linksOffAmount } from '@/lib/books/bank/dedupe';
+import { orderIdsOf } from '@/lib/books/bank/orderLinks';
 
 /** ?accountId=&status=unmatched|suggested|matched|ignored&hidePersonal=1&hidePending=1&limit= (default 200, max 1000). Newest first. */
 export async function GET(req: NextRequest) {
@@ -35,19 +36,6 @@ export async function GET(req: NextRequest) {
     const label = labeller(await prisma.creditCard.findMany({ where: { userId }, select: { id: true, name: true, last4: true } }));
     const peerOf = new Map(peerRows.map(p => [p.id, { accountName: label(p.account), postedDate: p.postedDate }]));
     // The orders a suggestion or a link names, so the row can say which order it is (shop, number, date, items, total).
-    // A personal link's refId is its blocked order (0 for a plain personal charge); a Darkbloom cost's is its order.
-    const ORDER_LINKS = new Set(['order_charge', 'cashback', 'payout', 'payout_shortfall', 'payout_bonus', 'personal', 'darkbloom_cost']);
-    const orderIdsOf = (sg: unknown, links: { kind: string; refId: number }[]): number[] => {
-      const ids: unknown[] = [];
-      const g = sg as Record<string, unknown> | null;
-      if ((g?.kind === 'order' || g?.kind === 'personal_order' || g?.kind === 'darkbloom_cost') && Array.isArray(g.orderIds)) ids.push(...g.orderIds);
-      if (g?.kind === 'split' || g?.kind === 'receipt_split') ids.push(g.orderId);
-      if (g?.kind === 'refund' && Array.isArray(g.returns)) for (const r of g.returns as { orderId?: unknown }[]) ids.push(r.orderId);
-      if (g?.kind === 'cashback' && Array.isArray(g.options)) for (const o of g.options as { units?: { orderId?: unknown }[] }[]) for (const u of o.units ?? []) ids.push(u.orderId);
-      if (g?.kind === 'deposit' && Array.isArray(g.options)) for (const o of g.options as { parts?: { orderId?: unknown }[] }[]) for (const p of o.parts ?? []) ids.push(p.orderId);
-      for (const l of links) if (ORDER_LINKS.has(l.kind)) ids.push(l.refId);
-      return [...new Set(ids.filter((x): x is number => typeof x === 'number' && x > 0))];
-    };
     const allOrderIds = new Set<number>();
     for (const r of rows) for (const id of orderIdsOf(parse(r.suggestion), r.links)) allOrderIds.add(id);
     const orderRows = allOrderIds.size === 0 ? [] : await prisma.order.findMany({

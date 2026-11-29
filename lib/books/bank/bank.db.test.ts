@@ -15,6 +15,7 @@ execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 
 
 const { prisma } = await import('../../db.ts');
 const svc = await import('./service.ts');
+const { loadOrderBankHistory } = await import('./orderHistory.ts');
 const { runWithBooks } = await import('../api.ts');
 const { upsertSetting } = await import('../../db.ts');
 
@@ -299,6 +300,33 @@ test('a refund can arrive in parts: two credits fill a return, a third is refuse
   await assert.rejects(svc.applyMatchAction(u3, c.id, { action: 'link', returnId: r.id }), /more than what is left/);
   const sum = await prisma.bankMatch.aggregate({ where: { userId: u3, kind: 'order_refund', refId: r.id }, _sum: { amountCents: true } });
   assert.equal(sum._sum.amountCents, 4500);
+});
+
+test('order bank history: charges, the refund of its return and the payout, oldest first, with totals; suggested rows that name it; nothing of other orders or users', async () => {
+  const { mapped, row } = await setup3();
+  const o = await prisma.order.create({ data: { userId: u3, platform: 'Made Up Shop', orderNumber: 'MADEUP-400', orderDate: new Date('2027-02-01T20:00:00Z'), cost: 60, salePrice: 70 } });
+  const other = await prisma.order.create({ data: { userId: u3, platform: 'Made Up Shop', orderNumber: 'MADEUP-401', orderDate: new Date('2027-02-01T20:00:00Z'), cost: 10 } });
+  const a = await row(mapped.id, 'oh1', -4000, '2027-02-03');
+  const b = await row(mapped.id, 'oh2', -2000, '2027-02-02');
+  await svc.applyMatchAction(u3, a.id, { action: 'link', orderId: o.id });
+  await svc.applyMatchAction(u3, b.id, { action: 'link', orderId: o.id });
+  const c = await row(mapped.id, 'oh3', -1000);
+  await svc.applyMatchAction(u3, c.id, { action: 'link', orderId: other.id });
+  const sale = await row(mapped.id, 'oh4', 7000, '2027-02-09');
+  await svc.applyMatchAction(u3, sale.id, { action: 'link', orderId: o.id }); // no return yet: the sale's payment
+  const r = await prisma.orderReturn.create({ data: { orderId: o.id, itemName: 'made up item', status: 'refunded', refundAmount: 15, refundedAt: new Date('2027-02-08T20:00:00Z') } });
+  const ref = await row(mapped.id, 'oh5', 1500, '2027-02-11');
+  await svc.applyMatchAction(u3, ref.id, { action: 'link', returnId: r.id });
+  const sug = await prisma.bankTransaction.create({ data: { userId: u3, bankAccountId: mapped.id, providerTxnId: 'oh6', source: 'ofx', postedDate: DAY, amountCents: -500, description: 'made up oh6', matchStatus: 'suggested', suggestion: JSON.stringify({ kind: 'order', orderIds: [o.id] }) } });
+  await prisma.bankTransaction.create({ data: { userId: u3, bankAccountId: mapped.id, providerTxnId: 'oh7', source: 'ofx', postedDate: DAY, amountCents: -500, description: 'made up oh7', matchStatus: 'suggested', suggestion: JSON.stringify({ kind: 'order', orderIds: [Number(`${o.id}0`)] }) } }); // its id only contains this one
+  const h = await loadOrderBankHistory(u3, o.id);
+  assert.deepEqual(h.linked.map(x => [x.txnId, x.links.map(l => [l.kind, l.cents])]), [[b.id, [['order_charge', 2000]]], [a.id, [['order_charge', 4000]]], [sale.id, [['payout', 7000]]], [ref.id, [['order_refund', 1500]]]]);
+  assert.equal(h.linked.find(x => x.txnId === ref.id)!.links[0].returnId, r.id);
+  assert.equal(h.linked[0].account, 'Mapped checking');
+  assert.deepEqual(h.totals, { charged: 6000, refunded: 1500, paid: 7000, cashback: 0 });
+  assert.deepEqual(h.suggested.map(x => [x.txnId, x.kind]), [[sug.id, 'order']]);
+  const none = await loadOrderBankHistory(u1, o.id);
+  assert.deepEqual([none.linked.length, none.suggested.length], [0, 0]);
 });
 
 test('mark several rows Personal at once; rows already linked are skipped', async () => {

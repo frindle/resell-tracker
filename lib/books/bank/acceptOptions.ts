@@ -35,7 +35,7 @@ const bonusText = (cents: number | undefined, fmt: (c: number) => string) => (ce
 export function darkbloomPurchaseOptions(sg: Suggestion | null | undefined): AcceptOption[] {
   if (!sg || sg.kind !== 'personal_order') return [];
   return sg.orderIds.map((o, i) => ({
-    key: `db${o}`, label: sg.orderIds.length > 1 ? `Darkbloom purchase: ${sg.numbers[i] ?? `#${o}`}` : 'Darkbloom purchase',
+    key: `db${o}`, label: `Darkbloom purchase: ${sg.numbers[i] ?? `#${o}`}`,
     body: { action: 'darkbloom_purchase', orderId: o },
   }));
 }
@@ -48,15 +48,15 @@ export function acceptOptions(sg: Suggestion | null | undefined, fmt: (cents: nu
     case 'order':
       return sg.orderIds.length > 1
         ? sg.orderIds.map(o => ({ key: `o${o}`, label: `Accept #${o}`, body: { action: 'accept', orderId: o } }))
-        : [{ key: 'one', label: 'Accept', body: plain }];
+        : [{ key: 'one', label: `Accept #${sg.orderIds[0]}`, body: plain }];
     case 'darkbloom_cost':
       return sg.orderIds.length > 1
         ? sg.orderIds.map(o => ({ key: `o${o}`, label: `Accept #${o} as Darkbloom cost`, body: { action: 'accept', orderId: o } }))
-        : [{ key: 'one', label: 'Accept as Darkbloom cost', body: plain }];
+        : [{ key: 'one', label: `Accept #${sg.orderIds[0]} as Darkbloom cost`, body: plain }];
     case 'personal_order':
       return sg.orderIds.length > 1
         ? sg.orderIds.map((o, i) => ({ key: `o${o}`, label: `Accept as personal: ${sg.numbers[i] ?? `#${o}`}`, body: { action: 'accept', orderId: o } }))
-        : [{ key: 'one', label: 'Accept as personal', body: plain }];
+        : [{ key: 'one', label: `Accept as personal: ${sg.numbers?.[0] ?? `#${sg.orderIds[0]}`}`, body: plain }];
     case 'split':
       return sg.subsets.map((sub, i) => ({
         key: `s${i}`, label: `Accept ${sub.length} charges (${fmt(sub.reduce((x, id) => x + (sg.amounts[String(id)] ?? 0), 0))})`, body: { action: 'accept', txnIds: sub },
@@ -66,7 +66,7 @@ export function acceptOptions(sg: Suggestion | null | undefined, fmt: (cents: nu
     case 'refund':
       return sg.returns.length > 1
         ? sg.returns.map(r => ({ key: `r${r.returnId}`, label: `Accept return #${r.returnId}`, body: { action: 'accept', returnId: r.returnId } }))
-        : [{ key: 'one', label: 'Accept', body: plain }];
+        : [{ key: 'one', label: `Accept return #${sg.returns[0].returnId}`, body: plain }];
     case 'cashback':
       // A suggestion can carry no options (the one-to-one pass gave its payment to another deposit): nothing to accept.
       if (!sg.options?.length) return [];
