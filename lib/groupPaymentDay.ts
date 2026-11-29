@@ -56,7 +56,7 @@ export type BfmrPaidRes = {
 };
 export type BfmrBatch = { ref: string; day: string; amountCents: number; orders: { orderId: number; cents: number }[]; usedPayoutFallback: boolean };
 
-const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+export const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
 /**
  * BFMR's amount_paid is per package, not per item: every item shipped in one package and paid on one day carries the package's

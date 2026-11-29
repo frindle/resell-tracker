@@ -11,7 +11,8 @@ type Known = Brief & { saleCents: number; shortCents: number };
 type Dbm = { months: { month: string; earnedCents: number; receivedCents: number; pieces: number; owedCents: number }[]; balanceCents: number };
 type Uncharged = { rows: { orderId: number; orderNumber: string | null; orderDate: string; cardName: string; item: string | null; expectedCents: number; chargedCents: number; status: 'none' | 'short' }[]; unlinked: number };
 type BfmrEmail = { day: string; emailCents: number; trackerCents: number; diffCents: number; orders: { orderId: number; emailCents: number | null; trackerCents: number | null }[] };
-type Data = { bfmrEmail: BfmrEmail[]; deposits: Deposit[]; aging: Aging[]; agingPreFeed: Aging[]; known: Known[]; uncharged: Uncharged; darkbloom: Dbm };
+type PaidCheck = { orderId: number; orderNumber: string | null; platform: string | null; item: string | null; buyer: string | null; trackerCents: number | null; groupCents: number; diffCents: number; payments: { group: string | null; paidDay: string; cents: number }[] };
+type Data = { bfmrEmail: BfmrEmail[]; paidCheck: PaidCheck[]; deposits: Deposit[]; aging: Aging[]; agingPreFeed: Aging[]; known: Known[]; uncharged: Uncharged; darkbloom: Dbm };
 
 /** The Shortfalls tab: deposits that paid less than the orders were owed, orders waiting too long, known short payouts, Darkbloom. */
 export default function Shortfalls({ onChanged }: { onChanged: () => void }) {
@@ -97,6 +98,18 @@ export default function Shortfalls({ onChanged }: { onChanged: () => void }) {
           <Table head={['Day', 'Email', 'Tracker', 'Difference', 'Orders']} rows={d.bfmrEmail.map(x => [
             x.day, money(x.emailCents), money(x.trackerCents), <span key="d" className="text-amber-300">{money(x.diffCents)}</span>,
             x.orders.length === 0 ? 'Total only, no batch with this amount' : x.orders.map(o => `#${o.orderId} email ${o.emailCents == null ? '-' : money(o.emailCents)}, tracker ${o.trackerCents == null ? 'none' : money(o.trackerCents)}`).join('; '),
+          ])} />
+        </div>
+      )}
+
+      {d.paidCheck.length > 0 && (
+        <div className="space-y-2">
+          <h2 className="text-sm font-medium text-white">Orders where the group's payments disagree with the paid amount</h2>
+          <p className="text-xs text-gray-500">The paid amount on the order against the sum of the groups' payments for it (last 200 days). Report only: nothing changes on its own.</p>
+          <Table head={['Order', 'Buyer', 'Tracker paid', 'Group paid', 'Difference', 'Payments']} rows={d.paidCheck.map(x => [
+            <Link key="o" href={`/orders/${x.orderId}`} className="text-blue-400">{x.orderNumber ? `#${x.orderNumber}` : `#${x.orderId}`}</Link>,
+            x.buyer ?? '-', x.trackerCents == null ? 'not paid in tracker' : money(x.trackerCents), money(x.groupCents), <span key="d" className="text-amber-300">{money(x.diffCents)}</span>,
+            x.payments.map(p => `${p.group ?? 'group'} ${p.paidDay} ${money(p.cents)}`).join(', '),
           ])} />
         </div>
       )}

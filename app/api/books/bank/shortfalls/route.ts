@@ -1,7 +1,8 @@
 import { withBooks } from '@/lib/books/api';
 import { getGoLive, todayLA } from '@/lib/books/service';
 import { listOpenShortfalls, darkbloomView } from '@/lib/books/bank/payouts';
-import { loadPayoutOrders, loadBfmrPaid } from '@/lib/books/bank/payoutOrders';
+import { loadPayoutOrders, loadBfmrPaid, loadGroupPayments } from '@/lib/books/bank/payoutOrders';
+import { paidMismatches } from '@/lib/books/bank/paidCheck';
 import { unchargedView } from '@/lib/books/bank/unchargedOrders';
 import { agingByBuyer } from '@/lib/books/payoutReview';
 import { bfmrEmailMismatches } from '@/lib/groupPaymentDay';
@@ -22,6 +23,14 @@ export async function GET() {
     const bfmrEmail = bfmrEmailMismatches(
       emailRows.map(r => ({ id: r.id, group: r.group, ref: `${r.group}:${r.externalRef}`, paidDay: r.paidDate, amountCents: r.amountCents, orders: r.orders.map(o => ({ orderId: o.orderId, cents: o.amountCents })) })),
       (await loadBfmrPaid(userId)).batches, todayLA());
+    const mism = paidMismatches(await loadGroupPayments(userId), all, todayLA());
+    const known = new Map(all.map(o => [o.orderId, o]));
+    const rest = mism.map(m => m.orderId).filter(id => !known.has(id));
+    const extra = new Map((rest.length ? await prisma.order.findMany({ where: { userId, id: { in: rest } }, select: { id: true, orderNumber: true, platform: true, itemDescription: true, buyer: { select: { name: true } } } }) : []).map(o => [o.id, o]));
+    const paidCheck = mism.map(m => {
+      const a = known.get(m.orderId), b = extra.get(m.orderId);
+      return { ...m, orderNumber: a?.orderNumber ?? b?.orderNumber ?? null, platform: a?.platform ?? b?.platform ?? null, item: a?.itemDescription ?? b?.itemDescription ?? null, buyer: a ? a.buyerName : b?.buyer?.name ?? null };
+    });
     return Response.json({
       deposits: await listOpenShortfalls(userId),
       aging: agingByBuyer(all.filter(o => !o.preFeed), todayLA()).map(g => ({ ...g, buyer: names.get(g.buyerId) ?? null })),
@@ -29,6 +38,7 @@ export async function GET() {
       known: all.filter(o => o.finalPay && o.saleCents > o.paidCents).map(o => ({ ...brief(o), saleCents: o.saleCents, shortCents: o.saleCents - o.paidCents, memo: KNOWN_SHORTFALL })),
       uncharged: await unchargedView(userId, goLive),
       bfmrEmail,
+      paidCheck,
       darkbloom: await darkbloomView(userId, goLive),
     });
   });
