@@ -6,7 +6,8 @@ import Link from 'next/link';
 import { type DateWindow, DATE_WINDOWS, windowStartDate } from '@/lib/dateWindow';
 import { localDateStr } from '@/lib/overdue';
 import { formatOrderDate, formatOrderDateIso } from '@/lib/formatOrderDate';
-import { OPEN_RETURN_STATUSES, RETURN_STATUS_LABELS, hasOpenReturns, type ReturnStatus } from '@/lib/returnStatus';
+import { OPEN_RETURN_STATUSES, RETURN_STAGE_LABELS, hasOpenReturns, returnStage, leastAdvancedOpenStage } from '@/lib/returnStatus';
+import { isLabelSourceKey } from '@/lib/bgTicketLabel';
 import { paymentStatus } from '@/lib/paymentStatus';
 import { orderPnl } from '@/lib/orderPnl';
 import { payoutMismatch } from '@/lib/payoutMismatch';
@@ -70,7 +71,8 @@ type Order = {
   locked: boolean;
   cancelled: boolean;
   bfmrRejectedItems: string | null;
-  returns: { status: string; quantity: number }[];
+  returns: { status: string; quantity: number; returnTracking?: string | null }[];
+  attachments?: { sourceKey: string | null }[]; // only the return-label PDFs (orders API)
   noRushBonusPercent: number | null;
   delayedShipping: boolean;
   giftCards: { value: number | null; ccSubmittedAt: string | null; ccGiftCardId: string | null; cardNumber: string | null }[];
@@ -221,7 +223,7 @@ function SortHeader({
 /** Paid, processed or lost: the group already has the item, so its delivery is old news. */
 function pastDelivery(o: Order): boolean {
   const ps = paymentStatus(o);
-  if (ps === 'paid' || ps === 'short' || ps === 'partial' || ps === 'lost' || displayPaymentStatus(ps, o) === 'processed') return true;
+  if (ps === 'paid' || ps === 'short' || ps === 'partial' || ps === 'lost' || ps === 'returned' || displayPaymentStatus(ps, o) === 'processed') return true;
   if (o.bfmrStatus === 'processed' || (o.bgCredited && !o.salePriceSynced)) return true;
   // BFMR's own "Received" badge already says it.
   if (o.bfmrStatus === 'received' || o.bfmrStatus === 'pkg_received' || o.bfmrStatus === 'pkg received' || (o.bfmrReceived && !o.bfmrStatus)) return true;
@@ -238,6 +240,10 @@ function StatusBadges({ o }: { o: Order }) {
       {(() => {
         const ps = paymentStatus(o);
         if (ps === 'lost') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Lost</span>;
+        // Fully returned: the return badge below is the status (open return or Refunded); a plain tag only when it shows nothing.
+        if (ps === 'returned') return (o.returns ?? []).some(r => r.status === 'refunded' || OPEN_RETURN_STATUSES.includes(r.status))
+          ? null
+          : <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Returned</span>;
         if (ps === 'paid') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-green-900/50 text-green-300">Paid</span>;
         if (ps === 'short') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-amber-900/50 text-amber-300" title="BG paid in full but under the expected payout">Paid · short {fmt(o.bgShortPaid ?? 0)}</span>;
         if (ps === 'partial') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-blue-900/50 text-blue-300">Partial {o.bgPaidAmount != null ? fmt(o.bgPaidAmount) : ''}</span>;
@@ -304,10 +310,13 @@ function StatusBadges({ o }: { o: Order }) {
       {(() => {
         const open = (o.returns ?? []).filter(r => OPEN_RETURN_STATUSES.includes(r.status));
         const openUnits = open.reduce((s, r) => s + r.quantity, 0);
-        if (openUnits > 0) return (
+        const hasLabelPdf = (o.attachments ?? []).some(a => isLabelSourceKey(a.sourceKey));
+        const stageOf = (r: { status: string; returnTracking?: string | null }) => returnStage(r, { hasLabelPdf });
+        const lead = leastAdvancedOpenStage(open.map(stageOf));
+        if (openUnits > 0 && lead) return (
           <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-orange-900/50 text-orange-300"
-            title={open.map(r => `${r.quantity} × ${RETURN_STATUS_LABELS[r.status as ReturnStatus] ?? r.status}`).join('\n')}>
-            Return: {openUnits} unit{openUnits === 1 ? '' : 's'}
+            title={open.map(r => `${r.quantity} × ${RETURN_STAGE_LABELS[stageOf(r)]}`).join('\n')}>
+            {RETURN_STAGE_LABELS[lead]} · {openUnits} unit{openUnits === 1 ? '' : 's'}
           </span>
         );
         if ((o.returns ?? []).some(r => r.status === 'refunded')) return (
@@ -374,7 +383,7 @@ function GroupWarningChips({ o }: { o: Order }) {
         </span>
       )}
       {/* CardCenter wants the Costco receipt and the card photo(s): at least two images. Once paid, nothing is left to send. */}
-      {!o.cancelled && paymentStatus(o) !== 'paid' && /costco/i.test(o.platform) && /card\s*center/i.test(o.buyer?.name ?? '') && o._count != null && o._count.attachments < 2 && (
+      {!o.cancelled && paymentStatus(o) !== 'paid' && paymentStatus(o) !== 'returned' && /costco/i.test(o.platform) && /card\s*center/i.test(o.buyer?.name ?? '') && o._count != null && o._count.attachments < 2 && (
         <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-red-900/50 text-red-300 w-fit" title={`CardCenter Costco order has ${o._count.attachments} image${o._count.attachments === 1 ? '' : 's'}; needs at least 2`}>
           Needs photos ({o._count.attachments}/2)
         </span>

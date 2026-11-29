@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import CommitNumberInput from '@/components/CommitNumberInput';
 import { damageLabel } from '@/lib/bgReturns';
 
-import { RETURN_STATUSES as ITEM_STATUSES, RETURN_STATUS_LABELS as ITEM_STATUS_LABELS, type ReturnStatus as ItemReturnStatus } from '@/lib/returnStatus';
+import { RETURN_STATUSES as ITEM_STATUSES, RETURN_STATUS_LABELS as ITEM_STATUS_LABELS, RETURN_STAGE_LABELS, returnStage, type ReturnStatus as ItemReturnStatus } from '@/lib/returnStatus';
 
 const ITEM_STATUS_STYLES: Record<ItemReturnStatus, string> = {
   requested: 'bg-orange-900/50 text-orange-300',
@@ -48,6 +48,7 @@ type ReturnsPayload = {
   returns: ItemReturn[];
   bgTasks?: BgTask[];
   bgDamaged?: BgDamaged[];
+  hasReturnLabel?: boolean;
   order: { cost: number; shippingCost: number; insuranceCost: number; returnedCost: number; salePrice: number | null } | null;
 };
 
@@ -145,7 +146,7 @@ export default function ReturnPanel({ orderId, locked }: Props) {
                     </div>
                     <div className="text-xs text-gray-500 mt-0.5">
                       <span className={`inline-flex items-center px-1.5 py-0.5 rounded font-medium ${ITEM_STATUS_STYLES[st]} mr-2`}>
-                        {ITEM_STATUS_LABELS[st]}
+                        {RETURN_STAGE_LABELS[returnStage(r, { hasLabelPdf: data?.hasReturnLabel })]}
                       </span>
                       {r.trackingNumber && <span className="font-mono mr-2">{r.trackingNumber}</span>}
                       {r.requestedAt && <span>requested {new Date(r.requestedAt).toLocaleDateString()}</span>}

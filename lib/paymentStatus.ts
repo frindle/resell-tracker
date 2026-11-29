@@ -43,7 +43,7 @@ export function fullyReturned(o: OrderForPaymentStatus) {
 
 export function paymentStatus(
   o: OrderForPaymentStatus,
-): 'lost' | 'paid' | 'short' | 'partial' | 'overdue' | 'pending' | 'none' {
+): 'lost' | 'paid' | 'short' | 'partial' | 'overdue' | 'pending' | 'returned' | 'none' {
   // Cancelled orders get their own "Cancelled" badge (StatusBadges checks
   // o.cancelled before ever calling this) and are excluded outright from
   // P&L elsewhere (see 52e729d) — so they must not fall through to
@@ -57,7 +57,9 @@ export function paymentStatus(
     if (expected == null || o.bgPaidAmount < expected - 0.01) return o.bgShortPaid != null && o.bgShortPaid > 0.01 ? 'short' : 'partial';
     return 'paid';
   }
-  if (fullyReturned(o)) return 'paid';
+  // Every unit is going (or went) back: nothing is owed, but nothing was paid either. Kept out of the
+  // Pending, Overdue and Paid counts; the row's return badge says where the return stands.
+  if (fullyReturned(o)) return 'returned';
   if (o.bgCredited || (o.bfmrStatus && PROCESSED_STATUSES.has(o.bfmrStatus.toLowerCase()))) return 'pending';
   if (o.overdueAt && isOverdue(o.overdueAt)) return 'overdue';
   if (o.buyer) return 'pending';

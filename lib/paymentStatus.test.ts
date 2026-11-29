@@ -77,3 +77,14 @@ test('a finished order BG paid under the expected payout is short, not partial',
   assert.equal(paymentStatus({ ...o, bgPaidAmount: 899.91, bgShortPaid: null }), 'paid');
   assert.equal(paymentStatus({ ...o, bgShortPaid: 4.97, salePriceSynced: true }), 'paid');
 });
+
+test('a fully returned order reads "returned", not "paid", until the group really pays', () => {
+  const linked = { buyer: { name: 'Some Buyer' }, salePrice: 300, bgExpectedPayout: 300, commitmentLinks: [{ quantity: 1 }] };
+  assert.equal(paymentStatus(order({ ...linked, returns: [{ status: 'requested', quantity: 1 }] })), 'returned');
+  assert.equal(paymentStatus(order({ ...linked, returns: [{ status: 'refunded', quantity: 1 }] })), 'returned');
+  assert.equal(paymentStatus(order({ ...linked, returns: [{ status: 'requested', quantity: 1 }], overdueAt: '2020-01-01T00:00:00Z' })), 'returned'); // not overdue
+  // part of it going back: still owed for the rest
+  assert.equal(paymentStatus(order({ ...linked, commitmentLinks: [{ quantity: 2 }], returns: [{ status: 'requested', quantity: 1 }] })), 'pending');
+  // money that actually arrived still wins
+  assert.equal(paymentStatus(order({ ...linked, bgPaidAmount: 300, returns: [{ status: 'requested', quantity: 1 }] })), 'paid');
+});
