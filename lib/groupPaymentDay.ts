@@ -185,3 +185,49 @@ export function dedupBfmrPayments<T extends BfmrDedupPayment>(all: readonly T[])
   }
   return all.filter(p => !drop.has(p));
 }
+
+// ---- BFMR: payment email against the figure rebuilt from reservations ----
+
+export type BfmrEmailRow = { orderId: number; emailCents: number | null; trackerCents: number | null };
+export type BfmrEmailMismatch = { day: string; emailCents: number; trackerCents: number; diffCents: number; orders: BfmrEmailRow[] };
+
+/**
+ * Days where BFMR's payment email and the tracker's own rebuild from reservations disagree (report only). Email payments are the
+ * bfmr ones that are not reservation-derived. One that names orders is compared to the tracker's cents for those orders in the
+ * single-day batches (ref `bfmr:YYYY-MM-DD`; never the `+` two-day ones, which would count an order twice) within 1 day of its
+ * paid day; the rows listed are the orders whose cents differ or that the tracker has no amount for. A total-only email is
+ * reported when no single-day batch within 1 day has exactly its amount. Newest first.
+ *
+ * The derived batches only cover the last 200 days (loadBfmrPaid), so an email whose day (or the day before) falls before that
+ * window is left out: the tracker side would be empty and every such email would be a false alarm. `today` is YYYY-MM-DD.
+ */
+export function bfmrEmailMismatches(emailPayments: readonly BfmrDedupPayment[], batches: readonly BfmrBatch[], today: string): BfmrEmailMismatch[] {
+  const windowStart = addDays(today, -199);
+  const single = batches.filter(b => b.ref === `bfmr:${b.day}`);
+  const out: BfmrEmailMismatch[] = [];
+  for (const p of emailPayments) {
+    if (p.group !== 'bfmr' || isReservationDerived(p) || p.paidDay < windowStart) continue;
+    const near = single.filter(b => gapDays(b.day, p.paidDay) <= 1);
+    if (p.orders.length === 0) {
+      if (near.some(b => b.amountCents === p.amountCents)) continue;
+      const closest = near.reduce<number | null>((best, b) => best == null || Math.abs(b.amountCents - p.amountCents) < Math.abs(best - p.amountCents) ? b.amountCents : best, null);
+      const tracker = closest ?? 0;
+      out.push({ day: p.paidDay, emailCents: p.amountCents, trackerCents: tracker, diffCents: p.amountCents - tracker, orders: [] });
+      continue;
+    }
+    const tracked = new Map<number, number>();
+    for (const b of near) for (const o of b.orders) tracked.set(o.orderId, (tracked.get(o.orderId) ?? 0) + o.cents);
+    const emailBy = new Map<number, number>();
+    for (const o of p.orders) emailBy.set(o.orderId, (emailBy.get(o.orderId) ?? 0) + o.cents);
+    let trackerCents = 0;
+    const rows: BfmrEmailRow[] = [];
+    for (const [orderId, emailCents] of [...emailBy].sort((a, b) => a[0] - b[0])) {
+      const t = tracked.get(orderId);
+      if (t != null) trackerCents += t;
+      if (t !== emailCents) rows.push({ orderId, emailCents, trackerCents: t ?? null });
+    }
+    if (trackerCents === p.amountCents) continue;
+    out.push({ day: p.paidDay, emailCents: p.amountCents, trackerCents, diffCents: p.amountCents - trackerCents, orders: rows });
+  }
+  return out.sort((a, b) => b.day.localeCompare(a.day) || b.diffCents - a.diffCents);
+}

@@ -10,7 +10,8 @@ type Aging = { buyerId: number | null; buyer: string | null; totalCents: number;
 type Known = Brief & { saleCents: number; shortCents: number };
 type Dbm = { months: { month: string; earnedCents: number; receivedCents: number; pieces: number; owedCents: number }[]; balanceCents: number };
 type Uncharged = { rows: { orderId: number; orderNumber: string | null; orderDate: string; cardName: string; item: string | null; expectedCents: number; chargedCents: number; status: 'none' | 'short' }[]; unlinked: number };
-type Data = { deposits: Deposit[]; aging: Aging[]; agingPreFeed: Aging[]; known: Known[]; uncharged: Uncharged; darkbloom: Dbm };
+type BfmrEmail = { day: string; emailCents: number; trackerCents: number; diffCents: number; orders: { orderId: number; emailCents: number | null; trackerCents: number | null }[] };
+type Data = { bfmrEmail: BfmrEmail[]; deposits: Deposit[]; aging: Aging[]; agingPreFeed: Aging[]; known: Known[]; uncharged: Uncharged; darkbloom: Dbm };
 
 /** The Shortfalls tab: deposits that paid less than the orders were owed, orders waiting too long, known short payouts, Darkbloom. */
 export default function Shortfalls({ onChanged }: { onChanged: () => void }) {
@@ -88,6 +89,17 @@ export default function Shortfalls({ onChanged }: { onChanged: () => void }) {
           ])} />
         )}
       </div>
+
+      {d.bfmrEmail.length > 0 && (
+        <div className="space-y-2">
+          <h2 className="text-sm font-medium text-white">BFMR payment emails that disagree with the tracker</h2>
+          <p className="text-xs text-gray-500">BFMR's payment email against the same payment rebuilt from the stored reservations (last 200 days). Nothing is changed; a difference is a BFMR error or a tracker bug to look at.</p>
+          <Table head={['Day', 'Email', 'Tracker', 'Difference', 'Orders']} rows={d.bfmrEmail.map(x => [
+            x.day, money(x.emailCents), money(x.trackerCents), <span key="d" className="text-amber-300">{money(x.diffCents)}</span>,
+            x.orders.length === 0 ? 'Total only, no batch with this amount' : x.orders.map(o => `#${o.orderId} email ${o.emailCents == null ? '-' : money(o.emailCents)}, tracker ${o.trackerCents == null ? 'none' : money(o.trackerCents)}`).join('; '),
+          ])} />
+        </div>
+      )}
 
       <div className="space-y-2">
         <h2 className="text-sm font-medium text-white">Darkbloom balance and payouts received</h2>
