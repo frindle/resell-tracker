@@ -140,6 +140,21 @@ function orderNumberHit(orderNumber: string | null, description: string): boolea
   return description.replace(/\D/g, '').includes(digits) || description.includes(orderNumber);
 }
 
+// The bank often truncates a long order number (Walmart's statement carries 13 of the 15 digits), so an exact
+// "contains the whole number" check misses. A long leading-digit prefix still identifies the order: the description's
+// digits contain a prefix of the order number at least this many digits long. Short to avoid colliding across orders
+// that only share an era prefix, so the caller also requires the retailer to match before trusting it.
+const ORDER_NUM_MIN_PREFIX = 10;
+function orderNumberPrefixHit(orderNumber: string | null, description: string): boolean {
+  if (!orderNumber) return false;
+  const digits = orderNumber.replace(/\D/g, '');
+  if (digits.length < ORDER_NUM_MIN_PREFIX) return false;
+  const dd = description.replace(/\D/g, '');
+  if (dd.length < ORDER_NUM_MIN_PREFIX) return false;
+  for (let k = digits.length; k >= ORDER_NUM_MIN_PREFIX; k--) if (dd.includes(digits.slice(0, k))) return true;
+  return false;
+}
+
 /**
  * The amounts (cents) this order's card charge can be. When both subtotal and tax are known the charge is subtotal+tax
  * (+ shipping and insurance), exactly. Otherwise `cost` may or may not already include tax (the Amazon/Walmart importers
@@ -205,7 +220,10 @@ export function suggestCharges(
     }
     if (found.length === 0) continue;
     if (found.length > 1) {
-      const byNum = found.filter(f => orderNumberHit(f.o.orderNumber, t.description));
+      let byNum = found.filter(f => orderNumberHit(f.o.orderNumber, t.description));
+      // Nothing matched the full number: the bank may have truncated it (Walmart sends 13 of 15 digits). Accept a long
+      // leading-digit prefix, but only among candidates whose retailer also matches, so a coincidental prefix can't win.
+      if (byNum.length === 0) byNum = found.filter(f => retailerHit(f.o.platform, t.description) && orderNumberPrefixHit(f.o.orderNumber, t.description));
       if (byNum.length > 0) found = byNum;
       else {
         const byShop = found.filter(f => retailerHit(f.o.platform, t.description));

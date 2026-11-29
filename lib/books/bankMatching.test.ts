@@ -90,6 +90,19 @@ test('charge window: 0-7 days after the order date, whatever the description say
   assert.deepEqual(suggestCharges([late], acct, [o], fours), []); // an order number does not widen it
 });
 
+// ---- order number narrowing (truncated numbers) ----
+test('charge: a truncated order number (13 of 15 digits) + retailer narrows to the one order', () => {
+  // Two same-card, same-amount, same-window Walmart orders. The statement carries only 13 of order 2's 15 digits.
+  const o1 = ord({ id: 1, platform: 'Walmart', orderNumber: '200015450838314', cost: 398, subtotalAmount: 398, taxAmount: 0 });
+  const o2 = ord({ id: 2, platform: 'Walmart', orderNumber: '200015469486625', cost: 398, subtotalAmount: 398, taxAmount: 0 });
+  const t = tx({ id: 1, amountCents: -39800, postedDate: '2027-02-03', description: 'WALMART.COM 2000154694866 PURCHASE' });
+  assert.deepEqual(suggestCharges([t], acct, [o1, o2], fours), [{ txnId: 1, candidates: [{ orderId: 2, exact: true }] }]);
+  // A shared prefix shorter than 10 digits does not narrow: both differ from the description by digit 8, so neither
+  // prefix-matches and the retailer fallback keeps both.
+  const t9 = tx({ id: 1, amountCents: -39800, postedDate: '2027-02-03', description: 'WALMART.COM 2000154 PURCHASE' });
+  assert.deepEqual(suggestCharges([t9], acct, [o1, o2], fours), [{ txnId: 1, candidates: [{ orderId: 1, exact: true }, { orderId: 2, exact: true }] }]);
+});
+
 // ---- orders paid in parts ----
 test('part-paid order: only what is left is offered, and a paid-up order is offered nothing', () => {
   const o = ord({ id: 1, cost: 100, subtotalAmount: 100, taxAmount: 0 });
