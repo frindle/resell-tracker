@@ -14,6 +14,7 @@ import {
 } from '@/lib/darkbloomPurchase';
 import { checkReceiptBytes, orderReceiptDoc, receiptAttachments } from '@/lib/darkbloomReceipt';
 import { buildReceiptPdf } from '@/lib/darkbloomReceiptPdf';
+import { merchantUrl } from '@/lib/merchantUrl';
 
 type Resp = { status: number; ok: boolean; text(): Promise<string> };
 export type Deps = {
@@ -107,6 +108,7 @@ async function load(id: number) {
     taxAmount: r.taxAmount, subtotalAmount: r.subtotalAmount, itemDescription: r.itemDescription, cardLast4: r.card?.last4 ?? null,
     darkbloomCategory: r.darkbloomCategory, darkbloomMachineId: r.darkbloomMachineId, bloomEntryId: r.bloomEntryId,
     bloomPushedSig: r.bloomPushedSig, bloomRev: r.bloomRev, cancelled: r.cancelled,
+    orderUrl: merchantUrl(r.platform, r.orderNumber, r.sourceUrl),
   };
   return { row: r, o, lines: itemLines(r.itemDescription, packageItems(r.packages)) };
 }
@@ -211,6 +213,17 @@ async function reclassBank(userId: number, orderId: number, to: 'darkbloom_cost'
 }
 
 export type MarkResult = { marked: number; skipped: number };
+
+/**
+ * A bank row marked as a Darkbloom purchase: link the charge to its order, then mark the order, so the order's items,
+ * amount and receipt go to bloom-ledger with no form to fill. Two steps, one after the other, each under the user's lock
+ * (the lock is not reentrant). The caller has checked the category.
+ */
+export async function markRowPurchase(userId: number, txnId: number, orderId: number, category: string | undefined, machineId: string | undefined, d: Deps = envDeps()): Promise<MarkResult> {
+  const { linkDarkbloomOrder } = await import('./books/bank/service.ts');
+  await linkDarkbloomOrder(userId, txnId, orderId);
+  return markPurchases(userId, [orderId], category, machineId, d);
+}
 
 /**
  * Mark orders as Darkbloom purchases. Keeps them out of resell's P&L (ignoredByRule), asks for item details when needed, then pushes.

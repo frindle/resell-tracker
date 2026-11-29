@@ -61,6 +61,20 @@ test('an order with an entry id never posts again, whatever else changes', () =>
   for (const sig of ['s1', 's2']) assert.notEqual(planPush({ ...base, entryId: 9, pushedSig: 's1', sig }).do, 'post');
 });
 
+test('the order page goes in the note after the order number; only an https link with no spaces', () => {
+  const url = 'https://www.amazon.com/gp/your-account/order-details?orderID=000-0000000-0000000';
+  assert.equal(buildEntry(order({ orderUrl: url }), [{ qty: 2, name: 'Cable' }]).note, `Order 000-0000000-0000000\n${url}\n2 × Cable`);
+  for (const bad of [null, 'http://example.test/o', 'https://example.test/a b', 'javascript:alert(1)'])
+    assert.equal(buildEntry(order({ orderUrl: bad }), [{ qty: 2, name: 'Cable' }]).note, 'Order 000-0000000-0000000\n2 × Cable');
+});
+
+test('adding the order link does not change the signature, so pushed entries are not voided and posted again for it', () => {
+  const lines = [{ qty: 1, name: 'x' }];
+  const url = 'https://www.amazon.com/gp/your-account/order-details?orderID=000-0000000-0000000';
+  assert.equal(entrySig(buildEntry(order(), lines)), entrySig(buildEntry(order({ orderUrl: url }), lines)));
+  assert.notEqual(entrySig(buildEntry(order(), lines)), entrySig(buildEntry(order(), [{ qty: 1, name: 'y' }])));
+});
+
 test('signature changes with amount, items and card; not with the ref', () => {
   const a = buildEntry(order(), [{ qty: 1, name: 'x' }]);
   assert.equal(entrySig(a), entrySig(buildEntry(order({ bloomRev: 3 }), [{ qty: 1, name: 'x' }])));

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { money } from '../ui';
-import { acceptOptions, linkBody } from '@/lib/books/bank/acceptOptions';
+import { acceptOptions, darkbloomPurchaseOptions, linkBody } from '@/lib/books/bank/acceptOptions';
 import { isOpenTxn, type Txn } from './txnTypes';
 
 export type RowHandlers = {
@@ -60,6 +60,10 @@ export default function RowActions({ t, h, inline = false }: { t: Txn; h: RowHan
   return (
     <div className="flex flex-wrap gap-2 text-xs">
       {(() => { const opts = acceptOptions(sg, money); return opts.map((o, i) => <button key={o.key} className="text-blue-400 text-left break-words max-w-full" title={Array.isArray(o.body.orderIds) ? (o.body.orderIds as number[]).map(x => `#${x}`).join(' + ') : undefined} onClick={() => act(t.id, o.body)}>{inline && opts.length > 1 ? `${i + 1}. ` : ''}{o.label}</button>); })()}
+      {isOpen && t.amountCents < 0 && t.mapped && darkbloomPurchaseOptions(sg).map(o => (
+        <button key={o.key} className="text-blue-400 text-left" title="Links this charge to the order and marks the order a Darkbloom purchase: its items, cost and order link go to bloom-ledger (category Supplies; change it on the order)."
+          onClick={() => { if (confirm('Mark this order a Darkbloom purchase? Its items and cost go to bloom-ledger.')) act(t.id, o.body); }}>{o.label}</button>
+      ))}
       {isOpen && <>
         <button className="text-amber-300" onClick={() => act(t.id, { action: 'personal' })}>Personal</button>
         {inline

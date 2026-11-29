@@ -604,6 +604,8 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
     } else if (act.action === 'cost') {
       if (!open(t)) throw new HttpError(409, 'this transaction is already linked; undo it first');
       if (t.amountCents >= 0) throw new HttpError(400, 'a cost entry comes from a debit');
+      // bloom-ledger keeps Darkbloom's costs and the books read them from there: a cost entry here would count it twice
+      if (act.business === 'darkbloom') throw new HttpError(400, 'Darkbloom costs go to bloom-ledger: use "Darkbloom purchase" on the order, or "Darkbloom cost: post to ledger"');
       const cost = await createCostFromRow(userId, t.id, act);
       await linkCost(userId, t.id, cost.id, abs, 'user');
       await reconcileInner(userId, new Date()); // the cost entry posts whether or not bank posting is on
@@ -852,6 +854,31 @@ export async function reclassOrderLinks(userId: number, orderId: number, to: 'da
     await runMatchingInner(userId);
     await postAfterChange(userId);
     return { moved: links.length };
+  });
+}
+
+/**
+ * Link an open debit to one of the orders suggested for it as a Darkbloom cost. markRowPurchase
+ * (lib/darkbloomPurchaseService.ts) calls this, then marks the order, which pushes it to bloom-ledger. An order assigned
+ * to a group is a resale and a cancelled one has no cost: both are refused before anything is written.
+ */
+export async function linkDarkbloomOrder(userId: number, txnId: number, orderId: number): Promise<void> {
+  return exclusive(userId, async () => {
+    const t = await prisma.bankTransaction.findFirst({ where: { id: txnId, userId }, include: { account: { select: { id: true, creditCardId: true, ledgerAccountId: true } } } });
+    if (!t) throw new HttpError(404, 'not found');
+    if (t.matchStatus !== 'unmatched' && t.matchStatus !== 'suggested') throw new HttpError(409, 'this transaction is already linked; undo it first');
+    let s: { kind?: string; orderIds?: unknown } | null = null;
+    try { s = t.suggestion ? JSON.parse(t.suggestion) : null; } catch { s = null; }
+    const suggested = s && ['order', 'personal_order', 'darkbloom_cost'].includes(s.kind ?? '') && Array.isArray(s.orderIds) ? s.orderIds : [];
+    if (!suggested.includes(orderId)) throw new HttpError(400, 'choose one of the suggested orders');
+    const why = moveRefusal('darkbloom_cost', t.amountCents, isMapped(t.account));
+    if (why) throw new HttpError(why.status, why.error);
+    const o = await prisma.order.findFirst({ where: { id: orderId, userId }, select: { buyerId: true, cancelled: true } });
+    if (!o) throw new HttpError(404, 'order not found');
+    if (o.buyerId != null) throw new HttpError(409, 'that order is assigned to a group, so it is a resale, not a Darkbloom purchase');
+    if (o.cancelled) throw new HttpError(409, 'that order is cancelled');
+    await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'darkbloom_cost', refId: orderId, amountCents: Math.abs(t.amountCents), note: 'Darkbloom purchase' }], 'matched');
+    await postAfterChange(userId);
   });
 }
 
