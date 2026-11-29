@@ -3,7 +3,8 @@ import { withBooks } from '@/lib/books/api';
 import { applyMatchAction, HttpError, type MatchAction } from '@/lib/books/bank/service';
 
 /**
- * Body { action: 'accept' | 'link' | 'ignore' | 'personal' | 'transfer' (partnerId) | 'cost' | 'split' (parts) | 'reset' | 'deposit' | 'darkbloom' | 'darkbloom_topup' | 'darkbloom_cost' | 'interest' | 'shortfall', orderId?, orderIds?, choice?, orderNumber?, txnIds?, returnId?, duplicate? }.
+ * Body { action: 'accept' | 'link' | 'ignore' | 'personal' | 'transfer' (partnerId) | 'cost' | 'split' (parts) | 'reset' | 'deposit' | 'darkbloom' | 'darkbloom_topup' | 'darkbloom_cost' | 'interest' | 'shortfall', orderId?, orderIds?, choice?, orderNumber?, txnIds?, returnId?, duplicate?, parts?, bonusCents? }.
+ * For 'deposit', parts (optional) are [{ orderId, cents }] per chosen order and bonusCents the BG bonus the deposit holds (0-5c an order).
  * Writes BankMatch links; the books change only when accounting.bankPosting is on.
  */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -28,6 +29,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(typeof body.purpose === 'string' ? { purpose: body.purpose.slice(0, 200) } : {}),
       ...(Array.isArray(body.parts) ? { parts: body.parts.slice(0, 50) } : {}),
       ...(Number.isInteger(body.businessPct) ? { businessPct: body.businessPct } : {}),
+      ...(Number.isInteger(body.bonusCents) ? { bonusCents: body.bonusCents } : {}),
     } as MatchAction;
     try {
       return Response.json(await applyMatchAction(userId, Number(id), act));

@@ -172,6 +172,32 @@ test('manual deposit: owed less than the deposit is refused; a card account or a
   assert.equal((await prisma.payeeAlias.findFirst({ where: { userId: u } }))?.buyerId, buyer.id);
 });
 
+test('manual deposit with parts: two group payments that each paid part of an order, with and without a bonus; bad parts are refused, never spread', async () => {
+  const { row, order } = await setup();
+  const a = await order('P-1', 410), b = await order('P-2', 295);
+  const one = await row('p1', 50705, '2027-03-02'), two = await row('p2', 19800, '2027-03-02');
+  const dep = (id: number, parts: unknown, bonusCents?: number, orderIds = [a.id, b.id]) =>
+    svc.applyMatchAction(u, id, { action: 'deposit', orderIds, parts, ...(bonusCents === undefined ? {} : { bonusCents }) });
+  await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 41000 }]), /one \{ orderId, cents \} per chosen order/);
+  await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 0 }]), /one \{ orderId, cents \} per chosen order/);
+  await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9700 }]), /add up to the deposit/);
+  await assert.rejects(svc.applyMatchAction(u, one.id, { action: 'deposit', orderIds: [a.id], bonusCents: 5 }), /needs the parts/);
+  await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 50000 }, { orderId: b.id, cents: 700 }], 5), /more than that order is still owed/);
+  await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9694 }], 11), /0 to 5 cents an order/);
+  await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9710 }], -5), /0 to 5 cents an order/);
+  assert.equal(await prisma.bankMatch.count({ where: { txnId: one.id } }), 0);
+
+  await dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9700 }], 5);
+  const l1 = await prisma.bankMatch.findMany({ where: { txnId: one.id } });
+  assert.deepEqual(l1.map(x => [x.kind, x.refId, x.amountCents, x.matchedBy].join()).sort(), [`payout,${a.id},41000,user`, `payout,${b.id},9700,user`, `payout_bonus,${a.id},5,user`].sort());
+  // no bonus on this one: the parts alone add up to the deposit
+  await dep(two.id, [{ orderId: b.id, cents: 19800 }], undefined, [b.id]);
+  assert.deepEqual((await prisma.bankMatch.findMany({ where: { txnId: two.id } })).map(x => [x.kind, x.refId, x.amountCents].join()), [`payout,${b.id},19800`]);
+  const { all } = await pob.loadPayoutOrders(u);
+  assert.equal(all.find(p => p.orderId === a.id)?.openCents ?? 0, 0);
+  assert.equal(all.find(p => p.orderId === b.id)?.openCents ?? 0, 0);
+});
+
 test('darkbloom: any number of pieces link from credit rows, post Dr cash / Cr 1500, and the view shows received by month', async () => {
   const { la, row } = await setup();
   const a = await row('b1', 90000, '2027-03-05', 'ACH CREDIT DARKBLOOM'), b = await row('b2', 60000, '2027-03-19', 'ACH CREDIT DARKBLOOM');
