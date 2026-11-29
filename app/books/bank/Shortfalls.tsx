@@ -105,7 +105,7 @@ export default function Shortfalls({ onChanged }: { onChanged: () => void }) {
       {d.paidCheck.length > 0 && (
         <div className="space-y-2">
           <h2 className="text-sm font-medium text-white">Orders where the group's payments disagree with the paid amount</h2>
-          <p className="text-xs text-gray-500">The paid amount on the order against the sum of the groups' payments for it (last 200 days). Report only: nothing changes on its own.</p>
+          <p className="text-xs text-gray-500">The paid amount on the order against the sum of the groups' payments for it (last 200 days, up to today). Left out: BG's 5 cent tracking rewards and BFMR's two-day guesses. Report only: nothing changes on its own.</p>
           <Table head={['Order', 'Buyer', 'Tracker paid', 'Group paid', 'Difference', 'Payments']} rows={d.paidCheck.map(x => [
             <Link key="o" href={`/orders/${x.orderId}`} className="text-blue-400">{x.orderNumber ? `#${x.orderNumber}` : `#${x.orderId}`}</Link>,
             x.buyer ?? '-', x.trackerCents == null ? 'not paid in tracker' : money(x.trackerCents), money(x.groupCents), <span key="d" className="text-amber-300">{money(x.diffCents)}</span>,

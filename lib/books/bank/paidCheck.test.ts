@@ -54,3 +54,28 @@ test('sorted by |diff| desc, then orderId', () => {
   const os = [{ orderId: 5, paidCents: 1000 }, { orderId: 3, paidCents: 1000 }, { orderId: 4, paidCents: 1000 }, { orderId: 2, paidCents: 1000 }];
   assert.deepEqual(paidMismatches(ps, os, TODAY).map(r => r.orderId), [2, 3, 4, 5]);
 });
+
+test('a payment dated after today is scheduled, not paid, and is ignored', () => {
+  assert.deepEqual(paidMismatches([pay(1, '2026-12-11', [{ orderId: 1, cents: 4400 }])], [], TODAY), []);
+  assert.equal(paidMismatches([pay(1, TODAY, [{ orderId: 1, cents: 4400 }])], [], TODAY).length, 1);
+});
+
+test("BFMR's two-day batches are ignored, its single days are not", () => {
+  const one = { ...pay(-1, '2026-11-20', [{ orderId: 1, cents: 2190 }], 'bfmr'), ref: 'bfmr:2026-11-20' };
+  const two = { ...pay(-2, '2026-11-21', [{ orderId: 1, cents: 2190 }], 'bfmr'), ref: 'bfmr:2026-11-20+2026-11-21' };
+  assert.deepEqual(paidMismatches([one, two], [{ orderId: 1, paidCents: 2190 }], TODAY), []);
+  assert.equal(paidMismatches([one, two], [{ orderId: 1, paidCents: 2000 }], TODAY)[0].groupCents, 2190);
+});
+
+test("BG's 5 cent tracking rewards are not a mismatch", () => {
+  const bg = (cents: number) => [pay(1, '2026-11-20', [{ orderId: 1, cents }], 'bg')];
+  assert.deepEqual(paidMismatches(bg(87605), [{ orderId: 1, paidCents: 87600 }], TODAY), []);
+  assert.deepEqual(paidMismatches(bg(87610), [{ orderId: 1, paidCents: 87600 }], TODAY), []);
+  // not a reward: under, not a multiple of 5, over 50 cents, or another group
+  assert.equal(paidMismatches(bg(87595), [{ orderId: 1, paidCents: 87600 }], TODAY).length, 1);
+  assert.equal(paidMismatches(bg(87603), [{ orderId: 1, paidCents: 87600 }], TODAY).length, 1);
+  assert.equal(paidMismatches(bg(87655), [{ orderId: 1, paidCents: 87600 }], TODAY).length, 1);
+  assert.equal(paidMismatches([pay(1, '2026-11-20', [{ orderId: 1, cents: 87605 }])], [{ orderId: 1, paidCents: 87600 }], TODAY).length, 1);
+  // a BG-paid order the tracker does not count as paid is still reported
+  assert.equal(paidMismatches(bg(5), [], TODAY).length, 1);
+});
