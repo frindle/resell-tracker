@@ -75,21 +75,14 @@ test('BFMR receipt comes from the flag or status, no date', () => {
   assert.equal(groupReceiptFor('BFMR', { reservationStatuses: ['received', 'paid'] }).state, 'received');
 });
 
-test('BG receipt is commitment level; partial fills are unknown', () => {
+test("BG receipt is the order's own receipt: in balance or paid = received, else not yet", () => {
   const at = new Date('2026-11-26T00:00:00Z');
-  assert.deepEqual(groupReceiptFor('BG', { commitments: [{ fulfilled: 2, count: 2, fulfilledAt: at }] }), { state: 'received', group: 'BG', at });
-  assert.equal(groupReceiptFor('BG', { commitments: [{ fulfilled: 0, count: 2, fulfilledAt: null }] }).state, 'not_yet');
-  assert.equal(groupReceiptFor('BG', { commitments: [{ fulfilled: 1, count: 2, fulfilledAt: null }] }).state, 'unknown');
-  assert.equal(groupReceiptFor('BG', {}).state, 'unknown');
-});
-
-test('a full BG commitment with more units linked than it holds does not say any linked order was received', () => {
-  const at = new Date('2026-11-26T00:00:00Z');
-  // 5 orders of 2 units on a commitment of 6 that the group shows 6 of 6: 2 orders were not counted, and which is unknown
-  assert.equal(groupReceiptFor('BG', { commitments: [{ fulfilled: 6, count: 6, fulfilledAt: at, linked: 10 }] }).state, 'unknown');
-  assert.deepEqual(groupReceiptFor('BG', { commitments: [{ fulfilled: 6, count: 6, fulfilledAt: at, linked: 6 }] }), { state: 'received', group: 'BG', at });
-  assert.equal(groupReceiptFor('BG', { commitments: [{ fulfilled: 6, count: 6, fulfilledAt: at, linked: 4 }] }).state, 'received');
-  assert.equal(groupReceiptFor('BG', { commitments: [{ fulfilled: 0, count: 6, fulfilledAt: null, linked: 10 }] }).state, 'not_yet');
+  assert.deepEqual(groupReceiptFor('BG', { bgCredited: true }), { state: 'received', group: 'BG', at: null });
+  assert.deepEqual(groupReceiptFor('BG', { bgPaidAt: at, bgPaidAmount: 120 }), { state: 'received', group: 'BG', at });
+  assert.equal(groupReceiptFor('BG', { bgPaidAmount: 120 }).state, 'received');
+  assert.equal(groupReceiptFor('BG', { bgCredited: false, bgPaidAt: null, bgPaidAmount: null }).state, 'not_yet');
+  assert.equal(groupReceiptFor('BG', { bgPaidAmount: 0 }).state, 'not_yet');
+  assert.equal(groupReceiptFor('BG', {}).state, 'not_yet');
 });
 
 test('BigSky receipt comes from a scan naming the order', () => {
