@@ -15,7 +15,7 @@ async function ownedOrder(orderId: number) {
 }
 
 async function payload(orderId: number) {
-  const [lines, returns, order, bgTasks, bgDamaged] = await Promise.all([
+  const [lines, returns, order, bgTasks, bgDamaged, labelPdf] = await Promise.all([
     getReturnableLines(orderId),
     prisma.orderReturn.findMany({ where: { orderId }, orderBy: { id: 'asc' } }),
     prisma.order.findUnique({
@@ -34,8 +34,13 @@ async function payload(orderId: number) {
       select: { taskKey: true, damaged: true, note: true, discount: true, status: true, supportId: true },
       orderBy: { id: 'asc' },
     }),
+    // Whether the order holds a return-label PDF: it turns "Return pending" into "Label sent".
+    prisma.orderAttachment.findFirst({
+      where: { orderId, mimeType: 'application/pdf', OR: [{ sourceKey: { startsWith: 'return-label:' } }, { sourceKey: { startsWith: 'email-label:' } }] },
+      select: { id: true },
+    }),
   ]);
-  return { lines, returns, order, bgTasks, bgDamaged };
+  return { lines, returns, order, bgTasks, bgDamaged, hasReturnLabel: !!labelPdf };
 }
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

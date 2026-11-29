@@ -6,12 +6,56 @@ export const RETURN_STATUSES = ['requested', 'in_transit', 'received', 'refunded
 export type ReturnStatus = typeof RETURN_STATUSES[number];
 
 export const RETURN_STATUS_LABELS: Record<ReturnStatus, string> = {
-  requested: 'Return requested',
-  in_transit: 'In transit back',
-  received: 'Received — refund pending',
+  requested: 'Return pending',
+  in_transit: 'En route',
+  received: 'Processed',
   refunded: 'Refunded',
   rejected: 'Rejected by group (in transit back)',
 };
+
+// Display stage, derived from the stored status plus whether a return label exists.
+// No stored status of its own: 'label_sent' only splits `requested`.
+export const RETURN_STAGES = ['pending', 'label_sent', 'en_route', 'processed', 'refunded', 'rejected'] as const;
+export type ReturnStage = typeof RETURN_STAGES[number];
+
+export const RETURN_STAGE_LABELS: Record<ReturnStage, string> = {
+  pending: 'Return pending',
+  label_sent: 'Label sent',
+  en_route: 'En route',
+  processed: 'Processed',
+  refunded: 'Refunded',
+  rejected: RETURN_STATUS_LABELS.rejected,
+};
+
+/**
+ * The stage of one return. A label counts only when the data shows one: a
+ * non-blank returnTracking, or `ctx.hasLabelPdf` (the order holds a return-label
+ * PDF, see isLabelSourceKey in lib/bgTicketLabel.ts). The Buying Group's own
+ * groupStatus (READY/LABEL/TICKET) is deliberately NOT a label signal: LABEL and
+ * TICKET mean BG wants the unit back, not that a label was produced or sent.
+ * An unknown status reads as pending.
+ */
+export function returnStage(
+  r: { status: string; returnTracking?: string | null },
+  ctx: { hasLabelPdf?: boolean } = {},
+): ReturnStage {
+  switch (r.status) {
+    case 'in_transit': return 'en_route';
+    case 'received': return 'processed';
+    case 'refunded': return 'refunded';
+    case 'rejected': return 'rejected';
+    default: return (r.returnTracking ?? '').trim() !== '' || ctx.hasLabelPdf ? 'label_sent' : 'pending';
+  }
+}
+
+const OPEN_STAGE_ORDER: readonly ReturnStage[] = ['pending', 'label_sent', 'en_route', 'processed'];
+
+/** The least advanced stage among open returns, or null when none is open. */
+export function leastAdvancedOpenStage(stages: readonly ReturnStage[]): ReturnStage | null {
+  const open = stages.filter(s => OPEN_STAGE_ORDER.includes(s));
+  if (open.length === 0) return null;
+  return open.reduce((a, b) => (OPEN_STAGE_ORDER.indexOf(b) < OPEN_STAGE_ORDER.indexOf(a) ? b : a));
+}
 
 export function isReturnStatus(s: string): s is ReturnStatus {
   return (RETURN_STATUSES as readonly string[]).includes(s);
