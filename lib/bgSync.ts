@@ -19,11 +19,15 @@ function normalize(n: string | null | undefined): string {
   return (n ?? '').replace(/\D/g, '');
 }
 
-export async function runBgReceiptSync(force = false): Promise<{ updated: number; reset: number; failed: number; synced: number; failedUserIds: number[] }> {
+export async function runBgReceiptSync(force = false): Promise<{ updated: number; reset: number; failed: number; synced: number; failedUserIds: number[]; expiredUserIds: number[] }> {
   let totalUpdated = 0;
   // Users whose sync finished, and the ones whose threw (so a caller can tell one broken login from a broken run).
   let synced = 0;
   const failedUserIds: number[] = [];
+  // Users whose session is expired and waiting for a browser login (lib/bgAuth.ts): not a failed run — the sync would
+  // only hit the same wall every time — so these are kept apart from `failed`, so one expired login cannot make the
+  // run look failed and eventually delete the receipt emails (lib/bgReceiptEmail.ts receiptSyncOutcome).
+  const expiredUserIds: number[] = [];
   // Users (or the whole run) whose sync threw: a caller that must not act on a half-done sync checks this.
   let failed = 0;
   const totalReset = 0;
@@ -329,13 +333,16 @@ export async function runBgReceiptSync(force = false): Promise<{ updated: number
         await submitBgTicketLabels(user.id, token).catch(e => console.warn(`[BG sync] user ${user.id} ticket label submit failed:`, String(e).slice(0, 160)));
         synced++;
       } catch (e) {
-        failed++;
-        failedUserIds.push(user.id);
-        // An expired session was logged to API errors once, when it was found (lib/bgAuth.ts); not every run.
+        // An expired session was logged to API errors once, when it was found (lib/bgAuth.ts); not every run. It is
+        // not a failure — the login needs a human, and until then every run would stop here — so it does not count
+        // toward `failed` and is logged at info, keeping it out of the error digest.
         if (isBgSessionExpired(e)) {
-          console.warn(`[BG sync] user ${user.id} skipped: ${String((e as Error).message)}`);
+          expiredUserIds.push(user.id);
+          console.log(`[BG sync] user ${user.id} skipped: session expired, awaiting a browser login`);
           continue;
         }
+        failed++;
+        failedUserIds.push(user.id);
         console.error(`[BG sync] user ${user.id} failed:`, e);
         void logApiError({
           userId: user.id,
@@ -357,5 +364,5 @@ export async function runBgReceiptSync(force = false): Promise<{ updated: number
       body: String(e).slice(0, 500),
     });
   }
-  return { updated: totalUpdated, reset: totalReset, failed, synced, failedUserIds };
+  return { updated: totalUpdated, reset: totalReset, failed, synced, failedUserIds, expiredUserIds };
 }

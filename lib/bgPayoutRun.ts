@@ -15,6 +15,7 @@ import {
   type AchAccount, type PayoutPlan,
 } from '@/lib/bgPayout';
 import { advanceWatch, parseWatchState } from '@/lib/bgPayoutWatch';
+import { isBgSessionExpired } from '@/lib/bgAuthTokens';
 
 export const WATCH_SETTING = 'bg_payout_watch';
 export const LAST_POST_SETTING = 'bg_payout_last_post';
@@ -99,7 +100,12 @@ export async function runBgAutoPayout(): Promise<void> {
     for (const u of users) {
       if (!(await isBgConfigured(u.id))) continue;
       try { await runForUser(u.id, mode); }
-      catch (e) { console.warn(`[bg-payout] mode=${mode} run failed: ${String(e).slice(0, 80).replace(/[0-9a-f]{8,}/gi, '?')}`); }
+      catch (e) {
+        // Session expired, awaiting a browser login (lib/bgAuth.ts, already alerted once): not a payout failure, and
+        // every run would stop here the same way, so skip quietly at info level instead of warning each run.
+        if (isBgSessionExpired(e)) { console.log(`[bg-payout] mode=${mode} skipped: session expired, awaiting a browser login`); continue; }
+        console.warn(`[bg-payout] mode=${mode} run failed: ${String(e).slice(0, 80).replace(/[0-9a-f]{8,}/gi, '?')}`);
+      }
     }
   } catch (e) {
     console.warn(`[bg-payout] run failed: ${String(e).slice(0, 80)}`);

@@ -76,6 +76,16 @@ test('receiptSyncOutcome: one user failing while another synced counts as done',
   assert.equal(receiptSyncOutcome({ failed: 1, synced: 0, failedUserIds: [] }), 'failed');
 });
 
+test('receiptSyncOutcome: an expired session is not a failure, even as the only BG user', () => {
+  // Expired sessions are reported apart from `failed` (lib/bgSync.ts), so a run whose only hitch was an expired
+  // login reads as ok and the receipt emails are kept, never deleted — even when no user synced (the owner's own
+  // session is the expired one and nobody else uses BG). The nudge to re-login goes out separately.
+  assert.equal(receiptSyncOutcome({ failed: 0, synced: 0, failedUserIds: [], expiredUserIds: [1] }), 'ok');
+  assert.equal(receiptSyncOutcome({ failed: 0, synced: 1, failedUserIds: [], expiredUserIds: [2] }), 'ok');
+  // A real failure alongside an expired session is still judged on the real failure alone.
+  assert.equal(receiptSyncOutcome({ failed: 1, synced: 0, failedUserIds: [3], expiredUserIds: [1] }), 'failed');
+});
+
 test('a failing user is told once a day, in their own words', () => {
   const last = new Map<number, number>();
   assert.deepEqual(dueUserFailAlerts([2, 3], last, 1000), [2, 3]);

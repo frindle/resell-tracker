@@ -141,7 +141,10 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
         job = await submitPromptJob(env, req);
       } catch (e) {
         const { action, status } = submitStep(e, lastRejected?.status ?? null);
-        console.error(`[inbox-triage] ${triageRef(id)} submit failed:`, status ?? 'error');
+        // Log the error itself, not just the HTTP status: when the submit threw with no status (a network drop,
+        // a timeout, a parse error) `status` is null and "submit failed: error" alone said nothing. `e` here is the
+        // queue-submit failure, not email content, so it is safe to log. Keep the status too when there is one.
+        console.error(`[inbox-triage] ${triageRef(id)} submit failed:`, status ?? 'no status', '—', String(e).slice(0, 200));
         // The queue itself is down, slow, rate limiting or refusing our token: every message would fail the same way. Next run.
         if (action === 'stop' || status === null) break;
         if (action === 'fail') {

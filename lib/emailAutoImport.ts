@@ -638,8 +638,9 @@ async function handleBgReceipts(receipts: BgReceiptEmail[], allUserIds: number[]
   }
   const outcome = receiptSyncOutcome(summary);
   const ok = outcome !== 'failed';
-  // One user's broken login: the others synced, so the receipts are handled; tell that user.
-  const failing = dueUserFailAlerts(summary.failedUserIds, userFailAlertAt, now);
+  // One user's broken login (failed sync) or an expired session awaiting a browser login: the run is not treated as
+  // failed for them (lib/bgSync.ts), but the person still needs the same nudge to fix their login. Both, throttled.
+  const failing = dueUserFailAlerts([...summary.failedUserIds, ...(summary.expiredUserIds ?? [])], userFailAlertAt, now);
   for (const uid of failing) userFailAlertAt.set(uid, now);
   if (failing.length) await notify(failing, userSyncFailText());
   const alerted = await alertedIds();
