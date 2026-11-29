@@ -4,7 +4,7 @@ import { getOwnerUserId, isOwner } from './owner';
 import { runTallySync } from './books/service';
 import { runBloomPayments } from './bloomPaymentService';
 import { syncInvoices, fetchMonthToDate, type InvoiceRows, type InvoiceMoney, type InvoiceSyncResult } from './bloomInvoice';
-import { applyRead, isFresh, moneyToShow, summarizeReads, type ReadEntry, type ReadOutcome, type BloomStatus } from './bloomRead';
+import { applyRead, canServeWhileRefreshing, isFresh, moneyToShow, summarizeReads, READ_TIMEOUT_MS, type ReadEntry, type ReadOutcome, type BloomStatus } from './bloomRead';
 
 const rows: InvoiceRows = {
   async getHash(userId, month) {
@@ -83,19 +83,37 @@ export function recentMonths(now = new Date()): [string, string] {
   return [prev, `${y}-${String(m).padStart(2, '0')}`];
 }
 
+const toDateReads = new Map<string, Promise<ReadEntry>>(); // one read of a month at a time
+
+function readMonth(baseUrl: string, month: string): Promise<ReadEntry> {
+  const running = toDateReads.get(month);
+  if (running) return running;
+  const p = (async () => {
+    let outcome: ReadOutcome;
+    try {
+      outcome = { ok: true, value: await fetchMonthToDate({ baseUrl, month, timeoutMs: READ_TIMEOUT_MS }) };
+    } catch (e) {
+      outcome = { ok: false };
+      console.error(`[bloom] ${month} to date:`, e instanceof Error ? e.message : e);
+    }
+    const entry = applyRead(toDateCache.get(month), outcome, Date.now());
+    toDateCache.set(month, entry);
+    return entry;
+  })().finally(() => toDateReads.delete(month));
+  toDateReads.set(month, p);
+  return p;
+}
+
+/** The month's live figure. A fresh one is used as is; a recent good one is used now while a new read runs in the
+ *  background (the ledger is slow to tally); otherwise the page waits for the read. */
 async function monthToDate(baseUrl: string, month: string): Promise<ReadEntry> {
-  const hit = toDateCache.get(month);
-  if (hit && isFresh(hit, Date.now())) return hit;
-  let outcome: ReadOutcome;
-  try {
-    outcome = { ok: true, value: await fetchMonthToDate({ baseUrl, month }) };
-  } catch (e) {
-    outcome = { ok: false };
-    console.error(`[bloom] ${month} to date:`, e instanceof Error ? e.message : e);
+  const hit = toDateCache.get(month), now = Date.now();
+  if (hit && isFresh(hit, now)) return hit;
+  if (canServeWhileRefreshing(hit, now)) {
+    void readMonth(baseUrl, month);
+    return hit!;
   }
-  const entry = applyRead(hit, outcome, Date.now());
-  toDateCache.set(month, entry);
-  return entry;
+  return readMonth(baseUrl, month);
 }
 
 /** The stored invoices plus, for this month and last month when no invoice is stored for them yet, the ledger's figures to

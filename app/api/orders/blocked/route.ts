@@ -4,9 +4,13 @@ import { NextRequest } from 'next/server';
 
 export const dynamic = 'force-dynamic';
 
+// Bank links that pay for a blocked order: its charge, a Personal link that remembers it, or a Darkbloom cost.
+const CHARGE_KINDS = ['order_charge', 'personal', 'darkbloom_cost'];
+
 // Lists orders that were quarantined at import time because their shipping
 // address matched a BlockedAddress pattern. Surfaces the matching pattern
-// so the user can decide whether to allow or delete.
+// so the user can decide whether to allow or delete, and the bank rows
+// already linked to each order (`charges`), so a handled one shows as handled.
 export async function GET() {
   const uid = await getSessionUserId();
   const orders = await prisma.order.findMany({
@@ -15,7 +19,18 @@ export async function GET() {
     orderBy: { createdAt: 'desc' },
     take: 200,
   });
-  return Response.json(orders);
+  const ids = orders.map(o => o.id);
+  const links = uid == null || ids.length === 0 ? [] : await prisma.bankMatch.findMany({
+    where: { userId: uid, kind: { in: CHARGE_KINDS }, refId: { in: ids } },
+    select: { kind: true, refId: true, amountCents: true, txn: { select: { id: true, postedDate: true } } },
+    orderBy: { id: 'asc' },
+  });
+  const byOrder = new Map<number, { txnId: number; postedDate: string; kind: string; cents: number }[]>();
+  for (const l of links) {
+    const list = byOrder.get(l.refId) ?? byOrder.set(l.refId, []).get(l.refId)!;
+    list.push({ txnId: l.txn.id, postedDate: l.txn.postedDate, kind: l.kind, cents: l.amountCents });
+  }
+  return Response.json(orders.map(o => ({ ...o, charges: byOrder.get(o.id) ?? [] })));
 }
 
 // POST { ids: number[], action: 'allow' | 'delete' }

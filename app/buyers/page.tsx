@@ -228,7 +228,7 @@ export default function BuyersPage() {
                     <div className="text-gray-500 text-xs">Orders</div>
                     <div className="text-gray-300">{b.orderCount}</div>
                   </div>
-                  <div className="text-right w-24 ml-4">
+                  <div className="text-right w-28 ml-4">
                     <div className="text-gray-500 text-xs">Total paid</div>
                     <div className={b.totalPaid > 0 ? 'text-green-400 font-medium' : 'text-gray-600'}>
                       {b.totalPaid > 0 ? fmt(b.totalPaid) : '—'}
@@ -242,14 +242,15 @@ export default function BuyersPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 ml-2">
+                {/* Fixed widths so every row's columns line up, whatever the button labels say. */}
+                <div className="flex items-center gap-3 ml-2 shrink-0">
                   <button
                     onClick={() => {
                       setOpenAddresses(addrOpen ? null : b.id);
                       setOpenHistory(null);
                       setNewPattern('');
                     }}
-                    className={`text-xs px-2 py-1 rounded transition-colors ${
+                    className={`w-28 text-center text-xs px-2 py-1 rounded transition-colors ${
                       addrOpen
                         ? 'bg-purple-900/50 text-purple-300'
                         : 'text-gray-500 hover:text-gray-300'
@@ -257,13 +258,13 @@ export default function BuyersPage() {
                   >
                     Addresses{b.addresses.length > 0 ? ` (${b.addresses.length})` : ''}
                   </button>
-                  {b.orderCount > 0 && (
+                  {b.orderCount > 0 ? (
                     <button
                       onClick={() => {
                         setOpenHistory(histOpen ? null : b.id);
                         setOpenAddresses(null);
                       }}
-                      className={`text-xs px-2 py-1 rounded transition-colors ${
+                      className={`w-16 text-center text-xs px-2 py-1 rounded transition-colors ${
                         histOpen
                           ? 'bg-blue-900/50 text-blue-300'
                           : 'text-gray-500 hover:text-gray-300'
@@ -271,8 +272,8 @@ export default function BuyersPage() {
                     >
                       History
                     </button>
-                  )}
-                  <button onClick={() => remove(b.id)} className="text-gray-600 hover:text-red-400 text-xs transition-colors">
+                  ) : <span className="w-16" aria-hidden />}
+                  <button onClick={() => remove(b.id)} className="w-14 text-center text-gray-600 hover:text-red-400 text-xs transition-colors">
                     Remove
                   </button>
                 </div>
