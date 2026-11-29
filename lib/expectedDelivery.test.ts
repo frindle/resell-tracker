@@ -79,15 +79,15 @@ test('nothing stored, or stored without a seen time, takes the observation; bad 
 test('display: arriving, expected range, late in amber, and the tooltip names source and seen day', () => {
   const now = new Date('2026-11-24T20:00:00Z');
   const one = expectedDisplay({ start: day('2026-11-30'), end: day('2026-11-30'), source: 'amazon-page', seenAt: new Date('2026-11-23T18:00:00Z') }, now);
-  assert.deepEqual([one.text, one.late], ['Arriving Nov 30', false]);
-  assert.equal(one.tooltip, 'Expected Nov 30 (from Amazon page, seen Nov 23)');
+  assert.deepEqual([one.text, one.late], ['Arriving 11/30', false]);
+  assert.equal(one.tooltip, 'Expected 11/30 (from Amazon page, seen 11/23)');
   const range = expectedDisplay({ start: day('2026-11-28'), end: day('2026-12-02'), source: 'email', seenAt: null }, now);
-  assert.deepEqual([range.text, range.late], ['Expected Nov 28–Dec 2', false]);
-  assert.equal(range.tooltip, 'Expected Nov 28–Dec 2 (from email)');
+  assert.deepEqual([range.text, range.late], ['Expected 11/28–12/2', false]);
+  assert.equal(range.tooltip, 'Expected 11/28–12/2 (from email)');
   const late = expectedDisplay({ start: day('2026-11-23'), end: day('2026-11-23'), source: 'carrier', seenAt: null }, now);
-  assert.deepEqual([late.text, late.late], ['Late · expected Nov 23', true]);
+  assert.deepEqual([late.text, late.late], ['Late · expected 11/23', true]);
   // Today is not late yet; a window still open is not late.
   assert.equal(expectedDisplay({ start: day('2026-11-24'), end: day('2026-11-24'), source: null, seenAt: null }, now).late, false);
   assert.equal(expectedDisplay({ start: day('2026-11-20'), end: day('2026-11-25'), source: null, seenAt: null }, now).late, false);
-  assert.equal(expectedRangeText(day('2026-11-28'), day('2026-11-30')), 'Nov 28–30');
+  assert.equal(expectedRangeText(day('2026-11-28'), day('2026-11-30')), '11/28–11/30');
 });

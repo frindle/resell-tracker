@@ -146,13 +146,12 @@ export function decideExpected(existing: ExpectedStored | null, incoming: Expect
   return t > existing.seenAt.getTime() ? 'write' : 'skip';
 }
 
-const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const dayText = (d: Date) => `${MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCDate()}`;
+/** "11/27": every date in the status column and its tooltips reads this way (Penn's pick). */
+const dayText = (d: Date) => `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
 
-/** "Nov 30" or "Nov 28–Dec 2" (same month: "Nov 28–30"). */
+/** "11/30" or "11/28–12/2". */
 export function expectedRangeText(start: Date, end: Date): string {
   if (start.getTime() === end.getTime()) return dayText(start);
-  if (start.getUTCMonth() === end.getUTCMonth()) return `${dayText(start)}–${end.getUTCDate()}`;
   return `${dayText(start)}–${dayText(end)}`;
 }
 
@@ -161,7 +160,7 @@ const SOURCE_LABEL: Record<string, string> = { 'amazon-page': 'Amazon page', 'wa
 export type ExpectedDelivery = { start: Date; end: Date; source: string | null; seenAt: Date | null };
 
 export type ExpectedDisplay = {
-  /** "Arriving Nov 30", "Expected Nov 28–Dec 2" or "Late · expected Nov 25". */
+  /** "Arriving 11/30", "Expected 11/28–12/2" or "Late · expected 11/25". */
   text: string;
   late: boolean;
   /** Where the date came from and when it was seen. */

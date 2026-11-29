@@ -115,14 +115,13 @@ export function deliveryVsReceived(input: {
   return { delivered, received: input.received, daysSinceDelivered, lateReceipt };
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** "Nov 25": the calendar day of a date stored as UTC. */
-export const dayLabel = (d: Date) => `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+/** "11/25": the calendar day of a date stored as UTC. */
+export const dayLabel = (d: Date) => `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
 
 const CARRIER_NAMES: Record<string, string> = { fedex: 'FedEx', ups: 'UPS', usps: 'USPS', amazon: 'Amazon', walmart: 'Walmart' };
 const carrierName = (c: string) => CARRIER_NAMES[c.toLowerCase()] ?? c;
 
-/** "Delivered Nov 25 (UPS)", "1 of 2 delivered", "In transit", ... */
+/** "Delivered 11/25 (UPS)", "1 of 2 delivered", "In transit", ... */
 export function deliveredLabel(d: Delivered): string {
   switch (d.state) {
     case 'delivered': return `Delivered ${dayLabel(d.at)} (${carrierName(d.carrier)})`;
@@ -138,7 +137,7 @@ export function deliveredLabel(d: Delivered): string {
 /** Nothing is known about the carrier side: no tracking number, or none of its numbers has a result. */
 const carrierSilent = (d: Delivered) => d.state === 'unknown' || d.state === 'no_tracking';
 
-/** "Received by BG Nov 26", "Not received by BFMR yet (3 days)", "Group receipt unknown". */
+/** "Received by BG 11/26", "Not received by BFMR yet (3 days)", "Group receipt unknown". */
 /** Null when the order is not bound for any group: there is no receipt to show, only the carrier side. */
 export function receivedLabel(v: DeliveryVsReceived): string | null {
   const r = v.received;
@@ -156,8 +155,8 @@ export function receivedLabel(v: DeliveryVsReceived): string | null {
 /** "Not received by BG yet" is the one worth acting on: delivered, and the group has not counted it. */
 export const showNotReceived = (v: DeliveryVsReceived) => v.received.state === 'not_yet' && v.delivered.state === 'delivered';
 
-/** "11/27": the calendar day of a date stored as UTC, for tight spaces. */
-export const shortDay = (d: Date) => `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+/** "11/27": the same day format as the expected-delivery badge ("Arriving 11/30"), so the status column reads one way. */
+export const shortDay = dayLabel;
 
 /** Short forms for a table cell: "Delivered 11/27", "1/2 delivered", "In transit", ... */
 export function deliveredShort(d: Delivered): string {
