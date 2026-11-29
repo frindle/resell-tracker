@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { suggestDeposits, depositAutoOption, certainDepositOption, subsetSums, SUBSET_HIT_CAP, type MatchPayout, type MatchTxn, type MatchGroupPayment, type DepositSuggestion } from './match.ts';
-import { paymentDay, cardNetPrice, commonBuyerId, dayOf, bfmrBatches, bfmrDayPayments, bfmrPaidCents, type BfmrPaidRes } from '../groupPaymentDay.ts';
+import { paymentDay, cardNetPrice, commonBuyerId, dayOf, bfmrBatches, bfmrDayPayments, bfmrPaidCents, bfmrEmailMismatches, type BfmrPaidRes } from '../groupPaymentDay.ts';
 
 const DEP = new Set([2]);
 let nid = 900;
@@ -409,4 +409,50 @@ test('certain: one subset that adds up is still a guess, so it is suggested, nev
   const s = suggestDeposits([t], DEP, ps, FG)[0];
   assert.deepEqual(s.options.map(o => [o.how, o.parts.map(p => p.orderId)]), [['subset', [301, 302]]]);
   assert.equal(certainDepositOption(asSuggestion(s), t.postedDate, byId(ps), () => false), null);
+});
+
+// ---- BFMR payment email against the tracker's rebuild ----
+const emailPay = (id: number, paidDay: string, amountCents: number, orders: { orderId: number; cents: number }[] = []) =>
+  ({ id, group: 'bfmr', ref: `bfmr:P${id}-X`, paidDay, amountCents, orders });
+const TODAY = '2027-03-10';
+
+test('bfmr email check: a matching email is not reported', () => {
+  const { batches } = bfmrBatches([res(1, '2027-03-01', 40, [[1, 1]]), res(2, '2027-03-01', 60, [[2, 1]])]);
+  assert.deepEqual(bfmrEmailMismatches([emailPay(1, '2027-03-01', 10000, [{ orderId: 1, cents: 4000 }, { orderId: 2, cents: 6000 }])], batches, TODAY), []);
+});
+
+test('bfmr email check: a different total lists the orders that differ', () => {
+  const { batches } = bfmrBatches([res(1, '2027-03-01', 40, [[1, 1]]), res(2, '2027-03-01', 60, [[2, 1]])]);
+  const r = bfmrEmailMismatches([emailPay(1, '2027-03-01', 9500, [{ orderId: 1, cents: 4000 }, { orderId: 2, cents: 5500 }])], batches, TODAY);
+  assert.deepEqual(r, [{ day: '2027-03-01', emailCents: 9500, trackerCents: 10000, diffCents: -500, orders: [{ orderId: 2, emailCents: 5500, trackerCents: 6000 }] }]);
+});
+
+test('bfmr email check: an order the tracker has no amount for is listed', () => {
+  const { batches } = bfmrBatches([res(1, '2027-03-01', 40, [[1, 1]])]);
+  const r = bfmrEmailMismatches([emailPay(1, '2027-03-01', 9000, [{ orderId: 1, cents: 4000 }, { orderId: 7, cents: 5000 }])], batches, TODAY);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].trackerCents, 4000);
+  assert.deepEqual(r[0].orders, [{ orderId: 7, emailCents: 5000, trackerCents: null }]);
+});
+
+test('bfmr email check: a total-only email is reported unless a single-day batch within a day has its amount', () => {
+  const { batches } = bfmrBatches([res(1, '2027-03-01', 40, [[1, 1]]), res(2, '2027-03-02', 60, [[2, 1]])]);
+  assert.deepEqual(bfmrEmailMismatches([emailPay(1, '2027-03-01', 4000)], batches, TODAY), []);
+  // the 100.00 two-day combination is not a single-day batch, so it does not satisfy a total
+  const r = bfmrEmailMismatches([emailPay(2, '2027-03-01', 10000)], batches, TODAY);
+  assert.deepEqual(r.map(x => [x.emailCents, x.trackerCents, x.diffCents, x.orders.length]), [[10000, 6000, 4000, 0]]);
+});
+
+test('bfmr email check: a day off by one still pairs, two days off does not', () => {
+  const { batches } = bfmrBatches([res(1, '2027-03-02', 40, [[1, 1]])]);
+  assert.deepEqual(bfmrEmailMismatches([emailPay(1, '2027-03-01', 4000, [{ orderId: 1, cents: 4000 }])], batches, TODAY), []);
+  assert.equal(bfmrEmailMismatches([emailPay(2, '2027-02-28', 4000, [{ orderId: 1, cents: 4000 }])], batches, TODAY).length, 1);
+});
+
+test('bfmr email check: an email older than the 200 day window is left out, derived rows are ignored, newest first', () => {
+  const { batches } = bfmrBatches([res(1, '2027-03-01', 40, [[1, 1]])]);
+  assert.deepEqual(bfmrEmailMismatches([emailPay(1, '2026-08-01', 5000, [{ orderId: 9, cents: 5000 }])], batches, TODAY), []);
+  assert.deepEqual(bfmrEmailMismatches([{ ...emailPay(2, '2027-03-01', 1, [{ orderId: 1, cents: 1 }]), ref: 'bfmr:bfmr-2027-03-01' }], batches, TODAY), []);
+  const r = bfmrEmailMismatches([emailPay(3, '2027-02-01', 100), emailPay(4, '2027-03-05', 200)], batches, TODAY);
+  assert.deepEqual(r.map(x => x.day), ['2027-03-05', '2027-02-01']);
 });
