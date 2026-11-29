@@ -312,7 +312,8 @@ model Order {
   bloomSyncedAt      DateTime?
   bloomPushedSig     String?   // hash of what was pushed, to see when the order changed
   bloomRev           Int       @default(0) // bumps after a void, so the re-post has a fresh ref
-  bloomPushNote      String?   // why it has not been pushed: needs items, no key, key refused, ledger error
+  bloomPushNote      String?   // why it has not been pushed: needs items, no key, key refused, ledger error, receipt not uploaded
+  bloomReceiptEntryId Int?     // the ledger entry the receipt was uploaded to; differs from bloomEntryId while an upload is owed
   belowCostAlert   String?   // a BuyingGroup price change put the sale price under cost (lib/bgPriceChange.ts); cleared by a person or a later change back over cost
   bgCredited      Boolean   @default(false)  // BG has a receipt in balance for this order
   buyerMismatch    Boolean   @default(false)  // paying group doesn't match assigned buyer
@@ -1239,6 +1240,13 @@ model BankTransaction {
   matchedTxnId     Int?        // legacy, read-only since P3 (the other side of a transfer)
   suggestion       String?     // JSON: { kind: 'transfer' | 'order', txnId?, orderIds?: number[] }
   noRule           Boolean     @default(false) // the user undid a rule or auto match on this row: rules leave it alone
+  // The bloom-ledger cost entry of a "Darkbloom cost" made from this row (no order). lib/books/bank/darkbloomCostLedger.ts.
+  bloomEntryId     Int?        // the ledger entry id (posted by the tracker, or an existing one it only linked)
+  bloomRev         Int         @default(0) // bumps after a void, so a re-post has a fresh ref
+  bloomLinked      Boolean     @default(false) // true: linked to an entry someone else made; Undo never voids it
+  bloomReceiptFile String?     // stored receipt file (relative to the files dir) still owed or sent to the entry
+  bloomReceiptDone Boolean     @default(false)
+  bloomNote        String?     // why the receipt has not reached the ledger
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @updatedAt
   links            BankMatch[]

@@ -18,22 +18,25 @@ const bank = await import('./service.ts');
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
 
-type Call = { path: string; method: string; auth: string | undefined; body: Record<string, unknown> | null };
-function ledger(opts: { status?: number } = {}) {
+type Call = { path: string; method: string; auth: string | undefined; ctype: string | undefined; body: Record<string, unknown> | null; raw: Uint8Array | null };
+function ledger(opts: { status?: number; receiptStatus?: number; entries?: unknown[] } = {}) {
   const calls: Call[] = [];
   let next = 100;
+  const files = new Map<string, Buffer>();
   const deps = (token: string | null = 'fake-key', captures: number[] = []): import('../../darkbloomPurchaseService.ts').Deps => ({
     url: 'https://ledger.example.test', token: token ?? undefined,
     requestCapture: async (_u, o) => { captures.push(o.id); },
+    files: { read: async rel => files.get(rel) ?? null, write: async (rel, b) => { files.set(rel, b); } },
     fetch: async (url, init) => {
       const p = url.replace('https://ledger.example.test', '');
-      calls.push({ path: p, method: init.method, auth: init.headers.Authorization, body: init.body ? JSON.parse(init.body) : null });
-      const status = opts.status ?? 200;
-      const body = p === '/v1/accounting/entries' ? { id: next++ } : { ok: true };
+      const isReceipt = /^\/v1\/accounting\/entries\/\d+\/receipt$/.test(p);
+      calls.push({ path: p, method: init.method, auth: init.headers.Authorization, ctype: init.headers['Content-Type'], body: typeof init.body === 'string' ? JSON.parse(init.body) : null, raw: typeof init.body === 'string' ? null : init.body ?? null });
+      const status = isReceipt ? (opts.receiptStatus ?? opts.status ?? 201) : p === '/v1/accounting/entries' && init.method === 'GET' && !opts.entries ? 403 : (opts.status ?? 200);
+      const body = p === '/v1/accounting/entries' && init.method === 'GET' ? (opts.entries ? { entries: opts.entries } : { error: 'forbidden' }) : p === '/v1/accounting/entries' ? { id: next++ } : isReceipt ? { receipt: 'entry-x.pdf' } : { ok: true };
       return { status, ok: status < 300, text: async () => JSON.stringify(body) };
     },
   });
-  return { calls, deps };
+  return { calls, deps, files };
 }
 
 let u = 0;
@@ -263,4 +266,197 @@ test('split row: only the personal part tied to the order moves; the other part 
   const es2 = await prisma.journalEntry.findMany({ where: { userId: user, source: 'bank', reversedAt: null }, include: { lines: { include: { account: true } } } });
   const codes2 = es2.flatMap(e => e.lines.map(l => l.account.code));
   assert.ok(codes2.includes('3200') && !codes2.includes('2500'));
+});
+
+// ---- the receipt of an order entry ----
+const receiptCalls = (L: { calls: Call[] }) => L.calls.filter(c => /\/receipt$/.test(c.path));
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('fake image body')]);
+
+test('order entry: the receipt is generated from the order (a PDF) and uploaded once, to the new entry', async () => {
+  const { o } = await setup({ itemDescription: 'Mini PC' });
+  const L = ledger();
+  await svc.markPurchases(u, [o.id], 'supplies', undefined, L.deps());
+  assert.equal(await svc.pushOrder(o.id, L.deps()), 'synced');
+  assert.equal(await svc.pushOrder(o.id, L.deps()), 'synced');
+  const rc = receiptCalls(L);
+  assert.equal(rc.length, 1);
+  const r = await get(o.id);
+  assert.equal(rc[0].path, `/v1/accounting/entries/${r.bloomEntryId}/receipt`);
+  assert.equal(rc[0].ctype, 'application/pdf');
+  assert.equal(rc[0].auth, 'Bearer fake-key');
+  assert.equal(Buffer.from(rc[0].raw!).subarray(0, 5).toString(), '%PDF-');
+  assert.equal(r.bloomReceiptEntryId, r.bloomEntryId);
+  assert.equal(r.bloomPushNote, null);
+});
+
+test('order entry: a stored receipt attachment is sent instead of a generated PDF', async () => {
+  const { o } = await setup({ itemDescription: 'Mini PC' });
+  const L = ledger();
+  await prisma.orderAttachment.create({ data: { orderId: o.id, filename: 'notreceipt.png', originalName: 'card.png', mimeType: 'image/png', receipt: false } });
+  await prisma.orderAttachment.create({ data: { orderId: o.id, filename: 'rcpt.png', originalName: 'rcpt.png', mimeType: 'image/png', receipt: true } });
+  L.files.set(`${o.id}/rcpt.png`, PNG);
+  L.files.set(`${o.id}/notreceipt.png`, Buffer.from('x'));
+  await svc.markPurchases(u, [o.id], 'supplies', undefined, L.deps());
+  const rc = receiptCalls(L);
+  assert.equal(rc.length, 1);
+  assert.equal(rc[0].ctype, 'image/png');
+  assert.deepEqual(Buffer.from(rc[0].raw!), PNG);
+});
+
+test('order entry: a failed receipt upload is a note; the retry sends only the receipt, never a second post or a void', async () => {
+  const { o } = await setup({ itemDescription: 'Mini PC' });
+  const bad = ledger({ receiptStatus: 500 });
+  await svc.markPurchases(u, [o.id], 'supplies', undefined, bad.deps());
+  let r = await get(o.id);
+  assert.ok(r.bloomEntryId != null);
+  assert.equal(r.bloomReceiptEntryId, null);
+  assert.equal(r.bloomPushNote, 'receipt: ledger answered 500');
+  assert.equal(await svc.pushOrder(o.id, bad.deps()), 'error');
+  const good = ledger();
+  assert.equal(await svc.pushOrder(o.id, good.deps()), 'synced');
+  assert.deepEqual(good.calls.map(c => c.path), [`/v1/accounting/entries/${r.bloomEntryId}/receipt`]);
+  r = await get(o.id);
+  assert.equal(r.bloomReceiptEntryId, r.bloomEntryId);
+  assert.equal(r.bloomPushNote, null);
+  assert.equal(await svc.pushOrder(o.id, good.deps()), 'synced');
+  assert.equal(good.calls.length, 1);
+  assert.equal(bad.calls.filter(c => c.path === '/v1/accounting/entries').length, 1);
+  assert.equal(bad.calls.filter(c => c.path.endsWith('/void')).length, 0);
+});
+
+test('order entry: a re-post (order changed) uploads the receipt again, to the new entry', async () => {
+  const { o } = await setup({ itemDescription: 'Mini PC' });
+  const L = ledger();
+  await svc.markPurchases(u, [o.id], 'supplies', undefined, L.deps());
+  const first = (await get(o.id)).bloomEntryId;
+  await prisma.order.update({ where: { id: o.id }, data: { cost: 31 } });
+  assert.equal(await svc.pushOrder(o.id, L.deps()), 'reposted');
+  const r = await get(o.id);
+  assert.deepEqual(receiptCalls(L).map(c => c.path), [`/v1/accounting/entries/${first}/receipt`, `/v1/accounting/entries/${r.bloomEntryId}/receipt`]);
+  assert.equal(r.bloomReceiptEntryId, r.bloomEntryId);
+});
+
+test('order entry: an entry pushed before receipts existed gets its receipt on the next retry', async () => {
+  const { o } = await setup({ itemDescription: 'Mini PC' });
+  const L = ledger();
+  await svc.markPurchases(u, [o.id], 'supplies', undefined, L.deps());
+  await prisma.order.update({ where: { id: o.id }, data: { bloomReceiptEntryId: null } });
+  const id = 9000 + o.id; // unique, the fake ledger numbers every test's entries from 100
+  await prisma.order.update({ where: { id: o.id }, data: { bloomEntryId: id } });
+  const L2 = ledger();
+  await svc.retryAll(L2.deps());
+  assert.equal(receiptCalls(L2).filter(c => c.path === `/v1/accounting/entries/${id}/receipt`).length, 1);
+  assert.equal(L2.calls.filter(c => c.path === '/v1/accounting/entries' && c.body?.ref === `resell:order:${o.id}`).length, 0);
+  assert.equal((await get(o.id)).bloomReceiptEntryId, id);
+});
+
+// ---- Darkbloom cost from a bank row with no order ----
+async function bankRow(opts: { amount?: number; day?: string } = {}) {
+  const b = await blockedSetup();
+  const t = await b.row(`c${Math.random()}`, opts.amount ?? -4321, opts.day ?? '2027-03-01');
+  return { ...b, t };
+}
+const rowOf = (id: number) => prisma.bankTransaction.findUniqueOrThrow({ where: { id } });
+const req = (o: Record<string, unknown> = {}) => ({ mode: 'post' as const, receipt: PNG, category: 'supplies', description: 'Rack screws', ...o });
+const costPosts = (L: { calls: Call[] }) => L.calls.filter(c => c.path === '/v1/accounting/entries' && c.method === 'POST');
+
+test('bank cost: posts the entry with the row date and amount, uploads the receipt, records state and the link', async () => {
+  const { user, t } = await bankRow();
+  const L = ledger();
+  const r = await bank.postDarkbloomCost(user, t.id, req(), L.deps());
+  assert.equal(r.receipt, 'uploaded');
+  const p = costPosts(L);
+  assert.equal(p.length, 1);
+  assert.deepEqual([p[0].body?.date, p[0].body?.amount_cents, p[0].body?.ref, p[0].body?.category], ['2027-03-01', 4321, `resell:bank:${t.id}`, 'supplies']);
+  const rc = receiptCalls(L);
+  assert.equal(rc.length, 1);
+  assert.equal(rc[0].ctype, 'image/png');
+  const row = await rowOf(t.id);
+  assert.equal(row.bloomEntryId, r.entryId);
+  assert.equal(row.bloomLinked, false);
+  assert.equal(row.bloomReceiptDone, true);
+  assert.equal(row.matchStatus, 'matched');
+  assert.deepEqual((await prisma.bankMatch.findMany({ where: { txnId: t.id } })).map(l => [l.kind, l.amountCents]), [['darkbloom_cost', 4321]]);
+  // a repeat is refused, nothing more is sent
+  await assert.rejects(() => bank.postDarkbloomCost(user, t.id, req(), L.deps()));
+  assert.equal(costPosts(L).length, 1);
+});
+
+test('bank cost: a failed receipt keeps the entry; the timer retry uploads it once with no second post', async () => {
+  const { user, t } = await bankRow();
+  const bad = ledger({ receiptStatus: 500 });
+  const r = await bank.postDarkbloomCost(user, t.id, req(), bad.deps());
+  assert.notEqual(r.receipt, 'uploaded');
+  await prisma.bankTransaction.update({ where: { id: t.id }, data: { bloomEntryId: 8000 + t.id } }); // unique id for the assertions below
+  let row = await rowOf(t.id);
+  assert.equal(row.bloomReceiptDone, false);
+  assert.match(row.bloomNote ?? '', /^receipt/);
+  const good = ledger();
+  good.files.set(row.bloomReceiptFile!, PNG);
+  const rt = await import('./darkbloomCostLedger.ts');
+  await rt.retryBankReceipts(good.deps());
+  await rt.retryBankReceipts(good.deps());
+  assert.deepEqual(good.calls.filter(c => c.path === `/v1/accounting/entries/${8000 + t.id}/receipt`).length, 1);
+  row = await rowOf(t.id);
+  assert.equal(row.bloomReceiptDone, true);
+  assert.equal(row.bloomNote, null);
+});
+
+test('bank cost: a file the ledger would refuse is refused before anything is posted', async () => {
+  const { user, t } = await bankRow();
+  const L = ledger();
+  await assert.rejects(() => bank.postDarkbloomCost(user, t.id, req({ receipt: Buffer.from('not a receipt') }), L.deps()));
+  await assert.rejects(() => bank.postDarkbloomCost(user, t.id, req({ receipt: null }), L.deps()));
+  assert.equal(costPosts(L).length + receiptCalls(L).length, 0);
+  assert.equal((await rowOf(t.id)).bloomEntryId, null);
+});
+
+test('bank cost: an existing ledger entry with the same amount and date is offered; link posts nothing and undo does not void it', async () => {
+  const { user, t } = await bankRow({ amount: -7777, day: '2027-03-02' });
+  const L = ledger({ entries: [{ id: 55, kind: 'cost', date: '2027-03-02', amount_cents: 7777, category: 'supplies' }] });
+  await assert.rejects(() => bank.postDarkbloomCost(user, t.id, req(), L.deps()), (e: unknown) => (e as { status?: number }).status === 409 && Array.isArray((e as { candidates?: unknown }).candidates));
+  assert.equal(costPosts(L).length, 0);
+  const r = await bank.postDarkbloomCost(user, t.id, { mode: 'link', entryId: 55 }, L.deps());
+  assert.equal(r.linked, true);
+  assert.equal(costPosts(L).length, 0);
+  assert.equal(receiptCalls(L).length, 0);
+  let row = await rowOf(t.id);
+  assert.deepEqual([row.bloomEntryId, row.bloomLinked], [55, true]);
+  await bank.applyMatchAction(user, t.id, { action: 'reset' }, L.deps());
+  assert.equal(L.calls.filter(c => c.path.endsWith('/void')).length, 0);
+  row = await rowOf(t.id);
+  assert.equal(row.bloomEntryId, null);
+  assert.equal(row.matchStatus, 'unmatched');
+});
+
+test('bank cost: link refuses an entry that is not among the candidates', async () => {
+  const { user, t } = await bankRow({ amount: -888, day: '2027-03-03' });
+  const L = ledger({ entries: [{ id: 60, kind: 'cost', date: '2027-03-03', amount_cents: 999 }] });
+  await assert.rejects(() => bank.postDarkbloomCost(user, t.id, { mode: 'link', entryId: 60 }, L.deps()));
+  assert.equal((await rowOf(t.id)).bloomEntryId, null);
+});
+
+test('bank cost: undo voids the entry this tracker posted; a failed void refuses the undo and keeps the row; the next post has a new ref', async () => {
+  const { user, t } = await bankRow({ amount: -999, day: '2027-03-04' });
+  const L = ledger();
+  const r = await bank.postDarkbloomCost(user, t.id, req(), L.deps());
+  const down = ledger({ status: 500 });
+  await assert.rejects(() => bank.applyMatchAction(user, t.id, { action: 'reset' }, down.deps()));
+  let row = await rowOf(t.id);
+  assert.equal(row.bloomEntryId, r.entryId);
+  assert.equal(row.matchStatus, 'matched');
+  await bank.applyMatchAction(user, t.id, { action: 'reset' }, L.deps());
+  assert.deepEqual(L.calls.filter(c => c.path.endsWith('/void')).map(c => c.body), [{ id: r.entryId }]);
+  row = await rowOf(t.id);
+  assert.deepEqual([row.bloomEntryId, row.matchStatus, row.bloomRev], [null, 'unmatched', 1]);
+  await bank.postDarkbloomCost(user, t.id, req(), L.deps());
+  assert.deepEqual(costPosts(L).map(c => c.body?.ref), [`resell:bank:${t.id}`, `resell:bank:${t.id}:r1`]);
+});
+
+test('bank cost: a row whose suggestion is an order-linked Darkbloom cost cannot post a second entry', async () => {
+  const { user, t } = await bankRow({ amount: -2058, day: '2027-03-05' });
+  await prisma.bankTransaction.update({ where: { id: t.id }, data: { matchStatus: 'suggested', suggestion: JSON.stringify({ kind: 'darkbloom_cost', orderIds: [3], exact: true }) } });
+  const L = ledger();
+  await assert.rejects(() => bank.postDarkbloomCost(user, t.id, req(), L.deps()), (e: unknown) => /order/.test((e as Error).message));
+  assert.equal(L.calls.length, 0);
 });

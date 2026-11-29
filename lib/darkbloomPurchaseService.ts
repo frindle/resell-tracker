@@ -5,23 +5,35 @@
 import { isItemSummary } from './itemSummary.ts';
 import { prisma } from '@/lib/db';
 import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { formatOrderDateIso } from '@/lib/formatOrderDate';
 import {
   buildEntry, chargeCents, entrySig, isBloomCategory, itemLines, planPush, DEFAULT_CATEGORY,
-  type PackageItems, type PurchaseOrder, type BloomCategory,
+  type PackageItems, type PurchaseOrder, type BloomCategory, type ItemLine,
 } from '@/lib/darkbloomPurchase';
+import { checkReceiptBytes, orderReceiptDoc, receiptAttachments } from '@/lib/darkbloomReceipt';
+import { buildReceiptPdf } from '@/lib/darkbloomReceiptPdf';
 
 type Resp = { status: number; ok: boolean; text(): Promise<string> };
 export type Deps = {
-  fetch: (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<Resp>;
+  fetch: (url: string, init: { method: string; headers: Record<string, string>; body?: string | Uint8Array; signal?: AbortSignal }) => Promise<Resp>;
   url: string | undefined; token: string | undefined;
   /** Ask the browser extension to read the merchant's order page (fills items, amount, card). */
   requestCapture: (userId: number, o: { id: number; platform: string; orderNumber: string | null; sourceUrl: string | null }) => Promise<void>;
+  /** Stored files (order attachments, bank receipts), by path relative to the files dir. Default: /data/files. */
+  files?: { read(rel: string): Promise<Buffer | null>; write(rel: string, bytes: Buffer): Promise<void> };
+};
+
+const FILES_DIR = '/data/files';
+export const diskFiles = {
+  read: (rel: string) => readFile(join(FILES_DIR, rel)).catch(() => null),
+  write: async (rel: string, bytes: Buffer) => { await mkdir(dirname(join(FILES_DIR, rel)), { recursive: true }); await writeFile(join(FILES_DIR, rel), bytes); },
 };
 
 export function envDeps(): Deps {
   return {
-    fetch: (url, init) => fetch(url, init) as Promise<Resp>,
+    fetch: (url, init) => fetch(url, init as RequestInit) as Promise<Resp>,
     url: process.env.BLOOM_LEDGER_URL?.trim().replace(/\/+$/, '') || undefined,
     token: process.env.BLOOM_LEDGER_TOKEN?.trim() || undefined,
     requestCapture: async (userId, o) => {
@@ -34,7 +46,7 @@ export function envDeps(): Deps {
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 32);
 
-async function call(d: Deps, path: string, method: 'GET' | 'POST', body?: unknown): Promise<{ status: number; json: unknown }> {
+export async function call(d: Deps, path: string, method: 'GET' | 'POST', body?: unknown): Promise<{ status: number; json: unknown }> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 15_000);
   try {
@@ -49,10 +61,33 @@ async function call(d: Deps, path: string, method: 'GET' | 'POST', body?: unknow
   } finally { clearTimeout(timer); }
 }
 
+/** POST /v1/accounting/entries/<id>/receipt: the raw file as the body, its type as Content-Type. 201 on success. */
+export async function callReceipt(d: Deps, entry: number, bytes: Buffer, mime: string): Promise<{ status: number; json: unknown }> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 60_000);
+  try {
+    const r = await d.fetch(`${d.url}/v1/accounting/entries/${entry}/receipt`, {
+      method: 'POST', signal: ctl.signal, headers: { Authorization: `Bearer ${d.token}`, 'Content-Type': mime }, body: bytes,
+    });
+    let json: unknown = null;
+    try { json = JSON.parse(await r.text()); } catch { /* not JSON */ }
+    return { status: r.status, json };
+  } finally { clearTimeout(timer); }
+}
+
+/** Why a receipt did not reach the ledger, as a short note (never the response body). */
+export async function sendReceipt(d: Deps, entry: number, bytes: Buffer, mime: string): Promise<'ok' | string> {
+  let r: { status: number };
+  try { r = await callReceipt(d, entry, bytes, mime); } catch (e) { return `receipt: ledger unreachable (${e instanceof Error ? e.name : 'error'})`; }
+  if (r.status === 401) return 'receipt: auth';
+  if (r.status === 404) return 'receipt: the entry is not in the ledger';
+  return r.status >= 200 && r.status < 300 ? 'ok' : `receipt: ledger answered ${r.status}`;
+}
+
 const ROW = {
   id: true, userId: true, platform: true, orderNumber: true, orderDate: true, cost: true, shippingCost: true, taxAmount: true,
   subtotalAmount: true, itemDescription: true, sourceUrl: true, darkbloomCategory: true, darkbloomMachineId: true, bloomEntryId: true,
-  bloomPushedSig: true, bloomRev: true, bloomPushNote: true, cancelled: true, card: { select: { last4: true } }, packages: { select: { itemsKnown: true, itemsJson: true } },
+  bloomPushedSig: true, bloomRev: true, bloomPushNote: true, bloomReceiptEntryId: true, cancelled: true, card: { select: { last4: true } }, packages: { select: { itemsKnown: true, itemsJson: true } },
 } as const;
 
 function packageItems(rows: { itemsKnown: boolean; itemsJson: string }[]): PackageItems[] {
@@ -77,7 +112,7 @@ async function load(id: number) {
 }
 
 const note = (id: number, bloomPushNote: string | null) => prisma.order.update({ where: { id }, data: { bloomPushNote } });
-const entryId = (j: unknown): number | null => {
+export const entryId = (j: unknown): number | null => {
   const v = j && typeof j === 'object' ? (j as Record<string, unknown>).id : null;
   return typeof v === 'number' && Number.isInteger(v) ? v : null;
 };
@@ -85,7 +120,7 @@ const entryId = (j: unknown): number | null => {
 export type PushResult = 'none' | 'synced' | 'posted' | 'reposted' | 'voided' | 'waiting' | 'pending' | 'error';
 
 /** Void one ledger entry. An entry already gone or voided (404, 409) counts as done. */
-async function voidEntry(d: Deps, id: number): Promise<'ok' | 'auth' | 'error'> {
+export async function voidEntry(d: Deps, id: number): Promise<'ok' | 'auth' | 'error'> {
   const r = await call(d, '/v1/accounting/entries/void', 'POST', { id });
   if (r.status === 401) return 'auth';
   return r.status >= 200 && r.status < 300 || r.status === 404 || r.status === 409 ? 'ok' : 'error';
@@ -103,13 +138,17 @@ export async function pushOrder(orderId: number, d: Deps = envDeps()): Promise<P
   });
   switch (plan.do) {
     case 'none': return 'none';
-    case 'synced': if (cur.row.bloomPushNote !== null) await note(orderId, null); return 'synced';
+    case 'synced':
+      // A receipt still owed (the upload failed before, or an older entry has none): retry only that, never the entry.
+      if (cur.row.bloomReceiptEntryId !== o.bloomEntryId) return (await receipt(cur, lines!, o.bloomEntryId!, d)) ? 'synced' : 'error';
+      if (cur.row.bloomPushNote !== null) await note(orderId, null);
+      return 'synced';
     case 'wait': await note(orderId, plan.why === 'items' ? 'items' : 'amount'); return 'waiting';
     case 'pending': await note(orderId, plan.why); return 'pending';
     case 'void': {
       const v = await voidEntry(d, o.bloomEntryId!);
       if (v !== 'ok') { await note(orderId, v === 'auth' ? 'auth' : 'void failed; will retry'); return v === 'auth' ? 'pending' : 'error'; }
-      await prisma.order.update({ where: { id: orderId }, data: { bloomEntryId: null, bloomPushedSig: null, bloomSyncedAt: null, bloomPushNote: null, ...(o.darkbloomCategory == null ? { darkbloomMachineId: null } : {}) } });
+      await prisma.order.update({ where: { id: orderId }, data: { bloomEntryId: null, bloomPushedSig: null, bloomSyncedAt: null, bloomPushNote: null, bloomReceiptEntryId: null, ...(o.darkbloomCategory == null ? { darkbloomMachineId: null } : {}) } });
       return 'voided';
     }
     case 'repost': {
@@ -117,7 +156,7 @@ export async function pushOrder(orderId: number, d: Deps = envDeps()): Promise<P
       if (v !== 'ok') { await note(orderId, v === 'auth' ? 'auth' : 'void failed; will retry'); return v === 'auth' ? 'pending' : 'error'; }
       // The old entry is void: record that before posting, so a crash here cannot leave a stale id behind. The fresh ref keeps the ledger from handing back the voided entry.
       const rev = o.bloomRev + 1;
-      await prisma.order.update({ where: { id: orderId }, data: { bloomEntryId: null, bloomPushedSig: null, bloomRev: rev } });
+      await prisma.order.update({ where: { id: orderId }, data: { bloomEntryId: null, bloomPushedSig: null, bloomReceiptEntryId: null, bloomRev: rev } });
       return post(orderId, { ...o, bloomEntryId: null, bloomRev: rev }, lines!, d, 'reposted');
     }
     case 'post': return post(orderId, o, lines!, d, 'posted');
@@ -133,8 +172,36 @@ async function post(orderId: number, o: PurchaseOrder, lines: NonNullable<Return
   if (r.status === 401) { await note(orderId, 'auth'); return 'pending'; }
   const id = entryId(r.json);
   if (r.status < 200 || r.status >= 300 || id == null) { await note(orderId, `ledger answered ${r.status}`); return 'error'; }
-  await prisma.order.update({ where: { id: orderId }, data: { bloomEntryId: id, bloomPushedSig: sha(entrySig(entry)), bloomSyncedAt: new Date(), bloomPushNote: null } });
+  await prisma.order.update({ where: { id: orderId }, data: { bloomEntryId: id, bloomPushedSig: sha(entrySig(entry)), bloomSyncedAt: new Date(), bloomPushNote: null, bloomReceiptEntryId: null } });
+  // The entry stands whatever happens to the receipt: a failed upload leaves a note and the timer retries just that.
+  const cur = await load(orderId);
+  if (cur) await receipt(cur, lines, id, d).catch(e => console.error('[darkbloom] receipt failed:', String(e).slice(0, 120)));
   return ok;
+}
+
+/** The file to send for an order: its own receipt (a stored attachment marked as one), else a PDF made from the order. */
+async function receiptFile(cur: NonNullable<Awaited<ReturnType<typeof load>>>, lines: ItemLine[], d: Deps): Promise<{ bytes: Buffer; mime: string }> {
+  const files = d.files ?? diskFiles;
+  const atts = await prisma.orderAttachment.findMany({
+    where: { orderId: cur.o.id }, select: { id: true, mimeType: true, filename: true, receipt: true, photoOcr: { select: { kind: true } } }, orderBy: { id: 'asc' },
+  });
+  for (const a of receiptAttachments(atts.map(x => ({ ...x, ocrKind: x.photoOcr?.kind ?? null })))) {
+    const bytes = await files.read(`${cur.o.id}/${a.filename}`);
+    const ok = bytes && checkReceiptBytes(bytes);
+    if (bytes && ok && ok.ok) return { bytes, mime: ok.mime };
+  }
+  return { bytes: await buildReceiptPdf(orderReceiptDoc(cur.o, lines), cur.o.orderDate), mime: 'application/pdf' };
+}
+
+/** Upload the order's receipt to its entry, once. true when the entry has it; a failure is a note, never a re-post or a void. */
+async function receipt(cur: NonNullable<Awaited<ReturnType<typeof load>>>, lines: ItemLine[], entry: number, d: Deps): Promise<boolean> {
+  const orderId = cur.o.id;
+  let f: { bytes: Buffer; mime: string };
+  try { f = await receiptFile(cur, lines, d); } catch (e) { await note(orderId, `receipt: could not prepare it (${e instanceof Error ? e.name : 'error'})`); return false; }
+  const r = await sendReceipt(d, entry, f.bytes, f.mime);
+  if (r !== 'ok') { await note(orderId, r); return false; }
+  await prisma.order.update({ where: { id: orderId }, data: { bloomReceiptEntryId: entry, bloomPushNote: null } });
+  return true;
 }
 
 /** Move the order's bank links between Personal and Darkbloom cost, and re-post the books. Best effort: the mark itself stands. */

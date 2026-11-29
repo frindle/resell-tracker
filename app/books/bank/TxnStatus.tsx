@@ -3,7 +3,7 @@ import type { Txn } from './txnTypes';
 
 const LINK_LABEL: Record<string, string> = {
   order_charge: 'order', order_refund: 'refund of return', transfer: 'transfer with', reversal_pair: 'charge and refund with',
-  personal: 'personal', ignore: 'ignored', cashback: 'cashback for order', darkbloom: 'Darkbloom payout', darkbloom_topup: 'Darkbloom top-up', darkbloom_cost: 'Darkbloom cost (in bloom-ledger)',
+  personal: 'personal', ignore: 'ignored', cashback: 'cashback for order', darkbloom: 'Darkbloom payout (link only)', darkbloom_topup: 'Darkbloom top-up (link only)', darkbloom_cost: 'Darkbloom cost',
   interest: 'interest earned', cost: 'cost entry',
   payout: 'payout of order', payout_shortfall: 'shortfall of order', payout_bonus: 'pre-scan bonus on order',
 };
@@ -38,6 +38,7 @@ export default function TxnStatus({ t }: { t: Txn }) {
         ))}
         {Object.keys(t.orders).length > 3 && <div className="text-xs text-gray-500">+{Object.keys(t.orders).length - 3} more orders</div>}
       </div>}
+      {t.bloom && <div className="text-xs text-gray-500">bloom-ledger entry #{t.bloom.entryId}{t.bloom.linked ? ' (linked; Undo leaves it)' : t.bloom.receiptDone ? ' (posted here, receipt attached)' : ' (posted here, receipt not uploaded yet)'}{t.bloom.note ? `: ${t.bloom.note}` : ''}</div>}
       {t.links.some(l => byLabel(l.matchedBy)) && <div className="text-xs text-blue-300">matched by {byLabel(t.links.find(l => byLabel(l.matchedBy))!.matchedBy)}</div>}
       {t.links.map(l => <div key={l.id} className="text-xs text-gray-500">{l.kind === 'transfer' ? (t.amountCents < 0 ? 'transfer to' : 'transfer from') : (LINK_LABEL[l.kind] ?? l.kind)}{l.refId ? (l.kind === 'transfer' || l.kind === 'reversal_pair' ? ` ${peerText(t, l.refId)}` : ` #${l.refId}`) : ''} {money(l.amountCents)}{l.note ? ` (${l.note})` : ''}</div>)}
     </div>
