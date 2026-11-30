@@ -115,7 +115,7 @@ test('lines: one per group with counts, ids, ages, "and N more" and the page; no
   assert.match(lines[1], / and 3 more\. \/orders\?status=partial,overdue$/);
   assert.equal(lines.slice(0, 2).join('').split('#').length - 1, ACTION_ITEMS_PER_GROUP);
   assert.equal(lines[2], 'ALERT 1 order needs handling by hand (no group), oldest 10 days. Biggest: #50 (Acme, 10d). /orders?status=needs_info');
-  assert.match(lines[3], /^Needs a look: 1 order \(below cost 1\)\./);
+  assert.match(lines[3], /^Needs a look: 1 order \(below cost\)\./);
   for (const l of lines) { assert.equal(lineLooksPrivate(l), false, l); assert.ok(Array.from(l).length <= 200); }
 });
 
