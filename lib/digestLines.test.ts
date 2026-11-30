@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { ActionGroups, ActionItem } from './orderActions.ts';
 import { buildDigestLines, lineLooksPrivate, dayWindow, daysToPost, postDigestLines, MAX_LINES, type DigestCounts } from './digestLines.ts';
 
 const none: DigestCounts = {
@@ -11,37 +12,89 @@ test('a quiet day is one line and does not need Penn', () => {
   assert.deepEqual(buildDigestLines(none), { lines: ['No new orders.'], needsYou: false });
 });
 
-test('a busy day lists each count once, biggest platform first', () => {
+test('a busy day folds the routine counts into one line, biggest platform first', () => {
   const { lines, needsYou } = buildDigestLines({
     ordersAdded: { Lenovo: 1, Walmart: 3, Amazon: 0 }, addedWithoutCard: 2, syncRuns: 12, syncOrdersChanged: 9,
     cardsSubmitted: 4, waitingToShip: 3, pastShipBy: 0, unseenErrors: 5,
   });
   assert.deepEqual(lines, [
-    '4 new orders (Walmart 3, Lenovo 1).',
-    '2 new orders with no card set.',
-    'Order syncs: 12 runs, 9 orders added or updated.',
-    '4 gift cards submitted to CardCenter.',
-    'Waiting on tracking: 3 orders.',
-    'Unread API errors: 5.',
+    '4 new orders (Walmart 3, Lenovo 1); 2 new orders with no card set; 12 syncs updated 9 orders; 4 gift cards submitted to CardCenter; 3 waiting on tracking; 5 unread API errors.',
   ]);
   assert.equal(needsYou, false);
 });
 
 test('singular wording and a single platform', () => {
   const { lines } = buildDigestLines({ ...none, ordersAdded: { Walmart: 1 }, syncRuns: 1, syncOrdersChanged: 1, cardsSubmitted: 1 });
-  assert.deepEqual(lines, ['1 new order (Walmart).', 'Order syncs: 1 run, 1 order added or updated.', '1 gift card submitted to CardCenter.']);
+  assert.deepEqual(lines, ['1 new order (Walmart); 1 sync updated 1 order; 1 gift card submitted to CardCenter.']);
 });
 
-test('unrecognized emails the model sorted get one count line, and none when there are none', () => {
-  const { lines, needsYou } = buildDigestLines({ ...none, unseenErrors: 1, triage: { found: 3, ignore: 2, ingest: 1, review: 0 } });
-  assert.deepEqual(lines, ['No new orders.', 'Unread API errors: 1.', 'Inbox triage: 3 unrecognized emails (1 to ingest, 2 to ignore).']);
-  assert.equal(needsYou, false);
+test('routine parts spill into a second line, never a third', () => {
+  const platforms = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`Platform${String.fromCharCode(65 + i)}`, 1]));
+  const { lines } = buildDigestLines({
+    ordersAdded: platforms, addedWithoutCard: 2, syncRuns: 12, syncOrdersChanged: 9, cardsSubmitted: 4, waitingToShip: 3, pastShipBy: 0, unseenErrors: 5,
+    payout: { lines: [], notes: ['2 BG payout requests made', '5 BG payout requests open'], alert: false },
+  });
+  assert.equal(lines.length, 2);
+  for (const l of lines) assert.ok(Array.from(l).length <= 200 && !l.startsWith('ALERT '), l);
+  assert.ok(lines[1].endsWith('5 BG payout requests open.'));
+});
+
+test('emails to review are an ALERT line; other triage counts are routine', () => {
+  const quiet = buildDigestLines({ ...none, unseenErrors: 1, triage: { found: 3, ignore: 2, ingest: 1, review: 0 } });
+  assert.deepEqual(quiet.lines, ['No new orders; 1 unread API error; inbox triage: 3 unrecognized emails (1 to ingest, 2 to ignore).']);
+  assert.equal(quiet.needsYou, false);
+  const review = buildDigestLines({ ...none, triage: { found: 3, ignore: 1, ingest: 0, review: 2 } });
+  assert.deepEqual(review.lines, ['ALERT Inbox triage: 3 unrecognized emails (1 to ignore, 2 to review).', 'No new orders.']);
+  assert.equal(review.needsYou, true);
   assert.deepEqual(buildDigestLines({ ...none, triage: { found: 0, ignore: 0, ingest: 0, review: 0 } }).lines, ['No new orders.']);
 });
 
-test('an order past its ship-by date needs Penn', () => {
+test('an order past its ship-by date is an ALERT line and needs Penn', () => {
   const { lines, needsYou } = buildDigestLines({ ...none, waitingToShip: 3, pastShipBy: 1 });
-  assert.ok(lines.includes('Waiting on tracking: 3 orders, 1 past the ship-by date.'));
+  assert.deepEqual(lines, ['ALERT 1 order past the ship-by date with no tracking.', 'No new orders; 3 waiting on tracking.']);
+  assert.equal(needsYou, true);
+});
+
+test('needs_you is true exactly when an ALERT line is sent', () => {
+  const alertCases: Array<Partial<DigestCounts>> = [
+    { pastShipBy: 1 },
+    { payout: { lines: ['ALERT BG payout: 1 request voided.'], alert: true } },
+    { triage: { found: 1, ignore: 0, ingest: 0, review: 1 } },
+  ];
+  for (const x of alertCases) {
+    const r = buildDigestLines({ ...none, ...x });
+    assert.ok(r.lines.some(l => l.startsWith('ALERT ')));
+    assert.equal(r.needsYou, true);
+  }
+  for (const x of [{}, { waitingToShip: 2 }, { payout: { lines: [], notes: ['5 BG payout requests open'], alert: false } }] as Array<Partial<DigestCounts>>) {
+    const r = buildDigestLines({ ...none, ...x });
+    assert.ok(!r.lines.some(l => l.startsWith('ALERT ')));
+    assert.equal(r.needsYou, false);
+  }
+});
+
+test('the 11-29 digest: alerts first, one routine line', () => {
+  const item = (orderId: number, platform: string, group: string, ageDays: number, code: ActionItem['code'], amount: number): ActionItem =>
+    ({ orderId, orderNumber: null, platform, group, amount, ageDays, code, reason: '', action: '' });
+  const g: ActionGroups = {
+    dispute: [item(907, 'Amazon', 'BFMR', 91, 'deposit_short', 90), item(975, 'Amazon', 'BFMR', 80, 'deposit_short', 80), item(926, 'Costco', 'CardCenter', 75, 'overdue', 70),
+      item(930, 'Walmart', 'BFMR', 40, 'deposit_short', 60), item(931, 'Amazon', 'BFMR', 30, 'deposit_short', 50), item(932, 'Amazon', 'BFMR', 20, 'deposit_short', 40)],
+    manual: [item(1101, 'Amazon', 'BuyingGroup', 6, 'bg_damaged', 30)],
+    review: [],
+  };
+  const { lines, needsYou } = buildDigestLines({
+    ordersAdded: { Amazon: 1, Walmart: 1 }, addedWithoutCard: 0, syncRuns: 27, syncOrdersChanged: 69, cardsSubmitted: 0, waitingToShip: 3, pastShipBy: 0, unseenErrors: 0,
+    actions: g,
+    payout: { lines: ['ALERT BG payout: 1 request voided.', 'ALERT BG payout: 2 requests still REQUESTED after 5 days.'], notes: ['5 BG payout requests open'], alert: true },
+    triage: { found: 2, ignore: 0, ingest: 0, review: 2 },
+  });
+  console.log(lines.join('\n'));
+  assert.ok(lines.length <= MAX_LINES);
+  assert.ok(lines.every(l => Array.from(l).length <= 200 && !lineLooksPrivate(l)));
+  const firstRoutine = lines.findIndex(l => !l.startsWith('ALERT '));
+  assert.ok(lines.slice(0, firstRoutine).length >= 5 && lines.slice(firstRoutine).every(l => !l.startsWith('ALERT ')));
+  assert.equal(lines.length - firstRoutine, 1);
+  assert.equal(lines[lines.length - 1], '2 new orders (Amazon 1, Walmart 1); 27 syncs updated 69 orders; 3 waiting on tracking; 5 BG payout requests open.');
   assert.equal(needsYou, true);
 });
 

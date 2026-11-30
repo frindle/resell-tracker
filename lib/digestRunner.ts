@@ -139,11 +139,12 @@ export async function countsFor(start: Date, end: Date, now: Date, ownerId: numb
   };
 }
 
-export async function payoutDigestLines(now: Date): Promise<{ lines: string[]; alert: boolean } | undefined> {
+export async function payoutDigestLines(now: Date): Promise<{ lines: string[]; notes: string[]; alert: boolean } | undefined> {
   const rows = await prisma.setting.findMany({ where: { key: 'bg_payout_watch' } });
   const all = rows.map(r => watchLines(parseWatchState(r.value), now.getTime()));
   const lines = all.flatMap(a => a.lines);
-  return lines.length ? { lines, alert: all.some(a => a.alert) } : undefined;
+  const notes = all.flatMap(a => a.notes);
+  return lines.length || notes.length ? { lines, notes, alert: all.some(a => a.alert) } : undefined;
 }
 
 let running = false;
