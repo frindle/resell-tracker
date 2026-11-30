@@ -9,11 +9,26 @@ import { ACTION_GROUPS, type ActionCode, type ActionGroup, type ActionGroups, ty
 /** Orders named on a group's line before "and N more". */
 export const ACTION_ITEMS_PER_GROUP = 10;
 
+/** Groups the owner has to act on: their lines start with "ALERT " (the email renderer shows those first). */
+const ALERTING: Record<ActionGroup, boolean> = { dispute: true, manual: true, review: false };
+
 const TITLE: Record<ActionGroup, string> = {
   dispute: 'Dispute with the group',
   manual: 'Needs handling by hand',
   review: 'Needs a look',
 };
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** The first words of a group's first line, in plain words: "ALERT 6 orders in dispute with the group (deposit short), oldest 91 days." */
+function headFor(group: ActionGroup, items: ActionItem[]): string {
+  const n = items.length;
+  const oldest = Math.max(...items.map(i => i.ageDays));
+  const age = `, oldest ${plural(oldest, 'day')}`;
+  if (group === 'dispute') return `ALERT ${plural(n, 'order')} in dispute with the group (${countsOf(items)})${age}.`;
+  if (group === 'manual') return `ALERT ${n} ${n === 1 ? 'order needs' : 'orders need'} handling by hand (${countsOf(items)})${age}.`;
+  return `${TITLE[group]}: ${plural(n, 'order')} (${countsOf(items)}).`;
+}
 
 const CODE_LABEL: Record<ActionCode, string> = {
   paid_below_expected: 'paid below expected',
@@ -40,7 +55,9 @@ function linkFor(group: ActionGroup, items: ActionItem[]): string {
 function countsOf(items: ActionItem[]): string {
   const n = new Map<ActionCode, number>();
   for (const i of items) n.set(i.code, (n.get(i.code) ?? 0) + 1);
-  return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([c, k]) => `${CODE_LABEL[c]} ${k}`).join(', ');
+  const sorted = [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  // One reason covers every order, so the count would only repeat the total.
+  return sorted.map(([c, k]) => (sorted.length === 1 ? CODE_LABEL[c] : `${CODE_LABEL[c]} ${k}`)).join(', ');
 }
 
 function itemText(i: ActionItem): string {
@@ -52,8 +69,9 @@ function itemText(i: ActionItem): string {
 export const ACTION_LINE_BUDGET = 6;
 
 /** The group's lines, with at most `maxLines` of them: counts first, then as many of the biggest orders as fit, then the page. */
-function linesFor(group: ActionGroup, items: ActionItem[], maxLines: number): string[] {
-  const head = `${TITLE[group]}: ${items.length} ${items.length === 1 ? 'order' : 'orders'} (${countsOf(items)}).`;
+function linesFor(group: ActionGroup, items: ActionItem[], maxLines: number): { lines: string[]; used: number } {
+  const head = headFor(group, items);
+  const also = ALERTING[group] ? 'ALERT Also:' : 'Also:';
   const link = linkFor(group, items);
   const tail = (left: number) => `${left > 0 ? ` and ${left} more` : ''}. ${link}`;
   const reserve = Array.from(tail(items.length)).length;
@@ -66,13 +84,13 @@ function linesFor(group: ActionGroup, items: ActionItem[], maxLines: number): st
     if (Array.from(cur + piece).length + (last ? reserve : 0) > MAX_LINE_CHARS) {
       if (last) break;
       out.push(cur.replace(/,$/, ''));
-      cur = `Also:`;
+      cur = also;
     }
     cur += piece;
     used++;
   }
   out.push(`${cur.replace(/,$/, '')}${tail(items.length - used)}`);
-  return out;
+  return { lines: out, used };
 }
 
 /**
@@ -85,14 +103,19 @@ export function buildActionLines(g: ActionGroups): string[] {
   const lines: string[] = [];
   for (const group of active) {
     const items = g[group];
-    // Extra lines only where the first would not name every order.
-    const extra = Math.min(spare, Math.max(0, Math.ceil(Math.min(items.length, ACTION_ITEMS_PER_GROUP) / 5) - 1));
-    spare -= extra;
-    const made = linesFor(group, items, 1 + extra);
+    // One line when it names every order (the "Also:" part is folded in); a second line only where it does not fit.
+    const shown = Math.min(items.length, ACTION_ITEMS_PER_GROUP);
+    const one = linesFor(group, items, 1);
+    let made = one.lines;
+    if (one.used < shown) {
+      const extra = Math.min(spare, Math.max(0, Math.ceil(shown / 5) - 1));
+      spare -= extra;
+      if (extra > 0) made = linesFor(group, items, 1 + extra).lines;
+    }
     if (made.every(l => !lineLooksPrivate(cutLine(l)))) { lines.push(...made); continue; }
     // A name the queue refuses: counts and page only.
-    const plain = `${TITLE[group]}: ${items.length} ${items.length === 1 ? 'order' : 'orders'} (${countsOf(items)}). ${linkFor(group, items)}`;
-    lines.push(lineLooksPrivate(cutLine(plain)) ? cutLine(`${TITLE[group]}: ${items.length}.`) : plain);
+    const plain = `${headFor(group, items)} ${linkFor(group, items)}`;
+    lines.push(lineLooksPrivate(cutLine(plain)) ? cutLine(`${ALERTING[group] ? 'ALERT ' : ''}${TITLE[group]}: ${items.length}.`) : plain);
   }
   return lines;
 }

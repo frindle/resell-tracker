@@ -74,7 +74,7 @@ test('bg_damaged: an open damaged task is manual; a cancelled, lost or unflagged
 test('bg_damaged: the digest line counts it with its label', () => {
   const g = classifyActionOrders([o(1, { bgDamagedOpen: true }), o(2, { bgDamagedOpen: true })], none, NOW);
   const [line] = buildActionLines(g);
-  assert.match(line, /^Needs handling by hand: 2 orders \(damaged at the group 2\)\. Biggest: #1 /);
+  assert.match(line, /^ALERT 2 orders need handling by hand \(damaged at the group\), oldest 10 days\. Biggest: #1 /);
   assert.equal(lineLooksPrivate(line), false);
 });
 
@@ -110,11 +110,11 @@ test('lines: one per group with counts, ids, ages, "and N more" and the page; no
   const g = classifyActionOrders([...many, o(50, { buyerId: null, buyerName: null, trackingNumbers: 'T' }), o(51, { belowCostAlert: 'x' })], none, NOW);
   const lines = buildActionLines(g);
   assert.equal(lines.length, 4);
-  assert.match(lines[0], /^Dispute with the group: 13 orders \(wrong group paid 13\)\. Biggest: #1 \(Acme Group A, 10d\), #2/);
-  assert.match(lines[1], /^Also: #/);
+  assert.match(lines[0], /^ALERT 13 orders in dispute with the group \(wrong group paid\), oldest 10 days\. Biggest: #1 \(Acme Group A, 10d\), #2/);
+  assert.match(lines[1], /^ALERT Also: #/);
   assert.match(lines[1], / and 3 more\. \/orders\?status=partial,overdue$/);
   assert.equal(lines.slice(0, 2).join('').split('#').length - 1, ACTION_ITEMS_PER_GROUP);
-  assert.equal(lines[2], 'Needs handling by hand: 1 order (no group 1). Biggest: #50 (Acme, 10d). /orders?status=needs_info');
+  assert.equal(lines[2], 'ALERT 1 order needs handling by hand (no group), oldest 10 days. Biggest: #50 (Acme, 10d). /orders?status=needs_info');
   assert.match(lines[3], /^Needs a look: 1 order \(below cost 1\)\./);
   for (const l of lines) { assert.equal(lineLooksPrivate(l), false, l); assert.ok(Array.from(l).length <= 200); }
 });
@@ -123,7 +123,7 @@ test('lines: a group name the queue would refuse loses the names, not the counts
   const g = classifyActionOrders([o(1, { buyerMismatch: true, buyerName: 'pay@example' })], none, NOW);
   const [line] = buildActionLines(g);
   assert.equal(lineLooksPrivate(line), false);
-  assert.match(line, /^Dispute with the group: 1 order \(wrong group paid 1\)\./);
+  assert.match(line, /^ALERT 1 order in dispute with the group \(wrong group paid\), oldest 10 days\./);
 });
 
 test('blocked and rule-ignored orders are in no group', () => {
@@ -141,10 +141,10 @@ test('digest: action lines go first, the total stays within the queue limit, and
   const counts: DigestCounts = { ordersAdded: { Acme: 2 }, addedWithoutCard: 1, syncRuns: 3, syncOrdersChanged: 4, cardsSubmitted: 1, waitingToShip: 2, pastShipBy: 0, unseenErrors: 2 };
   const g = classifyActionOrders([o(1, { buyerMismatch: true }), o(2, { buyerId: null, buyerName: null, trackingNumbers: 'T' }), o(3, { belowCostAlert: 'x' })], none, NOW);
   const { lines, needsYou } = buildDigestLines({ ...counts, actions: g });
-  assert.ok(lines[0].startsWith('Dispute with the group'));
-  assert.ok(lines[1].startsWith('Needs handling by hand'));
+  assert.ok(lines[0].startsWith('ALERT 1 order in dispute with the group'));
+  assert.ok(lines[1].startsWith('ALERT 1 order needs handling by hand'));
   assert.ok(lines[2].startsWith('Needs a look'));
-  assert.equal(lines[3], '2 new orders (Acme).');
+  assert.equal(lines[3], '2 new orders (Acme); 1 new order with no card set; 3 syncs updated 4 orders; 1 gift card submitted to CardCenter; 2 waiting on tracking; 2 unread API errors.');
   assert.ok(lines.length <= MAX_LINES);
   assert.equal(needsYou, true);
   const review = buildDigestLines({ ...counts, actions: classifyActionOrders([o(3, { belowCostAlert: 'x' })], none, NOW) });

@@ -64,19 +64,23 @@ export function advanceWatch(prev: WatchState | null, payments: WatchPayment[], 
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** Digest lines: counts only (the queue refuses amounts). alert is true when a person should look. */
-export function watchLines(s: WatchState | null, now: number): { lines: string[]; alert: boolean } {
-  if (!s) return { lines: [], alert: false };
+/**
+ * Digest parts: counts only (the queue refuses amounts). `lines` are the alerts, each starting "ALERT " (a person should
+ * look); `notes` are routine fragments for the digest to join into its routine line. alert is true when there is an alert.
+ */
+export function watchLines(s: WatchState | null, now: number): { lines: string[]; notes: string[]; alert: boolean } {
+  if (!s) return { lines: [], notes: [], alert: false };
   const lines: string[] = [];
+  const notes: string[] = [];
   const recent = s.events.filter(e => e.at > now - EVENT_WINDOW_MS);
   const n = (k: WatchEvent['kind']) => recent.filter(e => e.kind === k).length;
   const made = n('requested'), changed = n('changed');
-  if (made > 0) lines.push(`BG payout: ${plural(made, 'request')} made.`);
-  if (changed > 0) lines.push(`BG payout: ${plural(changed, 'request')} changed status.`);
-  if (s.alerts.open > 0) lines.push(`BG payout: ${plural(s.alerts.open, 'request')} still open.`);
+  if (made > 0) notes.push(`${plural(made, 'BG payout request')} made`);
+  if (changed > 0) notes.push(`${plural(changed, 'BG payout request')} changed status`);
+  if (s.alerts.open > 0) notes.push(`${plural(s.alerts.open, 'BG payout request')} open`);
   if (s.alerts.voided > 0) lines.push(`ALERT BG payout: ${plural(s.alerts.voided, 'request')} voided.`);
   if (s.alerts.stale > 0) lines.push(`ALERT BG payout: ${plural(s.alerts.stale, 'request')} still REQUESTED after ${STALE_DAYS} days.`);
   if (s.alerts.overCap) lines.push('ALERT BG payout: balance is over the auto-request cap, request it by hand.');
-  if (s.shadowAt && s.shadowAt > now - EVENT_WINDOW_MS) lines.push('BG payout (shadow): a request would have been made.');
-  return { lines, alert: s.alerts.voided > 0 || s.alerts.stale > 0 || s.alerts.overCap };
+  if (s.shadowAt && s.shadowAt > now - EVENT_WINDOW_MS) notes.push('a BG payout request would have been made (shadow)');
+  return { lines, notes, alert: lines.length > 0 };
 }

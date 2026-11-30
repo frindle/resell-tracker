@@ -44,8 +44,8 @@ export type DigestCounts = {
   /** Now: orders that need a person (lib/orderActions.ts). The section is left out when there are none. */
   actions?: ActionGroups;
   /** Unrecognized emails the local model finished that day and nobody has acted on, by recommendation (lib/inboxTriage.ts). */
-  /** BG payout watcher lines (lib/bgPayoutWatch.ts) and whether one is an alert. */
-  payout?: { lines: string[]; alert: boolean };
+  /** BG payout watcher (lib/bgPayoutWatch.ts): alert lines (start "ALERT ") and routine notes. */
+  payout?: { lines: string[]; notes?: string[]; alert: boolean };
   triage?: { found: number; ignore: number; ingest: number; review: number };
 };
 
@@ -56,45 +56,69 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-export function buildDigestLines(c: DigestCounts): { lines: string[]; needsYou: boolean } {
-  const lines: string[] = [];
+/** A line that starts with this needs the owner to act; the email shows those first and the rest under "Routine". */
+export const ALERT_PREFIX = 'ALERT ';
 
+/**
+ * Joins routine parts with "; " into at most `maxLines` lines of at most 200 characters, each ending in a period.
+ * A part the queue would refuse is skipped; parts that do not fit are dropped from the end.
+ */
+function packRoutine(parts: string[], maxLines: number): string[] {
+  const out: string[] = [];
+  let cur = '';
+  for (const raw of parts) {
+    const part = raw.replace(/\.$/, '');
+    if (lineLooksPrivate(cutLine(`${part}.`))) continue;
+    const joined = cur ? `${cur}; ${part}` : part;
+    if (!cur || Array.from(`${joined}.`).length <= MAX_LINE_CHARS) { cur = joined; continue; }
+    out.push(`${cur}.`);
+    if (out.length >= maxLines) return out;
+    cur = part;
+  }
+  if (cur && out.length < maxLines) out.push(`${cur}.`);
+  return out.map(cutLine).filter(l => !lineLooksPrivate(l));
+}
+
+export function buildDigestLines(c: DigestCounts): { lines: string[]; needsYou: boolean } {
+  // Action lines: each starts with "ALERT " and needs the owner.
+  const alerts: string[] = [];
+  const reviewLines: string[] = [];
+  for (const l of c.actions ? buildActionLines(c.actions) : []) (l.startsWith(ALERT_PREFIX) ? alerts : reviewLines).push(l);
+  if (c.pastShipBy > 0) alerts.push(`${ALERT_PREFIX}${plural(c.pastShipBy, 'order')} past the ship-by date with no tracking.`);
+  alerts.push(...(c.payout?.lines ?? []));
+  const triage = c.triage ? triageDigestLine(c.triage) : null;
+  if (triage && c.triage!.review > 0) alerts.push(`${ALERT_PREFIX}${triage}`);
+
+  // Routine parts, in the order they matter, packed into at most two lines (review lines count as routine).
+  const parts: string[] = [];
   const added = Object.entries(c.ordersAdded).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const total = added.reduce((s, [, n]) => s + n, 0);
   if (total === 0) {
-    lines.push('No new orders.');
+    parts.push('No new orders');
   } else {
     const by = added.length > 1 ? ` (${added.map(([p, n]) => `${p} ${n}`).join(', ')})` : ` (${added[0][0]})`;
-    const detailed = `${plural(total, 'new order')}${by}.`;
+    const detailed = `${plural(total, 'new order')}${by}`;
     // A platform name the queue would refuse costs the breakdown, not the count. Tested as sent (cut).
-    lines.push(lineLooksPrivate(cutLine(detailed)) ? `${plural(total, 'new order')}.` : detailed);
+    parts.push(lineLooksPrivate(cutLine(`${detailed}.`)) ? plural(total, 'new order') : detailed);
   }
-  if (c.addedWithoutCard > 0) lines.push(`${plural(c.addedWithoutCard, 'new order')} with no card set.`);
-  if (c.syncRuns > 0) lines.push(`Order syncs: ${plural(c.syncRuns, 'run')}, ${plural(c.syncOrdersChanged, 'order')} added or updated.`);
-  if (c.cardsSubmitted > 0) lines.push(`${plural(c.cardsSubmitted, 'gift card')} submitted to CardCenter.`);
-  if (c.waitingToShip > 0) {
-    const late = c.pastShipBy > 0 ? `, ${c.pastShipBy} past the ship-by date` : '';
-    lines.push(`Waiting on tracking: ${plural(c.waitingToShip, 'order')}${late}.`);
-  }
-  if (c.unseenErrors > 0) lines.push(`Unread API errors: ${c.unseenErrors}.`);
-  const triage = c.triage ? triageDigestLine(c.triage) : null;
-  if (triage) lines.push(triage);
+  if (c.addedWithoutCard > 0) parts.push(`${plural(c.addedWithoutCard, 'new order')} with no card set`);
+  if (c.syncRuns > 0) parts.push(`${plural(c.syncRuns, 'sync')} updated ${plural(c.syncOrdersChanged, 'order')}`);
+  if (c.cardsSubmitted > 0) parts.push(`${plural(c.cardsSubmitted, 'gift card')} submitted to CardCenter`);
+  if (c.waitingToShip > 0) parts.push(`${c.waitingToShip} waiting on tracking`);
+  if (c.unseenErrors > 0) parts.push(`${plural(c.unseenErrors, 'unread API error')}`);
+  if (triage && c.triage!.review === 0) parts.push(triage.replace(/^Inbox/, 'inbox').replace(/\.$/, ''));
+  parts.push(...(c.payout?.notes ?? []));
+  const reviews = reviewLines.map(cutLine).filter(l => !lineLooksPrivate(l)).slice(0, 1);
+  const routine = [...reviews, ...packRoutine(parts, 2 - reviews.length)];
 
-  // The action lines go on top (at most one per group); the count lines keep their order after them and the reset
-  // lines share what is left, up to RESET_LINE_BUDGET.
-  const actionLines = c.actions ? buildActionLines(c.actions).map(cutLine).filter(l => !lineLooksPrivate(l)) : [];
-  const payoutLines = (c.payout?.lines ?? []).map(cutLine).filter(l => !lineLooksPrivate(l));
-  const counted = [...actionLines, ...payoutLines, ...lines.map(cutLine).filter(l => !lineLooksPrivate(l)).slice(0, MAX_LINES - actionLines.length - payoutLines.length)];
+  const alertLines = alerts.map(cutLine).filter(l => !lineLooksPrivate(l)).slice(0, MAX_LINES - routine.length);
+  const counted = [...alertLines, ...routine];
   if (c.resets) counted.push(...buildResetLines(c.resets.day, c.resets.orders, Math.min(RESET_LINE_BUDGET, MAX_LINES - counted.length)));
 
-  return {
-    // Cut, then test: the queue tests the line it receives, and a cut can end on a refused word ("…Eurostar" -> "…Eur").
-    lines: counted.slice(0, MAX_LINES),
-    // An order past its ship-by date with no tracking is the one thing here
-    // that costs money if nobody looks.
-    // Any dispute or hand-handling order does too.
-    needsYou: c.pastShipBy > 0 || !!c.payout?.alert || (!!c.actions && actionTotal({ ...c.actions, review: [] }) > 0),
-  };
+  // Cut, then test: the queue tests the line it receives, and a cut can end on a refused word ("…Eurostar" -> "…Eur").
+  const out = counted.slice(0, MAX_LINES);
+  // needs_you is true exactly when an ALERT line is sent.
+  return { lines: out, needsYou: out.some(l => l.startsWith(ALERT_PREFIX)) };
 }
 
 /** The LA calendar day `daysBack` days before `now`, as [start, end). */
