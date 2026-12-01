@@ -103,7 +103,8 @@ test('partial accept reports which rows BFMR holds so a retry cannot repeat them
   // a row with an empty tracking number is never counted as accepted
   const withBlank = [{ qty: 1, trackingNumber: '' }, { qty: 1, trackingNumber: 'TBA1' }];
   assert.deepEqual(acceptedRowsFromPartial(withBlank, [{ tracking_number: 'TBA1' }], []).map(r => r.trackingNumber), ['TBA1']);
-  assert.deepEqual(acceptedRowsFromPartial(withBlank, [{ ok: 1 }], [{ tracking_number: 'TBA9' }]).map(r => r.trackingNumber), ['TBA1']);
+  const three = [...withBlank, { qty: 1, trackingNumber: 'TBA2' }];
+  assert.deepEqual(acceptedRowsFromPartial(three, [{ ok: 1 }], [{ tracking_number: 'TBA2' }]).map(r => r.trackingNumber), ['TBA1']);
 });
 
 test('submit: valid resolves with 1 call and planned body', async () => {
