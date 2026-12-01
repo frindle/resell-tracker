@@ -14,9 +14,12 @@ export async function recordPaymentsPage(userId: number, html: string, now = new
   const status = JSON.stringify({ at: now.toISOString(), reason: p.reason, rows: p.rows.length });
   await upsertSetting(userId, PAYMENTS_STATUS_SETTING, status);
   if (!p.rows.length) return { rows: 0, added: 0, skipped: p.skipped, reason: p.reason };
-  const { count } = await prisma.amazonCharge.createMany({
-    data: p.rows.map(r => ({ userId, ...r, source: PAYMENTS_SOURCE })), skipDuplicates: true,
-  });
+  // One by one: SQLite has no skipDuplicates; the unique key makes a repeated row a no-op.
+  let count = 0;
+  for (const r of p.rows) {
+    try { await prisma.amazonCharge.create({ data: { userId, ...r, source: PAYMENTS_SOURCE } }); count++; }
+    catch (e) { if ((e as { code?: string }).code !== 'P2002') throw e; }
+  }
   if (count > 0) await runMatching(userId).catch(e => console.error('[amazon-payments] matching failed:', String(e).slice(0, 160)));
   return { rows: p.rows.length, added: count, skipped: p.skipped, reason: null };
 }
