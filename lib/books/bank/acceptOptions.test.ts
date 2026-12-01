@@ -60,6 +60,14 @@ test('cashback: one option is plain, several name their order', () => {
   assert.deepEqual(many.map(x => x.body), [{ action: 'accept', orderId: 1 }, { action: 'accept', orderId: 2 }]);
 });
 
+test('cashback: several sets of orders each send the whole set, so sets that share an order stay apart', () => {
+  const unit = (orderId: number) => ({ orderId, cents: 50 });
+  const sets = acceptOptions({ kind: 'cashback', portal: false, options: [{ aggregate: true, units: [unit(1), unit(2)] }, { aggregate: true, units: [unit(1), unit(3)] }] }, fmt);
+  assert.deepEqual(sets.map(x => x.body), [{ action: 'accept', orderIds: [1, 2] }, { action: 'accept', orderIds: [1, 3] }]);
+  assert.deepEqual(sets.map(x => x.label), ['Accept #1+#2', 'Accept #1+#3']);
+  assert.notEqual(sets[0].key, sets[1].key);
+});
+
 test('linkBody: #id is an order id, r#id a return id, t#id a bank row to pair as a transfer, anything else an order number', () => {
   assert.deepEqual(linkBody('t#407'), { action: 'transfer', partnerId: 407 });
   assert.deepEqual(linkBody(' #12 '), { action: 'link', orderId: 12 });

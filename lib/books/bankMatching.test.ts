@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   suggestSplits, suggestCharges, suggestRefunds, suggestPairs, suggestAll, inChargeWindow, orderCovered, remainingChargeCents,
-  suggestCashbackCredits, suggestPortalCashback, matchRules, ruleMatches, type MatchRuleIn, type MatchRecv,
+  orderNumberHit, orderNumberAutoPicks,
+  suggestCashbackCredits, suggestPortalCashback, inCashbackWindow, exactSubsets, matchRules, ruleMatches, type MatchRuleIn, type MatchRecv,
   type MatchTxn, type MatchOrder, type MatchAccount, type MatchReturn, type CardLastFours,
 } from './match.ts';
 import { desiredBankEntries, mergeSameKey, cashbackNote, parseCashbackNote, type BankAcctForBooks } from './bankPostings.ts';
@@ -380,7 +381,7 @@ test('cashback: a credit equal to one order card cashback, its Amex offer, or bo
   assert.deepEqual(both[0].options[0].units[0], { orderId: 3, cb: 300, ax: 400, portal: 0, cents: 700 });
 });
 
-test('cashback: two orders that fit are both offered; no single fit falls back to the oldest-first sum (suggested, aggregate)', () => {
+test('cashback: two orders that fit are both offered; no single fit falls back to exact sets of orders (suggested, aggregate)', () => {
   const two = suggestCashbackCredits([tx({ id: 1, amountCents: 500, postedDate: '2027-03-01' })], acct, [recv({ orderId: 1, cbCents: 500 }), recv({ orderId: 2, cbCents: 500 })], fours);
   assert.deepEqual(two[0].options.map(o => o.units[0].orderId), [1, 2]);
   const rs = [recv({ orderId: 9, orderDate: '2027-02-20', cbCents: 900 }), recv({ orderId: 1, orderDate: '2027-02-01', cbCents: 500 }), recv({ orderId: 2, orderDate: '2027-02-05', cbCents: 250 })];
@@ -388,7 +389,67 @@ test('cashback: two orders that fit are both offered; no single fit falls back t
   assert.equal(agg[0].options.length, 1);
   assert.equal(agg[0].options[0].aggregate, true);
   assert.deepEqual(agg[0].options[0].units.map(u => u.orderId), [1, 2]);
-  assert.deepEqual(suggestCashbackCredits([tx({ id: 1, amountCents: 800, postedDate: '2027-03-01' })], acct, rs, fours), []); // skipping an older order is not allowed
+  // An older order may be skipped: 900 + 250, order 1 left out.
+  assert.deepEqual(suggestCashbackCredits([tx({ id: 1, amountCents: 1150, postedDate: '2027-03-01' })], acct, rs, fours)[0].options.map(o => o.units.map(u => u.orderId)), [[2, 9]]);
+  assert.deepEqual(suggestCashbackCredits([tx({ id: 1, amountCents: 800, postedDate: '2027-03-01' })], acct, rs, fours), []); // no set adds up to it
+});
+
+// Default description is not a rewards redemption, so only exact fits are offered (no oldest-first partial).
+const cbIds = (amt: number, posted: string, rs: MatchRecv[], description = 'CREDIT') =>
+  suggestCashbackCredits([tx({ id: 1, amountCents: amt, postedDate: posted, description })], acct, rs, fours).flatMap(s => s.options.map(o => o.units.map(u => u.orderId)));
+
+test('cashback window: card cashback counts from the credit month, or the month before when the credit posts on day 1 to 7', () => {
+  const rs = [recv({ orderId: 1, orderDate: '2027-01-20', cbCents: 500 }), recv({ orderId: 2, orderDate: '2027-02-10', cbCents: 600 })];
+  assert.deepEqual(cbIds(600, '2027-02-28', rs), [[2]]); // same month
+  assert.deepEqual(cbIds(600, '2027-03-07', rs), [[2]]); // day 7 of the next month
+  assert.deepEqual(cbIds(600, '2027-03-08', rs), []); // day 8: too late
+  assert.deepEqual(cbIds(500, '2027-02-07', rs), [[1]]);
+  assert.deepEqual(cbIds(500, '2027-03-01', rs), []); // two months back
+  assert.deepEqual(cbIds(1100, '2027-02-20', rs), []); // order 1 is outside the window, so no set either
+  assert.equal(inCashbackWindow('2026-12-31', '2027-01-07'), true); // across the new year
+  assert.equal(inCashbackWindow('2026-12-31', '2027-01-08'), false);
+  assert.equal(inCashbackWindow('2027-02-10', '2027-02-09'), false); // never before the order
+});
+
+test('cashback window: an older order with the same amount loses to orders in the window', () => {
+  const rs = [recv({ orderId: 1, orderDate: '2027-01-03', cbCents: 2000 }), recv({ orderId: 2, orderDate: '2027-02-20', cbCents: 1200 }), recv({ orderId: 3, orderDate: '2027-02-25', cbCents: 800 })];
+  const s = suggestCashbackCredits([tx({ id: 1, amountCents: 2000, postedDate: '2027-03-02' })], acct, rs, fours);
+  assert.deepEqual(s[0].options.map(o => o.units.map(u => u.orderId)), [[2, 3]]);
+  assert.equal(s[0].options[0].aggregate, true);
+});
+
+test('cashback window: an Amex offer on its own is not held to it; with card cashback it is', () => {
+  const rs = [recv({ orderId: 1, orderDate: '2026-11-03', cbCents: 300, axCents: 700 })];
+  const alone = suggestCashbackCredits([tx({ id: 1, amountCents: 700, postedDate: '2027-01-20' })], acct, rs, fours);
+  assert.deepEqual(alone[0].options[0].units[0], { orderId: 1, cb: 0, ax: 700, portal: 0, cents: 700 });
+  assert.deepEqual(cbIds(1000, '2027-01-20', rs), []);
+  assert.deepEqual(cbIds(1000, '2026-11-25', rs), [[1]]);
+  assert.deepEqual(cbIds(300, '2027-01-20', rs), []);
+});
+
+test('cashback window: a rewards redemption takes only window orders, oldest first, the last in part', () => {
+  const rs = [recv({ orderId: 1, orderDate: '2027-01-05', cbCents: 900 }), recv({ orderId: 2, orderDate: '2027-02-03', cbCents: 500 }), recv({ orderId: 3, orderDate: '2027-02-09', cbCents: 400 })];
+  const at = (amt: number) => suggestCashbackCredits([tx({ id: 1, amountCents: amt, postedDate: '2027-02-27', description: 'MANUAL REWARDS REDEMPTION' })], acct, rs, fours);
+  const s = at(650);
+  assert.deepEqual(s[0].options[0].units.map(u => [u.orderId, u.cb]), [[2, 500], [3, 150]]);
+  assert.equal(s[0].options[0].partial, true);
+  assert.deepEqual(at(1000), []); // more than the window holds; January's cashback does not count
+});
+
+test('exact sets: every set that fits up to the cap, oldest orders first, any order may be skipped', () => {
+  const u = (orderId: number, cents: number, date: string) => ({ orderId, cb: cents, ax: 0, portal: 0, cents, date });
+  const units = [u(4, 300, '2027-02-04'), u(1, 100, '2027-02-01'), u(2, 200, '2027-02-02'), u(3, 300, '2027-02-03')];
+  const ids = (sets: { orderId: number }[][]) => sets.map(s => s.map(x => x.orderId));
+  assert.deepEqual(ids(exactSubsets(units, 600)), [[1, 2, 3], [1, 2, 4], [3, 4]]);
+  assert.equal(exactSubsets(units, 600, 2).length, 2);
+  assert.deepEqual(exactSubsets(units, 100), []); // one order alone is not a set
+  assert.deepEqual(exactSubsets(units, 50), []);
+  assert.deepEqual(exactSubsets(units, 0), []);
+  // Too large for the table: only the oldest-first sum is tried, and it stays fast.
+  const big = Array.from({ length: 200 }, (_, i) => u(i + 1, 50_000, `2027-02-${String(1 + (i % 28)).padStart(2, '0')}`));
+  const t0 = performance.now();
+  assert.deepEqual(ids(exactSubsets(big, 100_000)), [[1, 29]]);
+  assert.ok(performance.now() - t0 < 500);
 });
 
 test('cashback: only credits on the order card; not debits, not a plain bank account, not before the order', () => {
@@ -504,4 +565,41 @@ test('rules: transfer_to links an open opposite row on that account (exact amoun
   assert.deepEqual(matchRules([out, { ...inn, postedDate: '2027-02-16' }], [r], new Set([2, 3])), []);
   assert.deepEqual(matchRules([out, { ...inn, accountId: 1 }], [r], new Set([2, 3])), []);
   assert.deepEqual(matchRules([out, { ...inn, amountCents: -5000 }], [r], new Set([2, 3])), []);
+});
+
+test('rules: a row that already got its own hit is not taken as another row\'s transfer partner (finding 8)', () => {
+  const personal = tx({ id: 10, accountId: 2, amountCents: -5000, postedDate: '2027-02-10', description: 'ACME personal' });
+  const xfer = tx({ id: 11, accountId: 3, amountCents: 5000, postedDate: '2027-02-10', description: 'XFER in' });
+  const hits = matchRules([personal, xfer], [rule({ id: 1, pattern: 'personal', action: 'personal' }), rule({ id: 2, pattern: 'xfer', action: 'transfer_to:2' })], new Set([2, 3]));
+  assert.deepEqual(hits, [{ txnId: 10, ruleId: 1, action: 'personal' }]);
+});
+
+// ---- an order number in the descriptor (Walmart cuts it to its first 13 digits) ----
+test('order number: a 12+ digit run the order number starts with is a hit; short or foreign runs are not', () => {
+  assert.equal(orderNumberHit('200099990000111', 'WALMART2000999900001BENTONVILLE AR'), true);
+  assert.equal(orderNumberHit('200099990000111', 'WALMART 200099990000111'), true);
+  assert.equal(orderNumberHit('200099990000111', 'WALMART2000999900002BENTONVILLE AR'), false);
+  assert.equal(orderNumberHit('200099990000111', 'WALMART20009999000 BENTONVILLE'), false); // 11 digits: too short to trust
+  assert.equal(orderNumberHit(null, 'WALMART2000999900001BENTONVILLE AR'), false);
+});
+
+test('order number: same-amount Walmart charges each link to the order their descriptor names, without asking', () => {
+  const a = ord({ id: 61, platform: 'Walmart', orderNumber: '200099990000111', cost: 398, subtotalAmount: 398, orderDate: '2027-02-01' });
+  const b = ord({ id: 62, platform: 'Walmart', orderNumber: '200088880000222', cost: 398, subtotalAmount: 398, orderDate: '2027-02-01' });
+  const ta = tx({ id: 71, amountCents: -39800, postedDate: '2027-02-03', description: 'WALMART2000999900001BENTONVILLE AR' });
+  const tb = tx({ id: 72, amountCents: -39800, postedDate: '2027-02-03', description: 'WALMART2000888800002BENTONVILLE AR' });
+  const sug = suggestAll([ta, tb], acct, [a, b], fours);
+  assert.deepEqual(sug.get(71), { kind: 'order', orderIds: [61], byNumber: true });
+  assert.deepEqual(sug.get(72), { kind: 'order', orderIds: [62], byNumber: true });
+  assert.deepEqual([...orderNumberAutoPicks(sug)], [[71, 61], [72, 62]]);
+});
+
+test('order number: no auto-link when another open row is offered the same order, or the charge is late', () => {
+  const a = ord({ id: 63, platform: 'Walmart', orderNumber: '200077770000333', cost: 50, subtotalAmount: 50 });
+  const named = tx({ id: 73, amountCents: -5000, postedDate: '2027-02-02', description: 'WALMART2000777700003BENTONVILLE AR' });
+  const plain = tx({ id: 74, amountCents: -5000, postedDate: '2027-02-02', description: 'WALMART.COM' });
+  const sug = suggestAll([named, plain], acct, [a], fours);
+  assert.equal(orderNumberAutoPicks(sug).size, 0);
+  const late = new Map([[75, { kind: 'order' as const, orderIds: [63], byNumber: true, late: true }]]);
+  assert.equal(orderNumberAutoPicks(late).size, 0);
 });

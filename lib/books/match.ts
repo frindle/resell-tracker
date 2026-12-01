@@ -168,11 +168,19 @@ export function namesOtherShop(platform: string, description: string): boolean {
   return retailerHit2(description) != null && !retailerHit(platform, description);
 }
 
-function orderNumberHit(orderNumber: string | null, description: string): boolean {
+/** Walmart's card descriptor cuts the 15-digit order number to its first 13 ("WALMART2000154694866BENTONVILLE AR"). */
+const ORDER_PREFIX_MIN_DIGITS = 12;
+
+/**
+ * The description carries this order's number: all its digits, or a run of 12+ digits the number starts with
+ * (a descriptor that cuts it short).
+ */
+export function orderNumberHit(orderNumber: string | null, description: string): boolean {
   if (!orderNumber) return false;
   const digits = orderNumber.replace(/\D/g, '');
   if (digits.length < 6) return false;
-  return description.replace(/\D/g, '').includes(digits) || description.includes(orderNumber);
+  if (description.replace(/\D/g, '').includes(digits) || description.includes(orderNumber)) return true;
+  return (description.match(/\d+/g) ?? []).some(run => run.length >= ORDER_PREFIX_MIN_DIGITS && run.length < digits.length && digits.startsWith(run));
 }
 
 /** The order's notes carry the line lib/paypalApply.ts writes for a PayPal payment. */
@@ -685,11 +693,74 @@ export function oldestFirstPartial(units: { orderId: number; cb: number; date: s
   return null;
 }
 
+/** Card cashback is redeemed in the month it was earned, or in the first days of the next month (up to this day). */
+export const CASHBACK_GRACE_DAY = 7;
+
+/** "2027-01" for "2027-02". */
+function prevMonth(ym: string): string {
+  const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+}
+
 /**
- * A credit on a card matches open `cashback_card_recv` / `amex_offer_recv` on that card: one order exact first (its card
- * cashback, its Amex offer, or both), else the oldest-first sum over the card's orders. Several single orders that fit
- * are all reported (the user picks). A sum is only ever suggested. A
- * rewards redemption that fits neither is offered as `oldestFirstPartial` (suggested, never auto-accepted).
+ * Whether card cashback on an order dated `orderDate` can be in a credit posted on `postedDate` (both YYYY-MM-DD):
+ * the same month, or the month before when the credit posts on day 1 to 7. Never a credit before the order.
+ */
+export function inCashbackWindow(orderDate: string, postedDate: string): boolean {
+  const o = orderDate.slice(0, 10), p = postedDate.slice(0, 10);
+  if (o > p) return false;
+  if (o.slice(0, 7) === p.slice(0, 7)) return true;
+  return Number(p.slice(8, 10)) <= CASHBACK_GRACE_DAY && o.slice(0, 7) === prevMonth(p.slice(0, 7));
+}
+
+/** At most this many sets of orders are offered for one credit; more fits than this are not worth picking from. */
+export const MAX_CASHBACK_SETS = 5;
+/** The exact search keeps one byte per (order, cent): above this the credit falls back to the oldest-first sum. */
+const SUBSET_CELLS = 8_000_000;
+
+/**
+ * Sets of two orders or more whose cents add up to `amount` exactly, at most `max`, oldest orders first (the
+ * oldest-first prefix, when it fits, is the first set). Any orders may be skipped. A table of which sums the later
+ * orders can still make keeps the walk to sets that finish, so `max` sets cost about `max` x orders steps.
+ */
+export function exactSubsets(units: (CashbackUnit & { date: string })[], amount: number, max = MAX_CASHBACK_SETS): CashbackUnit[][] {
+  const items = units.filter(u => u.cents > 0).sort((a, b) => a.date.localeCompare(b.date) || a.orderId - b.orderId);
+  const n = items.length, w = amount + 1;
+  if (n < 2 || amount <= 0 || !Number.isInteger(amount) || (n + 1) * w > SUBSET_CELLS) {
+    const prefix = n >= 2 && amount > 0 ? oldestFirstSum(items, amount) : null;
+    return prefix ? [prefix] : [];
+  }
+  // can[i * w + s]: orders i.. can make s exactly (the empty set makes 0).
+  const can = new Uint8Array((n + 1) * w);
+  can[n * w] = 1;
+  for (let i = n - 1; i >= 0; i--) {
+    const c = items[i].cents, row = i * w, next = row + w;
+    for (let s = 0; s <= amount; s++) can[row + s] = can[next + s] | (s >= c ? can[next + s - c] : 0);
+  }
+  const out: CashbackUnit[][] = [];
+  const pick: number[] = [];
+  const walk = (i: number, left: number): void => {
+    if (out.length >= max) return;
+    if (left === 0) {
+      if (pick.length >= 2) out.push(pick.map(k => ({ orderId: items[k].orderId, cb: items[k].cb, ax: items[k].ax, portal: items[k].portal, cents: items[k].cents })));
+      return;
+    }
+    if (i >= n || !can[i * w + left]) return;
+    const c = items[i].cents;
+    if (c <= left && can[(i + 1) * w + left - c]) { pick.push(i); walk(i + 1, left - c); pick.pop(); }
+    walk(i + 1, left);
+  };
+  walk(0, amount);
+  return out;
+}
+
+/**
+ * A credit on a card matches open `cashback_card_recv` / `amex_offer_recv` on that card. Card cashback only counts
+ * from orders in the cashback window (`inCashbackWindow`); an Amex offer on its own posts on Amex's schedule, so it
+ * matches any earlier order. One order exact first (its card cashback, its Amex offer, or both; several that fit are
+ * all reported and the user picks), else every exact set of window orders (`exactSubsets`, only ever suggested). A
+ * rewards redemption that fits neither is offered as `oldestFirstPartial` over the window orders (suggested, never
+ * auto-accepted).
  */
 export function suggestCashbackCredits(txns: MatchTxn[], accounts: MatchAccount[], recvs: MatchRecv[], cardLastFours: CardLastFours): CashbackSuggestion[] {
   const acct = new Map(accounts.map(a => [a.id, a]));
@@ -700,19 +771,22 @@ export function suggestCashbackCredits(txns: MatchTxn[], accounts: MatchAccount[
     if (!a || (a.creditCardId == null && !a.last4)) continue;
     const mine = recvs.filter(r => r.cardId != null && sameCard(a, r.cardId, cardLastFours) && r.orderDate <= t.postedDate && r.cbCents + r.axCents > 0)
       .sort((x, y) => x.orderId - y.orderId);
+    const inWindow = mine.filter(r => inCashbackWindow(r.orderDate, t.postedDate));
+    const win = new Set(inWindow.map(r => r.orderId));
     const singles: CashbackOption[] = [];
     for (const r of mine) {
-      const fit = r.cbCents === t.amountCents ? unit(r.orderId, r.cbCents, 0, 0)
+      const w = win.has(r.orderId);
+      const fit = w && r.cbCents === t.amountCents ? unit(r.orderId, r.cbCents, 0, 0)
         : r.axCents === t.amountCents ? unit(r.orderId, 0, r.axCents, 0)
-        : r.cbCents + r.axCents === t.amountCents ? unit(r.orderId, r.cbCents, r.axCents, 0) : null;
+        : w && r.cbCents + r.axCents === t.amountCents ? unit(r.orderId, r.cbCents, r.axCents, 0) : null;
       if (fit) singles.push({ units: [fit], aggregate: false });
     }
     if (singles.length > 0) { out.push({ txnId: t.id, portal: false, options: singles }); continue; }
-    const agg = oldestFirstSum(mine.map(r => ({ ...unit(r.orderId, r.cbCents, r.axCents, 0), date: r.orderDate })), t.amountCents);
-    if (agg) { out.push({ txnId: t.id, portal: false, options: [{ units: agg, aggregate: true }] }); continue; }
-    // A rewards redemption in any amount: the card's open cashback, oldest first, the last order in part.
+    const sets = exactSubsets(inWindow.map(r => ({ ...unit(r.orderId, r.cbCents, r.axCents, 0), date: r.orderDate })), t.amountCents);
+    if (sets.length) { out.push({ txnId: t.id, portal: false, options: sets.map(units => ({ units, aggregate: true })) }); continue; }
+    // A rewards redemption in any amount: the window's open cashback, oldest first, the last order in part.
     if (!REWARDS_REDEMPTION.test(t.description ?? '')) continue;
-    const fifo = oldestFirstPartial(mine.map(r => ({ orderId: r.orderId, cb: r.cbCents, date: r.orderDate })), t.amountCents);
+    const fifo = oldestFirstPartial(inWindow.map(r => ({ orderId: r.orderId, cb: r.cbCents, date: r.orderDate })), t.amountCents);
     if (fifo) out.push({ txnId: t.id, portal: false, options: [{ units: fifo, aggregate: true, partial: true }] });
   }
   return out;
@@ -792,6 +866,8 @@ export function matchRules(txns: MatchTxn[], rules: MatchRuleIn[], mappedAccount
         .sort((x, y) => Math.abs(dayDiff(t.postedDate, x.postedDate)) - Math.abs(dayDiff(t.postedDate, y.postedDate)) || x.id - y.id)[0];
       if (partner) { used.add(partner.id); hits.push({ ...hit, partnerId: partner.id }); }
     }
+    // A row that already has its hit must not be picked later as another row's transfer partner.
+    if (hits.length > 0 && hits[hits.length - 1].txnId === t.id) used.add(t.id);
   }
   return hits;
 }
@@ -1229,7 +1305,8 @@ export function certainDepositOption(
 
 export type Suggestion =
   | { kind: 'transfer'; txnId: number }
-  | { kind: 'order'; orderIds: number[]; /** Charged after the usual window (suggestLateCharges): offered, never auto-accepted. */ late?: boolean }
+  | { kind: 'order'; orderIds: number[]; /** Charged after the usual window (suggestLateCharges): offered, never auto-accepted. */ late?: boolean;
+      /** The description carries the one order's number (Walmart's descriptor does): see orderNumberAutoPicks. */ byNumber?: boolean }
   /** The charge for a Darkbloom purchase (an order marked Darkbloom): linked as a Darkbloom cost, not an order charge. */
   | { kind: 'darkbloom_cost'; orderIds: number[]; exact: boolean }
   /** The charge for a blocked order (personal, or a Darkbloom buy never imported as resell): linked Personal, remembering the order. */
@@ -1262,6 +1339,21 @@ export type MatchExtras = {
 };
 
 /**
+ * Order charges certain enough to link without asking: the description carries the one order's number, the charge is
+ * not late, and no other open row is offered that order. Returns txnId -> orderId.
+ */
+export function orderNumberAutoPicks(sug: Map<number, Suggestion>): Map<number, number> {
+  const claims = new Map<number, number>();
+  for (const sg of sug.values()) if (sg.kind === 'order') for (const o of sg.orderIds) claims.set(o, (claims.get(o) ?? 0) + 1);
+  const out = new Map<number, number>();
+  for (const [id, sg] of sug) {
+    if (sg.kind !== 'order' || !sg.byNumber || sg.late || sg.orderIds.length !== 1 || claims.get(sg.orderIds[0]) !== 1) continue;
+    out.set(id, sg.orderIds[0]);
+  }
+  return out;
+}
+
+/**
  * Run the rules in order; a transaction claimed by one rule is not offered to the next. Returns txnId -> suggestion.
  * (Deposits come after these; user rules run on what is left, see matchRules.)
  */
@@ -1292,8 +1384,11 @@ export function suggestAll(
     }
   }
   // 2a. charge -> order, 1:1
+  const orderById = new Map(orders.map(o => [o.id, o])), txnById = new Map(txns.map(t => [t.id, t]));
   for (const s of suggestCharges(left(), accounts, orders, cardLastFours, receiptTaken)) {
-    out.set(s.txnId, { kind: 'order', orderIds: s.candidates.map(c => c.orderId) });
+    const ids = s.candidates.map(c => c.orderId);
+    const byNumber = ids.length === 1 && orderNumberHit(orderById.get(ids[0])?.orderNumber ?? null, txnById.get(s.txnId)!.description);
+    out.set(s.txnId, byNumber ? { kind: 'order', orderIds: ids, byNumber: true } : { kind: 'order', orderIds: ids });
   }
   // 2a-. charge -> blocked order (after normal orders: a real resell order of that amount wins)
   if (extras.blockedOrders?.length) {

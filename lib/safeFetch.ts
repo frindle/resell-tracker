@@ -117,3 +117,49 @@ export async function fetchFinalUrl(raw: string, opts: {
   }
   throw new BlockedUrlError('too many redirects');
 }
+
+export type BodyFetch = (url: string, init: { redirect: 'manual'; signal: AbortSignal }) => Promise<{
+  ok: boolean;
+  status: number;
+  headers: { get(name: string): string | null };
+  body: ReadableStream<Uint8Array> | null;
+}>;
+
+/**
+ * GET a user-supplied URL: every hop (redirects followed by hand, max 5) must
+ * resolve to public addresses, and the body is read as a stream and abandoned
+ * once it passes `maxBytes`, instead of being buffered whole first.
+ * Returns null when the reply is not ok or is too large.
+ */
+export async function fetchPublicCapped(raw: string, maxBytes: number, opts: {
+  fetchImpl?: BodyFetch; resolve?: Resolver; timeoutMs?: number;
+} = {}): Promise<{ buf: Buffer; contentType: string | null } | null> {
+  const doFetch = opts.fetchImpl ?? ((u, i) => fetch(u, i) as ReturnType<BodyFetch>);
+  const signal = AbortSignal.timeout(opts.timeoutMs ?? 15_000);
+  let url = raw;
+  for (let hop = 0; hop <= MAX_HOPS; hop++) {
+    const u = await assertPublicUrl(url, opts.resolve);
+    const res = await doFetch(u.toString(), { redirect: 'manual', signal });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) return null;
+      url = new URL(loc, u).toString();
+      continue;
+    }
+    if (!res.ok || !res.body) return null;
+    const declared = Number(res.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > maxBytes) return null;
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > maxBytes) { await reader.cancel().catch(() => {}); return null; }
+      chunks.push(value);
+    }
+    return { buf: Buffer.concat(chunks), contentType: res.headers.get('content-type') };
+  }
+  return null;
+}

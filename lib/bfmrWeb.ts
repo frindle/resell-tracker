@@ -157,7 +157,11 @@ async function getSession(email: string, password: string, userId: number | null
 function dateWindow(months = 3): { start: string; end: string } {
   const end = new Date();
   const start = new Date(end);
+  // Clamp the day first so Aug 31 minus 6 months is Feb 28, not Mar 3.
+  const day = start.getDate();
+  start.setDate(1);
   start.setMonth(start.getMonth() - months);
+  start.setDate(Math.min(day, new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate()));
   const fmt = (d: Date) => d.toISOString().split('T')[0];
   return { start: fmt(start), end: fmt(end) };
 }

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 
 import {
   RestNotSubmittedError,
+  RestPartialAcceptError,
+  acceptedRowsFromPartial,
   planReservationShipments,
   submitReservationRest,
   reconcileReservationRest,
@@ -84,6 +86,25 @@ test('submit: valid+invalid -> partially accepted, not RestNotSubmittedError', a
     submitReservationRest(fetchImpl, CRED, RES, [{ qty: 1, trackingNumber: 'TBA1' }]),
     (e: unknown) => !RestNotSubmittedError.is(e) && /partially accepted/.test((e as Error).message),
   );
+});
+
+test('partial accept reports which rows BFMR holds so a retry cannot repeat them (finding 61)', async () => {
+  const rows = [{ qty: 1, trackingNumber: 'TBA1' }, { qty: 1, trackingNumber: 'TBA2' }];
+  // valid item names its tracking
+  let r = fakeFetch([post([{ tracking_number: 'tba1' }], [{ tracking_number: 'TBA2', error: 'bad' }])]);
+  await assert.rejects(submitReservationRest(r.fetchImpl, CRED, RES, rows), (e: unknown) =>
+    RestPartialAcceptError.is(e) && e.accepted.length === 1 && e.accepted[0].trackingNumber === 'TBA1');
+  // only the invalid item names a tracking: the other row was accepted
+  r = fakeFetch([post([{ ok: 1 }], [{ tracking_number: 'TBA2', error: 'bad' }])]);
+  await assert.rejects(submitReservationRest(r.fetchImpl, CRED, RES, rows), (e: unknown) =>
+    RestPartialAcceptError.is(e) && e.accepted.map(a => a.trackingNumber).join() === 'TBA1');
+  // no evidence either way: claim nothing
+  assert.deepEqual(acceptedRowsFromPartial(rows, [{ ok: 1 }], [{ error: 'bad' }]), []);
+  // a row with an empty tracking number is never counted as accepted
+  const withBlank = [{ qty: 1, trackingNumber: '' }, { qty: 1, trackingNumber: 'TBA1' }];
+  assert.deepEqual(acceptedRowsFromPartial(withBlank, [{ tracking_number: 'TBA1' }], []).map(r => r.trackingNumber), ['TBA1']);
+  const three = [...withBlank, { qty: 1, trackingNumber: 'TBA2' }];
+  assert.deepEqual(acceptedRowsFromPartial(three, [{ ok: 1 }], [{ tracking_number: 'TBA2' }]).map(r => r.trackingNumber), ['TBA1']);
 });
 
 test('submit: valid resolves with 1 call and planned body', async () => {

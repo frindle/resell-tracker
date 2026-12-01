@@ -9,15 +9,20 @@ export const DATE_WINDOWS: { value: DateWindow; label: string }[] = [
   { value: 'all', label: 'All time' },
 ];
 
-export function windowStartDate(w: DateWindow): Date | null {
+/** Local midnight `months` calendar months before `now`, with the day clamped (Aug 31 minus 6 months is Feb 28, not Mar 3). */
+function monthsBack(now: Date, months: number): Date {
+  const first = new Date(now.getFullYear(), now.getMonth() - months, 1);
+  const lastDay = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  return new Date(first.getFullYear(), first.getMonth(), Math.min(now.getDate(), lastDay));
+}
+
+export function windowStartDate(w: DateWindow, now: Date = new Date()): Date | null {
   if (w === 'all') return null;
-  const d = new Date();
-  if (w === 'month') return new Date(d.getFullYear(), d.getMonth(), 1);
-  if (w === '3m') d.setMonth(d.getMonth() - 3);
-  else if (w === '6m') d.setMonth(d.getMonth() - 6);
-  else if (w === 'ytd') return new Date(`${d.getFullYear()}-01-01`);
-  else if (w === '1y') d.setFullYear(d.getFullYear() - 1);
-  return d;
+  if (w === 'month') return new Date(now.getFullYear(), now.getMonth(), 1);
+  if (w === '3m') return monthsBack(now, 3);
+  if (w === '6m') return monthsBack(now, 6);
+  if (w === 'ytd') return new Date(`${now.getFullYear()}-01-01`);
+  return monthsBack(now, 12);
 }
 
 export function windowStartIso(w: DateWindow): string | undefined {

@@ -1,3 +1,4 @@
+import { isSafeReceiptBarcode } from '@/lib/costcoReceiptMatch';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { linkedReceiptWhere } from '@/lib/costcoReceiptScope';
@@ -19,7 +20,7 @@ export async function POST(req: NextRequest) {
       select: { id: true, transactionBarcode: true, orderId: true },
     });
     for (const r of linked) {
-      if (!r.orderId) continue;
+      if (!r.orderId || !isSafeReceiptBarcode(r.transactionBarcode)) continue;
       for (const ext of ['pdf', 'html', 'json']) {
         const filename = `costco-receipt-${r.transactionBarcode}.${ext}`;
         const att = await prisma.orderAttachment.findFirst({ where: { orderId: r.orderId, filename } });

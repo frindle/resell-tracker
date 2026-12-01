@@ -215,7 +215,7 @@ export default function SyncStatusIndicator() {
 
   // Initialize position from localStorage or default
   useEffect(() => {
-    const savedPosition = localStorage.getItem('syncStatusPosition');
+    const savedPosition = (() => { try { return browserStorage()?.getItem('syncStatusPosition') ?? null; } catch { return null; } })();
     if (savedPosition) {
       try {
         const pos = JSON.parse(savedPosition);
@@ -234,7 +234,7 @@ export default function SyncStatusIndicator() {
   // Save position to localStorage when it changes
   useEffect(() => {
     if (position) {
-      localStorage.setItem('syncStatusPosition', JSON.stringify(position));
+      try { browserStorage()?.setItem('syncStatusPosition', JSON.stringify(position)); } catch { /* storage blocked or full */ }
     }
   }, [position]);
 

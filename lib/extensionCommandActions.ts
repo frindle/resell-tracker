@@ -23,8 +23,13 @@ const SIDECAR_TYPES = new Set([
 ]);
 const AMAZON_TYPES: ReadonlySet<string> = new Set(AMAZON_COMMAND_TYPES);
 const COSTCO_TYPES: ReadonlySet<string> = new Set(COSTCO_COMMAND_TYPES);
-/** Other types the popup may retry, on whatever target they already have. */
-const RETRY_ONLY_TYPES = new Set(['SYNC_BFMR', 'SCRAPE_EGIFT']);
+/**
+ * Other types the popup may retry, on whatever target they already have.
+ * FETCH_RETURN_LABEL: the email import never re-queues a return once a command
+ * for it has run, so a failed label fetch (e.g. a new page format, fixed in a
+ * later extension) is only fetched again through this Retry.
+ */
+const RETRY_ONLY_TYPES = new Set(['SYNC_BFMR', 'SCRAPE_EGIFT', 'FETCH_RETURN_LABEL']);
 
 /** Where a retry of this type runs: the browser extension for Amazon and Costco, the sidecar for its own types, else null (keep the row's target). */
 export function retryTarget(type: string): string | null {

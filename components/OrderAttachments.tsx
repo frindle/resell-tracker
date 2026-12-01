@@ -140,11 +140,12 @@ export default function OrderAttachments({ orderId }: { orderId: number }) {
   }
 
   async function remove(attachmentId: number) {
-    await fetch(`/api/orders/${orderId}/attachments`, {
+    const res = await fetch(`/api/orders/${orderId}/attachments`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ attachmentId }),
-    });
+    }).catch(() => null);
+    if (!res || !res.ok) { alert(`Couldn't remove the photo (${res ? `HTTP ${res.status}` : 'network error'}). It is still attached.`); return; }
     setAttachments(prev => prev.filter(a => a.id !== attachmentId));
     if (preview?.id === attachmentId) setPreview(null);
     if (editing === attachmentId) setEditing(null);

@@ -26,7 +26,7 @@ import { transferRefusal } from './transferPair.ts';
 import { groupMerchants } from './merchants.ts';
 import { parseOfx, looksLikeOfx, MAX_OFX_BYTES } from './ofx.ts';
 import {
-  suggestAll, closedTwinPairs, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName, BONUS_MAX_CENTS_PER_ORDER,
+  suggestAll, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName, BONUS_MAX_CENTS_PER_ORDER,
   type MatchPayout, type MatchGroupPayment, type DepositPart, type DepositOption, type MatchTxn, type MatchAccount, type MatchOrder, type MatchReturn, type MatchRecv, type CardLastFours, type CashbackOption, type MatchReceipt, type Suggestion,
 } from '../match.ts';
 import { closedOnRefusal, isPostClose, leftoverCents, leftoverMessage } from './closed.ts';
@@ -464,6 +464,13 @@ async function runMatchingInner(userId: number) {
     if (!t || sg.orderCents + sg.personalCents !== Math.abs(t.amountCents)) continue;
     try { await writeLinks(t.id, userId, receiptSplitLinks(t.id, sg), 'matched', undefined, 'auto:receipt_total', true); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
   }
+  // A charge whose description carries its order's number (Walmart's descriptor does) links at once: one order, not late,
+  // and no other open row offered that order.
+  for (const [id, orderId] of orderNumberAutoPicks(sug)) {
+    const t = hitTxn.get(id);
+    if (!t || ruled.has(id) || noRule.has(id)) continue;
+    try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_charge', refId: orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:order_number'); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
+  }
   // A closed set of interchangeable twins (N charges, N identical orders, nothing else in play) links one-to-one.
   if ((await getSetting(userId, 'accounting.autoMatch'))?.value === 'true') {
     for (const p of closedTwinPairs(txns, accts as MatchAccount[], orders, lastFours, taken)) {
@@ -712,7 +719,11 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_refund', refId: pick, amountCents: abs }], 'matched');
       } else if (s.kind === 'cashback' && s.options?.length) {
         const opts = s.options;
-        const pick = act.action === 'accept' ? (act.orderId != null ? opts.find(o => o.units.some(u => u.orderId === act.orderId)) : opts.length === 1 ? opts[0] : undefined) : undefined;
+        const ids = act.action === 'accept' ? act.orderIds : undefined;
+        const pick = act.action !== 'accept' ? undefined
+          : ids ? opts.find(o => sameSet(o.units.map(u => u.orderId), ids))
+          : act.orderId != null ? opts.find(o => o.units.some(u => u.orderId === act.orderId))
+          : opts.length === 1 ? opts[0] : undefined;
         if (!pick) throw new HttpError(400, 'choose one of the suggested orders');
         await writeCashbackLinks(t.id, userId, pick, abs, 'user');
       } else if (s.kind === 'deposit' && (s.options as unknown as DepositOption[] | undefined)?.length) {

@@ -108,6 +108,17 @@ export function staleSiblingAdjustments(
   return out;
 }
 
+/** The order's links as they will be once `adjustments` are applied: a link cut to 0 is gone. */
+export function applyLinkAdjustments<L extends { id: number; quantity: number }>(
+  links: L[],
+  adjustments: Array<{ linkId: number; newQuantity: number }>,
+): L[] {
+  const byId = new Map(adjustments.map(a => [a.linkId, a.newQuantity]));
+  return links
+    .filter(l => (byId.get(l.id) ?? l.quantity) > 0)
+    .map(l => (byId.has(l.id) ? { ...l, quantity: byId.get(l.id)! } : l));
+}
+
 export type PushedFamilyLink = {
   id: number;
   quantity: number;

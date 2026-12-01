@@ -283,6 +283,8 @@ export default function SortAssignPage() {
     if (!quick) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      // Browser shortcuts (Cmd+A/R/D/S) must not accept, reject or delete a photo.
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (zoomId != null) { if (k === 'escape') setZoomId(null); return; }
       if (k === 'a') { e.preventDefault(); quickDecide(true); }
@@ -450,16 +452,17 @@ export default function SortAssignPage() {
   async function attachExactMatches() {
     setNotice('');
     let done = 0;
-    const failed: string[] = [];
+    const failed: { id: number; name: string }[] = [];
     for (const p of exactMatches) {
       const res = await fetch(`/api/orders/attachments/unassigned/${p.id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ orderId: p.photoOcr!.suggestedOrderId }),
       });
-      if (res.ok) done++; else failed.push(p.originalName);
+      if (res.ok) done++; else failed.push({ id: p.id, name: p.originalName });
     }
-    setPhotos(prev => prev.filter(p => !exactMatches.some(e => e.id === p.id) || failed.includes(p.originalName)));
-    setNotice(`Attached ${done} photo${done === 1 ? '' : 's'}.${failed.length ? ` Couldn't attach: ${failed.join(', ')}` : ''}`);
+    // Keyed by id: phone photos often share a filename, so a name match would keep an attached photo.
+    setPhotos(prev => prev.filter(p => !exactMatches.some(e => e.id === p.id) || failed.some(f => f.id === p.id)));
+    setNotice(`Attached ${done} photo${done === 1 ? '' : 's'}.${failed.length ? ` Couldn't attach: ${failed.map(f => f.name).join(', ')}` : ''}`);
   }
 
   async function toggleAutoAssign(next: boolean) {
@@ -529,7 +532,8 @@ export default function SortAssignPage() {
   }
 
   async function discard(photo: UnassignedAttachment) {
-    await fetch(`/api/orders/attachments/unassigned/${photo.id}`, { method: 'DELETE' });
+    const res = await fetch(`/api/orders/attachments/unassigned/${photo.id}`, { method: 'DELETE' }).catch(() => null);
+    if (!res || !res.ok) { setError(`Couldn't discard that photo: ${res ? `HTTP ${res.status}` : 'network error'}`); return; }
     setPhotos(prev => prev.filter(p => p.id !== photo.id));
     if (active?.id === photo.id) setActive(null);
   }

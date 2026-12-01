@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertPublicUrl, BlockedUrlError, fetchFinalUrl, isBlockedIp, type FetchLike, type Resolver } from './safeFetch.ts';
+import { assertPublicUrl, BlockedUrlError, fetchFinalUrl, fetchPublicCapped, isBlockedIp, type FetchLike, type Resolver } from './safeFetch.ts';
 
 const pub: Resolver = async () => ['93.184.216.34'];
 
@@ -65,4 +65,30 @@ test('more than 5 redirects is an error', async () => {
   assert.equal(seen.length, 6);
   // exactly 5 redirects still resolves
   assert.equal(await fetchFinalUrl('https://a.example/5', { resolve: pub, fetchImpl: chain(map) }), 'https://a.example/10');
+});
+
+const bodyOf = (n: number) => new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array(n)); c.close(); } });
+
+test('fetchPublicCapped refuses an internal address without fetching (finding 54)', async () => {
+  let called = false;
+  const fetchImpl = async () => { called = true; throw new Error('should not fetch'); };
+  await assert.rejects(fetchPublicCapped('http://192.168.1.5:8080/x', 100, { fetchImpl: fetchImpl as never }), BlockedUrlError);
+  await assert.rejects(fetchPublicCapped('http://169.254.169.254/latest', 100, { fetchImpl: fetchImpl as never }), BlockedUrlError);
+  assert.equal(called, false);
+});
+
+test('fetchPublicCapped re-checks a redirect to an internal host', async () => {
+  const fetchImpl = async () => ({ ok: false, status: 302, headers: { get: (n: string) => n === 'location' ? 'http://10.0.0.1/a' : null }, body: null });
+  await assert.rejects(fetchPublicCapped('https://example.com/p', 100, { fetchImpl, resolve: pub }), BlockedUrlError);
+});
+
+test('fetchPublicCapped returns a small body and drops one over the cap', async () => {
+  const ok = async () => ({ ok: true, status: 200, headers: { get: (n: string) => n === 'content-type' ? 'image/png' : null }, body: bodyOf(10) });
+  const got = await fetchPublicCapped('https://example.com/p', 100, { fetchImpl: ok, resolve: pub });
+  assert.equal(got?.buf.length, 10);
+  assert.equal(got?.contentType, 'image/png');
+  const big = async () => ({ ok: true, status: 200, headers: { get: () => null }, body: bodyOf(500) });
+  assert.equal(await fetchPublicCapped('https://example.com/p', 100, { fetchImpl: big, resolve: pub }), null);
+  const declared = async () => ({ ok: true, status: 200, headers: { get: (n: string) => n === 'content-length' ? '999' : null }, body: bodyOf(5) });
+  assert.equal(await fetchPublicCapped('https://example.com/p', 100, { fetchImpl: declared, resolve: pub }), null);
 });

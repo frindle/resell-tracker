@@ -7,7 +7,7 @@ import type { ReceiptData } from '@/lib/costcoReceipt';
 import { writeFile, mkdir } from 'fs/promises';
 import { join } from 'path';
 import { generateReceiptPdf } from '@/lib/costcoReceipt';
-import { pickReceiptOrder, normalizeReceiptNumber } from '@/lib/costcoReceiptMatch';
+import { pickReceiptOrder, normalizeReceiptNumber, isSafeReceiptBarcode } from '@/lib/costcoReceiptMatch';
 
 const FILES_DIR = '/data/files';
 
@@ -56,6 +56,8 @@ export async function POST(req: NextRequest) {
   let skipped = 0;
 
   for (const receipt of receipts) {
+    // The barcode is used in a file name: refuse anything that is not plain characters.
+    if (!isSafeReceiptBarcode(receipt?.transactionBarcode)) { skipped++; continue; }
     const existing = await prisma.costcoReceipt.findUnique({ where: { transactionBarcode: receipt.transactionBarcode } });
     if (existing?.orderId) { skipped++; continue; }
 

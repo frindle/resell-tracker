@@ -42,6 +42,7 @@ type OrderFormProps = {
     shippingCost: number;
     insuranceCost: number;
     returnedCost?: number;
+    bgShortPaid?: number | null;
     /** Card Center cards; the P&L preview counts only the sent share. */
     giftCards?: CardForShare[];
     salePrice: number | null;
@@ -504,7 +505,7 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
     salePrice: parseAmt(form.salePrice), cost: parseAmt(form.cost), shippingCost: parseAmt(form.shippingCost),
     insuranceCost: parseAmt(form.insuranceCost), returnedCost, cashbackAmount: parseAmt(form.cashbackAmount),
     portalCashback: parseAmt(form.portalCashback), amexOfferDollars: parseAmt(form.amexOfferDollars),
-    memberReward, giftCards: initialData?.giftCards,
+    memberReward, giftCards: initialData?.giftCards, bgShortPaid: initialData?.bgShortPaid,
   });
   const fmt = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
 
