@@ -3,6 +3,7 @@ import { ccApiFetch, ccJson } from './cardcenter';
 import { isReviewCard } from './giftCardReview';
 import {
   planWaitlistRun,
+  reserveReplyError,
   type BuyOrderRate,
   type WaitlistCardWithBrand,
 } from './ccWaitlist';
@@ -192,9 +193,12 @@ export async function runWaitlistForUser(
   for (const [buyOrderId, cardIds] of groups) {
     if (dryRun) { summary.submitted.push(...cardIds); continue; }
     try {
-      await loopbackPost('/api/cardcenter/reserve', userId, {
+      const reply = await loopbackPost('/api/cardcenter/reserve', userId, {
         buyOrderId, quantity: cardIds.length, cardIds,
       });
+      // A failed submission leaves the cards WAITING so the next run retries.
+      const failure = reserveReplyError(reply);
+      if (failure) throw new Error(failure);
       await prisma.giftCard.updateMany({
         where: { id: { in: cardIds } },
         data: { waitlistStatus: 'SUBMITTED', waitlistUpdatedAt: new Date() },

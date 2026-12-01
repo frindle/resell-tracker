@@ -4,19 +4,11 @@ import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { fetchScanItems, fetchNotCheckedInTracking } from '@/lib/bigsky';
 import type { BigSkyScanItem } from '@/lib/bigsky';
 import { NextRequest } from 'next/server';
-
-function normalize(n: string): string {
-  return n.replace(/\D/g, '');
-}
-
-// USPS barcodes prepend 420+ZIP to the base tracking — match on suffix
-function suffixMatch(a: string, b: string): boolean {
-  return a === b || a.endsWith(b) || b.endsWith(a);
-}
+import { normalizeTracking as normalize, trackingMatches, splitGroupValue, groupPaymentDate } from '@/lib/bigskyGroupSplit';
 
 function setHasSuffix(set: Set<string>, n: string): boolean {
   if (set.has(n)) return true;
-  for (const s of set) if (suffixMatch(s, n)) return true;
+  for (const s of set) if (trackingMatches(s, n)) return true;
   return false;
 }
 
@@ -30,6 +22,7 @@ interface SyncGroup {
 
 function groupScanItems(scanItems: BigSkyScanItem[]): SyncGroup[] {
   const map = new Map<string, SyncGroup>();
+  const paid = new Map<string, { lineTotal: number; paymentDate: string | null }[]>();
   for (const item of scanItems) {
     const key = normalize(item.trackingNumber) || item.trackingNumber;
     if (!map.has(key)) {
@@ -45,8 +38,9 @@ function groupScanItems(scanItems: BigSkyScanItem[]): SyncGroup[] {
     const lt = parseFloat(item.lineTotal) || 0;
     g.items!.push({ itemName: item.itemName, lineTotal: lt });
     g.salePrice += lt;
-    if (item.paymentDate && (!g.paymentDate || item.paymentDate > g.paymentDate)) g.paymentDate = item.paymentDate;
+    paid.set(key, [...(paid.get(key) ?? []), { lineTotal: lt, paymentDate: item.paymentDate }]);
   }
+  for (const [key, g] of map) g.paymentDate = groupPaymentDate(paid.get(key) ?? []);
   return Array.from(map.values());
 }
 
@@ -87,6 +81,7 @@ export async function POST(req: NextRequest) {
     if (!o.trackingNumbers) continue;
     for (const t of o.trackingNumbers.split(',').map(s => s.trim()).filter(Boolean)) {
       const norm = normalize(t);
+      if (!norm) continue;
       if (!byTracking.has(norm)) byTracking.set(norm, []);
       byTracking.get(norm)!.push(o);
     }
@@ -102,7 +97,7 @@ export async function POST(req: NextRequest) {
     let matches = byTracking.get(normTracking);
     if (!matches || matches.length === 0) {
       for (const [key, orders] of byTracking) {
-        if (normTracking.endsWith(key) || key.endsWith(normTracking)) {
+        if (trackingMatches(normTracking, key)) {
           matches = orders;
           break;
         }
@@ -111,44 +106,13 @@ export async function POST(req: NextRequest) {
 
     if (!matches || matches.length === 0) continue;
 
-    // When one tracking number maps to multiple orders, split value by
-    // matching BigSky itemName to order itemDescription.
-    const valueByOrderId = new Map<number, number>();
-    if (matches.length > 1 && group.items && group.items.length > 0) {
-      const unmatched: { lineTotal: number }[] = [];
-      for (const item of group.items) {
-        const nameNorm = (item.itemName ?? '').toLowerCase().trim();
-        const hit = matches.find(o =>
-          o.itemDescription && nameNorm && o.itemDescription.toLowerCase().trim().includes(nameNorm)
-        ) ?? matches.find(o =>
-          o.itemDescription && nameNorm && nameNorm.includes(o.itemDescription.toLowerCase().trim())
-        );
-        if (hit) {
-          valueByOrderId.set(hit.id, (valueByOrderId.get(hit.id) ?? 0) + item.lineTotal);
-        } else {
-          unmatched.push(item);
-        }
-      }
-      // Spread unmatched items evenly across orders that got nothing
-      if (unmatched.length > 0) {
-        const unmatchedTotal = unmatched.reduce((s, i) => s + i.lineTotal, 0);
-        const emptyOrders = matches.filter(o => !valueByOrderId.has(o.id));
-        const targets = emptyOrders.length > 0 ? emptyOrders : matches;
-        const perOrder = unmatchedTotal / targets.length;
-        for (const o of targets) {
-          valueByOrderId.set(o.id, (valueByOrderId.get(o.id) ?? 0) + perOrder);
-        }
-      }
-    } else if (matches.length === 1) {
-      valueByOrderId.set(matches[0].id, group.salePrice);
-    } else {
-      // Multiple orders, no item breakdown — split evenly
-      const perOrder = group.salePrice / matches.length;
-      for (const m of matches) valueByOrderId.set(m.id, perOrder);
-    }
+    // One tracking number can span several orders: each gets its share of the
+    // group's value, and an order that gets no share is left alone.
+    const valueByOrderId = splitGroupValue(group.salePrice, group.items, matches);
 
     for (const match of matches) {
-      const orderValue = valueByOrderId.get(match.id) ?? group.salePrice;
+      const orderValue = valueByOrderId.get(match.id);
+      if (orderValue == null) continue;
       const patch: Record<string, unknown> = {};
 
       // Track expected payout from scan data — update whenever the value changes

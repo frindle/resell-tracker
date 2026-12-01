@@ -42,6 +42,16 @@ export async function ccFetch(url: string, init: RequestInit = {}): Promise<Resp
   }
 }
 
+// A failed /Api/Submissions reply that means CC already holds these cards, so
+// the caller may mark them submitted. Anything else is a failure: "does not
+// exist", "expired", "invalid", and CC's in-batch "Duplicate of <brand> entry
+// on line X" 400 all mean nothing was submitted.
+export function isAlreadySubmittedError(status: number, text: string): boolean {
+  if (status === 409) return true;
+  if (/\bnot exist|\bn[o']t exist|no longer exist|not found|expired|invalid|on line \d/i.test(text)) return false;
+  return /\balready (?:been )?(?:submitted|exists?|received)\b|\bduplicate\b/i.test(text);
+}
+
 // Detect duplicate card codes in a batch before we ship them to CC's
 // ParsedCards endpoint. CC rejects the whole submission with a
 // "Duplicate of <brand> entry redacted on line X" 400 when we send two
@@ -509,7 +519,7 @@ export async function submitCards(
         }
       } else {
         const text = await submitRes.text().catch(() => '');
-        if (submitRes.status === 409 || /already|duplicate|exist/i.test(text)) {
+        if (isAlreadySubmittedError(submitRes.status, text)) {
           for (const c of groupCards) result.duplicate.push(c.id);
         } else {
           for (const c of groupCards) result.failed.push(c.id);
