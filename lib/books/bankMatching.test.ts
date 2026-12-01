@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   suggestSplits, suggestCharges, suggestRefunds, suggestPairs, suggestAll, inChargeWindow, orderCovered, remainingChargeCents,
+  orderNumberHit, orderNumberAutoPicks,
   suggestCashbackCredits, suggestPortalCashback, matchRules, ruleMatches, type MatchRuleIn, type MatchRecv,
   type MatchTxn, type MatchOrder, type MatchAccount, type MatchReturn, type CardLastFours,
 } from './match.ts';
@@ -511,4 +512,34 @@ test('rules: a row that already got its own hit is not taken as another row\'s t
   const xfer = tx({ id: 11, accountId: 3, amountCents: 5000, postedDate: '2027-02-10', description: 'XFER in' });
   const hits = matchRules([personal, xfer], [rule({ id: 1, pattern: 'personal', action: 'personal' }), rule({ id: 2, pattern: 'xfer', action: 'transfer_to:2' })], new Set([2, 3]));
   assert.deepEqual(hits, [{ txnId: 10, ruleId: 1, action: 'personal' }]);
+});
+
+// ---- an order number in the descriptor (Walmart cuts it to its first 13 digits) ----
+test('order number: a 12+ digit run the order number starts with is a hit; short or foreign runs are not', () => {
+  assert.equal(orderNumberHit('200099990000111', 'WALMART2000999900001BENTONVILLE AR'), true);
+  assert.equal(orderNumberHit('200099990000111', 'WALMART 200099990000111'), true);
+  assert.equal(orderNumberHit('200099990000111', 'WALMART2000999900002BENTONVILLE AR'), false);
+  assert.equal(orderNumberHit('200099990000111', 'WALMART20009999000 BENTONVILLE'), false); // 11 digits: too short to trust
+  assert.equal(orderNumberHit(null, 'WALMART2000999900001BENTONVILLE AR'), false);
+});
+
+test('order number: same-amount Walmart charges each link to the order their descriptor names, without asking', () => {
+  const a = ord({ id: 61, platform: 'Walmart', orderNumber: '200099990000111', cost: 398, subtotalAmount: 398, orderDate: '2027-02-01' });
+  const b = ord({ id: 62, platform: 'Walmart', orderNumber: '200088880000222', cost: 398, subtotalAmount: 398, orderDate: '2027-02-01' });
+  const ta = tx({ id: 71, amountCents: -39800, postedDate: '2027-02-03', description: 'WALMART2000999900001BENTONVILLE AR' });
+  const tb = tx({ id: 72, amountCents: -39800, postedDate: '2027-02-03', description: 'WALMART2000888800002BENTONVILLE AR' });
+  const sug = suggestAll([ta, tb], acct, [a, b], fours);
+  assert.deepEqual(sug.get(71), { kind: 'order', orderIds: [61], byNumber: true });
+  assert.deepEqual(sug.get(72), { kind: 'order', orderIds: [62], byNumber: true });
+  assert.deepEqual([...orderNumberAutoPicks(sug)], [[71, 61], [72, 62]]);
+});
+
+test('order number: no auto-link when another open row is offered the same order, or the charge is late', () => {
+  const a = ord({ id: 63, platform: 'Walmart', orderNumber: '200077770000333', cost: 50, subtotalAmount: 50 });
+  const named = tx({ id: 73, amountCents: -5000, postedDate: '2027-02-02', description: 'WALMART2000777700003BENTONVILLE AR' });
+  const plain = tx({ id: 74, amountCents: -5000, postedDate: '2027-02-02', description: 'WALMART.COM' });
+  const sug = suggestAll([named, plain], acct, [a], fours);
+  assert.equal(orderNumberAutoPicks(sug).size, 0);
+  const late = new Map([[75, { kind: 'order' as const, orderIds: [63], byNumber: true, late: true }]]);
+  assert.equal(orderNumberAutoPicks(late).size, 0);
 });
