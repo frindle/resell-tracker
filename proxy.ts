@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { bloomAccess, isBloomPath } from './lib/bloomAccess.ts';
+import { verifySessionCookie } from './lib/sessionCookie.ts';
 
 // /api/sidecar is public here because its own route handlers each enforce
 // their own X-Sidecar-Secret check internally (see
@@ -10,7 +11,10 @@ import { bloomAccess, isBloomPath } from './lib/bloomAccess.ts';
 // 401 regardless of whether the right secret was sent.
 // /api/upload (phone photo upload) checks its own per-user upload token; see
 // app/api/upload/photo/route.ts. It accepts nothing without one.
-const PUBLIC = ['/login', '/api/auth', '/api/users', '/api/sidecar', '/api/upload'];
+const PUBLIC = ['/login', '/api/auth', '/api/sidecar', '/api/upload'];
+// /api/users itself (list for the login page and extension, first-run create) is open here and checks its own
+// auth; /api/users/<id> (rename, delete) is not public and its handler requires a signed-in user.
+const PUBLIC_EXACT = ['/api/users'];
 const EXTENSION_ALLOWED = [
   '/api/import',
   '/api/users',
@@ -48,7 +52,7 @@ export function isExtensionAllowedPath(pathname: string): boolean {
   return EXTENSION_ALLOWED.some(p => pathname === p || pathname.startsWith(p + "/"));
 }
 
-export default function middleware(req: NextRequest): NextResponse | Promise<NextResponse> {
+export default async function middleware(req: NextRequest): Promise<NextResponse> {
   const { pathname } = req.nextUrl;
   const origin = req.headers.get('origin') ?? '';
   const hasExtensionHeader = req.headers.has('X-Extension-User-Id');
@@ -99,12 +103,13 @@ export default function middleware(req: NextRequest): NextResponse | Promise<Nex
     });
   }
 
-  if (PUBLIC.some(p => pathname === p || pathname.startsWith(p + '/'))) {
+  if (PUBLIC_EXACT.includes(pathname) || PUBLIC.some(p => pathname === p || pathname.startsWith(p + '/'))) {
     return NextResponse.next();
   }
 
   const uid = req.cookies.get('resell_uid')?.value;
-  if (!uid) {
+  // With SESSION_SECRET set the cookie must carry a valid signature, not merely exist.
+  if (!uid || !(await verifySessionCookie(uid, process.env.SESSION_SECRET))) {
     if (pathname.startsWith('/api/')) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
