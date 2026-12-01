@@ -168,11 +168,19 @@ export function namesOtherShop(platform: string, description: string): boolean {
   return retailerHit2(description) != null && !retailerHit(platform, description);
 }
 
-function orderNumberHit(orderNumber: string | null, description: string): boolean {
+/** Walmart's card descriptor cuts the 15-digit order number to its first 13 ("WALMART2000154694866BENTONVILLE AR"). */
+const ORDER_PREFIX_MIN_DIGITS = 12;
+
+/**
+ * The description carries this order's number: all its digits, or a run of 12+ digits the number starts with
+ * (a descriptor that cuts it short).
+ */
+export function orderNumberHit(orderNumber: string | null, description: string): boolean {
   if (!orderNumber) return false;
   const digits = orderNumber.replace(/\D/g, '');
   if (digits.length < 6) return false;
-  return description.replace(/\D/g, '').includes(digits) || description.includes(orderNumber);
+  if (description.replace(/\D/g, '').includes(digits) || description.includes(orderNumber)) return true;
+  return (description.match(/\d+/g) ?? []).some(run => run.length >= ORDER_PREFIX_MIN_DIGITS && run.length < digits.length && digits.startsWith(run));
 }
 
 /** The order's notes carry the line lib/paypalApply.ts writes for a PayPal payment. */
@@ -1231,7 +1239,8 @@ export function certainDepositOption(
 
 export type Suggestion =
   | { kind: 'transfer'; txnId: number }
-  | { kind: 'order'; orderIds: number[]; /** Charged after the usual window (suggestLateCharges): offered, never auto-accepted. */ late?: boolean }
+  | { kind: 'order'; orderIds: number[]; /** Charged after the usual window (suggestLateCharges): offered, never auto-accepted. */ late?: boolean;
+      /** The description carries the one order's number (Walmart's descriptor does): see orderNumberAutoPicks. */ byNumber?: boolean }
   /** The charge for a Darkbloom purchase (an order marked Darkbloom): linked as a Darkbloom cost, not an order charge. */
   | { kind: 'darkbloom_cost'; orderIds: number[]; exact: boolean }
   /** The charge for a blocked order (personal, or a Darkbloom buy never imported as resell): linked Personal, remembering the order. */
@@ -1264,6 +1273,21 @@ export type MatchExtras = {
 };
 
 /**
+ * Order charges certain enough to link without asking: the description carries the one order's number, the charge is
+ * not late, and no other open row is offered that order. Returns txnId -> orderId.
+ */
+export function orderNumberAutoPicks(sug: Map<number, Suggestion>): Map<number, number> {
+  const claims = new Map<number, number>();
+  for (const sg of sug.values()) if (sg.kind === 'order') for (const o of sg.orderIds) claims.set(o, (claims.get(o) ?? 0) + 1);
+  const out = new Map<number, number>();
+  for (const [id, sg] of sug) {
+    if (sg.kind !== 'order' || !sg.byNumber || sg.late || sg.orderIds.length !== 1 || claims.get(sg.orderIds[0]) !== 1) continue;
+    out.set(id, sg.orderIds[0]);
+  }
+  return out;
+}
+
+/**
  * Run the rules in order; a transaction claimed by one rule is not offered to the next. Returns txnId -> suggestion.
  * (Deposits come after these; user rules run on what is left, see matchRules.)
  */
@@ -1294,8 +1318,11 @@ export function suggestAll(
     }
   }
   // 2a. charge -> order, 1:1
+  const orderById = new Map(orders.map(o => [o.id, o])), txnById = new Map(txns.map(t => [t.id, t]));
   for (const s of suggestCharges(left(), accounts, orders, cardLastFours, receiptTaken)) {
-    out.set(s.txnId, { kind: 'order', orderIds: s.candidates.map(c => c.orderId) });
+    const ids = s.candidates.map(c => c.orderId);
+    const byNumber = ids.length === 1 && orderNumberHit(orderById.get(ids[0])?.orderNumber ?? null, txnById.get(s.txnId)!.description);
+    out.set(s.txnId, byNumber ? { kind: 'order', orderIds: ids, byNumber: true } : { kind: 'order', orderIds: ids });
   }
   // 2a-. charge -> blocked order (after normal orders: a real resell order of that amount wins)
   if (extras.blockedOrders?.length) {
