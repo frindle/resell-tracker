@@ -413,7 +413,8 @@ export default function GiftCards({ orderId }: { orderId: number }) {
     }
 
     const created: GiftCard[] = [];
-    for (const { r } of draft) {
+    const failedRows: { r: typeof rows[number]; i: number; why: string }[] = [];
+    for (const { r, i } of draft) {
       const res = await fetch(`/api/orders/${orderId}/gift-cards`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -423,13 +424,21 @@ export default function GiftCards({ orderId }: { orderId: number }) {
           cardNumber: r.cardNumber.trim(),
           pin: r.pin.trim() || null,
         }),
-      });
-      if (res.ok) {
+      }).catch(() => null);
+      if (res && res.ok) {
         const card = await res.json();
         created.push(card);
+      } else {
+        failedRows.push({ r, i, why: res ? `HTTP ${res.status}` : 'network error' });
       }
     }
     if (created.length > 0) setCards(prev => [...prev, ...created]);
+    if (failedRows.length > 0) {
+      // Keep what did not save so the typed codes and PINs are not lost.
+      setRows(failedRows.map(f => f.r));
+      setAddError(`Couldn't add ${failedRows.map(f => `row ${f.i + 1} (${f.why})`).join(', ')}. They are still in the form.`);
+      return;
+    }
     setRows([emptyRow()]);
     setAdding(false);
   }

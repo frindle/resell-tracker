@@ -3,6 +3,7 @@ import { writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { fetchPublicCapped } from '@/lib/safeFetch';
 
 const FILES_DIR = '/data/files';
 const TAG = 'delivery-photo';
@@ -52,13 +53,14 @@ export async function captureDeliveryPhoto(
     } else {
       // Path 1: signed URL the server can fetch (Amazon S3).
       if (!url || !/^https?:\/\//i.test(url)) return;
-      const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-      if (!res.ok) {
-        console.warn(`[${TAG}] order ${orderId} (${platform}): HTTP ${res.status} fetching photo`);
+      // The URL comes from the extension's import body: never let it reach internal addresses, and stop reading past the cap.
+      const got = await fetchPublicCapped(url, MAX_BYTES);
+      if (!got) {
+        console.warn(`[${TAG}] order ${orderId} (${platform}): photo fetch refused, failed or over ${MAX_BYTES} bytes`);
         return;
       }
-      ctype = res.headers.get('content-type') || 'image/jpeg';
-      buf = Buffer.from(await res.arrayBuffer());
+      ctype = got.contentType || 'image/jpeg';
+      buf = got.buf;
     }
 
     if (buf.length === 0) return;
