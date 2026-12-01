@@ -220,7 +220,7 @@ test('DIGEST_LINK_BASE adds link fields only when it is a bare http(s) origin', 
     return JSON.parse(String(f.calls[0].init.body));
   };
   const plain = { app: 'resell', day: '2026-11-15', lines: ['x'], needs_you: false };
-  assert.deepEqual(await body('http://10.0.0.5:3000'), { ...plain, link_base: 'http://10.0.0.5:3000', id_path: '/orders/{id}' });
+  assert.deepEqual(await body('http://192.0.2.5:3000'), { ...plain, link_base: 'http://192.0.2.5:3000', id_path: '/orders/{id}' });
   assert.deepEqual(await body('https://tracker.example/'), { ...plain, link_base: 'https://tracker.example', id_path: '/orders/{id}' });
   for (const bad of [undefined, '', 'http://h/x', 'javascript:x', 'ftp://h', 'http://h:99999x', 'tracker.example']) {
     assert.deepEqual(await body(bad), plain, String(bad));
