@@ -52,7 +52,7 @@ export function isExtensionAllowedPath(pathname: string): boolean {
   return EXTENSION_ALLOWED.some(p => pathname === p || pathname.startsWith(p + "/"));
 }
 
-export default async function middleware(req: NextRequest): Promise<NextResponse> {
+export default function middleware(req: NextRequest): NextResponse | Promise<NextResponse> {
   const { pathname } = req.nextUrl;
   const origin = req.headers.get('origin') ?? '';
   const hasExtensionHeader = req.headers.has('X-Extension-User-Id');
@@ -108,8 +108,7 @@ export default async function middleware(req: NextRequest): Promise<NextResponse
   }
 
   const uid = req.cookies.get('resell_uid')?.value;
-  // With SESSION_SECRET set the cookie must carry a valid signature, not merely exist.
-  if (!uid || !(await verifySessionCookie(uid, process.env.SESSION_SECRET))) {
+  const refuse = (): NextResponse => {
     if (pathname.startsWith('/api/')) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
@@ -119,8 +118,11 @@ export default async function middleware(req: NextRequest): Promise<NextResponse
     url.pathname = '/login';
     url.search = back === '/' ? '' : `?next=${encodeURIComponent(back)}`;
     return NextResponse.redirect(url);
-  }
-
+  };
+  if (!uid) return refuse();
+  // With SESSION_SECRET set the cookie must carry a valid signature, not merely exist.
+  const secret = process.env.SESSION_SECRET;
+  if (secret) return verifySessionCookie(uid, secret).then(ok => (ok ? NextResponse.next() : refuse()));
   return NextResponse.next();
 }
 
