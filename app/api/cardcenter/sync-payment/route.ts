@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting } from '@/lib/db';
 import { scheduleBooksReconcile } from '@/lib/books/service';
 import { getSessionUserId } from '@/lib/auth';
@@ -76,6 +77,7 @@ export async function POST(req: NextRequest) {
 
     return Response.json({ matched: amountByOrderId.size, total: payment.amount });
   } catch (e) {
+    reportRouteFailure('app/api/cardcenter/sync-payment/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

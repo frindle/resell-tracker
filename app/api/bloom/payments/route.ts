@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { bloomUser } from '@/lib/bloomRequest';
 import { addBloomRequest, loadPaymentView } from '@/lib/bloomPaymentService';
 
@@ -9,6 +10,7 @@ export async function GET() {
     if ('error' in who) return Response.json({ error: who.error }, { status: who.status });
     return Response.json(await loadPaymentView(who.userId));
   } catch (e) {
+    reportRouteFailure('app/api/bloom/payments/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -27,6 +29,7 @@ export async function POST(req: Request) {
     if ('error' in r) return Response.json({ error: r.error }, { status: r.status });
     return Response.json({ request: r.ok });
   } catch (e) {
+    reportRouteFailure('app/api/bloom/payments/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

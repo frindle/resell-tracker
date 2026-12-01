@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting } from '@/lib/db';
 import { scheduleBooksReconcile } from '@/lib/books/service';
 import { getSessionUserId } from '@/lib/auth';
@@ -703,6 +704,7 @@ async function importOrders(req: NextRequest) {
     },
   });
   } catch (e) {
+    reportRouteFailure('app/api/import/route.ts', e);
     console.error('[import] error:', e);
     return new Response(JSON.stringify({ error: String(e) }), {
       status: 500,

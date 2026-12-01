@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { bloomUser } from '@/lib/bloomRequest';
 
@@ -12,6 +13,7 @@ export async function GET() {
     });
     return Response.json({ configured: !!process.env.BLOOM_LEDGER_URL, invoices: rows });
   } catch (e) {
+    reportRouteFailure('app/api/bloom/invoices/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

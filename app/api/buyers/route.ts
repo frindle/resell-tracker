@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { NextRequest } from 'next/server';
 
@@ -30,6 +31,7 @@ export async function GET() {
     addresses: b.shippingRules.map(r => ({ id: r.id, label: r.label, pattern: r.pattern })),
   })));
   } catch (e) {
+    reportRouteFailure('app/api/buyers/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -40,6 +42,7 @@ export async function POST(req: NextRequest) {
   const buyer = await prisma.buyer.create({ data: { name: body.name } });
   return Response.json(buyer, { status: 201 });
   } catch (e) {
+    reportRouteFailure('app/api/buyers/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

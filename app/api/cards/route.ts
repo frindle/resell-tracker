@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { NextRequest } from 'next/server';
@@ -43,6 +44,7 @@ export async function GET() {
   const result = cards.map(c => ({ ...c, currentSpend: spendMap[c.id] ?? 0 }));
   return Response.json(result);
   } catch (e) {
+    reportRouteFailure('app/api/cards/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -96,6 +98,7 @@ export async function POST(req: NextRequest) {
   
   return Response.json(fullCard, { status: 201 });
   } catch (e) {
+    reportRouteFailure('app/api/cards/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

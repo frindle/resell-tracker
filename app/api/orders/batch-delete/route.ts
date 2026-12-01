@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { planBatchDelete } from '@/lib/bulkResult';
@@ -25,6 +26,7 @@ export async function POST(req: NextRequest) {
   }
   return Response.json({ deleted: count, results });
   } catch (e) {
+    reportRouteFailure('app/api/orders/batch-delete/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

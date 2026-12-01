@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { NextRequest } from 'next/server';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -67,6 +68,7 @@ export async function POST(req: NextRequest) {
     }
     return Response.json({ ok: true, saved: true, attachmentId: attachment.id });
   } catch (e) {
+    reportRouteFailure('app/api/extension/return-label/route.ts', e);
     console.error('[return-label] failed:', String(e).slice(0, 200));
     return Response.json({ error: 'failed' }, { status: 500 });
   }

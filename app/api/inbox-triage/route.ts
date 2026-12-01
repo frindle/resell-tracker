@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { promptJobsEnv } from '@/lib/promptJobs';
@@ -36,6 +37,7 @@ export async function GET() {
       rules,
     });
   } catch (e) {
+    reportRouteFailure('app/api/inbox-triage/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -90,6 +92,7 @@ export async function POST(req: NextRequest) {
     await prisma.inboxTriage.update({ where: { id }, data: { decision, decidedAt: new Date() } });
     return Response.json({ ok: true });
   } catch (e) {
+    reportRouteFailure('app/api/inbox-triage/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

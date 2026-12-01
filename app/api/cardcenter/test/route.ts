@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { ccApiFetch } from '@/lib/cardcenter';
@@ -64,6 +65,7 @@ export async function GET() {
 
     return Response.json(steps);
   } catch (e) {
+    reportRouteFailure('app/api/cardcenter/test/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

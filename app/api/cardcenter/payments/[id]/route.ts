@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { ccApiFetch, ccJson, CcPayment } from '@/lib/cardcenter';
@@ -44,6 +45,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const payment = await ccJson<CcPayment>(res, `Payments/${id}`);
     return Response.json(payment);
   } catch (e) {
+    reportRouteFailure('app/api/cardcenter/payments/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

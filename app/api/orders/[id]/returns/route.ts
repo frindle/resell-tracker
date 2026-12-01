@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { scheduleBooksReconcile } from '@/lib/books/service';
 import { getSessionUserId } from '@/lib/auth';
@@ -50,6 +51,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!ok) return Response.json({ error: 'Not found' }, { status: 404 });
     return Response.json(await payload(orderId));
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/returns/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -116,6 +118,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     await recalcAfterReturnChange(orderId);
     return Response.json(await payload(orderId));
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/returns/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -166,6 +169,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     await recalcAfterReturnChange(orderId);
     return Response.json(await payload(orderId));
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/returns/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -184,6 +188,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     await recalcAfterReturnChange(orderId);
     return Response.json(await payload(orderId));
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/returns/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

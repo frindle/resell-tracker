@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { parseLoanBody, summarizeLoan } from '@/lib/loans';
@@ -14,6 +15,7 @@ export async function GET() {
     const now = new Date();
     return Response.json(loans.map(l => ({ ...l, summary: summarizeLoan(l, now) })));
   } catch (e) {
+    reportRouteFailure('app/api/loans/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -31,6 +33,7 @@ export async function POST(req: NextRequest) {
     const loan = await prisma.loan.create({ data: { ...data, userId: userId ?? null } });
     return Response.json(loan, { status: 201 });
   } catch (e) {
+    reportRouteFailure('app/api/loans/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

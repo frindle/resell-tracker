@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { NextRequest } from 'next/server';
@@ -20,6 +21,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!(await ownedCard(id))) return Response.json({ error: 'Not found' }, { status: 404 });
     return Response.json(await prisma.cardRateHistory.findMany({ where: { cardId: parseInt(id) }, orderBy: { effectiveFrom: 'desc' } }));
   } catch (e) {
+    reportRouteFailure('app/api/cards/[id]/rates/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -47,6 +49,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     await syncCardRates(cardId);
     return Response.json(await prisma.cardRateHistory.findMany({ where: { cardId }, orderBy: { effectiveFrom: 'desc' } }), { status: 201 });
   } catch (e) {
+    reportRouteFailure('app/api/cards/[id]/rates/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -64,6 +67,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     await syncCardRates(cardId);
     return Response.json(await prisma.cardRateHistory.findMany({ where: { cardId }, orderBy: { effectiveFrom: 'desc' } }));
   } catch (e) {
+    reportRouteFailure('app/api/cards/[id]/rates/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

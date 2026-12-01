@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
@@ -37,6 +38,7 @@ export async function POST(req: NextRequest) {
     });
     return Response.json({ ok: true });
   } catch (e) {
+    reportRouteFailure('app/api/api-errors/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -57,6 +59,7 @@ export async function GET(req: NextRequest) {
     });
     return Response.json({ errors });
   } catch (e) {
+    reportRouteFailure('app/api/api-errors/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -73,6 +76,7 @@ export async function DELETE(req: NextRequest) {
     });
     return Response.json({ cleared: count });
   } catch (e) {
+    reportRouteFailure('app/api/api-errors/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
