@@ -97,7 +97,7 @@ test('list paginates with cursor and caps limit', async () => {
   assert.equal(r2.messages.length, 1);
   assert.equal(r2.complete, true);
   let seenLimit = 0;
-  const spy = { PULL_TOKEN: 'tok', ORDER_MAIL: { list: async o => { seenLimit = o.limit; return { keys: [], list_complete: true }; } } };
+  const spy = { PULL_TOKEN: 'tok', ORDER_MAIL: { get: async () => null, list: async o => { seenLimit = o.limit; return { keys: [], list_complete: true }; } } };
   await handleFetch(req('/messages?limit=5000'), spy);
   assert.equal(seenLimit, 100);
 });
