@@ -5,6 +5,7 @@
 import type { PackageDecision, ReservationLineIn } from './bfmrPackageMatch.ts';
 import { normTracking } from './bfmrLinkGuard.ts';
 import { canonicalBfmrTracking, findMissingBfmrId, type SubmitRow } from './bfmrSubmitFlow.ts';
+import { findMissingRestId } from './bfmrRestFlows.ts';
 
 export type AutoSubmitMode = 'off' | 'plan' | 'on';
 
@@ -21,6 +22,9 @@ export interface OrderFacts { locked: boolean; cancelled: boolean; hasRejectedIt
 export interface ReservationFacts {
   bfmrOrderId: string | null;
   myTrackerId: number | null;
+  /** REST writes target the line by these instead of myTrackerId */
+  reserveId?: string | null;
+  purchaseId?: string | null;
   status: string;
   /** tracking numbers already in BfmrSubmittedShipment for this reservation */
   submittedTrackings: string[];
@@ -37,6 +41,8 @@ export function planAutoSubmit(
   orders: ReadonlyMap<number, OrderFacts>,
   reservations: ReadonlyMap<number, ReservationFacts>,
   cap = MAX_RESERVATIONS_PER_RUN,
+  /** bfmr_write_transport is 'rest': the send needs reserveId + purchaseId, never myTrackerId (the web backfill that fills it is skipped then) */
+  restWrites = false,
 ): AutoSubmitPlan {
   const skips: PlanSkip[] = [];
   const rowsBy = new Map<number, { orderId: number; rows: SubmitRow[] }>();
@@ -60,7 +66,10 @@ export function planAutoSubmit(
     for (const a of d.allocations) {
       const r = reservations.get(a.reservationId);
       if (!r) { blocked = { reason: 'reservation not found', reservationId: a.reservationId }; break; }
-      const missing = findMissingBfmrId(r);
+      // Same id check as the send path (lib/bfmrSubmitReservation.ts) for the transport in use.
+      const missing = restWrites
+        ? findMissingRestId({ bfmrOrderId: r.bfmrOrderId, reserveId: r.reserveId ?? null, purchaseId: r.purchaseId ?? null })
+        : findMissingBfmrId(r);
       if (missing) { blocked = { reason: `reservation has no ${missing}`, reservationId: a.reservationId }; break; }
       if (!SUBMIT_STATUSES.has((r.status ?? '').toLowerCase().trim())) { blocked = { reason: `reservation status is "${r.status}"`, reservationId: a.reservationId }; break; }
       if (r.submittedTrackings.some(t => canonicalBfmrTracking(t) === canonicalBfmrTracking(d.trackingNumber))) {

@@ -93,6 +93,7 @@ const STOP = new Set(['apple', 'with', 'and', 'the', 'for', 'new', 'usb', 'charg
 const tokens = (s: string | null | undefined) =>
   new Set((s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length >= 3 && !STOP.has(w)));
 const ASIN_TOKEN = /^b0[a-z0-9]{8}$/;
+const YEAR_TOKEN = /^(19|20)\d{2}$/;
 
 /** The ASIN a BFMR name or deal title carries, upper-case, or null. */
 export function bfmrAsin(...names: (string | null | undefined)[]): string | null {
@@ -106,9 +107,13 @@ export function bfmrAsin(...names: (string | null | undefined)[]): string | null
 /** Does an Amazon item title name the same product as a BFMR item name? Needs distinctive-word overlap. */
 export function itemNamesAgree(amazonTitle: string, bfmrName: string | null | undefined): boolean {
   // BFMR names end in the ASIN; Amazon titles never contain it, so it is not a word to look for.
-  const want = new Set([...tokens(bfmrName)].filter(w => !ASIN_TOKEN.test(w)));
-  if (want.size === 0) return false;
   const have = tokens(amazonTitle);
+  // BFMR names often carry a model year that Amazon's title leaves out
+  // ("Fire TV Stick 4K Plus - 2025", order 1116). The year only counts when
+  // the title names a year of its own, and then it must be the same one.
+  const titleHasYear = [...have].some(w => YEAR_TOKEN.test(w));
+  const want = new Set([...tokens(bfmrName)].filter(w => !ASIN_TOKEN.test(w) && (titleHasYear || !YEAR_TOKEN.test(w))));
+  if (want.size === 0) return false;
   let shared = 0;
   for (const w of want) if (have.has(w)) shared++;
   // Model / size words (anything with a digit: 256gb, a3050, 11) must ALL appear:
@@ -223,7 +228,7 @@ export function matchPackages(packages: PackageIn[], reservations: ReservationLi
       let failed = false;
       for (const it of p.items) {
         const fams = new Set(lines.filter(l => itemMatchesLine(it, l)).map(famKey));
-        if (fams.size === 0) { manual(i, 'item_unmatched', `an item in this package matches no BFMR reservation on this order, so it cannot be tied to one`); failed = true; break; }
+        if (fams.size === 0) { manual(i, 'item_unmatched', `an item in this package (${it.asin ? `ASIN ${it.asin}, ` : ''}"${it.title.slice(0, 80)}") matches no BFMR reservation on this order, so it cannot be tied to one`); failed = true; break; }
         if (fams.size > 1) { manual(i, 'several_candidates', `an item in this package fits ${fams.size} different BFMR reservations; submit by hand`); failed = true; break; }
         const f = [...fams][0];
         perFam.set(f, (perFam.get(f) ?? 0) + it.quantity);
