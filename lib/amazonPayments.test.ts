@@ -57,6 +57,27 @@ test('a sign-in page gives no rows and the reason sign-in; the navbar form of a 
   assert.equal(ok.rows.length, 1);
 });
 
+test('order number or amount before the first card of a day: nothing is kept, reason layout', () => {
+  const orderFirst = page(`<div>November 20, 2026</div><div>Order #111-0000000-0000001</div>${row('1111', '-$40.00', '111-0000000-0000002')}`);
+  assert.deepEqual(parseAmazonPayments(orderFirst, NOW), { rows: [], reason: 'layout', skipped: 1 });
+  const amountFirst = 'November 20, 2026\n-$40.00\nVisa ending in 1111\nOrder #111-0000000-0000001\n-$25.00\nVisa ending in 1111\nOrder #111-0000000-0000002\n';
+  assert.equal(parseAmazonPayments(amountFirst, NOW).reason, 'layout');
+  assert.equal(parseAmazonPayments(amountFirst, NOW).rows.length, 0);
+});
+
+test('entities decode once: &amp;#36; stays text, &#36; is a dollar sign', () => {
+  const p = parseAmazonPayments(page(`<div>November 20, 2026</div><div><span>Visa ending in 1111</span><span>-&#36;40.00</span><span>Order #111-0000000-0000001</span></div>`), NOW);
+  assert.equal(p.rows[0]?.amountCents, 4000);
+  const q = parseAmazonPayments(page(`<div>November 20, 2026</div><div><span>Visa ending in 1111</span><span>-&amp;#36;40.00</span><span>Order #111-0000000-0000001</span></div>`), NOW);
+  assert.equal(q.rows.length, 0);
+});
+
+test('a long run of unclosed tags is read quickly', () => {
+  const t0 = performance.now();
+  parseAmazonPayments('<a'.repeat(200_000), NOW);
+  assert.ok(performance.now() - t0 < 1000);
+});
+
 test('plain text works as well as HTML, and an empty list says no-rows', () => {
   const p = parseAmazonPayments('November 20, 2026\nVisa ending in 4444\n-$12.34\nOrder #111-0000000-0000007\n', NOW);
   assert.equal(p.rows[0].amountCents, 1234);

@@ -21,19 +21,22 @@ test('split charges link to their order; ambiguous, late and manual rows are lef
   const acct = await prisma.bankAccount.create({ data: { userId, provider: 'ofx', providerAccountId: 'ofx:a1', name: 'Card', last4: '1111' } });
   const mk = (n: string) => prisma.order.create({ data: { userId, platform: 'Amazon', orderNumber: n, orderDate: new Date('2026-11-18T20:00:00Z'), cost: 100 } });
   const o1 = await mk('111-0000000-0000001'), o2 = await mk('111-0000000-0000002'), o3 = await mk('111-0000000-0000003');
-  const row = (id: string, cents: number, posted: string) =>
-    prisma.bankTransaction.create({ data: { userId, bankAccountId: acct.id, providerTxnId: id, source: 'ofx', postedDate: posted, amountCents: cents, description: 'AMAZON MKTPLACE PMTS' } });
+  const row = (id: string, cents: number, posted: string, description = 'AMAZON MKTPLACE PMTS') =>
+    prisma.bankTransaction.create({ data: { userId, bankAccountId: acct.id, providerTxnId: id, source: 'ofx', postedDate: posted, amountCents: cents, description } });
   const a = await row('a', -4000, '2026-11-21'), b = await row('b', -2550, '2026-11-22');
   const twin1 = await row('t1', -1000, '2026-11-22');   // two orders, same amount, one bank row: ambiguous
   const late = await row('late', -777, '2026-11-26');   // 6 days after the charge
   const manual = await row('man', -500, '2026-11-22');  // already linked by hand to another order
   await prisma.bankMatch.create({ data: { userId, txnId: manual.id, kind: 'order_charge', refId: o3.id, amountCents: 500, matchedBy: 'user' } });
   await prisma.bankTransaction.update({ where: { id: manual.id }, data: { matchStatus: 'matched' } });
-  const c = (orderNumber: string, chargedAt: string, amountCents: number, cardLast4 = '1111') => ({ userId, orderNumber, chargedAt, amountCents, cardLast4, status: 'charged' });
+  const again = await row('again', -500, '2026-11-23');  // same card and amount as o3's charge, whose row is the manual one
+  const other = await row('wm', -1234, '2026-11-22', 'WALMART.COM 8009256278');  // another merchant, same card, amount and days
+  const c =(orderNumber: string, chargedAt: string, amountCents: number, cardLast4 = '1111') => ({ userId, orderNumber, chargedAt, amountCents, cardLast4, status: 'charged' });
   await prisma.amazonCharge.createMany({ data: [
     c('111-0000000-0000001', '2026-11-20', 4000), c('111-0000000-0000001', '2026-11-21', 2550),
     c('111-0000000-0000001', '2026-11-21', 1000), c('111-0000000-0000002', '2026-11-21', 1000),
     c('111-0000000-0000002', '2026-11-20', 777), c('111-0000000-0000003', '2026-11-21', 500),
+    c('111-0000000-0000002', '2026-11-21', 1234),
   ] });
 
   await svc.runMatching(userId);
@@ -45,6 +48,8 @@ test('split charges link to their order; ambiguous, late and manual rows are lef
   assert.equal(byTxn.has(twin1.id), false);
   assert.equal(byTxn.has(late.id), false);
   assert.deepEqual([byTxn.get(manual.id)?.refId, byTxn.get(manual.id)?.matchedBy], [o3.id, 'user']);
+  assert.equal(byTxn.has(again.id), false);  // o3's one charge is used up by the manual link
+  assert.equal(byTxn.has(other.id), false);
   assert.equal(links.length, 3);
   void o2;
 

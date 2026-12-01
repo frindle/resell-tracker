@@ -28,13 +28,17 @@ do not retry in a loop, wait for the person to sign in or clear it.
 
 Under each date heading ("November 20, 2026"), each charge starts at its card ("Visa ending in 1234") and holds one amount
 and one order number (`111-0000000-0000001`). "Refund" in the row makes it `refunded`. A row naming several orders is
-skipped (counted in `skipped`). The real markup was not available to check: if fields come in another order, adjust the
-parser and its fixtures. Rows are unique on (order, day, amount, card, status), so re-captures are idempotent; two truly
+skipped (counted in `skipped`). The real markup was not available to check. If a day's text has an order number or an
+amount before its first card, the fields come in another order and cutting at cards would pair one row's amount with the
+next row's order, so the whole page is refused with `reason: "layout"` (nothing stored): adjust the parser and its
+fixtures to the real page then. Rows are unique on (order, day, amount, card, status), so re-captures are idempotent; two truly
 identical charges on one day collapse to one row, which only makes that pair ambiguous (no link).
 
 ## Linking (lib/amazonPaymentMatch.ts, lib/books/bank/amazonCharges.ts)
 
 In the bank matching pass, an open bank row links as an `order_charge` (matchedBy `auto:amazon_payment`) to the charge's
-order only when: same card last 4 (bank account's last4 or its card's), same amount, posted 0-3 days after the charge,
-and exactly one charge row fits the bank row and exactly one bank row fits the charge. Refund rows never link. Rows already
-linked by hand are never touched. Matching runs on every new bank row and whenever a capture adds new charge rows.
+order only when: the bank description is Amazon's (`AMZN` / `Amazon`), same card last 4 (bank account's last4 or its
+card's), same amount, posted 0-3 days after the charge, and exactly one charge row fits the bank row and exactly one bank
+row fits the charge. Refund rows never link. Rows already linked by hand are never touched. A charge whose bank row is
+already linked (any `order_charge` link of that amount on that order, by hand or automatic) is used up and never takes a
+second row; with two same-amount charges on one order, the earlier one is used up first. Matching runs on every new bank row and whenever a capture adds new charge rows.

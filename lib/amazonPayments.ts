@@ -8,8 +8,11 @@
 
 export type PaymentStatus = 'charged' | 'refunded';
 export type PaymentRow = { orderNumber: string; chargedAt: string; amountCents: number; cardLast4: string; status: PaymentStatus };
-/** checkpoint: captcha / "not a robot" / verification; sign-in: login page; no-rows: a normal page with no readable charge. */
-export type PaymentsReason = 'checkpoint' | 'sign-in' | 'no-rows';
+/**
+ * checkpoint: captcha / "not a robot" / verification; sign-in: login page; no-rows: a normal page with no readable charge;
+ * layout: an order number or amount comes before the first card of a day, so rows would pair the wrong fields (nothing kept).
+ */
+export type PaymentsReason = 'checkpoint' | 'sign-in' | 'no-rows' | 'layout';
 export type PaymentsParse = { rows: PaymentRow[]; reason: PaymentsReason | null; skipped: number };
 
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
@@ -27,7 +30,8 @@ export function htmlToText(html: string): string {
     .replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<\/(div|p|li|tr|h\d|section|span)>|<br\s*\/?>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/&#36;/g, '$')
+    // One pass, so "&amp;#36;" stays "&#36;" (decoding &amp; first would decode it twice).
+    .replace(/&(nbsp|#160|amp|#36);/g, (_, e: string) => (e === 'amp' ? '&' : e === '#36' ? '$' : ' '))
     .replace(/[ \t\f\v ]+/g, ' ')
     .replace(/ *\n[ \n]*/g, '\n')
     .trim();
@@ -58,7 +62,8 @@ export function paymentsBlock(text: string, html = ''): 'checkpoint' | 'sign-in'
  * one order, so it is counted in `skipped`. "Refund" in the row text makes it a refund; the amount is stored positive.
  */
 export function parseAmazonPayments(page: string, now: Date = new Date()): PaymentsParse {
-  const isHtml = /<\/?[a-z][\s\S]*>/i.test(page);
+  // A tag name followed by a space, "/" or ">": bounded per "<", so a page of "<a<a<a..." stays linear.
+  const isHtml = /<\/?[a-z][a-z0-9]*[\s/>]/i.test(page);
   const text = isHtml ? htmlToText(page) : page;
   const block = paymentsBlock(text, isHtml ? page : '');
   if (block) return { rows: [], reason: block, skipped: 0 };
@@ -74,10 +79,13 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
   }
   const rows: PaymentRow[] = [];
   const seen = new Set<string>();
-  let skipped = 0;
+  let skipped = 0, misordered = false;
   heads.forEach((h, i) => {
     const sec = text.slice(h.end, i + 1 < heads.length ? heads[i + 1].at : text.length);
     const starts = [...sec.matchAll(CARD_RE)];
+    // Rows are cut at each card. If an order number or an amount sits before the day's first card, the page puts those
+    // fields ahead of the card, and every cut would pair one row's card and amount with the next row's order.
+    if (starts.length && (new RegExp(ORDER_RE.source).test(sec.slice(0, starts[0].index!)) || AMOUNT_RE.test(sec.slice(0, starts[0].index!)))) misordered = true;
     starts.forEach((c, j) => {
       const seg = sec.slice(c.index!, j + 1 < starts.length ? starts[j + 1].index! : sec.length);
       const orders = [...new Set([...seg.matchAll(ORDER_RE)].map(o => o[1]))];
@@ -94,5 +102,6 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
       seen.add(key); rows.push(row);
     });
   });
+  if (misordered) return { rows: [], reason: 'layout', skipped: skipped + rows.length };
   return { rows, reason: rows.length ? null : 'no-rows', skipped };
 }

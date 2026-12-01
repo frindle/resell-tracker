@@ -1,7 +1,7 @@
 // Database side of the Amazon "Your Payments" links (matcher: lib/amazonPaymentMatch.ts). Runs inside the bank matching
 // pass (service.ts runMatchingInner), which only sees rows that are still open, so a manual link is never touched.
 import { prisma } from '../../db';
-import { matchAmazonCharges } from '../../amazonPaymentMatch.ts';
+import { matchAmazonCharges, unusedCharges } from '../../amazonPaymentMatch.ts';
 import type { MatchTxn, MatchAccount, CardLastFours } from '../match.ts';
 
 export type AmazonPick = { txnId: number; orderId: number; amountCents: number };
@@ -22,14 +22,22 @@ export async function amazonPaymentPicks(
     select: { id: true, orderNumber: true },
   });
   const orderOf = new Map(orderRows.map(o => [o.orderNumber, o.id]));
-  const usable = charges.filter(c => { const id = orderOf.get(c.orderNumber); return id != null && !coveredOrders.has(id); });
+  const open = charges.filter(c => { const id = orderOf.get(c.orderNumber); return id != null && !coveredOrders.has(id); });
+  if (!open.length) return [];
+  // Charges whose bank row is already linked are used up (lib/amazonPaymentMatch.ts unusedCharges).
+  const numberOf = new Map(orderRows.map(o => [o.id, o.orderNumber]));
+  const links = await prisma.bankMatch.findMany({
+    where: { userId, kind: 'order_charge', refId: { in: [...new Set(open.map(c => orderOf.get(c.orderNumber)!))] } },
+    select: { refId: true, amountCents: true },
+  });
+  const usable = unusedCharges(open, links.map(l => ({ orderNumber: numberOf.get(l.refId)!, amountCents: l.amountCents })));
   const acctById = new Map(accounts.map(a => [a.id, a]));
   const last4sOf = (accountId: number): string[] => {
     const a = acctById.get(accountId);
     if (!a) return [];
     return [...new Set([...(a.last4 ? [a.last4] : []), ...(a.creditCardId != null ? [...(lastFours.get(a.creditCardId) ?? [])] : [])])];
   };
-  const bank = txns.map(t => ({ id: t.id, postedDate: t.postedDate, amountCents: t.amountCents, last4s: last4sOf(t.accountId) }));
+  const bank = txns.map(t => ({ id: t.id, postedDate: t.postedDate, amountCents: t.amountCents, description: t.description, last4s: last4sOf(t.accountId) }));
   const byId = new Map(usable.map(c => [c.id, c]));
   return matchAmazonCharges(usable, bank).map(l => ({
     txnId: l.txnId, orderId: orderOf.get(byId.get(l.chargeId)!.orderNumber)!, amountCents: byId.get(l.chargeId)!.amountCents,
