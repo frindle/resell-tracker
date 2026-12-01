@@ -63,11 +63,13 @@ export async function POST(req: NextRequest) {
 
   const uid = auth.userId;
   const len = Number(req.headers.get('content-length') ?? 0);
-  if (len > MAX_BYTES * 10) return fail('upload too large', 413);
+  const ctype = (req.headers.get('content-type') ?? '').toLowerCase();
+  // A raw body is one photo, so it gets the one-photo cap before anything is buffered; a form gets a few photos' worth.
+  const isForm = ctype.startsWith('multipart/form-data');
+  if (len > (isForm ? MAX_BYTES * 4 : MAX_BYTES)) return fail('upload too large', 413);
 
   let capturedAt = parseDate(req.headers.get('x-captured-at')) ?? parseDate(req.nextUrl.searchParams.get('capturedAt'));
   const files: { buffer: Buffer; name: string; type: string }[] = [];
-  const ctype = (req.headers.get('content-type') ?? '').toLowerCase();
 
   if (ctype.startsWith('multipart/form-data')) {
     const form = await req.formData();

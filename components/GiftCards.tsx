@@ -139,9 +139,10 @@ function ReservationPanel({ cards, orderId, onReserved }: {
     if (!confirm(`Cancel reservation #${reservationId}? This cannot be undone.`)) return;
     setCancelling(reservationId);
     try {
-      await fetch(`/api/cardcenter/reservations/${reservationId}`, { method: 'DELETE' });
+      const res = await fetch(`/api/cardcenter/reservations/${reservationId}`, { method: 'DELETE' });
+      if (!res.ok) { setFulfillError(`Couldn't cancel reservation #${reservationId} (HTTP ${res.status}). It is still open.`); return; }
       setOpenReservations(prev => prev?.filter(r => r.id !== reservationId) ?? null);
-    } catch { /* non-fatal */ } finally {
+    } catch { setFulfillError(`Couldn't cancel reservation #${reservationId}: network error. It may still be open.`); } finally {
       setCancelling(null);
     }
   }
@@ -525,16 +526,16 @@ export default function GiftCards({ orderId }: { orderId: number }) {
 
   async function clearReservation(groupCards: GiftCard[]) {
     if (!confirm('Clear the stale reservation link? You can create a new reservation after.')) return;
-    await Promise.all(groupCards.map(c =>
+    const results = await Promise.all(groupCards.map(c =>
       fetch(`/api/orders/${orderId}/gift-cards`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ cardId: c.id, ccReservationId: null, ccSubmissionId: null }),
-      })
+      }).then(r => ({ id: c.id, ok: r.ok })).catch(() => ({ id: c.id, ok: false }))
     ));
-    setCards(prev => prev.map(c =>
-      groupCards.some(g => g.id === c.id) ? { ...c, ccReservationId: null, ccSubmissionId: null } : c
-    ));
+    const cleared = new Set(results.filter(r => r.ok).map(r => r.id));
+    if (cleared.size < groupCards.length) setFulfillResError(`Couldn't clear the reservation link on ${groupCards.length - cleared.size} card(s).`);
+    setCards(prev => prev.map(c => cleared.has(c.id) ? { ...c, ccReservationId: null, ccSubmissionId: null } : c));
   }
 
   async function submitToCardCenter() {
