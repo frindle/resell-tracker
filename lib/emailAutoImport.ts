@@ -31,6 +31,7 @@ import { repriceCommitmentOrders, previewCommitmentReprice, notifyPriceChange, w
 import { loopbackPost } from '@/lib/autoSync';
 import { applyWalmartReturnLabels } from '@/lib/walmartReturnLabelDb';
 import { queueAmazonReturnLabelFetches } from '@/lib/amazonReturnLabelDb';
+import { applyAmazonReturnEvents } from '@/lib/amazonReturnEventDb';
 import { ingestEgiftEmails, sweepEgiftScrapes } from '@/lib/egiftIngestDb';
 import { recordRemittanceEmails } from '@/lib/remittanceRun';
 import { backfillEgiftFromArchive, egiftBackfillLine, EGIFT_BACKFILL_KEY } from '@/lib/egiftBackfill';
@@ -867,6 +868,8 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     } catch (e) {
       console.error('[amazon-return-label] failed:', String(e).slice(0, 160));
     }
+    // Return started / drop-off / refund emails become OrderReturn rows; a refunded Darkbloom purchase follows into bloom-ledger.
+    await applyAmazonReturnEvents(emails).catch(e => console.error('[amazon-return-event] failed:', String(e).slice(0, 160)));
     // Links saved while no recipient address was known: queue them once one is set.
     await sweepEgiftScrapes().catch(() => undefined);
     await alertHeld(plan.held, userIds);
