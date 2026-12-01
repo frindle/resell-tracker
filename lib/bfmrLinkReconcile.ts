@@ -32,6 +32,8 @@ export interface BfmrLinkLike {
   reserveId?: string | null;
   /** Optional quantity from the OrderBfmrLink row (Int). */
   quantity?: number | null;
+  /** Optional reservation quantity. When known, an untracked link is only a phantom parent if it would push the reservation's linked units past this; a partial-ship remainder fits and is kept. */
+  reservationQty?: number | null;
   /** Optional lastSyncedAt from the BfmrReservation row (DateTime). */
   lastSyncedAt?: string | Date | null;
 }
@@ -43,12 +45,23 @@ export function selectCanonicalBfmrLinks<T extends BfmrLinkLike>(links: T[]): T[
   //    drop that reservation's no-tracking "parent" link(s) -- superseded by
   //    the split. A reservation with NO tracked link keeps its no-tracking
   //    link (an un-split reservation must NOT be emptied).
-  const reservationsWithTracked = new Set<number>();
+  const trackedUnits = new Map<number, number>();
+  const untrackedUnits = new Map<number, number>();
   for (const l of links) {
-    if (normalize(l.trackingNumber)) reservationsWithTracked.add(l.reservationId);
+    const m = normalize(l.trackingNumber) ? trackedUnits : untrackedUnits;
+    m.set(l.reservationId, (m.get(l.reservationId) ?? 0) + (l.quantity ?? 0));
   }
+  // The untracked link is the stale parent unless the reservation's quantity
+  // is known and the tracked units plus this untracked remainder still fit in
+  // it (1 of 3 units shipped leaves a legitimate 2-unit untracked remainder).
+  const isSupersededParent = (l: T): boolean => {
+    if (!trackedUnits.has(l.reservationId)) return false;
+    const resQty = l.reservationQty;
+    if (resQty == null || l.quantity == null) return true;
+    return (trackedUnits.get(l.reservationId) ?? 0) + (untrackedUnits.get(l.reservationId) ?? 0) > resQty;
+  };
   const parentDropped = links.filter(
-    (l) => !reservationsWithTracked.has(l.reservationId) || normalize(l.trackingNumber),
+    (l) => normalize(l.trackingNumber) || !isSupersededParent(l),
   );
 
   // 2. Group the surviving tracked links by normalized trackingNumber and

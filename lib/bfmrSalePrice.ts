@@ -149,7 +149,7 @@ export async function recalcBfmrSalePrice(orderId: number, opts: { respectLock?:
   // Then drop links on a tracking the order never had (order 943).
   const links = dropOffOrderTracking(
     selectCanonicalBfmrLinks(
-      ownedLinks.map(l => ({ ...l, reservationTracking: l.reservation.trackingNumber, reserveId: l.reservation.reserveId, lastSyncedAt: l.reservation.lastSyncedAt })),
+      ownedLinks.map(l => ({ ...l, reservationTracking: l.reservation.trackingNumber, reserveId: l.reservation.reserveId, reservationQty: l.reservation.qty, lastSyncedAt: l.reservation.lastSyncedAt })),
     ),
     order?.trackingNumbers,
     l => l.trackingNumber,

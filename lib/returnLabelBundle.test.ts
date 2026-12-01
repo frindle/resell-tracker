@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
-import { bundleReturnLabelPdf, labelImageType, partToPng, labelBox, layoutExtras, PAGE, LABEL_SIZE, HAZMAT_WIDTH } from './returnLabelBundle.ts';
+import { qrForStorage, bundleReturnLabelPdf, labelImageType, partToPng, labelBox, layoutExtras, PAGE, LABEL_SIZE, HAZMAT_WIDTH } from './returnLabelBundle.ts';
 
 const solid = (width: number, height: number, format: 'gif' | 'png' | 'jpeg') =>
   sharp({ create: { width, height, channels: 3, background: { r: 0, g: 0, b: 0 } } })[format]().toBuffer();
@@ -88,4 +88,16 @@ test('no carrier label, or a part that is not an image, is refused', async () =>
     bundleReturnLabelPdf([{ role: 'label', bytes: await solid(10, 10, 'gif') }, { role: 'other' as never, bytes: await solid(4, 4, 'png') }]),
     /unknown label part/,
   );
+});
+
+test('qrForStorage: PNG and JPEG unchanged, GIF becomes PNG, others refused', async () => {
+  const png = await solid(4, 4, 'png');
+  const jpg = await solid(4, 4, 'jpeg');
+  const gif = await solid(4, 4, 'gif');
+  assert.deepEqual((await qrForStorage(png)).bytes, png);
+  assert.equal((await qrForStorage(jpg)).mime, 'image/jpeg');
+  const g = await qrForStorage(gif);
+  assert.equal(g.mime, 'image/png');
+  assert.equal(labelImageType(g.bytes), 'image/png');
+  await assert.rejects(() => qrForStorage(Buffer.from('%PDF-1.4')));
 });

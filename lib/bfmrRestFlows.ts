@@ -13,6 +13,43 @@ export class RestNotSubmittedError extends Error {
   }
 }
 
+/**
+ * BFMR accepted some tracker rows and rejected others. `accepted` are the
+ * input rows BFMR is known to hold, so the caller can record them and a retry
+ * resubmits only the rest instead of posting the accepted rows again.
+ */
+export class RestPartialAcceptError extends Error {
+  accepted: { qty: number; trackingNumber: string }[];
+  constructor(message: string, accepted: { qty: number; trackingNumber: string }[]) {
+    super(message);
+    this.name = 'RestPartialAcceptError';
+    this.accepted = accepted;
+  }
+  static is(e: unknown): e is RestPartialAcceptError {
+    return e instanceof RestPartialAcceptError;
+  }
+}
+
+/**
+ * Which input rows did BFMR accept? Decided only from evidence in the reply: a
+ * row counts as accepted when its tracking number appears in a valid item, or,
+ * when valid items carry no tracking, when it is absent from invalid items that
+ * do. With no such evidence nothing is claimed (the caller then records nothing).
+ */
+export function acceptedRowsFromPartial(
+  rows: { qty: number; trackingNumber: string }[],
+  valid: unknown[],
+  invalid: unknown[],
+): { qty: number; trackingNumber: string }[] {
+  const mentions = (items: unknown[], t: string) => JSON.stringify(items).toUpperCase().includes(canon(t));
+  // A row with no tracking number can never be shown to be accepted.
+  const named = rows.filter((r) => canon(r.trackingNumber) !== '');
+  const any = (items: unknown[]) => named.some((r) => mentions(items, r.trackingNumber));
+  if (any(valid)) return named.filter((r) => mentions(valid, r.trackingNumber));
+  if (any(invalid)) return named.filter((r) => !mentions(invalid, r.trackingNumber));
+  return [];
+}
+
 export type RestReservation = {
   reserveId: string | null;
   purchaseId: string | null;
@@ -84,7 +121,10 @@ export async function submitReservationRest(
     throw new RestNotSubmittedError('BFMR rejected: ' + JSON.stringify(invalid).slice(0, 300));
   }
   if (invalid.length > 0) {
-    throw new Error('BFMR partially accepted: ' + JSON.stringify(invalid).slice(0, 300));
+    throw new RestPartialAcceptError(
+      'BFMR partially accepted: ' + JSON.stringify(invalid).slice(0, 300),
+      acceptedRowsFromPartial(rows, valid, invalid),
+    );
   }
   return { valid };
 }

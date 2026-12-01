@@ -7,6 +7,7 @@ import { collectRejectedItems } from '@/lib/bfmrRejected';
 import { getShipmentStatus, deriveBfmrStatus, BFMR_STATUS_RANK, computeBfmrPaidRollup } from '@/lib/bfmr';
 import { NextRequest } from 'next/server';
 import { createOrderOnce } from '@/lib/orderCreateOnce';
+import { mergeGroupsByTracking } from '@/lib/bfmrGroupMerge';
 import { getReturnableLines, recalcAfterReturnChange } from '@/lib/orderReturns';
 import { bfmrSyncBuyerMismatch } from '@/lib/buyerMismatch';
 import { bfmrOwnsPayout } from '@/lib/groupPayoutOwnership';
@@ -125,32 +126,11 @@ export async function POST(req: NextRequest) {
   // order number match in the DB — meaning they're truly the same order split across
   // BFMR entries. If either group already has a matched DB order, the tracking is shared
   // between two distinct real orders and they must stay separate.
-  const trackingToGroupKey = new Map<string, string>();
-  // Every group carrying a tracking (one box can ship several orders, 759/772).
-  const trackingToGroupKeys = new Map<string, string[]>();
-  const mergedGroupKeys = new Set<string>();
-  for (const [norm, group] of grouped) {
-    for (const item of group) {
-      const t = normalize(item.tracking_number as string);
-      if (!t) continue;
-      const keys = trackingToGroupKeys.get(t);
-      if (!keys) trackingToGroupKeys.set(t, [norm]);
-      else if (!keys.includes(norm)) keys.push(norm);
-      const existing = trackingToGroupKey.get(t);
-      if (existing && existing !== norm) {
-        const hasOwnMatch = existingByNorm.has(norm);
-        const existingHasDirect = existingByNorm.has(existing);
-        // Only merge when neither group has its own DB order — shared tracking across
-        // two real orders (each with a DB match) must never be collapsed into one group.
-        if (!hasOwnMatch && !existingHasDirect) {
-          grouped.get(existing)!.push(...group);
-          mergedGroupKeys.add(norm);
-        }
-      } else {
-        trackingToGroupKey.set(t, norm);
-      }
-    }
-  }
+  const { trackingToGroupKey, trackingToGroupKeys, mergedGroupKeys } = mergeGroupsByTracking(
+    grouped,
+    item => normalize(item.tracking_number as string),
+    key => existingByNorm.has(key),
+  );
   for (const key of mergedGroupKeys) grouped.delete(key);
 
   // Pre-compute which tracking numbers are "claimed" by groups that have a direct DB

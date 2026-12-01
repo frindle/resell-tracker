@@ -792,6 +792,8 @@ export function matchRules(txns: MatchTxn[], rules: MatchRuleIn[], mappedAccount
         .sort((x, y) => Math.abs(dayDiff(t.postedDate, x.postedDate)) - Math.abs(dayDiff(t.postedDate, y.postedDate)) || x.id - y.id)[0];
       if (partner) { used.add(partner.id); hits.push({ ...hit, partnerId: partner.id }); }
     }
+    // A row that already has its hit must not be picked later as another row's transfer partner.
+    if (hits.length > 0 && hits[hits.length - 1].txnId === t.id) used.add(t.id);
   }
   return hits;
 }

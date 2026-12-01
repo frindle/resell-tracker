@@ -25,7 +25,8 @@ export function startBooks() {
     const day = `${g('year')}-${g('month')}-${g('day')}`;
     if (Number(g('hour')) >= 6 && day !== lastTallyDay) {
       lastTallyDay = day;
-      tallyAllUsers().catch(e => console.error('[books] tally:', e));
+      // A failed run clears the mark so the next 10-minute tick retries instead of waiting for tomorrow.
+      tallyAllUsers().catch(e => { lastTallyDay = ''; console.error('[books] tally:', e); });
     }
     syncAllBankUsers().catch(e => console.error('[books] bank sync:', e instanceof Error ? e.message : 'error'));
   };

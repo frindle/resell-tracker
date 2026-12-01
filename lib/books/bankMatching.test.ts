@@ -505,3 +505,10 @@ test('rules: transfer_to links an open opposite row on that account (exact amoun
   assert.deepEqual(matchRules([out, { ...inn, accountId: 1 }], [r], new Set([2, 3])), []);
   assert.deepEqual(matchRules([out, { ...inn, amountCents: -5000 }], [r], new Set([2, 3])), []);
 });
+
+test('rules: a row that already got its own hit is not taken as another row\'s transfer partner (finding 8)', () => {
+  const personal = tx({ id: 10, accountId: 2, amountCents: -5000, postedDate: '2027-02-10', description: 'ACME personal' });
+  const xfer = tx({ id: 11, accountId: 3, amountCents: 5000, postedDate: '2027-02-10', description: 'XFER in' });
+  const hits = matchRules([personal, xfer], [rule({ id: 1, pattern: 'personal', action: 'personal' }), rule({ id: 2, pattern: 'xfer', action: 'transfer_to:2' })], new Set([2, 3]));
+  assert.deepEqual(hits, [{ txnId: 10, ruleId: 1, action: 'personal' }]);
+});
