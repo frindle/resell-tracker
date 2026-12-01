@@ -165,14 +165,18 @@ function groupMail(subject: string, body: string): string {
   ].join('\r\n');
 }
 
+// A notice nobody will write a parser for, so these two tests outlive the parsers that later fixes add.
+const UNKNOWN_SUBJECT = 'Warehouse closed on Friday';
+const UNKNOWN_BODY = 'Hi Sam,\n\nOur warehouse is closed this Friday. Deliveries resume Monday.\n';
+
 test('buying-group mail no parser reads is handed to onUnparsed and still not imported', async () => {
   const seen: UnparsedGroupMail[] = [];
   const opts = { shared: true, bgReceipts: true, noise: true, onUnparsed: (m: UnparsedGroupMail) => { seen.push(m); } };
-  assert.equal(await parseRawOrderEmail(groupMail(SUBJECT, BODY), 'k-action', opts), null);
+  assert.equal(await parseRawOrderEmail(groupMail(UNKNOWN_SUBJECT, UNKNOWN_BODY), 'k-action', opts), null);
   assert.equal(seen.length, 1);
   assert.equal(seen[0].group, 'buyinggroup');
-  assert.equal(seen[0].subject, SUBJECT);
-  assert.match(seen[0].body, /upload tracking/);
+  assert.equal(seen[0].subject, UNKNOWN_SUBJECT);
+  assert.match(seen[0].body, /warehouse is closed/);
   assert.equal(seen[0].date?.toISOString(), '2026-11-30T03:05:10.000Z');
   // A sign-in code is account mail: read elsewhere, never reported.
   assert.equal(await parseRawOrderEmail(groupMail('Your sign-in code', 'Your verification code is 123456'), 'k-code', opts), null);
@@ -186,6 +190,6 @@ test('mail a group parser does read, and callers that did not ask for group noti
     '<html><body><p>Price change scheduled on: CM-1000000001,<br>New price will be: 599.00<br>New comission will be: 2.00<br>On Nov. 23, 2026, 4 a.m..</p></body></html>');
   const r = await parseRawOrderEmail(priceChange, 'k-price', { shared: true, bgReceipts: true, onUnparsed });
   assert.ok(r?.bgPriceChange);
-  assert.equal(await parseRawOrderEmail(groupMail(SUBJECT, BODY), 'k-action2', { shared: true, onUnparsed }), null);
+  assert.equal(await parseRawOrderEmail(groupMail(UNKNOWN_SUBJECT, UNKNOWN_BODY), 'k-action2', { shared: true, onUnparsed }), null);
   assert.equal(seen.length, 0);
 });
