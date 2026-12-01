@@ -30,6 +30,10 @@ export const PLAN2_CAPS = {
   fetchBytes: 4 * 1024 * 1024,
   /** All files in one result post. */
   postBytes: 24 * 1024 * 1024,
+  /** The text of a post step's data (files are counted apart). */
+  postData: 256 * 1024,
+  /** The JSON body of a fetch step. */
+  fetchBody: 64 * 1024,
 } as const;
 export const DEFAULT_IMAGE_BYTES = 5 * 1024 * 1024;
 
@@ -41,12 +45,29 @@ export const PLAN2_ENDPOINTS: Readonly<Record<string, string>> = { result: '/api
 /** Clicks refuse an element whose text, label or value matches these (money, destructive and auth controls). */
 export const BASE_DENY_WORDS: readonly string[] = [
   'place order', 'place your order', 'buy now', 'buy', 'pay', 'pay now', 'checkout', 'check out', 'transfer', 'withdraw', 'send money',
-  'delete', 'cancel order', 'sign out', 'sign off', 'log out', 'logout',
+  'delete', 'cancel order', 'sign out', 'sign off', 'log out', 'logout', 'log off', 'logoff', 'signout', 'sign-out',
 ];
 const escapeWord = (w: string): string => w.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
 /** The deny regex source for a plan: the bundled words plus the plan's own. */
 export function denySource(extra: readonly string[] = []): string {
   return `\\b(?:${[...BASE_DENY_WORDS, ...extra].map(escapeWord).join('|')})\\b`;
+}
+/**
+ * A URL a plan may not navigate to or fetch: its path and query, read as words (separators and camelCase split,
+ * percent-escapes decoded), match the deny words (a GET sign-out or cancel link is as bad as a click on one).
+ * The host is not read, so a host like pay.example.com is judged by what is asked of it. An empty or unparsable url is denied.
+ */
+export function urlDenied(url: string, extra: readonly string[] = []): boolean {
+  let u: URL;
+  try { u = new URL(url); } catch { return true; }
+  return textDenied(`${u.pathname} ${u.search}`, extra);
+}
+/** Free text (a request body) read as words against the deny words. */
+export function textDenied(text: string, extra: readonly string[] = []): boolean {
+  let t = text;
+  try { t = decodeURIComponent(text.replace(/\+/g, ' ')); } catch { /* use the raw text */ }
+  t = t.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_/.=&?:;,{}[\]"'%]+/g, ' ');
+  return new RegExp(denySource(extra), 'i').test(t);
 }
 export function clickDenied2(text: string, extra: readonly string[] = []): boolean {
   return new RegExp(denySource(extra), 'i').test(text);
@@ -56,8 +77,10 @@ export function fillDenied(attrs: { type?: string; autocomplete?: string; name?:
   const t = (attrs.type ?? '').toLowerCase();
   const ac = (attrs.autocomplete ?? '').toLowerCase();
   const nm = `${attrs.name ?? ''} ${attrs.id ?? ''}`.toLowerCase();
-  return t === 'password' || /(^|\s)cc-/.test(ac) || /(card.?n(um|o)|cc.?num|cvv|cvc|security.?code)/.test(nm);
+  return t === 'password' || /(^|\s)cc-/.test(ac) || FILL_DENY_NAME.test(nm);
 }
+/** Field names that mean a payment card (number, code, expiry, holder, verification number). Repeated inline in plan2Page.ts. */
+export const FILL_DENY_NAME = /(card.?n(um|o)|cc.?num|cvv|cvc|cvn|security.?code|verification.?(num|code)|credit.?card|card.?(ver|code|exp|holder))/;
 
 // ---- host rules ----
 
@@ -330,7 +353,12 @@ function step(raw: unknown, ctx: Ctx, depth: { each: number; loop: number }): vo
   const d = raw.do;
   if (typeof d !== 'string' || !(STEP_NAMES as readonly string[]).includes(d)) return bad(`${w}: unknown step "${String(d).slice(0, 40)}"`);
   ctx.used.add(d);
-  const into = (k = 'into'): void => { ctx.vars.add(name(raw[k], `${w}.${k}`)); };
+  const into = (k = 'into'): void => {
+    const n = name(raw[k], `${w}.${k}`);
+    // A page value must never take an input's name: fill and select values come from inputs only.
+    if (ctx.inputs.has(n)) bad(`${w}.${k} "${n}" is also an input name`);
+    ctx.vars.add(n);
+  };
   const elseCode = (): void => { if ('else' in raw) code(raw.else, `${w}.else`); };
   const optional = (): void => { if ('optional' in raw) bool(raw.optional, `${w}.optional`); };
   switch (d) {
@@ -481,6 +509,7 @@ function step(raw: unknown, ctx: Ctx, depth: { each: number; loop: number }): vo
       if (!ctx.vars.has(src.split('.')[0]) && !ctx.inputs.has(src.split('.')[0])) bad(`${w}.in names "${src}", which is not set before this step`);
       int(raw.max, `${w}.max`, 1, PLAN2_CAPS.each);
       const as = name(raw.as, `${w}.as`);
+      if (ctx.inputs.has(as)) bad(`${w}.as "${as}" is also an input name`);
       ctx.vars.add(as);
       block(raw.steps, `${w}.steps`, ctx, { each: depth.each + 1, loop: depth.loop + 1 });
       return;
@@ -630,9 +659,6 @@ function checkPlan2(raw: unknown): void {
   if (!Array.isArray(raw.steps) || !raw.steps.length) return bad('steps must be a non-empty list');
   const ctx: Ctx = { ids: new Set(), inputs, vars: new Set(), hosts, used: new Set(), count: 0 };
   for (const s of raw.steps as unknown[]) step(s, ctx, { each: 0, loop: 0 });
-  // Steps a newer interpreter adds must be listed in needs, so an older extension can tell it cannot run the plan.
-  const needs = new Set((raw.needs as string[] | undefined) ?? []);
-  void needs;
 }
 
 /** Checks one format-2 plan. Pure: ok, or the first reason it is not acceptable. */

@@ -474,27 +474,6 @@ export function parseNegotiation(search: string): { interp: number | null; steps
   return { interp, steps };
 }
 
-function stepsUsed(steps: unknown, out: Set<string>): void {
-  if (!Array.isArray(steps)) return;
-  for (const s of steps) {
-    if (!isObj(s)) continue;
-    if (typeof s.do === 'string') out.add(s.do);
-    stepsUsed(s.then, out); stepsUsed(s.else, out); stepsUsed(s.steps, out);
-  }
-}
-
-/** Why a plan cannot run on an extension that negotiated `neg`, or null. An extension that sent nothing is assumed able. */
-export function planUnavailableFor(plan: Plan2, neg: { interp: number | null; steps: string[] }): string | null {
-  if (neg.interp != null && plan.minInterpreter != null && plan.minInterpreter > neg.interp) return `needs interpreter ${plan.minInterpreter}`;
-  if (neg.steps.length) {
-    const used = new Set<string>();
-    stepsUsed(plan.steps, used);
-    const missing = [...used].filter(s => !neg.steps.includes(s)).slice(0, 3);
-    if (missing.length) return `needs ${missing.join(', ')}`;
-  }
-  return null;
-}
-
 // ---- serving ----
 
 export type LoadedPlans =

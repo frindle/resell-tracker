@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePlanResult, dispatchPlanResult, amazonReturnLabelRequest, MAX_RESULT_FILES, type PlanResultRegistry } from './planResult.ts';
+import { parsePlanResult, dispatchPlanResult, amazonReturnLabelRequest, checkAmazonLabelCommand, readTextCapped, MAX_RESULT_FILES, type PlanResultRegistry } from './planResult.ts';
 
 const B64 = Buffer.from('abc').toString('base64');
 const good = (over: Record<string, unknown> = {}) => ({
@@ -71,4 +71,41 @@ test('amazonReturnLabelRequest maps files to parts and drops unknown roles', () 
     parts: [{ role: 'qr', data: B64 }, { role: 'page', data: B64 }],
   });
   assert.equal('returnTracking' in amazonReturnLabelRequest({ orderId: 1, rmaId: 'x', returnTracking: null }, []), false);
+});
+
+const LABEL_URL = 'https://www.amazon.com/spr/returns/label/0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f?rmaId=QxTestAbcRRMA';
+const cmd = (over: Record<string, unknown> = {}, type = 'FETCH_RETURN_LABEL', status = 'running') =>
+  ({ type, status, payload: JSON.stringify({ orderId: 7, store: 'amazon', rmaId: 'QxTestAbcRRMA', labelUrl: LABEL_URL, ...over }) });
+const DATA = { orderId: 7, rmaId: 'QxTestAbcRRMA' };
+
+test('checkAmazonLabelCommand accepts a matching running label command, mapped or RUN_PLAN', () => {
+  assert.equal(checkAmazonLabelCommand(cmd(), DATA), null);
+  const run = { type: 'RUN_PLAN', status: 'running', payload: JSON.stringify({ plan: 'amazonReturnLabel', inputs: { orderId: 7, rmaId: 'QxTestAbcRRMA', labelUrl: LABEL_URL } }) };
+  assert.equal(checkAmazonLabelCommand(run, DATA), null);
+});
+
+test('checkAmazonLabelCommand refuses a missing or idle command, a store other than amazon, and any id or url mismatch', () => {
+  assert.match(checkAmazonLabelCommand(null, DATA) ?? '', /unknown command/);
+  assert.match(checkAmazonLabelCommand(cmd({}, 'FETCH_RETURN_LABEL', 'done'), DATA) ?? '', /not running/);
+  assert.match(checkAmazonLabelCommand(cmd({}, 'SYNC_AMAZON'), DATA) ?? '', /not a label command/);
+  assert.match(checkAmazonLabelCommand(cmd({ store: 'walmart' }), DATA) ?? '', /store/);
+  assert.match(checkAmazonLabelCommand(cmd(), { ...DATA, rmaId: 'OtherRmaId99' }) ?? '', /rmaId does not match/);
+  assert.match(checkAmazonLabelCommand(cmd(), { ...DATA, orderId: 8 }) ?? '', /orderId does not match/);
+  assert.match(checkAmazonLabelCommand(cmd({ labelUrl: LABEL_URL.replace('QxTestAbcRRMA', 'OtherRmaId99') }), DATA) ?? '', /rmaId mismatch/);
+  assert.match(checkAmazonLabelCommand(cmd({ labelUrl: LABEL_URL + '&rmaId=OtherRmaId99' }), DATA) ?? '', /rmaId mismatch/);
+  assert.match(checkAmazonLabelCommand(cmd({ labelUrl: LABEL_URL.replace('www.amazon.com', 'evil.example.com') }), DATA) ?? '', /host/);
+  assert.match(checkAmazonLabelCommand(cmd({ labelUrl: 'https://www.amazon.com/other?rmaId=QxTestAbcRRMA' }), DATA) ?? '', /path/);
+  const other = { type: 'RUN_PLAN', status: 'running', payload: JSON.stringify({ plan: 'somethingElse', inputs: {} }) };
+  assert.match(checkAmazonLabelCommand(other, DATA) ?? '', /another plan/);
+});
+
+test('readTextCapped stops reading an oversized body and returns null; a small one comes back whole', async () => {
+  const mk = (chunks: string[], len?: string) => new Request('https://x.example/', {
+    method: 'POST', headers: len ? { 'content-length': len } : {},
+    body: new ReadableStream({ start(c) { for (const x of chunks) c.enqueue(new TextEncoder().encode(x)); c.close(); } }), duplex: 'half',
+  } as RequestInit);
+  assert.equal(await readTextCapped(mk(['abc', 'def']), 10), 'abcdef');
+  assert.equal(await readTextCapped(mk(['abcdef', 'ghijkl']), 10), null);
+  const declared = { headers: { get: (n: string) => (n === 'content-length' ? '999' : null) }, body: null };
+  assert.equal(await readTextCapped(declared, 10), null);
 });

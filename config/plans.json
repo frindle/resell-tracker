@@ -269,6 +269,7 @@
           "id": "label",
           "do": "image",
           "altRx": "^\\s*return\\s+mailing\\s+label\\s*$",
+          "srcRx": "^https://www\\.amazon\\.com/documents/download/[A-Za-z0-9._-]+/ShipperLabel(?:\\?.*)?$",
           "hosts": [
             "www.amazon.com"
           ],

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { createPublicKey, verify } from 'node:crypto';
-import { validatePlanFile, loadPlans, plansEtag, plansResponse, parseNegotiation, planUnavailableFor } from './stepPlan.ts';
+import { validatePlanFile, loadPlans, plansEtag, plansResponse, parseNegotiation } from './stepPlan.ts';
 
 const url = (f: string) => new URL(`../config/${f}`, import.meta.url);
 const text = readFileSync(url('plans.json'), 'utf8');
@@ -133,12 +133,3 @@ test('parseNegotiation reads interp and step names and ignores junk', () => {
   assert.deepEqual(parseNegotiation('?steps=ok,Bad Name,<x>,fine').steps, ['ok', 'fine']);
 });
 
-test('planUnavailableFor flags a newer interpreter or a step the extension lacks', () => {
-  const r = validatePlanFile(JSON.parse(text));
-  assert.ok(r.ok);
-  if (!r.ok) return;
-  const plan = r.file.plans2!.amazonReturnLabel;
-  assert.equal(planUnavailableFor(plan, { interp: null, steps: [] }), null);
-  assert.equal(planUnavailableFor({ ...plan, minInterpreter: 5 }, { interp: 2, steps: [] }), 'needs interpreter 5');
-  assert.match(planUnavailableFor(plan, { interp: 2, steps: ['open'] }) ?? '', /^needs /);
-});

@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
-import { MAX_RESULT_BODY_CHARS, dispatchPlanResult, parsePlanResult } from '@/lib/planResult';
+import { MAX_RESULT_BODY_CHARS, dispatchPlanResult, parsePlanResult, readTextCapped } from '@/lib/planResult';
 import { PLAN_RESULT_HANDLERS } from '@/lib/planResultHandlers';
 
 export const dynamic = 'force-dynamic';
@@ -12,8 +12,8 @@ export async function POST(req: NextRequest) {
   try {
     const userId = resolveExtensionUserId(req, await getSessionUserId());
     if (userId == null) return Response.json({ error: 'unauthorized' }, { status: 401 });
-    const text = await req.text();
-    if (text.length > MAX_RESULT_BODY_CHARS) return Response.json({ error: 'body too large' }, { status: 413 });
+    const text = await readTextCapped(req, MAX_RESULT_BODY_CHARS);
+    if (text == null) return Response.json({ error: 'body too large' }, { status: 413 });
     let body: unknown = null;
     try { body = JSON.parse(text); } catch { /* checked below */ }
     const check = parsePlanResult(body);
