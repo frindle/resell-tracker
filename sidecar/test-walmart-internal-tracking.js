@@ -29,11 +29,15 @@ const { syncWalmart } = require('./src/walmart.js');
 
 const ORDER = '200015366023146';
 
-function fakePage(detailHtml) {
+function fakePage(detailHtml, { failDetailLoad = false } = {}) {
+  let cur = 'https://www.walmart.com/orders';
   return {
-    url: () => 'https://www.walmart.com/orders',
+    url: () => cur,
     content: async () => '<html><title>Orders</title></html>',
-    goto: async () => {},
+    goto: async (u) => {
+      if (failDetailLoad && u.includes('/orders/')) throw new Error('timeout');
+      cur = u;
+    },
     evaluate: async (fn) => {
       switch (fn.name) {
         case 'scrapeCurrentPageInBrowser':
@@ -81,6 +85,14 @@ test('555 id plus a real UPS number -> hasInternalTracking true and the UPS numb
   const o = await optsFor('<html><body>{"trackingNumber":"55568012507799526245"} 1Z999AA10123456784</body></html>');
   assert.equal(o.hasInternalTracking, true);
   assert.deepEqual(o.scrapedTracking, ['1Z999AA10123456784']);
+});
+
+test('a failed order-page load does not attach the previous page data to the order', async () => {
+  calls.length = 0;
+  const orders = await syncWalmart(fakePage('<html><body>Just shipped 1Z999AA10123456784</body></html>', { failDetailLoad: true }), { lastSyncIso: null });
+  assert.equal(calls.length, 0);
+  assert.equal(orders.length, 1);
+  assert.deepEqual(orders[0].trackingNumbers, []);
 });
 
 test('no 555 id -> hasInternalTracking is false', async () => {

@@ -801,7 +801,16 @@ async function syncWalmart(page, { lastSyncIso }) {
     await sleep(DETAIL_FETCH_DELAY_MS);
     await page.goto(order.sourceUrl, { waitUntil: 'domcontentloaded' }).catch(() => {});
     if (await isLoggedOut(page)) throw new SessionExpiredError('walmart');
-    const detail = await evaluateOrSessionExpired(page, extractDetailInBrowser);
+    const detail = await evaluateOrSessionExpired(page, extractDetailInBrowser).catch(e => {
+      if (e instanceof SessionExpiredError) throw e;
+      return null;
+    });
+    // A failed or timed-out load leaves the previous order's page up; never file its data under this order.
+    if (detailPageIsOrder(orderDigits(order.orderNumber), page.url(), detail) === false) {
+      console.warn(`[walmart] detail:  page did not load as that order, keeping list data only`);
+      if (!order.orderDate) order.orderDate = new Date().toISOString().split('T')[0];
+      continue;
+    }
     if (detail.address) order.shippingAddress = detail.address;
     const filteredTracking = detail.tracking.filter(t => t !== order.orderNumber);
     order.trackingNumbers = resolveWalmartTracking({
@@ -872,12 +881,17 @@ async function fetchLockedDigits(opts) {
 // order data (if the page has any) names `n`, and there is something on it to
 // read. A timed-out navigation leaves the previous order's page (or a blank or
 // bot-check page) loaded, and that must never be filed under `n`.
-function orderPageMatches(n, url, detail) {
+function detailPageIsOrder(n, url, detail) {
   let id = '';
   try { id = orderDigits(new URL(url).pathname.match(/\/orders\/([^/?#]+)/)?.[1]); } catch { return false; }
   if (id !== n || !detail) return false;
   const ids = Array.isArray(detail.pageOrderIds) ? detail.pageOrderIds : [];
-  if (ids.length) return ids.includes(n);
+  return ids.length ? ids.includes(n) : null;
+}
+
+function orderPageMatches(n, url, detail) {
+  const named = detailPageIsOrder(n, url, detail);
+  if (named !== null) return named;
   return !!(detail.itemDescription || detail.address || (detail.cost != null && detail.cost > 0));
 }
 
