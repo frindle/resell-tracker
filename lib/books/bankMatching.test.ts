@@ -394,7 +394,8 @@ test('cashback: two orders that fit are both offered; no single fit falls back t
   assert.deepEqual(suggestCashbackCredits([tx({ id: 1, amountCents: 800, postedDate: '2027-03-01' })], acct, rs, fours), []); // no set adds up to it
 });
 
-const cbIds = (amt: number, posted: string, rs: MatchRecv[], description = 'CASHBACK CREDIT') =>
+// Default description is not a rewards redemption, so only exact fits are offered (no oldest-first partial).
+const cbIds = (amt: number, posted: string, rs: MatchRecv[], description = 'CREDIT') =>
   suggestCashbackCredits([tx({ id: 1, amountCents: amt, postedDate: posted, description })], acct, rs, fours).flatMap(s => s.options.map(o => o.units.map(u => u.orderId)));
 
 test('cashback window: card cashback counts from the credit month, or the month before when the credit posts on day 1 to 7', () => {
