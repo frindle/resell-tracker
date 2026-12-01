@@ -25,6 +25,21 @@ export function isGroupSender(addresses: readonly string[]): boolean {
   return addresses.some(a => GROUP_SENDER.test(a.trim()));
 }
 
+/** Which buying group an address list belongs to ("bfmr", "bigskybuyers", ...), or null when none. */
+export function groupOf(addresses: readonly string[]): string | null {
+  for (const a of addresses) {
+    const m = GROUP_SENDER.exec(a.trim());
+    if (m) return /([a-z0-9-]+)\.com$/i.exec(m[0])![1].toLowerCase();
+  }
+  return null;
+}
+
+// Sign-in codes and other account mail: read elsewhere (lib/bigskyAutoLogin.ts) or meant for a person, never reported.
+const ACCOUNT_MAIL = /\b(?:sign[- ]?in|log[- ]?in|one[- ]time|otp|passcode|password|verification code|verify your (?:email|account))\b/i;
+
+/** Buying-group mail that no parser recognized: handed to `onUnparsed`, which counts it (lib/escalation.ts). */
+export type UnparsedGroupMail = { group: string; subject: string; body: string; date: Date | null };
+
 export type ParsedEmailOrder = {
   uid: MessageId;
   messageId: string;
@@ -90,7 +105,7 @@ function found(p: ParsedOrderFields): number {
 export async function parseRawOrderEmail(
   raw: Buffer | Uint8Array | string,
   id: MessageId,
-  opts: { shared?: boolean; envelopeTo?: string; bgReceipts?: boolean; noise?: boolean } = {},
+  opts: { shared?: boolean; envelopeTo?: string; bgReceipts?: boolean; noise?: boolean; onUnparsed?: (m: UnparsedGroupMail) => void } = {},
 ): Promise<ParsedEmailOrder | null> {
   const parsed = await simpleParser(typeof raw === 'string' || Buffer.isBuffer(raw) ? raw : Buffer.from(raw));
   const parse = (text: string) => parseOrderEmail({
@@ -158,6 +173,9 @@ export async function parseRawOrderEmail(
     const remittanceBody = html ? htmlToText(html.replace(/\s+/g, ' ')) : p.body;
     const remittance = opts.bgReceipts && date0 ? parseRemittanceEmail(REMITTANCE_PARSERS, { senders: p.senders, subject: p.subject, body: remittanceBody, day: laDay(date0) }) : null;
     if (remittance) return { ...bare(p.platform), remittance };
+    // A known group sent something none of the parsers above reads. It still stays in the inbox and is not imported;
+    // the caller is only told, so a kind of mail that keeps arriving can be reported instead of dropped unseen.
+    if (opts.bgReceipts && !ACCOUNT_MAIL.test(`${p.subject}\n${p.body.slice(0, 600)}`)) opts.onUnparsed?.({ group: groupOf(p.senders) ?? 'other', subject: p.subject, body: p.body, date: date0 });
     return null;
   }
   // A Costco eGift delivery email carries the per-order delivery link. The address Costco sent it to

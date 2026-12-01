@@ -124,6 +124,13 @@ services:
       # queue's own .env). Inbox triage sends unrecognized mail, redacted, to the local model
       # through it. Unset: triage stays off even when switched on in Settings.
       QUEUE_PROMPT_TOKEN: ${QUEUE_PROMPT_TOKEN:-}
+      # Optional. With all three set, kinds of buying-group mail that no parser reads are reported to the
+      # queue (POST /api/escalations): a count, two dates and the text's shape (known notice words, every
+      # other word, number, amount, link and address replaced by a placeholder). ESCALATION_REPO is this
+      # repository as owner/name. Any unset: nothing is sent.
+      ESCALATION_QUEUE_URL: ${ESCALATION_QUEUE_URL:-}
+      ESCALATION_QUEUE_TOKEN: ${ESCALATION_QUEUE_TOKEN:-}
+      ESCALATION_REPO: ${ESCALATION_REPO:-}
       # bloom-ledger base URL (http://<address>:8787): the books' Darkbloom
       # tally and the monthly Bloom invoices pull from it. Unset: both off.
       BLOOM_LEDGER_URL: ${BLOOM_LEDGER_URL:-}
