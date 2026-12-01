@@ -54,7 +54,7 @@ test('labels', () => {
   const t = new Date(base.dueAt);
   const hh = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
   assert.equal(pendingLookupLabel(base, 'long', NOW), `Shipping Scrape Scheduled ${hh}`);
-  assert.equal(pendingLookupLabel(base, 'short', NOW), `Scrape Scheduled ${hh}`);
+  assert.equal(pendingLookupLabel(base, 'short', NOW), `Scrape ${hh}`);
   assert.equal(pendingLookupLabel({ ...base, kind: 'order' }, 'long', NOW), `Order Scrape Scheduled ${hh}`);
   assert.equal(pendingLookupLabel({ ...base, dueAt: '2026-01-10T11:00:00Z' }, 'long', NOW), 'Shipping Scrape Due');
   assert.equal(pendingLookupLabel({ ...base, paused: true }, 'long', NOW), 'Shipping Scrape Paused: click Sync Amazon');

@@ -55,5 +55,6 @@ export function pendingLookupLabel(p: PendingLookup, form: 'short' | 'long', now
   const due = p.dueAt ? new Date(p.dueAt) : null;
   if (!due || isNaN(due.getTime())) return `${noun} Queued`;
   if (due <= now) return `${noun} Due`;
-  return `${noun} Scheduled ${hhmm(due)}`;
+  // List rows are narrow: "Scrape 19:47" (the tooltip and detail view keep "Scheduled").
+  return form === 'short' ? `${noun} ${hhmm(due)}` : `${noun} Scheduled ${hhmm(due)}`;
 }
