@@ -425,7 +425,7 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
         router.push(`/orders/${created.id}`);
       } else {
         if (opts?.lockAfterSave) {
-          await fetch(`/api/orders/${initialData.id}/lock`, { method: 'POST' });
+          await fetch(`/api/orders/${initialData?.id}/lock`, { method: 'POST' });
         }
         // Stay on the order detail page after Save so the user can keep
         // editing or lock without bouncing back to /orders.
