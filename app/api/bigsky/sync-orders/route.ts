@@ -136,7 +136,9 @@ export async function POST(req: NextRequest) {
       if (match.salePrice == null) patch.salePrice = orderValue;
     }
 
-    const scanDate = t.scanDate ? new Date(t.scanDate) : null;
+    // Overdue goes by the oldest package still unpaid: an old package paid long ago
+    // does not make a newly scanned one overdue.
+    const scanDate = t.unpaidScanDate ? new Date(t.unpaidScanDate) : null;
     if (!isPaid && scanDate && scanDate < cutoff && !match.overdueAt) {
       patch.overdueAt = new Date();
     }

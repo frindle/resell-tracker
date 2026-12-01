@@ -105,6 +105,8 @@ export interface OrderScanTotal {
   paid: boolean;
   /** Oldest scan date among the counted packages (ISO text), or ''. */
   scanDate: string;
+  /** Oldest scan date among the counted packages not paid yet (ISO text), or ''. Overdue is judged on this. */
+  unpaidScanDate: string;
 }
 
 /**
@@ -116,13 +118,15 @@ export function addPackageToOrder(
   totals: Map<number, OrderScanTotal>, orderId: number, tracking: string, value: number, paid: boolean, scanDate: string,
 ): void {
   const t = totals.get(orderId);
+  const older = (a: string, b: string) => (b && (!a || b < a) ? b : a);
   if (!t) {
-    totals.set(orderId, { packages: [tracking], value, paid, scanDate });
+    totals.set(orderId, { packages: [tracking], value, paid, scanDate, unpaidScanDate: paid ? '' : scanDate });
     return;
   }
   if (t.packages.some(p => trackingMatches(p, tracking))) return;
   t.packages.push(tracking);
   t.value += value;
   t.paid = t.paid && paid;
-  if (scanDate && (!t.scanDate || scanDate < t.scanDate)) t.scanDate = scanDate;
+  t.scanDate = older(t.scanDate, scanDate);
+  if (!paid) t.unpaidScanDate = older(t.unpaidScanDate, scanDate);
 }
