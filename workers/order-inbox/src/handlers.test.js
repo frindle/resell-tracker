@@ -1,16 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleEmail, handleFetch, MAX_RAW_BYTES, TTL_SECONDS } from './handlers.js';
+import { handleEmail, handleFetch, MAX_RAW_BYTES, TTL_SECONDS, REV_KEY } from './handlers.js';
 
 function fakeKV() {
   const store = new Map();
   return {
     store,
     async put(key, value, opts) { store.set(key, { value, opts }); },
-    async get(key) {
+    async get(key, type) {
       const e = store.get(key);
       if (!e) return null;
       const v = e.value;
+      if (type === 'text') return typeof v === 'string' ? v : new TextDecoder().decode(v);
       return v instanceof ArrayBuffer ? v.slice(0) : v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength);
     },
     async getWithMetadata(key) {
@@ -46,6 +47,9 @@ function msg(body, extra = {}) {
   };
 }
 
+// The change marker is bookkeeping, not mail.
+const mailCount = env => [...env.ORDER_MAIL.store.keys()].filter(k => k !== REV_KEY).length;
+
 const req = (path, init = {}, token = 'tok') =>
   new Request('https://w.example.test' + path, { ...init, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init.headers } });
 
@@ -67,7 +71,7 @@ test('email over 24 MiB is rejected and not stored', async () => {
   const m = msg('', { raw: new ReadableStream({ start(c) { c.enqueue(big); c.close(); } }) });
   assert.equal(await handleEmail(m, env), null);
   assert.equal(m.rejected, 'message too large');
-  assert.equal(env.ORDER_MAIL.store.size, 0);
+  assert.equal(mailCount(env), 0);
   const m2 = msg('x', { rawSize: MAX_RAW_BYTES + 1 });
   await handleEmail(m2, env);
   assert.equal(m2.rejected, 'message too large');
@@ -93,7 +97,7 @@ test('list paginates with cursor and caps limit', async () => {
   assert.equal(r2.messages.length, 1);
   assert.equal(r2.complete, true);
   let seenLimit = 0;
-  const spy = { PULL_TOKEN: 'tok', ORDER_MAIL: { list: async o => { seenLimit = o.limit; return { keys: [], list_complete: true }; } } };
+  const spy = { PULL_TOKEN: 'tok', ORDER_MAIL: { get: async () => null, list: async o => { seenLimit = o.limit; return { keys: [], list_complete: true }; } } };
   await handleFetch(req('/messages?limit=5000'), spy);
   assert.equal(seenLimit, 100);
 });
@@ -141,15 +145,15 @@ test('delete keeps a 7-day archive copy; purge=1 and archive delete do not', asy
 
   // Deleting from the archive is final.
   assert.equal((await handleFetch(req('/archive/' + encodeURIComponent(akey), { method: 'DELETE' }), env)).status, 204);
-  assert.equal(env.ORDER_MAIL.store.size, 0);
+  assert.equal(mailCount(env), 0);
 
   // purge=1 skips the archive.
   const k2 = await handleEmail(msg('other'), env, new Date('2026-02-04T00:00:00.000Z'), () => 'def');
   assert.equal((await handleFetch(req('/messages/' + encodeURIComponent(k2) + '?purge=1', { method: 'DELETE' }), env)).status, 204);
-  assert.equal(env.ORDER_MAIL.store.size, 0);
+  assert.equal(mailCount(env), 0);
   // A missing id still answers 204 and archives nothing.
   assert.equal((await handleFetch(req('/messages/' + encodeURIComponent('m:gone'), { method: 'DELETE' }), env)).status, 204);
-  assert.equal(env.ORDER_MAIL.store.size, 0);
+  assert.equal(mailCount(env), 0);
   // The archive needs the bearer token too.
   assert.equal((await handleFetch(req('/archive', {}, 'nope'), env)).status, 401);
 });
@@ -211,7 +215,7 @@ test('addy: signed forward is stored under the mapped orders address', async () 
   const env = ADDY_ENV();
   const res = await handleFetch(await addyReq(env, '/addy/sam', addyPayload()), env);
   assert.equal(res.status, 204);
-  const keys = [...env.ORDER_MAIL.store.keys()];
+  const keys = [...env.ORDER_MAIL.store.keys()].filter(k => k !== REV_KEY);
   assert.deepEqual(keys, [`${KEY_PREFIX}2026-11-15T21:00:00.000Z:addy-${'a'.repeat(64)}`]);
   const e = env.ORDER_MAIL.store.get(keys[0]);
   assert.equal(e.opts.expirationTtl, TTL_SECONDS);
@@ -233,7 +237,7 @@ test('addy: retry of the same payload overwrites instead of duplicating', async 
   for (let i = 0; i < 3; i++) {
     assert.equal((await handleFetch(await addyReq(env, '/addy/sam', addyPayload()), env)).status, 204);
   }
-  assert.equal(env.ORDER_MAIL.store.size, 1);
+  assert.equal(mailCount(env), 1);
 });
 
 test('addy: bad, missing, or wrong-secret signatures are 401 and store nothing', async () => {
@@ -245,7 +249,7 @@ test('addy: bad, missing, or wrong-secret signatures are 401 and store nothing',
   const good = await addyReq(env, '/addy/sam', addyPayload());
   const tampered = new Request(good.url, { method: 'POST', headers: good.headers, body: JSON.stringify(addyPayload({ subject: 'x' })) });
   assert.equal((await handleFetch(tampered, env)).status, 401);
-  assert.equal(env.ORDER_MAIL.store.size, 0);
+  assert.equal(mailCount(env), 0);
 });
 
 test('addy: unknown user, unset secret, and non-POST are not webhook hits', async () => {
@@ -256,7 +260,7 @@ test('addy: unknown user, unset secret, and non-POST are not webhook hits', asyn
   assert.equal((await handleFetch(await addyReq(noSecret, '/addy/sam', addyPayload(), { secret: 'x' }), noSecret)).status, 404);
   // GET on the path still needs the bearer token like every other route.
   assert.equal((await handleFetch(req('/addy/sam', {}, null), env)).status, 401);
-  assert.equal(env.ORDER_MAIL.store.size, 0);
+  assert.equal(mailCount(env), 0);
 });
 
 test('addy: per-user secret overrides the shared one', async () => {
@@ -271,7 +275,7 @@ test('addy: replies, sends, and other events are acknowledged but not stored', a
   for (const over of [{ email_type: 'reply' }, { email_type: 'send' }, { event: 'something.else' }]) {
     assert.equal((await handleFetch(await addyReq(env, '/addy/sam', addyPayload(over)), env)).status, 204);
   }
-  assert.equal(env.ORDER_MAIL.store.size, 0);
+  assert.equal(mailCount(env), 0);
 });
 
 test('addy: invalid JSON is 400, oversize is 413', async () => {
@@ -282,7 +286,7 @@ test('addy: invalid JSON is 400, oversize is 413', async () => {
   const big = 'x'.repeat(4 * 1024 * 1024 + 1);
   const r2 = new Request('https://w.example.test/addy/sam', { method: 'POST', body: big, headers: { 'x-addy-signature': await hmacHex('whsec-test', big) } });
   assert.equal((await handleFetch(r2, env)).status, 413);
-  assert.equal(env.ORDER_MAIL.store.size, 0);
+  assert.equal(mailCount(env), 0);
 });
 
 test('addy: recipient lookup is by local part, case-insensitive', () => {

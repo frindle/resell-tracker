@@ -10,6 +10,28 @@ export const MAX_LIMIT = 100;
 // went wrong and the email is needed again.
 export const ARCHIVE_TTL_SECONDS = 7 * 24 * 60 * 60;
 export const ARCHIVE_PREFIX = 'a:';
+// One small key, rewritten on every change to the inbox or archive (new mail,
+// archive copy, delete). A poller that sends the value it last saw gets
+// "unchanged" for one KV read instead of a KV list (lists are capped at
+// 1,000/day on the free plan, reads at 100,000/day). Outside both prefixes, so
+// no listing ever returns it. No TTL: it must outlive quiet periods.
+export const REV_KEY = 'meta:rev';
+
+/** The current change marker, or '' when nothing has been written yet. */
+export async function readRev(env) {
+  return (await env.ORDER_MAIL.get(REV_KEY, 'text')) ?? '';
+}
+
+/**
+ * Record that the inbox or archive changed. Best effort: a failed write (KV
+ * limits one key to one write per second) must not lose the mail, and the
+ * tracker re-lists at least hourly regardless of the marker.
+ */
+export async function bumpRev(env, now = new Date(), uuid = () => crypto.randomUUID()) {
+  try {
+    await env.ORDER_MAIL.put(REV_KEY, `${now.getTime().toString(36)}-${uuid().slice(0, 8)}`);
+  } catch { /* the hourly full list covers it */ }
+}
 
 /** Read a ReadableStream fully; null when it exceeds `max` bytes. */
 export async function readStream(stream, max) {
@@ -50,6 +72,7 @@ export async function handleEmail(message, env, now = new Date(), uuid = () => c
     expirationTtl: TTL_SECONDS,
     metadata: { to: message.to, from: message.from, size: raw.byteLength, receivedAt },
   });
+  await bumpRev(env, now, uuid);
   return key;
 }
 
@@ -203,6 +226,7 @@ export async function handleAddyWebhook(request, env, now = new Date()) {
     expirationTtl: TTL_SECONDS,
     metadata: { to: recipient, from: typeof p.from === 'string' ? p.from : '', size: raw.byteLength, receivedAt },
   });
+  await bumpRev(env, now);
   return new Response(null, { status: 204 });
 }
 
@@ -227,6 +251,11 @@ export async function handleFetch(request, env) {
       const n = Number.parseInt(url.searchParams.get('limit') ?? '', 10);
       const limit = Number.isFinite(n) && n > 0 ? Math.min(n, MAX_LIMIT) : MAX_LIMIT;
       const cursor = url.searchParams.get('cursor') || undefined;
+      // Read before listing: a write that lands during the list leaves the marker ahead of
+      // what the caller stores, so the next poll lists again instead of missing it.
+      const rev = await readRev(env);
+      const seen = url.searchParams.get('rev');
+      if (!cursor && seen && rev && seen === rev) return json({ unchanged: true, rev });
       const res = await env.ORDER_MAIL.list({ prefix, limit, cursor });
       const messages = res.keys.map(k => ({
         id: k.name,
@@ -236,7 +265,7 @@ export async function handleFetch(request, env) {
         receivedAt: k.metadata?.receivedAt ?? '',
         ...(k.metadata?.processedAt ? { processedAt: k.metadata.processedAt } : {}),
       }));
-      return json({ messages, cursor: res.list_complete ? null : (res.cursor ?? null), complete: Boolean(res.list_complete) });
+      return json({ messages, cursor: res.list_complete ? null : (res.cursor ?? null), complete: Boolean(res.list_complete), rev });
     }
 
     if (url.pathname.startsWith(`${base}/`)) {
@@ -252,6 +281,7 @@ export async function handleFetch(request, env) {
       if (request.method === 'DELETE') {
         if (prefix === KEY_PREFIX && url.searchParams.get('purge') !== '1') await archive(env, id);
         await env.ORDER_MAIL.delete(id);
+        await bumpRev(env);
         return new Response(null, { status: 204 });
       }
     }
