@@ -1,6 +1,7 @@
 import { readdir, unlink, mkdir, stat } from 'fs/promises';
 import { join, dirname } from 'path';
 import { prisma } from './db';
+import { writeBackupAtomically } from './backupFile';
 
 // Nightly SQLite backup. The whole business lives in one .db file on the
 // cache pool — this snapshots it safely while the app runs (VACUUM INTO
@@ -33,7 +34,8 @@ export async function runDbBackup(): Promise<void> {
     await mkdir(dir, { recursive: true });
     // Already have today's backup (e.g. container restarted) — skip.
     try { await stat(dest); return; } catch { /* not there yet — proceed */ }
-    await prisma.$executeRawUnsafe(`VACUUM INTO '${dest.replace(/'/g, "''")}'`);
+    // Write to a temp path and rename on success, so a failed run never leaves a truncated file at `dest`.
+    await writeBackupAtomically(dest, tmp => prisma.$executeRawUnsafe(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`).then(() => {}));
     const size = (await stat(dest)).size;
     console.log(`[db-backup] wrote ${dest} (${(size / 1024 / 1024).toFixed(1)} MB)`);
 
