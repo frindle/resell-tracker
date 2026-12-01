@@ -6,6 +6,7 @@ import type { TrackerItem } from '@/lib/bfmr';
 import { collectRejectedItems } from '@/lib/bfmrRejected';
 import { getShipmentStatus, deriveBfmrStatus, BFMR_STATUS_RANK, computeBfmrPaidRollup } from '@/lib/bfmr';
 import { NextRequest } from 'next/server';
+import { createOrderOnce } from '@/lib/orderCreateOnce';
 import { getReturnableLines, recalcAfterReturnChange } from '@/lib/orderReturns';
 import { bfmrSyncBuyerMismatch } from '@/lib/buyerMismatch';
 import { bfmrOwnsPayout } from '@/lib/groupPayoutOwnership';
@@ -272,7 +273,11 @@ export async function POST(req: NextRequest) {
         const reservedAt = reservedAtDate ?? new Date();
         const trackingNums = [...new Set(group.map(i => i.tracking_number).filter(Boolean))].join(', ');
         if (isAmazonOrder) newAmazonOrderNumbers.push(String(bestItem.order_id));
-        await prisma.order.create({
+        // Another import or sync may have created this order since `order` was
+        // looked up; re-check under the shared lock so it is never inserted twice.
+        const { created: madeNow } = await createOrderOnce(
+          () => prisma.order.findFirst({ where: { userId: uid, orderNumber: String(bestItem.order_id) }, select: { id: true } }),
+          () => prisma.order.create({
           data: {
             userId: uid,
             platform: isAmazonOrder ? 'Amazon' : 'Other',
@@ -291,8 +296,9 @@ export async function POST(req: NextRequest) {
             bfmrStatus: laggardStatus,
             notes: 'Imported from BFMR – add cost, card, and shipping info',
           },
-        });
-        created++;
+        }),
+        );
+        if (madeNow) created++;
       } else {
         unmatched++;
       }
