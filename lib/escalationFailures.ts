@@ -10,7 +10,6 @@
 // Classes: selector / parse / schema / logic are code a program can fix (they become one issue per fingerprint once
 // seen often enough). auth / captcha / rate-limit / account / money / policy need a person: the queue notifies, it
 // never files an issue. Transient trouble (a tab closed, a run already going, the database down) is not reported.
-import { createHash } from 'node:crypto';
 import {
   FIXTURE_LEGEND, MAX_FIELD_CHARS, VOCAB, fingerprint, kindOf, postEscalation, escalationEnv,
   type EscalationClass, type EscalationEnv, type EscalationReport, type CodePointer,
@@ -176,7 +175,7 @@ export function classifyCommandFailure(type: string, result: unknown): Failure |
   const raw = typeof r.error === 'string' ? r.error : r.blocked === true ? 'blocked' : '';
   if (!raw) return null;
   const isCode = CODE_RE.test(raw.toLowerCase()) && raw.length <= 48;
-  const v = r.blocked === true ? { cls: 'captcha' as const } : classifyText(raw);
+  const v: Verdict = r.blocked === true ? { cls: 'captcha' } : classifyText(raw);
   if (v.cls === 'ignore') return null;
   if (v.component) component = v.component;
   // A plan run that failed on a step: the fix is the plan's data, in this repo.
@@ -383,9 +382,3 @@ export function reportJobFailure(component: string, e: unknown): void {
 export function reportCarrierPageUnknown(carrier: string, text: string): void {
   try { recordFailure(classifyCarrierPage(carrier, text)); } catch { /* never breaks a caller */ }
 }
-
-/** Test seam. */
-export function _resetFailureTally(): void { for (const k of [...(tally as unknown as { rows: Map<string, unknown> }).rows.keys()]) (tally as unknown as { rows: Map<string, unknown> }).rows.delete(k); if (timer) { clearTimeout(timer); timer = null; } }
-
-// createHash is used by lib/escalation.ts; referenced here so a bundler never drops the import of node:crypto in tests.
-void createHash;
