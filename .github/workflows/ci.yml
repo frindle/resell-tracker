@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4.2.2
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4.4.0
         with:
@@ -26,6 +28,10 @@ jobs:
         run: npx prisma generate
         env:
           DATABASE_URL: file:./ci.db
+
+      - name: Plans version must increase when plans.json changes
+        if: github.event_name == 'pull_request'
+        run: node scripts/check-plans-version.mjs "origin/${{ github.base_ref }}"
 
       - name: Type check
         run: npx tsc --noEmit

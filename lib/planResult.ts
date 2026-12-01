@@ -4,7 +4,7 @@
 // a registry), so it is testable without a database. Nothing here logs ids, urls or file bytes.
 
 export const MAX_RESULT_FILES = 8;
-export const MAX_RESULT_BODY_CHARS = 40 * 1024 * 1024;
+export const MAX_RESULT_BODY_CHARS = 30 * 1024 * 1024  // matches proxyClientMaxBodySize (30mb) in next.config.ts, so the route answers 413 first;
 const FILE_MIMES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf'];
 const NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/;
 const ROLE_RE = /^[A-Za-z][A-Za-z0-9_]{0,47}$/;
