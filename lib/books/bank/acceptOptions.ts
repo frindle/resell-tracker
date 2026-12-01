@@ -8,7 +8,9 @@ export type Suggestion =
   | { kind: 'refund'; returns: { returnId: number; orderId: number; partial?: boolean }[] }
   | { kind: 'pair'; txnId: number }
   | { kind: 'cashback'; portal: boolean; options: { aggregate: boolean; partial?: boolean; units: { orderId: number; cents: number }[] }[] }
-  | { kind: 'deposit'; buyerId: number | null; aliased: boolean; options: { how: string; parts: { orderId: number; cents: number }[]; totalCents: number; shortfallCents: number; bonusCents?: number }[] };
+  | { kind: 'deposit'; buyerId: number | null; aliased: boolean; options: { how: string; parts: { orderId: number; cents: number }[]; totalCents: number; shortfallCents: number; bonusCents?: number }[] }
+  /** A charge that names another order than the one its amount fits: nothing to accept (no buttons). */
+  | { kind: 'named_order'; orderId: number | null; number: string; fitOrderId: number; linked?: boolean };
 
 export type AcceptOption = { key: string; label: string; body: Record<string, unknown> };
 
