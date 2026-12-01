@@ -20,7 +20,7 @@ export function assignHashIds<T extends Omit<BankTxnIn, 'providerTxnId'>>(rows: 
   });
 }
 
-export type ExistingTxn = { id: number; providerTxnId: string; postedDate: string; pending: boolean; matchStatus: string; amountCents: number; description: string; transactedDate: string | null };
+export type ExistingTxn = { id: number; providerTxnId: string; postedDate: string; pending: boolean; matchStatus: string; amountCents: number; description: string; transactedDate: string | null; /** where the row came from: simplefin | ofx | csv (optional for callers that do not need cross-source dedupe) */ source?: string };
 export type IngestPlan = {
   insert: BankTxnIn[];
   /** `rekey`: a stale pending row takes over the posted row's new provider id (and its data), keeping its links. */
@@ -150,4 +150,30 @@ export function postedCopies(open: CopyRow[], linkedPending: CopyRow[]): Map<num
     if (hits[0]) out.set(hits[0].id, p.id);
   }
   return out;
+}
+
+/**
+ * Drop incoming rows that are the same real transaction as a posted row already stored from a DIFFERENT source
+ * (an OFX/QFX file imported into an account SimpleFIN also syncs, or the reverse). The two sources use different
+ * ids, so planIngest alone would insert both. Deliberately strict: same posted date, same amount, same normalized
+ * description, both posted. Each stored row can absorb only one incoming row, so two genuinely identical charges
+ * on one day stay two rows. Rows whose id is already stored are updates, never dropped.
+ */
+export function dropCrossSourceDuplicates(existing: ExistingTxn[], incoming: BankTxnIn[], source: string): { rows: BankTxnIn[]; dropped: BankTxnIn[] } {
+  const ids = new Set(existing.map(e => e.providerTxnId));
+  const pool = new Map<string, number>();
+  for (const e of existing) {
+    if (e.pending || !e.source || e.source === source) continue;
+    const k = `${e.postedDate}|${e.amountCents}|${normDesc(e.description)}`;
+    pool.set(k, (pool.get(k) ?? 0) + 1);
+  }
+  const rows: BankTxnIn[] = [], dropped: BankTxnIn[] = [];
+  for (const r of incoming) {
+    const k = `${r.postedDate}|${r.amountCents}|${normDesc(r.description)}`;
+    if (!r.pending && !ids.has(r.providerTxnId) && (pool.get(k) ?? 0) > 0) {
+      pool.set(k, pool.get(k)! - 1);
+      dropped.push(r);
+    } else rows.push(r);
+  }
+  return { rows, dropped };
 }

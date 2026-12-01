@@ -21,7 +21,7 @@ import { envDeps, type Deps as LedgerDeps } from '../../darkbloomPurchaseService
 import { findCandidates, postEntry as postBloomEntry, releaseEntry, storeReceipt, uploadBankReceipt } from './darkbloomCostLedger.ts';
 import { claimSetupToken, fetchAccounts, SimpleFinError, dateWindows, type ClientOpts } from './simplefin.ts';
 import { pruneRequestLog, budgetAllows, syncRange, MIN_MANUAL_SYNC_GAP_MS, scheduleSlot, scheduledSyncDue, historyGap, historyStart } from './window.ts';
-import { planIngest, postedCopies } from './dedupe.ts';
+import { planIngest, postedCopies, dropCrossSourceDuplicates } from './dedupe.ts';
 import { transferRefusal } from './transferPair.ts';
 import { groupMerchants } from './merchants.ts';
 import { parseOfx, looksLikeOfx, MAX_OFX_BYTES } from './ofx.ts';
@@ -82,9 +82,12 @@ async function ingestAccount(userId: number, connectionId: number | null, provid
   }
   const existing = await prisma.bankTransaction.findMany({
     where: { bankAccountId: acct.id },
-    select: { id: true, providerTxnId: true, postedDate: true, pending: true, matchStatus: true, amountCents: true, description: true, transactedDate: true, noRule: true },
+    select: { id: true, providerTxnId: true, postedDate: true, pending: true, matchStatus: true, amountCents: true, description: true, transactedDate: true, noRule: true, source: true },
   });
-  const plan = planIngest(existing, a.transactions, window);
+  // The same transaction can arrive from both SimpleFIN and a file import under different ids: keep the stored one.
+  const { rows: incoming, dropped } = dropCrossSourceDuplicates(existing, a.transactions, source);
+  if (dropped.length) console.log(`[bank/ingest] skipped ${dropped.length} row(s) already stored from another source`);
+  const plan = planIngest(existing, incoming, window);
   const data = (r: BankTxnIn) => ({
     postedDate: r.postedDate, transactedDate: r.transactedDate, amountCents: r.amountCents, description: r.description,
     payee: r.payee, memo: r.memo, pending: r.pending,
