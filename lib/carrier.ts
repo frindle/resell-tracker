@@ -43,11 +43,16 @@ export function carrierFromTrackingNumber(
   // 1. UPS "1Z" -- unambiguous, check first.
   if (UPS_1Z.test(n)) return 'UPS';
 
-  // 2. FedEx less-ambiguous formats -- check before any generic numeric check.
-  if (FEDEX_96.test(n) || FEDEX_20.test(n) || FEDEX_15.test(n)) return 'FedEx';
+  // 2. FedEx 96-prefixed -- never overlaps a USPS prefix.
+  if (FEDEX_96.test(n)) return 'FedEx';
 
-  // 3. USPS -- prefixed long numeric, or international format.
+  // 3. USPS -- prefixed long numeric, or international format. Must come before
+  // the plain 20-digit FedEx check: a 20-digit USPS number (70/23/03/9x prefix)
+  // is also 20 digits, and was being labelled FedEx.
   if (USPS_PREFIXED.test(n) || USPS_INTL.test(n)) return 'USPS';
+
+  // 3b. Remaining plain 20- and 15-digit numbers are FedEx.
+  if (FEDEX_20.test(n) || FEDEX_15.test(n)) return 'FedEx';
 
   // 4. Generic 12-digit numeric is genuinely ambiguous between UPS and
   // FedEx (both use plain 12-digit numeric tracking for some domestic
