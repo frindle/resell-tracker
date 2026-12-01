@@ -1,8 +1,10 @@
 import { prisma } from '@/lib/db';
+import { getSessionUserId } from '@/lib/auth';
 import { NextRequest } from 'next/server';
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
+  if (await getSessionUserId() == null) return Response.json({ error: 'Unauthorized' }, { status: 401 });
   const { id } = await params;
   const body = await req.json();
   if (!body.name?.trim()) return new Response(null, { status: 204 });
@@ -15,6 +17,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
+  if (await getSessionUserId() == null) return Response.json({ error: 'Unauthorized' }, { status: 401 });
   const { id } = await params;
   await prisma.user.delete({ where: { id: parseInt(id) } });
   return new Response(null, { status: 204 });
