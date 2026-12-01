@@ -139,6 +139,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       notes?: string | null;
       returnTracking?: string | null;
     };
+    if (!Number.isInteger(body.returnId)) return Response.json({ error: 'returnId required' }, { status: 400 });
     const existing = await prisma.orderReturn.findFirst({ where: { id: body.returnId, orderId } });
     if (!existing) return Response.json({ error: 'Not found' }, { status: 404 });
 
@@ -160,6 +161,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       }
       data.refundAmount = amt ?? null;
     }
+    // A refund amount only belongs on a refunded return, whatever order the fields arrived in.
+    if ((body.status ?? existing.status) !== 'refunded') data.refundAmount = null;
     if ('notes' in body) data.notes = body.notes || null;
     // Tracking of the return shipment (for BG, the FedEx label number). Typed in by hand; never sent anywhere.
     if ('returnTracking' in body) data.returnTracking = (body.returnTracking ?? '').trim().slice(0, 64) || null;
@@ -184,6 +187,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (lockErr) return lockErr;
 
     const { returnId } = await req.json() as { returnId: number };
+    // An undefined id would make Prisma drop the filter and delete every return on the order.
+    if (!Number.isInteger(returnId)) return Response.json({ error: 'returnId required' }, { status: 400 });
     await prisma.orderReturn.deleteMany({ where: { id: returnId, orderId } });
     await recalcAfterReturnChange(orderId);
     return Response.json(await payload(orderId));

@@ -1,4 +1,5 @@
 import { reportRouteFailure } from '@/lib/escalationFailures';
+import { isSafeReceiptBarcode } from '@/lib/costcoReceiptMatch';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { NextRequest } from 'next/server';
@@ -13,6 +14,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ bar
   try {
   const userId = await getSessionUserId();
   const { barcode } = await params;
+  if (!isSafeReceiptBarcode(barcode)) return new Response('Bad barcode', { status: 400 });
   const { orderId } = await req.json() as { orderId: number };
 
   const receipt = await prisma.costcoReceipt.findUnique({ where: { transactionBarcode: barcode } });
@@ -55,6 +57,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ bar
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ barcode: string }> }) {
   try {
   const { barcode } = await params;
+  if (!isSafeReceiptBarcode(barcode)) return new Response('Bad barcode', { status: 400 });
   const receipt = await prisma.costcoReceipt.findUnique({ where: { transactionBarcode: barcode } });
   if (!receipt) return new Response('Not found', { status: 404 });
 

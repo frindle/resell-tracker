@@ -2,6 +2,7 @@ import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { planBatchDelete } from '@/lib/bulkResult';
+import { poolPhotosForOrders } from '@/lib/poolPhotosForOrders';
 import { NextRequest } from 'next/server';
 
 export async function POST(req: NextRequest) {
@@ -16,6 +17,7 @@ export async function POST(req: NextRequest) {
   });
   const { deletable, results } = planBatchDelete(ids, found);
   const toDelete = found.filter(o => deletable.includes(o.id));
+  await poolPhotosForOrders(deletable, userId ?? null);
   // locked: false also guards a lock landing between the read and the delete.
   const { count } = await prisma.order.deleteMany({
     where: { id: { in: deletable }, locked: false, ...owner },

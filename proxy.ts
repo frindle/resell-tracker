@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { bloomAccess, isBloomPath } from './lib/bloomAccess.ts';
+import { extensionOriginAllowed } from './lib/extensionOrigin.ts';
 import { verifySessionCookie } from './lib/sessionCookie.ts';
 
 // /api/sidecar is public here because its own route handlers each enforce
@@ -67,6 +68,11 @@ export default function middleware(req: NextRequest): NextResponse | Promise<Nex
   const isExtensionRoute = EXTENSION_ALLOWED.some(p => pathname === p || pathname.startsWith(p + '/'));
 
   // Handle CORS preflight
+  // No shared secret: only the extension's own origins (or callers with no Origin) may use these routes.
+  if (isExtensionRoute && (isExtension || req.method === 'OPTIONS') && !extensionOriginAllowed(origin, !!process.env.EXTENSION_SHARED_SECRET)) {
+    return NextResponse.json({ error: 'origin not allowed for the extension API' }, { status: 403 });
+  }
+
   if (req.method === 'OPTIONS' && isExtensionRoute) {
     return withCors(new NextResponse(null, { status: 204 }), origin || '*');
   }

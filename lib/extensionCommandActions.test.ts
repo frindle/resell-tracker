@@ -25,6 +25,16 @@ test('retryTarget: Amazon is never the sidecar', () => {
   assert.equal(retryTarget('SYNC_BFMR'), null);
 });
 
+test('a failed return-label fetch can be retried, on its own extension target, payload and all', () => {
+  assert.equal(retryType('FETCH_RETURN_LABEL'), 'FETCH_RETURN_LABEL');
+  const payload = '{"orderNumber":"111-0000000-0000000","rmaId":"Abc123","url":"https://www.amazon.com/spr/returns/label/x"}';
+  const cmd = row({ id: 9, type: 'FETCH_RETURN_LABEL', status: 'failed', payload });
+  assert.deepEqual(planRetry(cmd, [cmd]), { kind: 'create', type: 'FETCH_RETURN_LABEL', payload, targetBrowser: 'chrome' });
+  // A copy already waiting is reused, not doubled.
+  const waiting = row({ id: 10, type: 'FETCH_RETURN_LABEL', payload });
+  assert.deepEqual(planRetry(cmd, [cmd, waiting]), { kind: 'already', id: 10 });
+});
+
 test('retry of a queued Amazon row already on the extension is a no-op kick', () => {
   const cmd = row({ id: 1 });
   assert.deepEqual(planRetry(cmd, [cmd]), { kind: 'already', id: 1 });

@@ -1,4 +1,5 @@
 import { reportRouteFailure } from '@/lib/escalationFailures';
+import { poolPhotosForOrders } from '@/lib/poolPhotosForOrders';
 import { prisma } from '@/lib/db';
 import { scheduleBooksReconcile } from '@/lib/books/service';
 import { orderOverLink } from '@/lib/commitmentUnits';
@@ -80,9 +81,11 @@ export async function DELETE() {
   try {
   const userId = await getSessionUserId();
   scheduleBooksReconcile(userId);
-  const { count } = await prisma.order.deleteMany({
-    where: userId ? { userId } : { userId: null },
-  });
+  // Locked (settled) orders stay, as with the single delete; the rest hand their photos back to the pool first.
+  const where = { ...(userId ? { userId } : { userId: null }), locked: false };
+  const ids = (await prisma.order.findMany({ where, select: { id: true } })).map(o => o.id);
+  await poolPhotosForOrders(ids, userId ?? null);
+  const { count } = await prisma.order.deleteMany({ where });
   return Response.json({ deleted: count });
   } catch (e) {
     reportRouteFailure('app/api/orders/route.ts', e);
