@@ -12,7 +12,7 @@
 # Every user's `vnc_password` Setting (set in the app's Settings page) is
 # fetched via GET /api/sidecar/vnc-passwords and accepted -- x11vnc's
 # -passwdfile accepts any of several stored passwords. Falls back to
-# VNC_PASSWORD (or a random one-time password printed to the log) if no user
+# VNC_PASSWORD (or a random password stored in a file under /data) if no user
 # has set one yet or the app is unreachable at boot.
 set -uo pipefail
 
@@ -114,11 +114,11 @@ if [ "${#USER_PASSWORDS[@]}" -eq 0 ] && [ -z "${VNC_PASSWORD:-}" ]; then
   GEN_FILE="${DATA_DIR:-/data}/.vnc-generated-password"
   if [ -s "$GEN_FILE" ]; then
     VNC_PASSWORD="$(cat "$GEN_FILE")"
-    log "No VNC passwords configured in Settings and VNC_PASSWORD not set — reusing the generated password from $GEN_FILE: $VNC_PASSWORD"
+    log "No VNC passwords configured in Settings and VNC_PASSWORD not set — reusing the generated password stored in $GEN_FILE"
   else
     VNC_PASSWORD=$(node -e "console.log(require('crypto').randomBytes(9).toString('base64url'))")
     ( umask 077; printf '%s' "$VNC_PASSWORD" > "$GEN_FILE" ) || true
-    log "No VNC passwords configured in Settings and VNC_PASSWORD not set — generated one-time password: $VNC_PASSWORD"
+    log "No VNC passwords configured in Settings and VNC_PASSWORD not set — generated a password and stored it in $GEN_FILE (read it there; it is not logged)"
   fi
   log "Set a password in the app's Settings page (or VNC_PASSWORD in the environment) to pin this across restarts."
 fi
