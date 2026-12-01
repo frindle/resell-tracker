@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
+import { mayMoveReceipt } from '@/lib/rowOwner';
 import { NextRequest } from 'next/server';
 import { generateReceiptPdf, type ReceiptData } from '@/lib/costcoReceipt';
 import { writeFile, mkdir } from 'fs/promises';
@@ -16,6 +17,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ bar
 
   const receipt = await prisma.costcoReceipt.findUnique({ where: { transactionBarcode: barcode } });
   if (!receipt) return new Response('Not found', { status: 404 });
+  // A receipt already linked to another user's order is not the caller's to move.
+  if (receipt.orderId) {
+    const linkedTo = await prisma.order.findUnique({ where: { id: receipt.orderId }, select: { userId: true } });
+    if (!mayMoveReceipt(userId, linkedTo)) return new Response('Not found', { status: 404 });
+  }
 
   const order = await prisma.order.findFirst({
     where: { id: orderId, ...(userId ? { userId } : { userId: null }) },
@@ -52,9 +58,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ bar
 // DELETE /api/costco/receipts/[barcode]/link — unlink
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ barcode: string }> }) {
   try {
+  const userId = await getSessionUserId();
+  if (userId == null) return Response.json({ error: 'Unauthorized' }, { status: 401 });
   const { barcode } = await params;
   const receipt = await prisma.costcoReceipt.findUnique({ where: { transactionBarcode: barcode } });
   if (!receipt) return new Response('Not found', { status: 404 });
+  if (receipt.orderId) {
+    const linkedTo = await prisma.order.findUnique({ where: { id: receipt.orderId }, select: { userId: true } });
+    if (!mayMoveReceipt(userId, linkedTo)) return new Response('Not found', { status: 404 });
+  }
 
   if (receipt.orderId) {
     const filename = `costco-receipt-${barcode}.pdf`;
