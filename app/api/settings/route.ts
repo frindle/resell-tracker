@@ -2,6 +2,7 @@ import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { NextRequest } from 'next/server';
+import { shouldWriteSetting } from '@/lib/settingsWrite';
 import { COSTCO_REWARD_RATE_KEY } from '@/lib/costcoReward';
 import { sweepEgiftScrapes } from '@/lib/egiftIngestDb';
 import { EGIFT_DEFAULT_EMAIL_KEY, EGIFT_DEFAULT_EMAIL_MASKED_KEY, normalizeEgiftEmail, maskEgiftEmail } from '@/lib/egiftEmail';
@@ -66,8 +67,13 @@ export async function POST(req: NextRequest) {
     // A default address now exists: queue the scrape for orders that were waiting for one.
     if (email && uid != null) await sweepEgiftScrapes({ userId: uid });
   }
+  // Skip secrets the page sent back untouched (still ciphertext) so they are not encrypted twice.
+  const storedRows = await prisma.setting.findMany({ where: { userId: uid, key: { in: Object.keys(rest) } } });
+  const storedRaw = new Map(storedRows.map(r => [r.key, r.value]));
   await Promise.all(
-    Object.entries(rest).map(([key, value]) => upsertSetting(uid, key, value))
+    Object.entries(rest)
+      .filter(([key, value]) => shouldWriteSetting(key, value, storedRaw.get(key)))
+      .map(([key, value]) => upsertSetting(uid, key, value))
   );
   if ('vnc_password' in rest) pushVncPasswordRefresh();
   // A new Costco reward rate re-figures the reward on every Costco order the user has not typed one on.
