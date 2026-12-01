@@ -1,4 +1,4 @@
-import { parseRawOrderEmail, type ParsedEmailOrder } from './emailMessage.ts';
+import { parseRawOrderEmail, type ParsedEmailOrder, type UnparsedGroupMail } from './emailMessage.ts';
 
 // Cloudflare Email Routing source: the order-inbox worker (workers/order-inbox)
 // stores raw mail in KV and serves it over an authenticated HTTP API.
@@ -76,7 +76,7 @@ export async function fetchCloudflareRawChecked(creds: CloudflareCreds, id: stri
 export async function fetchCloudflareOrderEmails(
   creds: CloudflareCreds,
   since?: Date,
-  opts: { limit?: number; fetchFn?: FetchFn; cache?: ParsedCache; bgReceipts?: boolean; noise?: boolean; area?: InboxArea } = {},
+  opts: { limit?: number; fetchFn?: FetchFn; cache?: ParsedCache; bgReceipts?: boolean; noise?: boolean; area?: InboxArea; onUnparsed?: (id: string, m: UnparsedGroupMail) => void } = {},
 ): Promise<ParsedEmailOrder[]> {
   const fetchFn = opts.fetchFn ?? fetch;
   const area = opts.area ?? '/messages';
@@ -112,7 +112,10 @@ export async function fetchCloudflareOrderEmails(
       try {
         const raw = await fetchCloudflareRaw(creds, m.id, fetchFn, area);
         if (!raw) continue;
-        const row = await parseRawOrderEmail(raw, m.id, { shared: true, envelopeTo: m.to, bgReceipts: opts.bgReceipts, noise: opts.noise });
+        const mid = m.id;
+        const report = opts.onUnparsed;
+        const onUnparsed = report ? (u: UnparsedGroupMail) => report(mid, u) : undefined;
+        const row = await parseRawOrderEmail(raw, m.id, { shared: true, envelopeTo: m.to, bgReceipts: opts.bgReceipts, noise: opts.noise, onUnparsed });
         cache?.set(m.id, row);
         if (row) results.push(row);
       } catch {

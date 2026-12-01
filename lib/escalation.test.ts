@@ -1,0 +1,196 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { shapeOfLine, shapeOfText, fingerprint, UnparsedTally, postEscalation, reportUnparsed, type EscalationReport } from './escalation.ts';
+import { parseRawOrderEmail, groupOf, type UnparsedGroupMail } from './emailMessage.ts';
+
+// Synthetic people, addresses, ids and amounts throughout.
+
+const SUBJECT = 'Action Required: Tracking needed for commitment CM-1000000001';
+const BODY = [
+  'Hi Sam Example,',
+  '',
+  'Action is required on your commitment CM-1000000001 for the Widget Pro 256GB.',
+  'Please upload tracking by Nov. 30, 2026 or the commitment of $1,299.00 will be cancelled.',
+  'Ship to 123 Main St, Portland, OR 97201. Questions: help@buyinggroup.com',
+  'https://buyinggroup.com/commitments/1000000001?token=abcDEF123',
+].join('\n');
+
+test('a shape keeps known notice words and replaces everything else with its kind', () => {
+  assert.equal(shapeOfLine(SUBJECT), 'action required tracking needed for commitment <n>');
+  assert.equal(shapeOfLine('Hi Sam Example,'), 'hi <w>+');
+  assert.equal(shapeOfLine('Total $1,299.00 due 11/30/2026 at https://example.test/pay?x=1 or pay@example.test'), 'total <money> due <date> at <url> or <email>');
+  assert.equal(shapeOfLine('   '), '');
+});
+
+test('nothing from the mail survives in a shape except vocabulary words', () => {
+  const shape = shapeOfText(BODY);
+  for (const leak of ['Sam', 'Example', 'CM-1000000001', '1000000001', 'Widget', '256', '1,299', 'Main', 'Portland', '97201', 'help@', 'buyinggroup.com', 'abcDEF123', 'Nov']) {
+    assert.ok(!shape.includes(leak), `shape leaked ${leak}`);
+  }
+  assert.ok(!/\d/.test(shape), 'a shape holds no digits');
+  assert.ok(!/[@$]/.test(shape));
+  assert.match(shape, /^hi <w>\+\naction is required on your commitment <n> for the <w>\+ <n>/);
+  assert.match(shape, /please upload tracking by/);
+});
+
+test('a shape is capped in lines and tokens', () => {
+  const many = Array.from({ length: 100 }, () => 'order shipped').join('\n');
+  assert.equal(shapeOfText(many).split('\n').length, 40);
+  assert.equal(shapeOfLine(Array.from({ length: 60 }, (_, i) => (i % 2 ? 'order' : 'x1')).join(' ')).split(' ').length, 24);
+});
+
+test('the fingerprint is stable, hex, and differs per part', () => {
+  const a = fingerprint(['unparsed-group-mail', 'bfmr', 'action required']);
+  assert.match(a, /^[0-9a-f]{16}$/);
+  assert.equal(a, fingerprint(['unparsed-group-mail', 'bfmr', 'action required']));
+  assert.notEqual(a, fingerprint(['unparsed-group-mail', 'bfmr', 'action needed']));
+  assert.notEqual(fingerprint(['ab', 'c']), fingerprint(['a', 'bc']));
+});
+
+test('the tally counts each message once and groups by sender group and subject shape', () => {
+  const t = new UnparsedTally();
+  t.add({ id: 'm1', group: 'buyinggroup', subject: SUBJECT, body: BODY, day: '2026-11-28' });
+  t.add({ id: 'm1', group: 'buyinggroup', subject: SUBJECT, body: BODY, day: '2026-11-28' });
+  // A different commitment id and person: the same kind of mail.
+  t.add({ id: 'm2', group: 'buyinggroup', subject: 'Action Required: Tracking needed for commitment CM-2000000002', body: 'Hi Pat,\nAction is required.', day: '2026-11-30' });
+  t.add({ id: 'm3', group: 'bfmr', subject: 'New deals this week', body: 'Deals', day: '2026-11-29' });
+  assert.equal(t.size, 2);
+  const due = t.due('owner/repo', 'order-email');
+  assert.equal(due.length, 2);
+  const r = due[0];
+  assert.equal(r.repo, 'owner/repo');
+  assert.equal(r.component, 'order-email');
+  assert.equal(r.error_class, 'parse');
+  assert.equal(r.signal, 'unparsed-group-mail');
+  assert.equal(r.count, 2);
+  assert.equal(r.first_day, '2026-11-28');
+  assert.equal(r.last_day, '2026-11-30');
+  assert.deepEqual(r.fields, { sender_group: 'buyinggroup', subject_shape: 'action required tracking needed for commitment <n>', asks_for_action: 'yes' });
+  assert.match(r.fixture!.name, /^unparsed-buyinggroup-[0-9a-f]{8}\.txt$/);
+  // The first line says how to read the sample; the mail's shape follows.
+  assert.match(r.fixture!.text, /^Format: lower-cased, punctuation removed[^\n]*\nSender group: buyinggroup\nSubject: action required tracking needed for commitment <n>\n\nhi <w>\+\n/);
+  assert.equal(due[1].fields.asks_for_action, 'no');
+  // The whole report is free of the mail's own data.
+  const json = JSON.stringify(due);
+  for (const leak of ['Sam', 'Pat', 'CM-', '1000000001', 'Widget', '1,299', 'Portland', 'm1', 'm2']) assert.ok(!json.includes(leak), `report leaked ${leak}`);
+});
+
+test('a report is due again only when its count has grown', () => {
+  const t = new UnparsedTally();
+  t.add({ id: 'm1', group: 'bfmr', subject: SUBJECT, body: BODY, day: '2026-11-28' });
+  const [first] = t.due('owner/repo', 'order-email');
+  t.sent(first);
+  assert.deepEqual(t.due('owner/repo', 'order-email'), []);
+  t.add({ id: 'm1', group: 'bfmr', subject: SUBJECT, body: BODY, day: '2026-11-28' });
+  assert.deepEqual(t.due('owner/repo', 'order-email'), []);
+  t.add({ id: 'm2', group: 'bfmr', subject: SUBJECT, body: BODY, day: '2026-11-29' });
+  assert.equal(t.due('owner/repo', 'order-email')[0].count, 2);
+});
+
+test('the tally stops taking new kinds at its cap, and a group name that is not a plain word is not passed on', () => {
+  const t = new UnparsedTally(2);
+  t.add({ id: 'a', group: 'bfmr', subject: 'order shipped', body: '', day: '2026-11-28' });
+  t.add({ id: 'b', group: 'bfmr', subject: 'order cancelled', body: '', day: '2026-11-28' });
+  t.add({ id: 'c', group: 'bfmr', subject: 'order returned', body: '', day: '2026-11-28' });
+  assert.equal(t.size, 2);
+  const u = new UnparsedTally();
+  u.add({ id: 'a', group: 'Sam <sam@home.example.test>', subject: 'x', body: '', day: '2026-11-28' });
+  assert.equal(u.due('owner/repo', 'c')[0].fields.sender_group, 'other');
+});
+
+const REPORT: EscalationReport = {
+  repo: 'owner/repo', component: 'order-email', error_class: 'parse', signal: 'unparsed-group-mail', fingerprint: 'a'.repeat(16),
+  count: 3, first_day: '2026-11-28', last_day: '2026-11-30', fields: { sender_group: 'bfmr' },
+};
+const ENV = { url: 'http://queue.example.test:8080/', token: 't'.repeat(32), repo: 'owner/repo' };
+
+test('postEscalation is skipped unless the url, token and repo are all set', async () => {
+  let calls = 0;
+  const f = (async () => { calls++; return new Response('{}'); }) as typeof fetch;
+  assert.deepEqual(await postEscalation(REPORT, {}, f), { result: 'skipped' });
+  assert.deepEqual(await postEscalation(REPORT, { url: ENV.url, token: ENV.token }, f), { result: 'skipped' });
+  assert.deepEqual(await postEscalation(REPORT, { url: ENV.url, repo: ENV.repo }, f), { result: 'skipped' });
+  assert.equal(calls, 0);
+});
+
+test('postEscalation posts the report with the bearer token and tells a refusal from an outage', async () => {
+  const seen: { url: string; init: RequestInit }[] = [];
+  const reply = (status: number) => (async (url: string | URL | Request, init?: RequestInit) => { seen.push({ url: String(url), init: init! }); return new Response('{}', { status }); }) as typeof fetch;
+  assert.deepEqual(await postEscalation(REPORT, ENV, reply(202)), { result: 'ok', status: 202 });
+  assert.equal(seen[0].url, 'http://queue.example.test:8080/api/escalations');
+  assert.equal((seen[0].init.headers as Record<string, string>).Authorization, `Bearer ${ENV.token}`);
+  assert.deepEqual(JSON.parse(String(seen[0].init.body)), REPORT);
+  assert.deepEqual(await postEscalation(REPORT, ENV, reply(422)), { result: 'rejected', status: 422 });
+  assert.deepEqual(await postEscalation(REPORT, ENV, reply(503)), { result: 'error', status: 503 });
+  const down = (async () => { throw new Error('connect refused'); }) as typeof fetch;
+  assert.deepEqual(await postEscalation(REPORT, ENV, down), { result: 'error' });
+});
+
+test('reportUnparsed sends what is due once, logs counts only, and retries after an outage', async () => {
+  const t = new UnparsedTally();
+  t.add({ id: 'm1', group: 'buyinggroup', subject: SUBJECT, body: BODY, day: '2026-11-28' });
+  assert.deepEqual(await reportUnparsed(t, 'order-email', {}), []);
+  let status = 503;
+  let calls = 0;
+  const f = (async () => { calls++; return new Response('{}', { status }); }) as typeof fetch;
+  assert.deepEqual(await reportUnparsed(t, 'order-email', ENV, f), ['[escalation] component=order-email signal=unparsed-group-mail group=buyinggroup count=1 result=error status=503']);
+  status = 202;
+  assert.deepEqual(await reportUnparsed(t, 'order-email', ENV, f), ['[escalation] component=order-email signal=unparsed-group-mail group=buyinggroup count=1 result=ok status=202']);
+  assert.deepEqual(await reportUnparsed(t, 'order-email', ENV, f), []);
+  assert.equal(calls, 2);
+  // A refusal is not sent again either.
+  status = 422;
+  t.add({ id: 'm2', group: 'buyinggroup', subject: SUBJECT, body: BODY, day: '2026-11-29' });
+  assert.equal((await reportUnparsed(t, 'order-email', ENV, f)).length, 1);
+  assert.deepEqual(await reportUnparsed(t, 'order-email', ENV, f), []);
+});
+
+test('groupOf names the buying group of a sender, subdomains included', () => {
+  assert.equal(groupOf(['team@bigskybuyers.com']), 'bigskybuyers');
+  assert.equal(groupOf(['x@store.example.test', 'no-reply@mail.bfmr.com']), 'bfmr');
+  assert.equal(groupOf(['x@notbfmr.com.example.test']), null);
+  assert.equal(groupOf([]), null);
+});
+
+function groupMail(subject: string, body: string): string {
+  return [
+    'From: BuyingGroup <support@buyinggroup.com>',
+    'To: sam@orders.example.test',
+    `Subject: ${subject}`,
+    'Date: Mon, 30 Nov 2026 03:05:10 +0000',
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=utf-8',
+    '',
+    body,
+    '',
+  ].join('\r\n');
+}
+
+// A notice nobody will write a parser for, so these two tests outlive the parsers that later fixes add.
+const UNKNOWN_SUBJECT = 'Warehouse closed on Friday';
+const UNKNOWN_BODY = 'Hi Sam,\n\nOur warehouse is closed this Friday. Deliveries resume Monday.\n';
+
+test('buying-group mail no parser reads is handed to onUnparsed and still not imported', async () => {
+  const seen: UnparsedGroupMail[] = [];
+  const opts = { shared: true, bgReceipts: true, noise: true, onUnparsed: (m: UnparsedGroupMail) => { seen.push(m); } };
+  assert.equal(await parseRawOrderEmail(groupMail(UNKNOWN_SUBJECT, UNKNOWN_BODY), 'k-action', opts), null);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].group, 'buyinggroup');
+  assert.equal(seen[0].subject, UNKNOWN_SUBJECT);
+  assert.match(seen[0].body, /warehouse is closed/);
+  assert.equal(seen[0].date?.toISOString(), '2026-11-30T03:05:10.000Z');
+  // A sign-in code is account mail: read elsewhere, never reported.
+  assert.equal(await parseRawOrderEmail(groupMail('Your sign-in code', 'Your verification code is 123456'), 'k-code', opts), null);
+  assert.equal(seen.length, 1);
+});
+
+test('mail a group parser does read, and callers that did not ask for group notices, never reach onUnparsed', async () => {
+  const seen: UnparsedGroupMail[] = [];
+  const onUnparsed = (m: UnparsedGroupMail) => { seen.push(m); };
+  const priceChange = groupMail('Commitment Price Change Scheduled',
+    '<html><body><p>Price change scheduled on: CM-1000000001,<br>New price will be: 599.00<br>New comission will be: 2.00<br>On Nov. 23, 2026, 4 a.m..</p></body></html>');
+  const r = await parseRawOrderEmail(priceChange, 'k-price', { shared: true, bgReceipts: true, onUnparsed });
+  assert.ok(r?.bgPriceChange);
+  assert.equal(await parseRawOrderEmail(groupMail(UNKNOWN_SUBJECT, UNKNOWN_BODY), 'k-action2', { shared: true, onUnparsed }), null);
+  assert.equal(seen.length, 0);
+});
