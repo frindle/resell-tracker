@@ -425,8 +425,10 @@ async function handleCommand(cmd) {
     } catch { /* best effort */ }
 
     await patchCommand(cmd.id, 'failed', { error: err.message, ...debug });
+    // Only a detected expiry changes the status; any other failure (timeout,
+    // crash) must not overwrite a recorded 'expired' with 'active'.
     await setSettings({
-      [`${site}_session_status`]: isExpired ? 'expired' : 'active',
+      ...(isExpired ? { [`${site}_session_status`]: 'expired' } : {}),
       [`${site}_session_checked_at`]: checkedAt,
     });
     await logApiError({

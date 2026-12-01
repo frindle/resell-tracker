@@ -6,6 +6,8 @@ import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { isReviewCard } from '@/lib/giftCardReview';
 import { autoSendImages } from '@/lib/cardcenterImages';
 import { NextRequest } from 'next/server';
+import { matchBySuffix } from '@/lib/ccCodeMatch';
+import { claimCards, CLAIM_MARKER } from '@/lib/ccClaim';
 
 // POST /api/cardcenter/reserve
 // Body: { buyOrderId: number, quantity: number, cardIds: number[] }
@@ -35,7 +37,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Verify all cards belong to this user and get their codes + PINs
-    const cards = await prisma.giftCard.findMany({
+    let cards = await prisma.giftCard.findMany({
       where: { id: { in: cardIds }, order: { userId } },
       select: { id: true, cardNumber: true, pin: true, orderId: true, codeSource: true },
     });
@@ -46,10 +48,38 @@ export async function POST(req: NextRequest) {
       return Response.json({ error: 'Card needs review: set its merchant and value first' }, { status: 409 });
     }
 
+    // Claim the cards atomically: an auto and a manual waitlist run can reach
+    // this point for the same card at once. Each claim is ONE conditional
+    // update (not yet submitted, not yet reserved), so a card is reserved by
+    // only one caller. The marker is replaced by the real reservation id below
+    // and released in the finally block when the flow stops before that.
+    const { claimed, skipped } = await claimCards(
+      cards.map(c => c.id),
+      {
+        tryClaim: async id => (await prisma.giftCard.updateMany({
+          where: { id, ccSubmittedAt: null, ccReservationId: null },
+          data: { ccReservationId: CLAIM_MARKER },
+        })).count === 1,
+      },
+    );
+    if (skipped.length > 0) console.warn(`[cardcenter/reserve] skipping ${skipped.length} card(s) already submitted or reserved`);
+    if (claimed.length === 0) {
+      return Response.json({ error: 'Cards are already submitted or reserved', skipped }, { status: 409 });
+    }
+    // Reserve only as many units as there are cards we hold: the request's
+    // quantity counted cards the claim has since filtered out.
+    const reserveQty = Math.min(quantity, claimed.length);
+    const claimedSet = new Set(claimed);
+    cards = cards.filter(c => claimedSet.has(c.id));
+    // Set once the submission POST has been accepted: from then on the cards
+    // are on CardCenter and must not be released for a retry.
+    let submissionPosted = false;
+    try {
+
     // Create reservation via ReserveCap
     const reserveRes = await ccApiFetch(userId, emailSetting.value, passwordSetting.value, `/Api/Rates/${buyOrderId}/Actions/ReserveCap`, {
       method: 'POST',
-      body: JSON.stringify({ quantity }),
+      body: JSON.stringify({ quantity: reserveQty }),
     });
     if (!reserveRes.ok) {
       const text = await reserveRes.text().catch(() => String(reserveRes.status));
@@ -81,7 +111,7 @@ export async function POST(req: NextRequest) {
 
     // Submit card codes immediately against the approved reservation
     // Only submit as many cards as the reservation allows
-    const cardsToSubmit = cards.slice(0, quantity);
+    const cardsToSubmit = cards.slice(0, reserveQty);
 
     // Reject duplicate card codes locally — CC would 400 the whole batch
     // with "Duplicate of <brand> entry redacted on line X".
@@ -165,6 +195,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    submissionPosted = true;
     type SubmissionShape = {
       id: string;
       groups: Array<{ submittedCards?: Array<{ giftCard: { id: number; code: string }; paymentReceivedOn: string; purchasePrice: number }> }>;
@@ -185,14 +216,17 @@ export async function POST(req: NextRequest) {
 
     // Populate ccGiftCardId by matching card code suffix from submittedCards
     const submittedCards = detail.groups.flatMap(g => g.submittedCards ?? []);
-    for (const card of cardsToSubmit) {
-      const match = submittedCards.find(sc => card.cardNumber.endsWith(sc.giftCard.code.replace(/^…/, '')));
-      if (match) {
-        await prisma.giftCard.update({
-          where: { id: card.id },
-          data: { ccGiftCardId: String(match.giftCard.id) },
-        });
-      }
+    // Only a code that fits exactly one card (and one entry) is matched; the
+    // rest stay unmatched rather than sharing a CardCenter id.
+    const { matches: idMatches, ambiguous } = matchBySuffix(cardsToSubmit, submittedCards, sc => sc.giftCard.code);
+    for (const a of ambiguous) {
+      console.warn(`[cardcenter/reserve] ambiguous code suffix for CC card ${a.sub.giftCard.id}: ${a.cards.length} local cards fit, left unmatched`);
+    }
+    for (const { card, sub: match } of idMatches) {
+      await prisma.giftCard.update({
+        where: { id: card.id },
+        data: { ccGiftCardId: String(match.giftCard.id) },
+      });
     }
 
     const receivedOn = submittedCards[0]?.paymentReceivedOn;
@@ -249,8 +283,28 @@ export async function POST(req: NextRequest) {
       reservationId: reservation.id,
       submissionDeadline: reservation.submissionDeadline,
       submitted: cardsToSubmit.length,
+      submittedIds: cardsToSubmit.map(c => c.id),
+      skipped,
       overdueAt: receivedOn ?? null,
     });
+    } finally {
+      // Release claims that never became a real reservation (failed reserve,
+      // cards beyond `quantity`). Rows already given a real id don't match.
+      await prisma.giftCard.updateMany({
+        where: { id: { in: claimed }, ccReservationId: CLAIM_MARKER },
+        data: { ccReservationId: null },
+      });
+      // A failure after the real reservation id was written but before the
+      // submission was accepted leaves the cards unsold yet reserved, and every
+      // later waitlist run would 409 on them. Release them so the next run
+      // retries; submitted cards (ccSubmittedAt set) are never touched.
+      if (!submissionPosted) {
+        await prisma.giftCard.updateMany({
+          where: { id: { in: claimed }, ccSubmittedAt: null },
+          data: { ccReservationId: null, ccSubmissionId: null },
+        });
+      }
+    }
   } catch (e) {
     console.error('[cardcenter/reserve]', e);
     return Response.json({ error: String(e) }, { status: 500 });
