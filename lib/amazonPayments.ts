@@ -1,0 +1,98 @@
+// Parser for Amazon's "Your Payments" transactions page
+// (https://www.amazon.com/cpe/yourpayments/transactions, or ?transactionTag=<order#> for one order).
+// Pure: page HTML (or its text) in, charge rows out. The page lists, under a date heading, each charge or refund with
+// the card ("Visa ending in 1234"), the amount and the order number ("Order #111-0000000-0000001").
+//
+// A checkpoint, sign-in or "are you human" page yields no rows and a fixed reason. Nothing here tries to get past one,
+// and callers must not retry in a loop (lib/books/bank/amazonCharges.ts records the reason and stops).
+
+export type PaymentStatus = 'charged' | 'refunded';
+export type PaymentRow = { orderNumber: string; chargedAt: string; amountCents: number; cardLast4: string; status: PaymentStatus };
+/** checkpoint: captcha / "not a robot" / verification; sign-in: login page; no-rows: a normal page with no readable charge. */
+export type PaymentsReason = 'checkpoint' | 'sign-in' | 'no-rows';
+export type PaymentsParse = { rows: PaymentRow[]; reason: PaymentsReason | null; skipped: number };
+
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const ORDER_RE = /\b(\d{3}-\d{7}-\d{7})\b/g;
+const DATE_RE = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:,\s*(\d{4}))?\b/g;
+const CARD_RE = /ending\s+in\s+(\d{4})\b|\*{2,}\s*(\d{4})\b/gi;
+const AMOUNT_RE = /([+\-−])?\s*\$\s*([\d,]+\.\d{2})/;
+
+const CHECKPOINT_RE = /enter the characters you see|type the characters you see|not a robot|are you a human|i am human|verify you(?:'|’)re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|validatecaptcha/i;
+const SIGN_IN_RE = /sign[\s-]*in or create account|\bap_email\b|\bap_password\b/i;
+
+/** Page HTML as plain text, one line per block element. */
+export function htmlToText(html: string): string {
+  return html
+    .replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<\/(div|p|li|tr|h\d|section|span)>|<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/&#36;/g, '$')
+    .replace(/[ \t\f\v ]+/g, ' ')
+    .replace(/ *\n[ \n]*/g, '\n')
+    .trim();
+}
+
+/** A heading date as YYYY-MM-DD. Without a year, the latest such day that is not after `now`. */
+export function dateIso(month: string, day: number, year: number | null, now: Date): string | null {
+  const m = MONTHS.findIndex(n => n.startsWith(month.toLowerCase().slice(0, 3)));
+  if (m < 0 || day < 1 || day > 31) return null;
+  let y = year ?? now.getUTCFullYear();
+  const make = (yy: number) => new Date(Date.UTC(yy, m, day));
+  let d = make(y);
+  if (year == null && d.getTime() > now.getTime() + 86400000) { y -= 1; d = make(y); }
+  if (d.getUTCMonth() !== m || d.getUTCDate() !== day) return null; // Feb 30 and the like
+  return d.toISOString().slice(0, 10);
+}
+
+/** Why this page is not the transactions list, or null. A fixed reason; never a hint for getting past it. */
+export function paymentsBlock(text: string, html = ''): 'checkpoint' | 'sign-in' | null {
+  if (CHECKPOINT_RE.test(text) || CHECKPOINT_RE.test(html)) return 'checkpoint';
+  if (SIGN_IN_RE.test(text) || SIGN_IN_RE.test(html)) return 'sign-in';
+  return null;
+}
+
+/**
+ * Rows from the page. Under each date heading, a row starts at its card marker and runs to the next one; it needs exactly
+ * one order number, an amount and the card. A row naming several orders (one charge for many) cannot be attributed to
+ * one order, so it is counted in `skipped`. "Refund" in the row text makes it a refund; the amount is stored positive.
+ */
+export function parseAmazonPayments(page: string, now: Date = new Date()): PaymentsParse {
+  const isHtml = /<\/?[a-z][\s\S]*>/i.test(page);
+  const text = isHtml ? htmlToText(page) : page;
+  const block = paymentsBlock(text, isHtml ? page : '');
+  if (block) return { rows: [], reason: block, skipped: 0 };
+
+  // Split into sections at each date heading.
+  const heads: { at: number; end: number; iso: string | null }[] = [];
+  for (const m of text.matchAll(DATE_RE)) {
+    // A heading is a line that is only the date.
+    const ls = text.lastIndexOf('\n', m.index!) + 1;
+    const le = text.indexOf('\n', m.index!); const line = text.slice(ls, le < 0 ? text.length : le).trim();
+    if (line.replace(/[,.]/g, '') !== m[0].replace(/[,.]/g, '').trim()) continue;
+    heads.push({ at: ls, end: m.index! + m[0].length, iso: dateIso(m[1], Number(m[2]), m[3] ? Number(m[3]) : null, now) });
+  }
+  const rows: PaymentRow[] = [];
+  const seen = new Set<string>();
+  let skipped = 0;
+  heads.forEach((h, i) => {
+    const sec = text.slice(h.end, i + 1 < heads.length ? heads[i + 1].at : text.length);
+    const starts = [...sec.matchAll(CARD_RE)];
+    starts.forEach((c, j) => {
+      const seg = sec.slice(c.index!, j + 1 < starts.length ? starts[j + 1].index! : sec.length);
+      const orders = [...new Set([...seg.matchAll(ORDER_RE)].map(o => o[1]))];
+      const amt = seg.match(AMOUNT_RE);
+      if (orders.length !== 1 || !amt || !h.iso) { skipped++; return; }
+      const cents = Math.round(Number(amt[2].replace(/,/g, '')) * 100);
+      if (!(cents > 0)) { skipped++; return; }
+      const row: PaymentRow = {
+        orderNumber: orders[0], chargedAt: h.iso, amountCents: cents, cardLast4: c[1] ?? c[2],
+        status: /refund/i.test(seg) ? 'refunded' : 'charged',
+      };
+      const key = [row.orderNumber, row.chargedAt, row.amountCents, row.cardLast4, row.status].join('|');
+      if (seen.has(key)) return; // the same row twice (matches the table's unique key)
+      seen.add(key); rows.push(row);
+    });
+  });
+  return { rows, reason: rows.length ? null : 'no-rows', skipped };
+}
