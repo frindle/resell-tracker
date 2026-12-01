@@ -2,8 +2,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseBgTokens, bgAuthReason, redactTokens, BgAuthError, BgSessionExpiredError, isBgSessionExpired,
-  refreshIsDead, needsBrowserLogin, shouldTryPasswordLogin, BG_LOGIN_RETRY_MS, pastedRefreshToken,
+  refreshIsDead, needsBrowserLogin, shouldTryPasswordLogin, BG_LOGIN_RETRY_MS, pastedRefreshToken, deadSessionNext,
 } from './bgAuthTokens.ts';
+
+test('deadSessionNext names a password login only when one will be tried', () => {
+  // 12-01: the log said "trying the password login" while the CAPTCHA pause skipped it, which hid the real fix.
+  assert.match(deadSessionNext(true, true), /trying the password login/);
+  assert.doesNotMatch(deadSessionNext(true, false), /trying/);
+  assert.match(deadSessionNext(true, false), /paused after a CAPTCHA: paste a fresh session in Settings > BuyingGroup/);
+  assert.doesNotMatch(deadSessionNext(false, true), /trying/);
+  assert.match(deadSessionNext(false, true), /no BuyingGroup password is saved/);
+});
 
 const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCJ9.c2lnbmF0dXJl';
 
