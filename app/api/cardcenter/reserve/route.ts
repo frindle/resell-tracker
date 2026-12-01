@@ -64,16 +64,22 @@ export async function POST(req: NextRequest) {
     );
     if (skipped.length > 0) console.warn(`[cardcenter/reserve] skipping ${skipped.length} card(s) already submitted or reserved`);
     if (claimed.length === 0) {
-      return Response.json({ error: 'Cards are already submitted or reserved' }, { status: 409 });
+      return Response.json({ error: 'Cards are already submitted or reserved', skipped }, { status: 409 });
     }
+    // Reserve only as many units as there are cards we hold: the request's
+    // quantity counted cards the claim has since filtered out.
+    const reserveQty = Math.min(quantity, claimed.length);
     const claimedSet = new Set(claimed);
     cards = cards.filter(c => claimedSet.has(c.id));
+    // Set once the submission POST has been accepted: from then on the cards
+    // are on CardCenter and must not be released for a retry.
+    let submissionPosted = false;
     try {
 
     // Create reservation via ReserveCap
     const reserveRes = await ccApiFetch(userId, emailSetting.value, passwordSetting.value, `/Api/Rates/${buyOrderId}/Actions/ReserveCap`, {
       method: 'POST',
-      body: JSON.stringify({ quantity }),
+      body: JSON.stringify({ quantity: reserveQty }),
     });
     if (!reserveRes.ok) {
       const text = await reserveRes.text().catch(() => String(reserveRes.status));
@@ -105,7 +111,7 @@ export async function POST(req: NextRequest) {
 
     // Submit card codes immediately against the approved reservation
     // Only submit as many cards as the reservation allows
-    const cardsToSubmit = cards.slice(0, quantity);
+    const cardsToSubmit = cards.slice(0, reserveQty);
 
     // Reject duplicate card codes locally — CC would 400 the whole batch
     // with "Duplicate of <brand> entry redacted on line X".
@@ -189,6 +195,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    submissionPosted = true;
     type SubmissionShape = {
       id: string;
       groups: Array<{ submittedCards?: Array<{ giftCard: { id: number; code: string }; paymentReceivedOn: string; purchasePrice: number }> }>;
@@ -276,6 +283,8 @@ export async function POST(req: NextRequest) {
       reservationId: reservation.id,
       submissionDeadline: reservation.submissionDeadline,
       submitted: cardsToSubmit.length,
+      submittedIds: cardsToSubmit.map(c => c.id),
+      skipped,
       overdueAt: receivedOn ?? null,
     });
     } finally {
@@ -285,6 +294,16 @@ export async function POST(req: NextRequest) {
         where: { id: { in: claimed }, ccReservationId: CLAIM_MARKER },
         data: { ccReservationId: null },
       });
+      // A failure after the real reservation id was written but before the
+      // submission was accepted leaves the cards unsold yet reserved, and every
+      // later waitlist run would 409 on them. Release them so the next run
+      // retries; submitted cards (ccSubmittedAt set) are never touched.
+      if (!submissionPosted) {
+        await prisma.giftCard.updateMany({
+          where: { id: { in: claimed }, ccSubmittedAt: null },
+          data: { ccReservationId: null, ccSubmissionId: null },
+        });
+      }
     }
   } catch (e) {
     console.error('[cardcenter/reserve]', e);
