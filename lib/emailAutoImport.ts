@@ -36,6 +36,7 @@ import { recordRemittanceEmails } from '@/lib/remittanceRun';
 import { backfillEgiftFromArchive, egiftBackfillLine, EGIFT_BACKFILL_KEY } from '@/lib/egiftBackfill';
 import { recordExpectedDeliveries, type ExpectedObservation } from '@/lib/expectedDeliveryDb';
 import { runInboxTriage } from '@/lib/inboxTriageRun';
+import { UnparsedTally, reportUnparsed } from '@/lib/escalation';
 
 // Automatic order-email import. Every 5 minutes it reads the Cloudflare order
 // inbox, imports what the Email tab would import by default (see
@@ -52,6 +53,9 @@ const ALERTED_KEY = 'email_auto_import_alerted';
 const ALERTED_MAX = 500;
 
 const cache: ParsedCache = new Map();
+// Buying-group mail no parser recognized, counted per kind for the life of the process (lib/escalation.ts).
+const unparsed = new UnparsedTally();
+const laDay = (d: Date): string => d.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
 let running = false;
 let lastReceiptSyncAt: number | null = null;
 let receiptFail: ReceiptFailState = NO_RECEIPT_FAILURES;
@@ -670,6 +674,8 @@ async function handleBgReceipts(receipts: BgReceiptEmail[], allUserIds: number[]
 // Unrecognized mail (null in the cache) goes to the local model for a recommendation. Off by default and never
 // touches the mail. Last in the run, with a 60 s budget, so a queue that is down cannot delay an order import.
 async function triageUnknown(cf: CloudflareCreds): Promise<void> {
+  // Kinds of buying-group mail no parser reads are reported to the queue (off unless configured): counts and shapes only.
+  for (const line of await reportUnparsed(unparsed, 'order-email').catch(() => [])) console.log(line);
   await runInboxTriage(cf, cache, { maxSubmit: 10, maxPoll: 20, budgetMs: 60_000 }).catch(e => console.error('[inbox-triage] failed:', String(e).slice(0, 160)));
 }
 
@@ -688,7 +694,10 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     await alertCouldNotGet();
 
     // No cap: the listing already covers up to 5000 messages, and the cache means each is downloaded once.
-    const emails = await fetchCloudflareOrderEmails(cf, undefined, { cache, bgReceipts: true, noise: true, limit: Infinity });
+    const emails = await fetchCloudflareOrderEmails(cf, undefined, {
+      cache, bgReceipts: true, noise: true, limit: Infinity,
+      onUnparsed: (id, m) => unparsed.add({ id, group: m.group, subject: m.subject, body: m.body, day: laDay(m.date ?? new Date()) }),
+    });
     // Not tied to this run's mail: a scheduled BuyingGroup price change comes due on its own clock.
     await checkDuePriceChanges().catch(e => console.error('[email-bg-price] due check failed:', String(e).slice(0, 160)));
     if (!emails.length) {
