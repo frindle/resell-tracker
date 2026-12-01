@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { bloomAccess, isBloomPath } from './lib/bloomAccess.ts';
+import { verifySessionCookie } from './lib/sessionCookie.ts';
 
 // /api/sidecar is public here because its own route handlers each enforce
 // their own X-Sidecar-Secret check internally (see
@@ -10,7 +11,10 @@ import { bloomAccess, isBloomPath } from './lib/bloomAccess.ts';
 // 401 regardless of whether the right secret was sent.
 // /api/upload (phone photo upload) checks its own per-user upload token; see
 // app/api/upload/photo/route.ts. It accepts nothing without one.
-const PUBLIC = ['/login', '/api/auth', '/api/users', '/api/sidecar', '/api/upload'];
+const PUBLIC = ['/login', '/api/auth', '/api/sidecar', '/api/upload'];
+// /api/users itself (list for the login page and extension, first-run create) is open here and checks its own
+// auth; /api/users/<id> (rename, delete) is not public and its handler requires a signed-in user.
+const PUBLIC_EXACT = ['/api/users'];
 const EXTENSION_ALLOWED = [
   '/api/import',
   '/api/users',
@@ -99,12 +103,12 @@ export default function middleware(req: NextRequest): NextResponse | Promise<Nex
     });
   }
 
-  if (PUBLIC.some(p => pathname === p || pathname.startsWith(p + '/'))) {
+  if (PUBLIC_EXACT.includes(pathname) || PUBLIC.some(p => pathname === p || pathname.startsWith(p + '/'))) {
     return NextResponse.next();
   }
 
   const uid = req.cookies.get('resell_uid')?.value;
-  if (!uid) {
+  const refuse = (): NextResponse => {
     if (pathname.startsWith('/api/')) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
@@ -114,8 +118,11 @@ export default function middleware(req: NextRequest): NextResponse | Promise<Nex
     url.pathname = '/login';
     url.search = back === '/' ? '' : `?next=${encodeURIComponent(back)}`;
     return NextResponse.redirect(url);
-  }
-
+  };
+  if (!uid) return refuse();
+  // With SESSION_SECRET set the cookie must carry a valid signature, not merely exist.
+  const secret = process.env.SESSION_SECRET;
+  if (secret) return verifySessionCookie(uid, secret).then(ok => (ok ? NextResponse.next() : refuse()));
   return NextResponse.next();
 }
 

@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
+import { mayCreateUser } from '@/lib/sessionCookie';
 import { NextRequest } from 'next/server';
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type' };
@@ -29,6 +30,10 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    // First-run setup creates the first user with no session; after that a signed-in user is required.
+    if (!mayCreateUser(await getSessionUserId(), await prisma.user.count())) {
+      return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     const { name } = await req.json();
     if (!name?.trim()) {
       return Response.json({ error: 'Name required' }, { status: 400 });
