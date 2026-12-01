@@ -19,9 +19,10 @@ type Row = {
   ruleSubject: string | null;
   ignoreRule: { fromDomain: string; subjectContains: string | null } | null;
   decision: 'ignored' | 'kept' | 'needs_parser' | 'dismissed' | null;
+  decidedBy: 'auto' | 'manual' | null;
 };
 type Rule = { id: number; fromDomain: string; subjectContains: string | null; hits: number; lastHitAt: string | null };
-type Data = { enabled: boolean; configured: boolean; rows: Row[]; rules: Rule[] };
+type Data = { enabled: boolean; autoEnabled: boolean; configured: boolean; rows: Row[]; rules: Rule[] };
 
 const RECOMMEND_BADGE: Record<string, string> = {
   ingest: 'bg-emerald-900/40 text-emerald-300',
@@ -83,6 +84,16 @@ export default function InboxTriage() {
             {data.enabled ? 'On' : 'Off'}
           </button>
         </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-sm text-gray-300">Decide automatically (dismiss ignorable mail, queue the rest for a parser)</span>
+          <button
+            onClick={() => post({ action: 'toggle_auto', on: !data.autoEnabled })}
+            disabled={busy}
+            className={`text-sm px-4 py-2 rounded-md transition-colors disabled:opacity-40 ${data.autoEnabled ? 'bg-blue-600 hover:bg-blue-500 text-white' : 'bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-300'}`}
+          >
+            {data.autoEnabled ? 'On' : 'Off'}
+          </button>
+        </div>
         <p className="text-gray-400 text-sm">
           Unrecognized emails are sent, with personal details removed, to the home lab&apos;s local model for a recommendation. Nothing is deleted or imported.
         </p>
@@ -131,7 +142,7 @@ export default function InboxTriage() {
                   </td>
                   <td className="px-3 py-2 text-xs whitespace-nowrap">
                     {r.decision
-                      ? <span className="text-gray-400">{DECISION_LABEL[r.decision]}</span>
+                      ? <span className="text-gray-400">{DECISION_LABEL[r.decision]}{r.decidedBy === 'auto' ? ' (auto)' : ''}</span>
                       : r.status === 'failed'
                         ? <span className="text-red-400">failed{r.error ? ` (${r.error})` : ''}</span>
                         : r.status === 'retry' ? <span className="text-yellow-400">will retry</span>

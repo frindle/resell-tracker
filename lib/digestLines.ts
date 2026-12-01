@@ -43,7 +43,7 @@ export type DigestCounts = {
   resets?: { day: string; orders: ResetOrder[] };
   /** Now: orders that need a person (lib/orderActions.ts). The section is left out when there are none. */
   actions?: ActionGroups;
-  /** Unrecognized emails the local model finished that day and nobody has acted on, by recommendation (lib/inboxTriage.ts). */
+  /** Inbox triage: ignore = auto-dismissed that day, ingest = auto-queued for a parser that day, review = all still undecided. found is their sum (lib/inboxTriage.ts). */
   /** BG payout watcher (lib/bgPayoutWatch.ts): alert lines (start "ALERT ") and routine notes. */
   payout?: { lines: string[]; notes?: string[]; alert: boolean };
   triage?: { found: number; ignore: number; ingest: number; review: number };
@@ -87,7 +87,6 @@ export function buildDigestLines(c: DigestCounts): { lines: string[]; needsYou: 
   if (c.pastShipBy > 0) alerts.push(`${ALERT_PREFIX}${plural(c.pastShipBy, 'order')} past the ship-by date with no tracking.`);
   alerts.push(...(c.payout?.lines ?? []));
   const triage = c.triage ? triageDigestLine(c.triage) : null;
-  if (triage && c.triage!.review > 0) alerts.push(`${ALERT_PREFIX}${triage}`);
 
   // Routine parts, in the order they matter, packed into at most two lines (review lines count as routine).
   const parts: string[] = [];
@@ -106,7 +105,7 @@ export function buildDigestLines(c: DigestCounts): { lines: string[]; needsYou: 
   if (c.cardsSubmitted > 0) parts.push(`${plural(c.cardsSubmitted, 'gift card')} submitted to CardCenter`);
   if (c.waitingToShip > 0) parts.push(`${c.waitingToShip} waiting on tracking`);
   if (c.unseenErrors > 0) parts.push(`${plural(c.unseenErrors, 'unread API error')}`);
-  if (triage && c.triage!.review === 0) parts.push(triage.replace(/^Inbox/, 'inbox').replace(/\.$/, ''));
+  if (triage) parts.push(triage.replace(/^Inbox/, 'inbox').replace(/\.$/, ''));
   parts.push(...(c.payout?.notes ?? []));
   const reviews = reviewLines.map(cutLine).filter(l => !lineLooksPrivate(l)).slice(0, 1);
   const routine = [...reviews, ...packRoutine(parts, 2 - reviews.length)];

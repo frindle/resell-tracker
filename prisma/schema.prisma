@@ -48,6 +48,7 @@ model InboxTriage {
   ruleSubject    String?
   decision       String?
   decidedAt      DateTime?
+  decidedBy      String?   // 'auto' or 'manual'; null while undecided
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 

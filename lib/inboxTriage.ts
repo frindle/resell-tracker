@@ -323,21 +323,110 @@ function registrableDomain(d: string): string | null {
   return labels.length >= 2 ? labels.slice(-2).join('.') : null;
 }
 
+// A redaction placeholder: [number], [code], [email], [name], [phone], [address], [link example.com].
+const PLACEHOLDER_RE = /\[(?:number|code|email|name|phone|address|link[^\]]*)\]/i;
+export const MIN_RULE_SUBJECT_CHARS = 8;
+
 /**
- * The ignore rule "Ignore sender" may create for a row, or null when none is safe. The model's domain is used
- * only when it is the sender's registrable domain, the sender's full domain or a domain between them, and not a
- * public suffix or free-mail domain; anything else falls back to the sender's own domain and drops the subject
- * part. The mail body steers the model, so its answer is not trusted to widen the rule.
+ * The part of a model-suggested subject a literal "contains" match can use: the text before the first redaction
+ * placeholder (the mail's real subject never has one, so a rule holding one would never fire), trimmed. Null when
+ * that is shorter than MIN_RULE_SUBJECT_CHARS, since a few letters would match unrelated mail.
  */
-export function safeIgnoreRule(row: { fromDomain: string; ruleFromDomain: string | null; ruleSubject: string | null }): IgnoreRule | null {
+export function cleanRuleSubject(s: string | null | undefined): string | null {
+  const text = String(s ?? '');
+  const at = text.search(PLACEHOLDER_RE);
+  const run = (at >= 0 ? text.slice(0, at) : text).replace(/\s+/g, ' ').trim();
+  return Array.from(run).length >= MIN_RULE_SUBJECT_CHARS ? run : null;
+}
+
+const isOrBelow = (d: string, parent: string): boolean => d === parent || d.endsWith(`.${parent}`);
+
+/**
+ * Domains that carry mail the importer recognizes or ingests (a mail forwarder, a shared mailbox). A rule on one
+ * of these without a subject would silence that mail too. Judged from data, never a fixed list.
+ */
+export function isSharedDomain(domain: string, shared: Iterable<string>): boolean {
+  const d = normalizeDomain(domain);
+  if (!d) return false;
+  for (const s of shared) {
+    const sd = normalizeDomain(s);
+    // The rule matches the domain and everything under it, so a shared subdomain counts as well.
+    if (sd && isOrBelow(sd, d)) return true;
+  }
+  return false;
+}
+
+/**
+ * The ignore rule "Ignore sender" (or the auto path) may create for a row, or null when none is safe. The model's
+ * domain is used only when it is the sender's registrable domain, the sender's full domain or a domain between them,
+ * and not a public suffix or free-mail domain; anything else falls back to the sender's own domain and drops the
+ * subject part. The mail body steers the model, so its answer is not trusted to widen the rule.
+ * The subject is cut at the first redaction placeholder and must keep MIN_RULE_SUBJECT_CHARS characters; a
+ * suggested subject that cannot be used gives null rather than a wider rule. A domain in sharedDomains (it also
+ * carries recognized mail) always needs a subject.
+ */
+export function safeIgnoreRule(
+  row: { fromDomain: string; ruleFromDomain: string | null; ruleSubject: string | null },
+  sharedDomains: Iterable<string> = [],
+): IgnoreRule | null {
   const own = normalizeDomain(row.fromDomain);
   const reg = own ? registrableDomain(own) : null;
   if (!own || !reg || tooBroad(own)) return null;
   const asked = normalizeDomain(row.ruleFromDomain ?? '');
-  if (asked && !tooBroad(asked) && (asked === own || own.endsWith(`.${asked}`)) && (asked === reg || asked.endsWith(`.${reg}`))) {
-    return { fromDomain: asked, subjectContains: row.ruleSubject?.trim() || null };
+  const narrowed = !!asked && !tooBroad(asked) && isOrBelow(own, asked) && isOrBelow(asked, reg);
+  const fromDomain = narrowed ? asked : own;
+  let subjectContains: string | null = null;
+  if (narrowed && row.ruleSubject?.trim()) {
+    subjectContains = cleanRuleSubject(row.ruleSubject);
+    if (!subjectContains) return null;
   }
-  return { fromDomain: own, subjectContains: null };
+  if (!subjectContains && isSharedDomain(fromDomain, sharedDomains)) return null;
+  return { fromDomain, subjectContains };
+}
+
+export type AutoRow = {
+  id: number;
+  status: string;
+  decision: string | null;
+  recommend: string | null;
+  category: string | null;
+  fromDomain: string;
+  ruleFromDomain: string | null;
+  ruleSubject: string | null;
+};
+export type AutoPlan = { decisions: { id: number; decision: 'dismissed' | 'needs_parser' }[]; rules: IgnoreRule[] };
+
+/**
+ * What the auto path does with answered, undecided rows. ignore: dismissed, plus an ignore rule only for marketing
+ * mail when safeIgnoreRule gives a subject rule. ingest: needs_parser (a worklist; nothing is imported). review:
+ * left alone. A rule already in existingRules (or earlier in this plan) is not planned again, so running it twice
+ * changes nothing.
+ */
+export function planAutoTriage(rows: readonly AutoRow[], existingRules: readonly IgnoreRule[], sharedDomains: Iterable<string> = []): AutoPlan {
+  const shared = [...sharedDomains];
+  const known = new Set(existingRules.map(r => `${r.fromDomain}\n${r.subjectContains ?? ''}`));
+  const plan: AutoPlan = { decisions: [], rules: [] };
+  for (const row of rows) {
+    if (row.status !== 'done' || row.decision !== null) continue;
+    if (row.recommend === 'ingest') {
+      plan.decisions.push({ id: row.id, decision: 'needs_parser' });
+    } else if (row.recommend === 'ignore') {
+      plan.decisions.push({ id: row.id, decision: 'dismissed' });
+      if (row.category !== 'marketing') continue;
+      const rule = safeIgnoreRule(row, shared);
+      if (!rule || !rule.subjectContains) continue;
+      const key = `${rule.fromDomain}\n${rule.subjectContains}`;
+      if (known.has(key)) continue;
+      known.add(key);
+      plan.rules.push(rule);
+    }
+  }
+  return plan;
+}
+
+/** Rows a developer or an assistant has to look at: review rows nobody decided, and rows queued for a parser. */
+export function isPendingRow(r: { status: string; decision: string | null; recommend: string | null }): boolean {
+  return r.decision === 'needs_parser' || (r.decision === null && r.status === 'done' && r.recommend === 'review');
 }
 
 /**
@@ -367,14 +456,16 @@ export function triageRef(messageId: string): string {
   return `triage:${createHash('sha1').update(String(messageId)).digest('hex').slice(0, 20)}`;
 }
 
-/** The digest line for the day's unrecognized mail, or null when there was none. Counts only, so the queue accepts it. */
+/**
+ * The digest line for inbox triage, or null when there is nothing to say. It reports what handled itself and what is
+ * left for an assistant to read; it never asks the owner to do anything. Counts only, so the queue accepts it.
+ */
 export function triageDigestLine(c: { found: number; ignore: number; ingest: number; review: number }): string | null {
-  if (c.found <= 0) return null;
+  if (c.ignore <= 0 && c.ingest <= 0 && c.review <= 0) return null;
   const parts: string[] = [];
-  if (c.ingest > 0) parts.push(`${c.ingest} to ingest`);
-  if (c.ignore > 0) parts.push(`${c.ignore} to ignore`);
-  if (c.review > 0) parts.push(`${c.review} to review`);
-  const head = `Inbox triage: ${c.found} unrecognized email${c.found === 1 ? '' : 's'}`;
-  const line = `${head}${parts.length ? ` (${parts.join(', ')})` : ''}.`;
+  if (c.ignore > 0) parts.push(`${c.ignore} dismissed`);
+  if (c.ingest > 0) parts.push(`${c.ingest} queued for a parser`);
+  if (c.review > 0) parts.push(`${c.review} left for review`);
+  const line = `Inbox triage handled itself: ${parts.join(', ')}.`;
   return Array.from(line).length > MAX_LINE_CHARS ? cutLine(line) : line;
 }
