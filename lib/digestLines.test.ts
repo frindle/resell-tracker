@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ActionGroups, ActionItem } from './orderActions.ts';
-import { buildDigestLines, lineLooksPrivate, dayWindow, daysToPost, postDigestLines, MAX_LINES, type DigestCounts } from './digestLines.ts';
+import { buildDigestLines, lineLooksPrivate, dayWindow, daysToPost, postDigestLines, digestLinkFields, MAX_LINES, type DigestCounts } from './digestLines.ts';
 
 const none: DigestCounts = {
   ordersAdded: {}, addedWithoutCard: 0, syncRuns: 0, syncOrdersChanged: 0,
@@ -211,4 +211,19 @@ test('a rejected or unreachable POST is reported, never thrown', async () => {
   );
   const down = (async () => { throw new Error('connect ECONNREFUSED'); }) as unknown as typeof fetch;
   assert.deepEqual(await postDigestLines('2026-11-15', [], false, { url: 'http://q', token: 't' }, down), { result: 'failed', error: 'connect ECONNREFUSED' });
+});
+
+test('DIGEST_LINK_BASE adds link fields only when it is a bare http(s) origin', async () => {
+  const body = async (linkBase?: string) => {
+    const f = fakeFetch(200, '{"ok":true}');
+    await postDigestLines('2026-11-15', ['x'], false, { url: 'http://q', token: 't', linkBase }, f.fn);
+    return JSON.parse(String(f.calls[0].init.body));
+  };
+  const plain = { app: 'resell', day: '2026-11-15', lines: ['x'], needs_you: false };
+  assert.deepEqual(await body('http://10.0.0.5:3000'), { ...plain, link_base: 'http://10.0.0.5:3000', id_path: '/orders/{id}' });
+  assert.deepEqual(await body('https://tracker.example/'), { ...plain, link_base: 'https://tracker.example', id_path: '/orders/{id}' });
+  for (const bad of [undefined, '', 'http://h/x', 'javascript:x', 'ftp://h', 'http://h:99999x', 'tracker.example']) {
+    assert.deepEqual(await body(bad), plain, String(bad));
+  }
+  assert.deepEqual(digestLinkFields('http://h//'), {});
 });
