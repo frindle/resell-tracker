@@ -18,6 +18,7 @@ import {
   runWaitlist,
   pickCurrentRate,
   planWaitlistRun,
+  reserveReplyError,
   type WaitlistCard,
 } from './ccWaitlist.ts';
 
@@ -169,4 +170,13 @@ test('planWaitlistRun: a card WITH a rate decides on that row\'s rate and report
 
   const c2 = { ...c, targetRate: 0.85 };
   assert.equal(planWaitlistRun([c2], rows, '2026-02-15')[0].decision, 'SUBMIT'); // >= boundary via the row's rate
+});
+
+test('reserveReplyError: a 200 with submitError is not a submission', () => {
+  assert.equal(reserveReplyError({ reservationId: 1, submitted: 2, salePrice: 80 }), null);
+  assert.equal(reserveReplyError({ reservationId: 1, submitError: 'Submission failed: expired' }), 'Submission failed: expired');
+  assert.equal(reserveReplyError({ error: 'ReserveCap failed' }), 'ReserveCap failed');
+  assert.equal(reserveReplyError({}), 'reserve reply has no submitted cards');
+  assert.equal(reserveReplyError({ submitted: 0 }), 'reserve reply has no submitted cards');
+  assert.equal(reserveReplyError(null), 'reserve returned no reply');
 });

@@ -177,8 +177,14 @@ export function detectPlatform(from: string, subject: string): EmailPlatform {
 /** What happened to the order, from the subject. Most specific first. */
 export function emailKind(subject: string): EmailKind {
   const s = stripFwdPrefix(subject).toLowerCase();
-  if (/\bcancel/.test(s)) return 'cancelled';
-  if (/\brefund|\breturn/.test(s)) return 'refund';
+  // Cancel/refund words count only outside the item title: a quoted title, or
+  // whatever follows a status prefix ("Shipped: Sony Noise Cancelling...",
+  // "Arrived: Return to Monkey Island..."), names the item, not the event.
+  const unquoted = s.replace(/["“][^"”]*["”]/g, ' ');
+  const status = unquoted.match(/^(?:ordered|shipped|delivered|arrived|out for delivery|delivery estimate update)\b[^:]{0,20}:/);
+  const head = status ? status[0] : unquoted;
+  if (/\bcancel(?:l?ed|l?ations?|s)?\b/.test(head)) return 'cancelled';
+  if (/\brefund|\breturn(?:s|ed)?\b/.test(head)) return 'refund';
   // Walmart: "Your delivery is delayed"; Amazon: "Delivery estimate update: <category>".
   // "Shipped ... delayed" still carries the shipment's tracking, so it stays 'shipped'.
   if (/\bdelayed\b|^delivery estimate update\b/.test(s) && !/\bshipped\b|\bhas shipped\b/.test(s)) return 'delayed';

@@ -153,3 +153,17 @@ export function planWaitlistRun(
     return { card, decision, rate };
   });
 }
+
+/**
+ * Why a /api/cardcenter/reserve reply did not submit the cards, or null when
+ * it did. The route answers 200 with `submitError` when the reservation was
+ * made but the submission failed, so a 200 alone does not mean submitted.
+ */
+export function reserveReplyError(reply: unknown): string | null {
+  if (!reply || typeof reply !== 'object') return 'reserve returned no reply';
+  const r = reply as { submitError?: unknown; error?: unknown; submitted?: unknown };
+  if (r.submitError) return String(r.submitError);
+  if (r.error) return String(r.error);
+  if (typeof r.submitted !== 'number' || r.submitted < 1) return 'reserve reply has no submitted cards';
+  return null;
+}

@@ -19,7 +19,7 @@ export async function resolve(specifier, context, next) {
 `;
 register('data:text/javascript,' + encodeURIComponent(hooks));
 
-const { ccApiFetch } = await import('./cardcenter.ts');
+const { ccApiFetch, isAlreadySubmittedError } = await import('./cardcenter.ts');
 
 type Call = { url: string; method: string; headers: Record<string, string>; body?: string };
 type Handler = (call: Call, n: number) => Response | undefined;
@@ -106,4 +106,17 @@ test('failed login error never contains the password', async () => {
     assert.ok(!e.message.includes('pw'));
     return true;
   });
+});
+
+test('isAlreadySubmittedError: only a real "already submitted" reply marks cards done', () => {
+  assert.equal(isAlreadySubmittedError(409, ''), true);
+  assert.equal(isAlreadySubmittedError(400, 'This card has already been submitted'), true);
+  assert.equal(isAlreadySubmittedError(400, 'Gift card already exists'), true);
+  assert.equal(isAlreadySubmittedError(400, 'Duplicate submission'), true);
+  assert.equal(isAlreadySubmittedError(400, 'Reservation does not exist'), false);
+  assert.equal(isAlreadySubmittedError(400, 'Reservation no longer exists'), false);
+  assert.equal(isAlreadySubmittedError(400, 'Buy order expired'), false);
+  assert.equal(isAlreadySubmittedError(400, 'Duplicate of Target entry redacted on line 2'), false);
+  assert.equal(isAlreadySubmittedError(500, 'Internal Server Error'), false);
+  assert.equal(isAlreadySubmittedError(400, ''), false);
 });

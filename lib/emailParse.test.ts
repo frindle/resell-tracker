@@ -125,6 +125,19 @@ test('emailKind from the subject, most specific first', () => {
   assert.equal(emailKind('Deals picked for you'), 'other');
 });
 
+test('emailKind: cancel/return words in the item title are not the event', () => {
+  assert.equal(emailKind('Shipped: "Sony WH-1000XM5 Wireless Noise Cancelling Headphones"'), 'shipped');
+  assert.equal(emailKind('Arrived: Your Bose Noise Cancelling Headphones... +1 item'), 'delivered');
+  assert.equal(emailKind('Ordered: "Return to Monkey Island" and 1 more item'), 'ordered');
+  assert.equal(emailKind('Delivered: Return of the Obra Dinn'), 'delivered');
+  assert.equal(emailKind('Canceled: delivery of HP 14-inch HD... +1 item'), 'cancelled');
+  assert.equal(emailKind('2 items cancelled successfully: Gaming Consoles'), 'cancelled');
+  assert.equal(emailKind('Your cancellation request for order 123'), 'cancelled');
+  assert.equal(emailKind('Your return is approved'), 'refund');
+  assert.equal(emailKind('Return request confirmed'), 'refund');
+  assert.equal(emailKind('Refunded: "Widget"'), 'refund');
+});
+
 test('itemFromSubject: quoted title, with the count of other items', () => {
   assert.equal(itemFromSubject('Ordered: "Widget Pro 2" and 2 more items'), 'Widget Pro 2 (+2 more)');
   assert.equal(itemFromSubject('Shipped: “Widget Pro…”'), 'Widget Pro');
