@@ -133,3 +133,14 @@ test('withoutOwnSubmission drops only that tracking from the recorded shipments'
   assert.equal(l.trackingNumber, null);
   assert.equal(withoutOwnSubmission([line], 'TRK00000002')[0].trackingNumber, 'TRK00000001');
 });
+
+test('REST writes: a reservation without myTrackerId still goes when it has reserveId + purchaseId', () => {
+  const d = [exact(1, 'TRK00000001', [{ reservationId: 10, qty: 2 }])];
+  const rest = { myTrackerId: null, reserveId: 'R1', purchaseId: 'P1' };
+  assert.equal(planAutoSubmit(d, orders(), reservations({ 10: rest }), undefined, true).submits.length, 1);
+  // The web path still needs myTrackerId.
+  assert.match(planAutoSubmit(d, orders(), reservations({ 10: rest })).skips[0].reason, /no myTrackerId/);
+  // REST needs its own ids.
+  assert.match(planAutoSubmit(d, orders(), reservations({ 10: { ...rest, purchaseId: null } }), undefined, true).skips[0].reason, /no purchaseId/);
+  assert.match(planAutoSubmit(d, orders(), reservations({ 10: { ...rest, reserveId: null } }), undefined, true).skips[0].reason, /no reserveId/);
+});

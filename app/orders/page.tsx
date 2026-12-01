@@ -354,7 +354,8 @@ function GroupWarningChips({ o }: { o: Order }) {
       )}
       {/* Once BG has processed (credited) the order its receipt is the payout
           record, so a missing commitment link no longer matters (order 952). */}
-      {!o.cancelled && o.commitOverLink && (
+      {/* Same once BG has paid anything: the payment is the record, the unit count no longer matters. */}
+      {!o.cancelled && o.commitOverLink && !['paid', 'short', 'partial'].includes(paymentStatus(o)) && (
         <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-amber-900/50 text-amber-300 w-fit" title="The commitment links hold more units than the commitments do; only the committed units count toward the expected payout. Fix the links.">
           {o.commitOverLink.linked} units, {o.commitOverLink.committed} committed
         </span>

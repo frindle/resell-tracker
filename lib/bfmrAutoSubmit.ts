@@ -17,6 +17,7 @@ import { prisma, getSetting } from '@/lib/db';
 import type { PackageDecision } from '@/lib/bfmrPackageMatch';
 import { planAutoSubmit, parseAutoSubmitMode, type OrderFacts, type ReservationFacts } from '@/lib/bfmrAutoSubmitPlan';
 import { submitReservationTracking } from '@/lib/bfmrSubmitReservation';
+import { isRestWrites } from '@/lib/bfmrTransport';
 
 const TAG = '[bfmr/auto-submit]';
 const rowsText = (rows: { qty: number; trackingNumber: string }[]) => JSON.stringify(rows);
@@ -43,14 +44,16 @@ export async function runAutoSubmit(userId: number, decisions: readonly PackageD
     });
     const resRows = reservationIds.length ? await prisma.bfmrReservation.findMany({
       where: { userId, id: { in: reservationIds } },
-      select: { id: true, bfmrOrderId: true, myTrackerId: true, status: true, submittedShipments: { select: { trackingNumber: true } } },
+      select: { id: true, bfmrOrderId: true, myTrackerId: true, reserveId: true, purchaseId: true, status: true, submittedShipments: { select: { trackingNumber: true } } },
     }) : [];
+    const restWrites = isRestWrites((await getSetting(userId, 'bfmr_write_transport'))?.value);
     const orders = new Map<number, OrderFacts>(orderRows.map(o => [o.id, { locked: o.locked, cancelled: o.cancelled, hasRejectedItems: hasRejected(o.bfmrRejectedItems) }]));
     const reservations = new Map<number, ReservationFacts>(resRows.map(r => [r.id, {
-      bfmrOrderId: r.bfmrOrderId, myTrackerId: r.myTrackerId, status: r.status, submittedTrackings: r.submittedShipments.map(s => s.trackingNumber),
+      bfmrOrderId: r.bfmrOrderId, myTrackerId: r.myTrackerId, reserveId: r.reserveId, purchaseId: r.purchaseId,
+      status: r.status, submittedTrackings: r.submittedShipments.map(s => s.trackingNumber),
     }]));
 
-    const plan = planAutoSubmit(decisions, orders, reservations);
+    const plan = planAutoSubmit(decisions, orders, reservations, undefined, restWrites);
     for (const s of plan.skips) {
       // A package already recorded is the normal steady state, not worth a line.
       if (/already[ _]submitted|already recorded/.test(s.reason)) continue;

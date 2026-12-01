@@ -49,3 +49,26 @@ test('Echo Spot x4 in one package with the ASIN on the BFMR name -> exact qty 4'
 test('other digit-word rules still hold when an ASIN is present', () => {
   assert.equal(itemNamesAgree('Acme Widget Pro 512GB Graphite Edition', 'Acme Widget Pro 256GB B0BFC7WQ6R'), false);
 });
+
+test('a model year in the BFMR name is not required when the Amazon title names no year', () => {
+  const name = 'Amazon - Widget Stick 4K Plus - 2025 - B0AAAAAAA1';
+  assert.equal(itemNamesAgree('Amazon Widget Stick 4K Plus with search, Wi-Fi 6', name), true);
+  // A year in the title must be the same year.
+  assert.equal(itemNamesAgree('Amazon Widget Stick 4K Plus (2023 release)', name), false);
+  assert.equal(itemNamesAgree('Amazon Widget Stick 4K Plus (2025 release)', name), true);
+  // Other digit words stay required.
+  assert.equal(itemNamesAgree('Amazon Widget Stick Plus 256GB', 'Amazon - Widget Stick Plus 512GB - 2025'), false);
+});
+
+test('a package with the year-less title ties to the reservation (no ASIN on the page)', () => {
+  const r = res({ itemName: 'Amazon - Widget Stick 4K Plus - 2025 - B0AAAAAAA1', qty: 2, links: [{ orderId: 1, quantity: 2, trackingNumber: null }] });
+  const [d] = matchPackages([pkg([{ title: 'Amazon Widget Stick 4K Plus with search, Wi-Fi 6', quantity: 2 }])], [r]);
+  assert.equal(d.decision, 'exact');
+  assert.deepEqual(d.allocations, [{ reservationId: 10, qty: 2 }]);
+});
+
+test('an unmatched item names its ASIN and title in the message', () => {
+  const [d] = matchPackages([pkg([{ title: 'Some other gadget', asin: 'B0ZZZZZZZZ', quantity: 1 }])], [res()]);
+  assert.equal(d.decision, 'manual');
+  assert.match(d.message, /ASIN B0ZZZZZZZZ, "Some other gadget"/);
+});
