@@ -68,7 +68,6 @@ test('more than 5 redirects is an error', async () => {
 });
 
 const bodyOf = (n: number) => new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array(n)); c.close(); } });
-const pub: Resolver = async () => ['93.184.216.34'];
 
 test('fetchPublicCapped refuses an internal address without fetching (finding 54)', async () => {
   let called = false;
