@@ -152,28 +152,47 @@ export function postedCopies(open: CopyRow[], linkedPending: CopyRow[]): Map<num
   return out;
 }
 
+const CROSS_SOURCE_DAYS = 3;
+const descAgree = (a: string, b: string) => {
+  const x = normDesc(a), y = normDesc(b);
+  if (!x || !y) return false;
+  return x === y || (Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x)));
+};
+const dayGapAbs = (a: string, b: string) => Math.abs(dayGap(a, b));
+
 /**
- * Drop incoming rows that are the same real transaction as a posted row already stored from a DIFFERENT source
- * (an OFX/QFX file imported into an account SimpleFIN also syncs, or the reverse). The two sources use different
- * ids, so planIngest alone would insert both. Deliberately strict: same posted date, same amount, same normalized
- * description, both posted. Each stored row can absorb only one incoming row, so two genuinely identical charges
- * on one day stay two rows. Rows whose id is already stored are updates, never dropped.
+ * Pair incoming rows with the same real transaction already stored from a DIFFERENT source (an OFX/QFX file and a SimpleFIN
+ * sync use different ids, so planIngest alone would insert both). Within one source nothing is ever deduped: two identical
+ * charges have different bank ids and are both real.
+ *
+ * A pair needs, for a posted incoming row and a posted stored row of the other source: the same amount in cents, dates
+ * within 3 days (posted or transacted date, whichever is closer) and agreeing normalized descriptions (equal, or one holds
+ * the other). Pairing is one-to-one and closest date first: each stored row absorbs at most one incoming row, so OFX
+ * having two identical rows against one SimpleFIN row pairs one and leaves the other to be inserted.
+ *
+ * `taken` lists stored rows that cannot be paired again (already the twin of an absorbed row, or themselves an absorbed
+ * duplicate). Rows whose id is already stored are updates and never paired. Nothing is dropped: the caller stores each
+ * paired row as an ignored 'duplicate of' its twin so it stays visible and can be undone.
  */
-export function dropCrossSourceDuplicates(existing: ExistingTxn[], incoming: BankTxnIn[], source: string): { rows: BankTxnIn[]; dropped: BankTxnIn[] } {
+export function pairCrossSource(existing: ExistingTxn[], incoming: BankTxnIn[], source: string, taken: Set<number> = new Set()): { rows: BankTxnIn[]; pairs: { row: BankTxnIn; twinId: number }[] } {
   const ids = new Set(existing.map(e => e.providerTxnId));
-  const pool = new Map<string, number>();
-  for (const e of existing) {
-    if (e.pending || !e.source || e.source === source) continue;
-    const k = `${e.postedDate}|${e.amountCents}|${normDesc(e.description)}`;
-    pool.set(k, (pool.get(k) ?? 0) + 1);
+  const cands: { i: number; e: ExistingTxn; gap: number }[] = [];
+  incoming.forEach((r, i) => {
+    if (r.pending || ids.has(r.providerTxnId)) return;
+    for (const e of existing) {
+      if (e.pending || !e.source || e.source === source || taken.has(e.id)) continue;
+      if (e.amountCents !== r.amountCents || !descAgree(e.description, r.description)) continue;
+      const gap = Math.min(...[e.postedDate, e.transactedDate].filter((d): d is string => !!d).flatMap(d => [r.postedDate, r.transactedDate].filter((x): x is string => !!x).map(x => dayGapAbs(d, x))));
+      if (gap <= CROSS_SOURCE_DAYS) cands.push({ i, e, gap });
+    }
+  });
+  cands.sort((a, b) => a.gap - b.gap || a.i - b.i || a.e.id - b.e.id);
+  const usedIn = new Set<number>(), usedEx = new Set<number>();
+  const pairs: { row: BankTxnIn; twinId: number }[] = [];
+  for (const c of cands) {
+    if (usedIn.has(c.i) || usedEx.has(c.e.id)) continue;
+    usedIn.add(c.i); usedEx.add(c.e.id);
+    pairs.push({ row: incoming[c.i], twinId: c.e.id });
   }
-  const rows: BankTxnIn[] = [], dropped: BankTxnIn[] = [];
-  for (const r of incoming) {
-    const k = `${r.postedDate}|${r.amountCents}|${normDesc(r.description)}`;
-    if (!r.pending && !ids.has(r.providerTxnId) && (pool.get(k) ?? 0) > 0) {
-      pool.set(k, pool.get(k)! - 1);
-      dropped.push(r);
-    } else rows.push(r);
-  }
-  return { rows, dropped };
+  return { rows: incoming.filter((_, i) => !usedIn.has(i)), pairs };
 }
