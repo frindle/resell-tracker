@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { createPublicKey, verify } from 'node:crypto';
-import { validatePlanFile, loadPlans, plansEtag, plansResponse } from './stepPlan.ts';
+import { validatePlanFile, loadPlans, plansEtag, plansResponse, parseNegotiation, planUnavailableFor } from './stepPlan.ts';
 
 const url = (f: string) => new URL(`../config/${f}`, import.meta.url);
 const text = readFileSync(url('plans.json'), 'utf8');
@@ -98,4 +98,47 @@ test('config/plans.json.sig verifies against config/plans.pub', { skip: existsSy
   const key = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x }, format: 'jwk' });
   const sig = Buffer.from(readFileSync(url('plans.json.sig'), 'utf8').trim(), 'base64');
   assert.equal(verify(null, readFileSync(url('plans.json')), key, sig), true, 'signature does not match config/plans.json: re-run the sign-plans workflow');
+});
+
+test('the bundled file has a format-2 amazonReturnLabel plan and maps FETCH_RETURN_LABEL to it', () => {
+  const r = validatePlanFile(JSON.parse(text));
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  assert.ok(r.file.plans2?.amazonReturnLabel);
+  assert.equal(r.file.commands?.FETCH_RETURN_LABEL, 'amazonReturnLabel');
+  assert.ok(r.file.plans.egiftDelivery || Object.keys(r.file.plans).length > 0, 'format-1 plans stay');
+});
+
+test('a format-2 plan that does not validate rejects the file; a bad command mapping does too', () => {
+  const raw = JSON.parse(text);
+  const bad = structuredClone(raw);
+  bad.plans.amazonReturnLabel.hosts = ['localhost'];
+  assert.equal(validatePlanFile(bad).ok, false);
+  const unk = structuredClone(raw);
+  unk.commands.FETCH_RETURN_LABEL = 'noSuchPlan';
+  assert.equal(validatePlanFile(unk).ok, false);
+  const lower = structuredClone(raw);
+  lower.commands = { fetch_return_label: 'amazonReturnLabel' };
+  assert.equal(validatePlanFile(lower).ok, false);
+  const shape = structuredClone(raw);
+  shape.commands = ['x'];
+  assert.equal(validatePlanFile(shape).ok, false);
+});
+
+test('parseNegotiation reads interp and step names and ignores junk', () => {
+  assert.deepEqual(parseNegotiation('?interp=2&steps=open,wait,image'), { interp: 2, steps: ['open', 'wait', 'image'] });
+  assert.deepEqual(parseNegotiation(''), { interp: null, steps: [] });
+  assert.equal(parseNegotiation('?interp=abc').interp, null);
+  assert.equal(parseNegotiation('?interp=0').interp, null);
+  assert.deepEqual(parseNegotiation('?steps=ok,Bad Name,<x>,fine').steps, ['ok', 'fine']);
+});
+
+test('planUnavailableFor flags a newer interpreter or a step the extension lacks', () => {
+  const r = validatePlanFile(JSON.parse(text));
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  const plan = r.file.plans2!.amazonReturnLabel;
+  assert.equal(planUnavailableFor(plan, { interp: null, steps: [] }), null);
+  assert.equal(planUnavailableFor({ ...plan, minInterpreter: 5 }, { interp: 2, steps: [] }), 'needs interpreter 5');
+  assert.match(planUnavailableFor(plan, { interp: 2, steps: ['open'] }) ?? '', /^needs /);
 });

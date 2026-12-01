@@ -33,6 +33,8 @@ export const EXTENSION_COMMAND_TYPES = [
   // Extension-only (the sidecar does not claim it): opens the store's return-label page and posts the
   // images to /api/extension/return-label (lib/amazonReturnLabelDb.ts).
   'FETCH_RETURN_LABEL',
+  // Runs a named format-2 plan with typed inputs ({plan, inputs}); the result posts to /api/extension/plan-result (lib/planRunQueue.ts).
+  'RUN_PLAN',
 ] as const;
 
 export type ExtensionCommandType = (typeof EXTENSION_COMMAND_TYPES)[number];

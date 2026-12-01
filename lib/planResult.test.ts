@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parsePlanResult, dispatchPlanResult, amazonReturnLabelRequest, MAX_RESULT_FILES, type PlanResultRegistry } from './planResult.ts';
+
+const B64 = Buffer.from('abc').toString('base64');
+const good = (over: Record<string, unknown> = {}) => ({
+  commandId: 4, plan: 'amazonReturnLabel', planVersion: 2, data: { orderId: 7, rmaId: 'QxTestAbcRRMA' },
+  files: [{ role: 'label', mime: 'image/png', b64: B64 }], ...over,
+});
+const err = (b: unknown) => { const r = parsePlanResult(b); return r.ok ? null : r.error; };
+
+test('a good result parses', () => {
+  const r = parsePlanResult(good());
+  assert.ok(r.ok);
+  if (r.ok) { assert.equal(r.value.plan, 'amazonReturnLabel'); assert.equal(r.value.files.length, 1); assert.equal(r.value.commandId, 4); }
+});
+
+test('data, files and commandId are optional', () => {
+  const r = parsePlanResult({ plan: 'p', planVersion: 1 });
+  assert.ok(r.ok);
+  if (r.ok) assert.deepEqual([r.value.commandId, r.value.data, r.value.files], [null, {}, []]);
+});
+
+test('each rejection', () => {
+  assert.match(err(null) ?? '', /object/);
+  assert.match(err(good({ plan: 'bad name' })) ?? '', /plan/);
+  assert.match(err(good({ plan: 5 })) ?? '', /plan/);
+  assert.match(err(good({ planVersion: 1.5 })) ?? '', /planVersion/);
+  assert.match(err(good({ commandId: 0 })) ?? '', /commandId/);
+  assert.match(err(good({ data: [] })) ?? '', /data/);
+  assert.match(err(good({ files: 'x' })) ?? '', /files/);
+  assert.match(err(good({ files: Array(MAX_RESULT_FILES + 1).fill({ role: 'a', mime: 'image/png', b64: B64 }) })) ?? '', /files/);
+  assert.match(err(good({ files: [{ role: '1x', mime: 'image/png', b64: B64 }] })) ?? '', /role/);
+  assert.match(err(good({ files: [{ role: 'a', mime: 'text/html', b64: B64 }] })) ?? '', /type/);
+  assert.match(err(good({ files: [{ role: 'a', mime: 'image/png', b64: 'not base64!' }] })) ?? '', /base64/);
+  assert.match(err(good({ files: [{ role: 'a', mime: 'image/png', b64: B64 }, { role: 'a', mime: 'image/png', b64: B64 }] })) ?? '', /duplicate/);
+});
+
+test('dispatch runs the handler for the plan with the checked context', async () => {
+  const seen: unknown[] = [];
+  const reg: PlanResultRegistry = { amazonReturnLabel: async ctx => { seen.push(ctx); return { status: 200, json: { ok: true } }; } };
+  const r = parsePlanResult(good());
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  const a = await dispatchPlanResult(reg, 9, r.value);
+  assert.deepEqual(a, { status: 200, json: { ok: true } });
+  assert.equal((seen[0] as { userId: number }).userId, 9);
+});
+
+test('an unknown plan is a 404, including prototype names, and a throwing handler is a 500 without detail', async () => {
+  const r = parsePlanResult(good({ plan: 'nope' }));
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  assert.equal((await dispatchPlanResult({}, 1, r.value)).status, 404);
+  const p = parsePlanResult(good({ plan: 'constructor' }));
+  assert.ok(p.ok);
+  if (p.ok) assert.equal((await dispatchPlanResult({}, 1, p.value)).status, 404);
+  const boom: PlanResultRegistry = { nope: async () => { throw new Error('secret detail 12345'); } };
+  const a = await dispatchPlanResult(boom, 1, r.value);
+  assert.equal(a.status, 500);
+  assert.equal(JSON.stringify(a).includes('secret'), false);
+});
+
+test('amazonReturnLabelRequest maps files to parts and drops unknown roles', () => {
+  const body = amazonReturnLabelRequest(
+    { orderId: 7, rmaId: 'QxTestAbcRRMA', returnTracking: '1Z999AA10123456784' },
+    [{ role: 'qr', mime: 'image/png', b64: B64 }, { role: 'page', mime: 'application/pdf', b64: B64 }, { role: 'junk', mime: 'image/png', b64: B64 }],
+  );
+  assert.deepEqual(body, {
+    orderId: 7, store: 'amazon', rmaId: 'QxTestAbcRRMA', returnTracking: '1Z999AA10123456784',
+    parts: [{ role: 'qr', data: B64 }, { role: 'page', data: B64 }],
+  });
+  assert.equal('returnTracking' in amazonReturnLabelRequest({ orderId: 1, rmaId: 'x', returnTracking: null }, []), false);
+});

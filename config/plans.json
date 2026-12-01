@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -201,6 +201,221 @@
           ]
         }
       ]
+    },
+    "amazonReturnLabel": {
+      "format": 2,
+      "minInterpreter": 2,
+      "hosts": [
+        "www.amazon.com",
+        "trans-rmabarcode-images-na.s3.amazonaws.com",
+        "transportation-hazmat-images.s3.amazonaws.com",
+        "trans-qrcode-images-na.s3.amazonaws.com"
+      ],
+      "inputs": {
+        "orderId": {
+          "type": "number",
+          "min": 1,
+          "max": 2147483647
+        },
+        "rmaId": {
+          "type": "id",
+          "pattern": "^[A-Za-z0-9]{6,40}$"
+        },
+        "labelUrl": {
+          "type": "url",
+          "path": "^/spr/returns/label/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+        }
+      },
+      "steps": [
+        {
+          "id": "open",
+          "do": "open",
+          "url": "{labelUrl}"
+        },
+        {
+          "id": "ready",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "exists": "img[alt=\"Return Mailing Label\" i]"
+              },
+              {
+                "exists": "img[alt=\"QR Code Label\" i]"
+              },
+              {
+                "url": "/ap/signin|/ax/claim"
+              }
+            ]
+          },
+          "timeoutMs": 30000,
+          "else": "label-image-not-found"
+        },
+        {
+          "id": "signedOut",
+          "do": "if",
+          "when": {
+            "url": "/ap/signin|/ax/claim"
+          },
+          "then": [
+            {
+              "id": "signedOutFail",
+              "do": "fail",
+              "code": "signed-out"
+            }
+          ]
+        },
+        {
+          "id": "label",
+          "do": "image",
+          "altRx": "^\\s*return\\s+mailing\\s+label\\s*$",
+          "hosts": [
+            "www.amazon.com"
+          ],
+          "formats": [
+            "png",
+            "jpg",
+            "gif"
+          ],
+          "maxBytes": 5242880,
+          "optional": true,
+          "into": "labelImg"
+        },
+        {
+          "id": "format",
+          "do": "if",
+          "when": {
+            "var": "labelImg"
+          },
+          "then": [
+            {
+              "id": "slip",
+              "do": "image",
+              "altRx": "^\\s*return\\s+authorization\\s+slip\\s*$",
+              "hosts": [
+                "trans-rmabarcode-images-na.s3.amazonaws.com"
+              ],
+              "formats": [
+                "png",
+                "jpg",
+                "gif"
+              ],
+              "maxBytes": 5242880,
+              "optional": true,
+              "into": "slipImg"
+            },
+            {
+              "id": "hazmat",
+              "do": "image",
+              "altRx": "^\\s*hazmat\\s+label\\s*$",
+              "hosts": [
+                "transportation-hazmat-images.s3.amazonaws.com"
+              ],
+              "formats": [
+                "png",
+                "jpg",
+                "gif"
+              ],
+              "maxBytes": 5242880,
+              "optional": true,
+              "into": "hazmatImg"
+            },
+            {
+              "id": "readTrackingLabel",
+              "do": "read",
+              "fields": {
+                "tracking": {
+                  "regex": "\\b(1Z[0-9A-Z]{16})\\b",
+                  "group": 1
+                }
+              },
+              "into": "found"
+            },
+            {
+              "id": "postLabel",
+              "do": "post",
+              "to": "result",
+              "data": {
+                "orderId": "{orderId}",
+                "rmaId": "{rmaId}",
+                "returnTracking": "{found.tracking}"
+              },
+              "files": [
+                {
+                  "role": "label",
+                  "from": "labelImg"
+                },
+                {
+                  "role": "slip",
+                  "from": "slipImg"
+                },
+                {
+                  "role": "hazmat",
+                  "from": "hazmatImg"
+                }
+              ]
+            }
+          ],
+          "else": [
+            {
+              "id": "qr",
+              "do": "image",
+              "altRx": "^\\s*qr\\s+code\\s+label\\s*$",
+              "hosts": [
+                "trans-qrcode-images-na.s3.amazonaws.com"
+              ],
+              "formats": [
+                "png",
+                "jpg",
+                "gif"
+              ],
+              "maxBytes": 5242880,
+              "into": "qrImg",
+              "else": "label-image-not-found"
+            },
+            {
+              "id": "page",
+              "do": "pdf",
+              "optional": true,
+              "into": "pagePdf"
+            },
+            {
+              "id": "readTrackingQr",
+              "do": "read",
+              "fields": {
+                "tracking": {
+                  "regex": "\\b(1Z[0-9A-Z]{16})\\b",
+                  "group": 1
+                }
+              },
+              "into": "foundQr"
+            },
+            {
+              "id": "postQr",
+              "do": "post",
+              "to": "result",
+              "data": {
+                "orderId": "{orderId}",
+                "rmaId": "{rmaId}",
+                "returnTracking": "{foundQr.tracking}"
+              },
+              "files": [
+                {
+                  "role": "qr",
+                  "from": "qrImg"
+                },
+                {
+                  "role": "page",
+                  "from": "pagePdf"
+                }
+              ]
+            }
+          ]
+        }
+      ]
     }
+  },
+  "commands": {
+    "FETCH_RETURN_LABEL": "amazonReturnLabel"
   }
 }
