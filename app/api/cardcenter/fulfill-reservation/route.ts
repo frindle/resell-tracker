@@ -6,6 +6,7 @@ import { isReviewCard } from '@/lib/giftCardReview';
 import { autoSendImages } from '@/lib/cardcenterImages';
 import { offerFor, offerReservationId } from '@/lib/ccOffer';
 import { NextRequest } from 'next/server';
+import { matchBySuffix } from '@/lib/ccCodeMatch';
 
 // POST /api/cardcenter/fulfill-reservation
 // Body: { reservationId: number, cardIds: number[] }
@@ -138,14 +139,17 @@ export async function POST(req: NextRequest) {
 
     // Populate ccGiftCardId by matching card code suffix from submittedCards
     const submittedCards = detail.groups.flatMap(g => g.submittedCards ?? []);
-    for (const card of cardsToSubmit) {
-      const match = submittedCards.find(sc => card.cardNumber.endsWith(sc.giftCard.code.replace(/^…/, '')));
-      if (match) {
-        await prisma.giftCard.update({
-          where: { id: card.id },
-          data: { ccGiftCardId: String(match.giftCard.id) },
-        });
-      }
+    // Only a code that fits exactly one card (and one entry) is matched; the
+    // rest stay unmatched rather than sharing a CardCenter id.
+    const { matches: idMatches, ambiguous } = matchBySuffix(cardsToSubmit, submittedCards, sc => sc.giftCard.code);
+    for (const a of ambiguous) {
+      console.warn(`[cardcenter/fulfill-reservation] ambiguous code suffix for CC card ${a.sub.giftCard.id}: ${a.cards.length} local cards fit, left unmatched`);
+    }
+    for (const { card, sub: match } of idMatches) {
+      await prisma.giftCard.update({
+        where: { id: card.id },
+        data: { ccGiftCardId: String(match.giftCard.id) },
+      });
     }
 
     const receivedOn = submittedCards[0]?.paymentReceivedOn;
