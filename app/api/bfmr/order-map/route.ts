@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 
@@ -28,6 +29,7 @@ export async function GET() {
     }
     return Response.json(result);
   } catch (e) {
+    reportRouteFailure('app/api/bfmr/order-map/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

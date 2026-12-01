@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { parseEntryBody } from '@/lib/loans';
@@ -21,6 +22,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       : await prisma.loanEntry.create({ data: { ...parsed.ok, loanId: loan.id } });
     return Response.json(entry, { status: 201 });
   } catch (e) {
+    reportRouteFailure('app/api/loans/[id]/entries/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

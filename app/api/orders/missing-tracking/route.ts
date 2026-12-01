@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
@@ -43,6 +44,7 @@ export async function GET(req: NextRequest) {
     }));
     return Response.json({ orderNumbers, orders });
   } catch (e) {
+    reportRouteFailure('app/api/orders/missing-tracking/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

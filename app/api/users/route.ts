@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { mayCreateUser } from '@/lib/sessionCookie';
@@ -22,6 +23,7 @@ export async function GET() {
     });
     return Response.json(users, { headers: CORS });
   } catch (e) {
+    reportRouteFailure('app/api/users/route.ts', e);
     const msg = e instanceof Error ? e.message : String(e);
     console.error('[GET /api/users]', msg);
     return Response.json({ error: msg }, { status: 500 });
@@ -44,6 +46,7 @@ export async function POST(req: NextRequest) {
     });
     return Response.json(user, { status: 201 });
   } catch (e) {
+    reportRouteFailure('app/api/users/route.ts', e);
     const msg = e instanceof Error ? e.message : String(e);
     console.error('[POST /api/users]', msg);
     return Response.json({ error: msg }, { status: 500 });

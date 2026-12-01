@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { isReviewCard, REVIEW_CODE_SOURCE } from '@/lib/giftCardReview';
@@ -79,6 +80,7 @@ export async function GET() {
       }),
     });
   } catch (e) {
+    reportRouteFailure('app/api/cardcenter/waitlist/route.ts', e);
     return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }
 }
@@ -160,6 +162,7 @@ export async function PATCH(req: NextRequest) {
     });
     return Response.json(updated);
   } catch (e) {
+    reportRouteFailure('app/api/cardcenter/waitlist/route.ts', e);
     return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }
 }
@@ -227,6 +230,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({})) as { dryRun?: boolean };
     return Response.json(await runWaitlistForUser(userId, { dryRun: body.dryRun === true }));
   } catch (e) {
+    reportRouteFailure('app/api/cardcenter/waitlist/route.ts', e);
     return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }
 }

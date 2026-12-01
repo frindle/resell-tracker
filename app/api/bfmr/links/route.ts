@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { recalcBfmrSalePrice } from '@/lib/bfmrSalePrice';
@@ -295,6 +296,7 @@ export async function POST(req: NextRequest) {
 
     return Response.json({ ...link, salePrice, ...(bfmrPush ? { bfmrPush } : {}) });
   } catch (e) {
+    reportRouteFailure('app/api/bfmr/links/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

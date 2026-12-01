@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { poolPhotosForOrders } from '@/lib/poolPhotosForOrders';
 import { prisma } from '@/lib/db';
 import { scheduleBooksReconcile } from '@/lib/books/service';
@@ -71,6 +72,7 @@ export async function GET(req: NextRequest) {
     },
   });
   } catch (e) {
+    reportRouteFailure('app/api/orders/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -86,6 +88,7 @@ export async function DELETE() {
   const { count } = await prisma.order.deleteMany({ where });
   return Response.json({ deleted: count });
   } catch (e) {
+    reportRouteFailure('app/api/orders/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -141,6 +144,7 @@ export async function POST(req: NextRequest) {
   });
   return Response.json(order, { status: 201 });
   } catch (e) {
+    reportRouteFailure('app/api/orders/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

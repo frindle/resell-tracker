@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { unlink } from 'node:fs/promises';
@@ -48,6 +49,7 @@ export async function POST() {
     console.log(`[reset-delivery-photos] user=${userId} deleted=${deleted} files=${filesRemoved} missing=${filesMissing}`);
     return Response.json({ deleted, filesRemoved, filesMissing });
   } catch (e) {
+    reportRouteFailure('app/api/admin/reset-delivery-photos/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

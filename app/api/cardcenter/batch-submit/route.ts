@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { isReviewCard } from '@/lib/giftCardReview';
@@ -88,6 +89,7 @@ export async function POST(req: NextRequest) {
 
     return Response.json({ plan, ...aggregateBatch(plan, outcomes) });
   } catch (e) {
+    reportRouteFailure('app/api/cardcenter/batch-submit/route.ts', e);
     return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }
 }

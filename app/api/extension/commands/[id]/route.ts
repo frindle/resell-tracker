@@ -1,4 +1,6 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import type { NextRequest } from 'next/server';
+import { reportCommandFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { verifyExtensionSecret } from '@/lib/extensionAuth';
 import { TRACK_AMAZON } from '@/lib/amazonTracking';
@@ -34,6 +36,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(claimedBy ? { claimedBy } : {}),
     },
   });
+  // A run the extension gave up on: send the failure (shaped, no ids) to the home lab queue.
+  if (status === 'failed' && !alreadyEnded) reportCommandFailure(command.type, result);
   // eGift shadow mode: a finished real scrape queues its one dry run; a finished dry run logs the comparison.
   if (command.type === 'SCRAPE_EGIFT' && !alreadyEnded && (status === 'done' || status === 'failed')) {
     await egiftCommandEnded({ type: command.type, payload: command.payload, status, result: command.result });
@@ -73,6 +77,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
   return Response.json(command);
   } catch (e) {
+    reportRouteFailure('app/api/extension/commands/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -83,6 +88,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   await prisma.extensionCommand.delete({ where: { id: parseInt(id) } });
   return new Response(null, { status: 204 });
   } catch (e) {
+    reportRouteFailure('app/api/extension/commands/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

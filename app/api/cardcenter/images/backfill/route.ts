@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { getSessionUserId } from '@/lib/auth';
 import { runBackfillGuarded } from '@/lib/cardcenterImagesBackfill';
 
@@ -9,6 +10,7 @@ export async function GET() {
     const userId = await getSessionUserId();
     return Response.json(await runBackfillGuarded(userId, { dryRun: true }));
   } catch (e) {
+    reportRouteFailure('app/api/cardcenter/images/backfill/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -19,6 +21,7 @@ export async function POST() {
     const userId = await getSessionUserId();
     return Response.json(await runBackfillGuarded(userId, {}));
   } catch (e) {
+    reportRouteFailure('app/api/cardcenter/images/backfill/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

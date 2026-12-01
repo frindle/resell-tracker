@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { NextRequest } from 'next/server';
 import { prisma } from '@/lib/db';
 import { parseClickUrl } from '@/lib/portalPicker';
@@ -17,6 +18,7 @@ export async function PUT(req: NextRequest) {
     if (r.count === 0) return new Response('No such portal rate', { status: 404 });
     return Response.json({ updated: r.count, clickUrl: url || null });
   } catch (e) {
+    reportRouteFailure('app/api/portal-rates/click-url/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

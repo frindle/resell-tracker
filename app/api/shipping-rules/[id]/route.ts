@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { NextRequest } from 'next/server';
 
@@ -7,6 +8,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   await prisma.shippingRule.delete({ where: { id: parseInt(id) } });
   return new Response(null, { status: 204 });
   } catch (e) {
+    reportRouteFailure('app/api/shipping-rules/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -26,6 +28,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   });
   return Response.json(rule);
   } catch (e) {
+    reportRouteFailure('app/api/shipping-rules/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

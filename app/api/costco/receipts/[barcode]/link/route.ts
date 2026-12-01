@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { isSafeReceiptBarcode } from '@/lib/costcoReceiptMatch';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
@@ -47,6 +48,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ bar
 
   return Response.json({ ok: true });
   } catch (e) {
+    reportRouteFailure('app/api/costco/receipts/[barcode]/link/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -66,6 +68,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   await prisma.costcoReceipt.update({ where: { transactionBarcode: barcode }, data: { orderId: null } });
   return Response.json({ ok: true });
   } catch (e) {
+    reportRouteFailure('app/api/costco/receipts/[barcode]/link/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

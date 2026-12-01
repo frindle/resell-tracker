@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { NextRequest } from 'next/server';
@@ -15,6 +16,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
   await prisma.order.update({ where: { id: orderId }, data: { locked: true } });
   return Response.json({ locked: true });
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/lock/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -32,6 +34,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   await prisma.order.update({ where: { id: orderId }, data: { locked: false } });
   return Response.json({ locked: false });
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/lock/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

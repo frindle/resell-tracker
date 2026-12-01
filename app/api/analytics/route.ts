@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { PNL_ORDER_WHERE } from '@/lib/pnlFilter';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
@@ -81,6 +82,7 @@ export async function GET() {
 
   return Response.json({ periods: results, monthly, bloomInvoiceCount: invoices.length, bloomStatus });
   } catch (e) {
+    reportRouteFailure('app/api/analytics/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { bloomUser } from '@/lib/bloomRequest';
 import { NextRequest } from 'next/server';
@@ -20,6 +21,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ mont
     if (!row) return Response.json({ error: 'no invoice for that month' }, { status: 404 });
     return Response.json({ ...JSON.parse(row.payload), fetchedAt: row.fetchedAt, copies: copies.map(c => ({ copy: c.copy, createdAt: c.createdAt })) });
   } catch (e) {
+    reportRouteFailure('app/api/bloom/invoices/[month]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { parseLoanBody, mergeLoanPatch } from '@/lib/loans';
@@ -17,6 +18,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const loan = await prisma.loan.update({ where: { id: parseInt(id), userId: userId ?? null }, data });
     return Response.json(loan);
   } catch (e) {
+    reportRouteFailure('app/api/loans/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -40,6 +42,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const loan = await prisma.loan.update({ where: { id: existing.id }, data });
     return Response.json(loan);
   } catch (e) {
+    reportRouteFailure('app/api/loans/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -52,6 +55,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     await prisma.loan.delete({ where: { id: parseInt(id), userId: userId ?? null } });
     return new Response(null, { status: 204 });
   } catch (e) {
+    reportRouteFailure('app/api/loans/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
