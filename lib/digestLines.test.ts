@@ -85,7 +85,7 @@ test('the 11-29 digest: alerts first, one routine line', () => {
   const { lines, needsYou } = buildDigestLines({
     ordersAdded: { Amazon: 1, Walmart: 1 }, addedWithoutCard: 0, syncRuns: 27, syncOrdersChanged: 69, cardsSubmitted: 0, waitingToShip: 3, pastShipBy: 0, unseenErrors: 0,
     actions: g,
-    payout: { lines: ['ALERT BG payout: 1 request voided.', 'ALERT BG payout: 2 requests still REQUESTED after 5 days.'], notes: ['5 BG payout requests open'], alert: true },
+    payout: { lines: ['ALERT BG payout: 1 request voided.', 'ALERT BG payout: 2 requests still REQUESTED after 14 days.'], notes: ['5 BG payout requests open'], alert: true },
     triage: { found: 2, ignore: 0, ingest: 0, review: 2 },
   });
   console.log(lines.join('\n'));

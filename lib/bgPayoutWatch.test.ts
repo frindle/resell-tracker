@@ -23,20 +23,26 @@ test('a new payment and a status change become events', () => {
   assert.deepEqual(l.lines, []);
   assert.equal(l.alert, false);
 });
-test('a voided request alerts', () => {
+test('a voided request alerts only when a balance is due', () => {
   const a = advanceWatch(null, [pay('p1', 'REQUESTED')], NOW, flags);
-  const b = advanceWatch(a, [pay('p1', 'VOIDED')], NOW + 1000, flags);
+  const none = advanceWatch(a, [pay('p1', 'VOIDED')], NOW + 1000, { overCap: false, balance: 0 });
+  assert.equal(none.alerts.voided, 0);
+  assert.equal(watchLines(none, NOW + 2000).alert, false);
+  assert.equal(advanceWatch(a, [pay('p1', 'VOIDED')], NOW + 1000, flags).alerts.voided, 0);
+  const b = advanceWatch(a, [pay('p1', 'VOIDED')], NOW + 1000, { overCap: false, balance: '12.50' });
+  assert.equal(b.alerts.voided, 1);
   assert.equal(b.events[0].kind, 'voided');
   const l = watchLines(b, NOW + 2000);
   assert.equal(l.alert, true);
   assert.ok(l.lines.some(x => x.startsWith('ALERT') && /voided/.test(x)));
 });
-test('still REQUESTED after 5 days alerts, at 4 days it does not', () => {
-  const s5 = advanceWatch(null, [pay('p1', 'REQUESTED', '01-14-2026, 11:00:00')], NOW, flags);
-  assert.equal(s5.alerts.stale, 1);
-  assert.equal(watchLines(s5, NOW).alert, true);
-  const s4 = advanceWatch(null, [pay('p1', 'REQUESTED', '01-16-2026, 11:00:00')], NOW, flags);
-  assert.equal(s4.alerts.stale, 0);
+test('still REQUESTED after 14 days alerts, at 13 days it does not', () => {
+  const s15 = advanceWatch(null, [pay('p1', 'REQUESTED', '01-05-2026, 11:00:00')], NOW, flags);
+  assert.equal(s15.alerts.stale, 1);
+  assert.equal(watchLines(s15, NOW).alert, true);
+  assert.ok(watchLines(s15, NOW).lines.some(x => /after 14 days/.test(x)));
+  const s13 = advanceWatch(null, [pay('p1', 'REQUESTED', '01-07-2026, 11:00:00')], NOW, flags);
+  assert.equal(s13.alerts.stale, 0);
 });
 test('over-cap raises an alert; old events age out', () => {
   const s = advanceWatch(null, [], NOW, { overCap: true });
@@ -50,7 +56,7 @@ test('shadow marker shows a line', () => {
 });
 test('every line passes the queue privacy check', () => {
   const a = advanceWatch(null, [pay('p1', 'REQUESTED', '01-01-2026, 11:00:00')], NOW, flags);
-  const b = advanceWatch(a, [pay('p1', 'VOIDED', '01-01-2026, 11:00:00'), pay('p2', 'REQUESTED', '01-01-2026, 11:00:00')], NOW + 1, { overCap: true, shadowWould: true });
+  const b = advanceWatch(a, [pay('p1', 'VOIDED', '01-01-2026, 11:00:00'), pay('p2', 'REQUESTED', '01-01-2026, 11:00:00')], NOW + 1, { overCap: true, shadowWould: true, balance: 5 });
   for (const l of [...watchLines(b, NOW + 2).lines, ...watchLines(b, NOW + 2).notes]) assert.equal(lineLooksPrivate(l), false, l);
 });
 test('state parses, bad json does not', () => {
