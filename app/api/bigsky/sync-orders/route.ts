@@ -5,7 +5,7 @@ import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { fetchScanItems, fetchNotCheckedInTracking } from '@/lib/bigsky';
 import type { BigSkyScanItem } from '@/lib/bigsky';
 import { NextRequest } from 'next/server';
-import { normalizeTracking as normalize, trackingMatches, splitGroupValue, groupPaymentDate } from '@/lib/bigskyGroupSplit';
+import { normalizeTracking as normalize, trackingMatches, splitGroupValue, groupPaymentDate, ordersForTracking, addPackageToOrder, type OrderScanTotal } from '@/lib/bigskyGroupSplit';
 
 function setHasSuffix(set: Set<string>, n: string): boolean {
   if (set.has(n)) return true;
@@ -91,62 +91,64 @@ export async function POST(req: NextRequest) {
   const cutoff = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
   let updated = 0;
 
+  // Pass 1: what each order is owed across every package that matched it. A
+  // package reported twice counts once; an order with several packages sums
+  // them instead of keeping whichever group came last.
+  const totals = new Map<number, OrderScanTotal>();
   for (const group of groups) {
     const normTracking = normalize(group.trackingNumber);
-    const isPaid = group.paymentDate != null;
-    // Exact match first; fall back to suffix match for USPS barcodes (420+ZIP prefix)
-    let matches = byTracking.get(normTracking);
-    if (!matches || matches.length === 0) {
-      for (const [key, orders] of byTracking) {
-        if (trackingMatches(normTracking, key)) {
-          matches = orders;
-          break;
-        }
-      }
-    }
-
-    if (!matches || matches.length === 0) continue;
+    const matches = ordersForTracking(byTracking, normTracking);
+    if (matches.length === 0) continue;
 
     // One tracking number can span several orders: each gets its share of the
     // group's value, and an order that gets no share is left alone.
     const valueByOrderId = splitGroupValue(group.salePrice, group.items, matches);
+    for (const [orderId, v] of valueByOrderId) {
+      addPackageToOrder(totals, orderId, normTracking, v, group.paymentDate != null, group.scanDate);
+    }
+  }
 
-    for (const match of matches) {
-      const orderValue = valueByOrderId.get(match.id);
-      if (orderValue == null) continue;
-      const patch: Record<string, unknown> = {};
+  // Pass 2: one write per order.
+  const byId = new Map(existing.map(o => [o.id, o]));
+  for (const [orderId, t] of totals) {
+    const match = byId.get(orderId);
+    if (!match) continue;
+    const orderValue = t.value;
+    const isPaid = t.paid;
+    const patch: Record<string, unknown> = {};
 
-      // Track expected payout from scan data — update whenever the value changes
-      if (match.bgExpectedPayout == null || Math.abs((match.bgExpectedPayout ?? 0) - orderValue) > 0.01) {
-        patch.bgExpectedPayout = orderValue;
+    // Track expected payout from scan data — update whenever the value changes
+    if (match.bgExpectedPayout == null || Math.abs((match.bgExpectedPayout ?? 0) - orderValue) > 0.01) {
+      patch.bgExpectedPayout = orderValue;
+    }
+
+    if (isPaid) {
+      if (match.salePrice == null || !match.salePriceSynced) {
+        patch.salePrice = orderValue;
+        patch.salePriceSynced = true;
       }
-
-      if (isPaid) {
-        if (match.salePrice == null || !match.salePriceSynced) {
-          patch.salePrice = orderValue;
-          patch.salePriceSynced = true;
-        }
-        if (match.bgPaidAmount == null || Math.abs((match.bgPaidAmount ?? 0) - orderValue) > 0.01) {
-          patch.bgPaidAmount = orderValue;
-        }
-        if (match.overdueAt) patch.overdueAt = null;
-      } else if (!isPaid && !match.salePriceSynced) {
-        // Pre-fill salePrice from scan so the user sees the expected value before payment
-        if (match.salePrice == null) patch.salePrice = orderValue;
+      if (match.bgPaidAmount == null || Math.abs((match.bgPaidAmount ?? 0) - orderValue) > 0.01) {
+        patch.bgPaidAmount = orderValue;
       }
+      if (match.overdueAt) patch.overdueAt = null;
+    } else if (!match.salePriceSynced) {
+      // Pre-fill salePrice from scan so the user sees the expected value before payment
+      if (match.salePrice == null) patch.salePrice = orderValue;
+    }
 
-      const scanDate = group.scanDate ? new Date(group.scanDate) : null;
-      if (!isPaid && scanDate && scanDate < cutoff && !match.overdueAt) {
-        patch.overdueAt = new Date();
-      }
+    // Overdue goes by the oldest package still unpaid: an old package paid long ago
+    // does not make a newly scanned one overdue.
+    const scanDate = t.unpaidScanDate ? new Date(t.unpaidScanDate) : null;
+    if (!isPaid && scanDate && scanDate < cutoff && !match.overdueAt) {
+      patch.overdueAt = new Date();
+    }
 
-      if (group.scanDate && !match.bgCredited) patch.bgCredited = true;
-      if (match.buyerId == null && bigSkyBuyer) patch.buyerId = bigSkyBuyer.id;
+    if (t.scanDate && !match.bgCredited) patch.bgCredited = true;
+    if (match.buyerId == null && bigSkyBuyer) patch.buyerId = bigSkyBuyer.id;
 
-      if (Object.keys(patch).length > 0) {
-        const result = await prisma.order.updateMany({ where: { id: match.id, locked: false }, data: patch });
-        if (result.count) updated++;
-      }
+    if (Object.keys(patch).length > 0) {
+      const result = await prisma.order.updateMany({ where: { id: match.id, locked: false }, data: patch });
+      if (result.count) updated++;
     }
   }
 

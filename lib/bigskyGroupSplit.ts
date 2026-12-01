@@ -77,3 +77,56 @@ export function groupPaymentDate(items: { lineTotal: number; paymentDate: string
   }
   return latest;
 }
+
+/**
+ * The orders a scanned tracking number belongs to: those listed under exactly
+ * that number, else those under any number it suffix-matches. Each order
+ * appears once, however many of its tracking numbers match.
+ */
+export function ordersForTracking<T extends { id: number }>(byTracking: ReadonlyMap<string, readonly T[]>, norm: string): T[] {
+  const out = new Map<number, T>();
+  const exact = byTracking.get(norm);
+  if (exact && exact.length > 0) {
+    for (const o of exact) out.set(o.id, o);
+  } else {
+    for (const [key, orders] of byTracking) {
+      if (trackingMatches(norm, key)) for (const o of orders) out.set(o.id, o);
+    }
+  }
+  return [...out.values()];
+}
+
+/** What a sync run has learned about one order from the scan groups that matched it. */
+export interface OrderScanTotal {
+  /** Tracking numbers (digits only) of the packages already counted. */
+  packages: string[];
+  value: number;
+  /** Every counted package is paid. */
+  paid: boolean;
+  /** Oldest scan date among the counted packages (ISO text), or ''. */
+  scanDate: string;
+  /** Oldest scan date among the counted packages not paid yet (ISO text), or ''. Overdue is judged on this. */
+  unpaidScanDate: string;
+}
+
+/**
+ * Add one package's share to an order's running total. The same package
+ * reported twice (a bare number and its 420+ZIP form, or a repeated scan row
+ * group) is counted once; a different package of the same order adds to it.
+ */
+export function addPackageToOrder(
+  totals: Map<number, OrderScanTotal>, orderId: number, tracking: string, value: number, paid: boolean, scanDate: string,
+): void {
+  const t = totals.get(orderId);
+  const older = (a: string, b: string) => (b && (!a || b < a) ? b : a);
+  if (!t) {
+    totals.set(orderId, { packages: [tracking], value, paid, scanDate, unpaidScanDate: paid ? '' : scanDate });
+    return;
+  }
+  if (t.packages.some(p => trackingMatches(p, tracking))) return;
+  t.packages.push(tracking);
+  t.value += value;
+  t.paid = t.paid && paid;
+  t.scanDate = older(t.scanDate, scanDate);
+  if (!paid) t.unpaidScanDate = older(t.unpaidScanDate, scanDate);
+}
