@@ -3,7 +3,7 @@
 // quantity can be raised above the reservation's qty and inflate the order's
 // sale price.
 
-import { guardLink, type GuardOrderLink } from './bfmrLinkGuard.ts';
+import { guardLink, normTracking, type GuardOrderLink } from './bfmrLinkGuard.ts';
 
 export type PatchableLink = {
   id: number;
@@ -24,7 +24,7 @@ export function planLinkPatch(
   /** Every link on the same order (the edited link may be included). */
   orderLinks: GuardOrderLink[],
   reservation: { qty: number; bfmrOrderId: string | null },
-  orderNumber: string | null,
+  _orderNumber: string | null,
   body: LinkPatchBody,
 ): LinkPatchPlan {
   const patch: Record<string, unknown> = {};
@@ -32,17 +32,32 @@ export function planLinkPatch(
   if (body.value !== undefined) patch.value = body.value;
   if (body.trackingNumber !== undefined) patch.trackingNumber = body.trackingNumber || null;
 
-  // Only quantity/tracking edits can break the guard's invariants.
-  if ('quantity' in patch || 'trackingNumber' in patch) {
+  // Each check runs only for the edit that can newly break its invariant, so a
+  // corrective edit (lowering a quantity, fixing tracking) still succeeds on a
+  // reservation that is already over-allocated or contradicts its order. The
+  // reservation/order contradiction check is not run here: this endpoint cannot
+  // change a link's reservation or order.
+  const base = {
+    orderId: link.orderId,
+    reservationId: link.reservationId,
+    excludeLinkId: link.id,
+  };
+  if ('quantity' in patch && (patch.quantity as number) > link.quantity) {
     const guard = guardLink(orderLinks, {
-      orderId: link.orderId,
-      reservationId: link.reservationId,
-      quantity: 'quantity' in patch ? (patch.quantity as number) : link.quantity,
-      trackingNumber: 'trackingNumber' in patch ? (patch.trackingNumber as string | null) : link.trackingNumber,
+      ...base,
+      quantity: patch.quantity as number,
+      trackingNumber: null,
       reservationQty: reservation.qty,
-      excludeLinkId: link.id,
-      reservationBfmrOrderId: reservation.bfmrOrderId,
-      orderNumber,
+    });
+    if (!guard.ok) return { ok: false, reason: guard.reason };
+  }
+  if ('trackingNumber' in patch &&
+      normTracking(patch.trackingNumber as string | null) !== normTracking(link.trackingNumber)) {
+    const guard = guardLink(orderLinks, {
+      ...base,
+      quantity: 0,
+      trackingNumber: patch.trackingNumber as string | null,
+      reservationQty: Number.POSITIVE_INFINITY,
     });
     if (!guard.ok) return { ok: false, reason: guard.reason };
   }
