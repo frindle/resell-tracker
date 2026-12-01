@@ -151,6 +151,13 @@ const PLAN_CODES = new Set(['page-timeout', 'bot-check', 'email-rejected', 'emai
   'ended-early', 'save-failed', 'link-rejected', 'click-denied', 'plan-failed']);
 const CODE_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+){0,5}$/;
 
+/** A fixed code as it may leave: a plan code verbatim; otherwise each part kept only when it is a known word, digits as 0, anything else <w>. */
+export function shapeCode(raw: string): string {
+  const lc = raw.toLowerCase();
+  if (PLAN_CODES.has(lc)) return lc;
+  return lc.split('-').map(p => (FAILURE_VOCAB.has(p) ? p : /^\d+$/.test(p) ? '0' : '<w>')).join('-');
+}
+
 type Verdict = { cls: EscalationClass | 'ignore'; component?: string };
 
 /** Class of one failure text (a fixed code or free text). Order matters: people first, then noise, then code. */
@@ -182,7 +189,7 @@ export function classifyCommandFailure(type: string, result: unknown): Failure |
   const step = typeof r.step === 'string' && /^[a-z][A-Za-z-]{0,23}$/.test(r.step) ? r.step : undefined;
   const planned = type === 'SCRAPE_EGIFT' && typeof r.runner === 'string' && /^plan v/.test(r.runner) && PLAN_CODES.has(raw);
   if (planned && !isHumanClass(v.cls)) component = 'plan-egift';
-  const code = isCode ? raw.toLowerCase().replace(/\d/g, '0') : 'text';
+  const code = isCode ? shapeCode(raw) : 'text';
   const shape = isCode ? '' : shapeFailureLine(raw);
   const fields: Record<string, string> = { command: type, code };
   if (shape) fields.error_shape = cap(shape);
