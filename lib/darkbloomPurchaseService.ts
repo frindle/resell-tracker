@@ -109,7 +109,7 @@ async function load(id: number) {
   const day = formatOrderDateIso(r.orderDate);
   const split = splitRefunds(day, chargeCents(r), r.returns.map(x => ({
     id: x.id, status: x.status, refundAmount: x.refundAmount, refundedDay: x.refundedAt ? laDay(x.refundedAt) : null, createdDay: laDay(x.createdAt),
-  })));
+  })), isBloomCategory(r.darkbloomCategory) ? r.darkbloomCategory : DEFAULT_CATEGORY);
   const o: PurchaseOrder = {
     id: r.id, platform: r.platform, orderNumber: r.orderNumber, orderDate: formatOrderDateIso(r.orderDate), cost: r.cost, shippingCost: r.shippingCost,
     taxAmount: r.taxAmount, subtotalAmount: r.subtotalAmount, itemDescription: r.itemDescription, cardLast4: r.card?.last4 ?? null,
@@ -138,12 +138,12 @@ export async function voidEntry(d: Deps, id: number): Promise<'ok' | 'auth' | 'e
 /** Bring one order's ledger entry in line with the order. Safe to call any number of times. */
 export async function pushOrder(orderId: number, d: Deps = envDeps()): Promise<PushResult> {
   const r = await pushCost(orderId, d);
-  // Refunds that came after the purchase's month are income, whatever the cost entry did.
+  // Refunds in a later tax year (never hardware) are income, whatever the cost entry did.
   const income = await pushRefundIncome(orderId, d).catch(e => { console.error('[darkbloom] refund income failed:', String(e).slice(0, 120)); return 'error' as const; });
   return income === 'error' ? 'error' : r;
 }
 
-/** Post each refund that came after the purchase's month as other income. The ref makes a repeat a no-op in the ledger. */
+/** Post each refund that came in a later tax year (never hardware) as other income. The ref makes a repeat a no-op in the ledger. */
 export async function pushRefundIncome(orderId: number, d: Deps = envDeps()): Promise<'none' | 'ok' | 'pending' | 'error'> {
   const cur = await load(orderId);
   if (!cur || cur.o.darkbloomCategory == null || cur.o.cancelled || !cur.split.incomes.length) return 'none';

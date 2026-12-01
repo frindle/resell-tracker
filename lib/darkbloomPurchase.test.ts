@@ -117,7 +117,7 @@ test('auto pick needs exactly one order and an exact fit', () => {
   assert.equal(darkbloomAutoPick({ kind: 'darkbloom_cost', orderIds: [7], exact: false }), null);
 });
 
-test('a refund in the purchase month: the entry is for the net, its sig changes, the note says why', () => {
+test('a refund in the purchase's tax year: the entry is for the net, its sig changes, the note says why', () => {
   const full = buildEntry(order(), [{ qty: 1, name: 'x' }]);
   const net = buildEntry(order({ refundCents: 500 }), [{ qty: 1, name: 'x' }]);
   assert.equal(net.amount_cents, 1558);

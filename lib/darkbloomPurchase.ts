@@ -19,7 +19,7 @@ export type PurchaseOrder = {
   darkbloomCategory: string | null; darkbloomMachineId: string | null;
   bloomEntryId: number | null; bloomPushedSig: string | null; bloomRev: number;
   cancelled: boolean;
-  refundCents?: number; // refunds that landed in the purchase's month (lib/darkbloomRefund.ts): the entry is for the net
+  refundCents?: number; // refunds that take the cost down (same tax year, or any hardware refund) (lib/darkbloomRefund.ts): the entry is for the net
   orderUrl?: string | null; // the store's page for the order (merchantUrl), kept in the entry's note
 };
 
@@ -102,7 +102,7 @@ export type PushPlan =
 export type PlanInput = {
   marked: boolean; cancelled: boolean; entryId: number | null; pushedSig: string | null;
   lines: ItemLine[] | null; amountCents: number; sig: string | null; url: boolean; token: boolean;
-  fullyRefunded?: boolean; // the refunds in the purchase's month cover the whole charge: no cost entry stands
+  fullyRefunded?: boolean; // the refunds that take the cost down cover the whole charge: no cost entry stands
 };
 
 /** What to do next for one order. Never posts twice: an order with an entry id is only ever re-posted after a void. */
