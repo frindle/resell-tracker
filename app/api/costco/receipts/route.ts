@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db';
+import { receiptDayRange } from '@/lib/costcoReceiptScope';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { NextRequest } from 'next/server';
@@ -113,14 +114,14 @@ export async function GET() {
 
   // For each unlinked receipt, find candidate orders by date
   const withCandidates = await Promise.all(receipts.map(async r => {
-    const startOfDay = new Date(`${r.transactionDate}T00:00:00.000Z`);
-    const endOfDay = new Date(`${r.transactionDate}T23:59:59.999Z`);
+    const range = receiptDayRange(r.transactionDate);
     const candidates = await prisma.order.findMany({
       where: {
         ...(userId ? { userId } : { userId: null }),
         OR: [
           { orderNumber: r.transactionBarcode },
-          { orderDate: { gte: startOfDay, lte: endOfDay } },
+          // A receipt with no usable date can still match by barcode.
+          ...(range ? [{ orderDate: { gte: range.start, lte: range.end } }] : []),
         ],
       },
       select: { id: true, platform: true, orderNumber: true, itemDescription: true },

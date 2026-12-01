@@ -21,7 +21,7 @@ import { envDeps, type Deps as LedgerDeps } from '../../darkbloomPurchaseService
 import { findCandidates, postEntry as postBloomEntry, releaseEntry, storeReceipt, uploadBankReceipt } from './darkbloomCostLedger.ts';
 import { claimSetupToken, fetchAccounts, SimpleFinError, dateWindows, type ClientOpts } from './simplefin.ts';
 import { pruneRequestLog, budgetAllows, syncRange, MIN_MANUAL_SYNC_GAP_MS, scheduleSlot, scheduledSyncDue, historyGap, historyStart } from './window.ts';
-import { planIngest, postedCopies } from './dedupe.ts';
+import { planIngest, postedCopies, pairCrossSource } from './dedupe.ts';
 import { transferRefusal } from './transferPair.ts';
 import { groupMerchants } from './merchants.ts';
 import { parseOfx, looksLikeOfx, MAX_OFX_BYTES } from './ofx.ts';
@@ -82,9 +82,15 @@ async function ingestAccount(userId: number, connectionId: number | null, provid
   }
   const existing = await prisma.bankTransaction.findMany({
     where: { bankAccountId: acct.id },
-    select: { id: true, providerTxnId: true, postedDate: true, pending: true, matchStatus: true, amountCents: true, description: true, transactedDate: true, noRule: true },
+    select: { id: true, providerTxnId: true, postedDate: true, pending: true, matchStatus: true, amountCents: true, description: true, transactedDate: true, noRule: true, source: true },
   });
-  const plan = planIngest(existing, a.transactions, window);
+  // The same transaction can arrive from both SimpleFIN and a file import under different ids. Pair such rows (see
+  // pairCrossSource) and store the newcomer as an ignored 'duplicate of' its twin, so nothing is lost and it can be undone.
+  const dupLinks = await prisma.bankMatch.findMany({ where: { userId, kind: 'ignore', matchedBy: 'dedupe', txn: { bankAccountId: acct.id } }, select: { txnId: true, note: true } });
+  const taken = new Set<number>(dupLinks.map(l => l.txnId));
+  for (const l of dupLinks) { const m = /duplicate of #(\d+)/.exec(l.note ?? ''); if (m) taken.add(Number(m[1])); }
+  const { rows: incoming, pairs } = pairCrossSource(existing, a.transactions, source, taken);
+  const plan = planIngest(existing, incoming, window);
   const data = (r: BankTxnIn) => ({
     postedDate: r.postedDate, transactedDate: r.transactedDate, amountCents: r.amountCents, description: r.description,
     payee: r.payee, memo: r.memo, pending: r.pending,
@@ -120,7 +126,14 @@ async function ingestAccount(userId: number, connectionId: number | null, provid
     ...(deleteIds.length ? [prisma.bankTransaction.deleteMany({ where: { id: { in: deleteIds } } })] : []),
   ];
   if (ops.length) await prisma.$transaction(ops);
-  return { accountId: acct.id, inserted: plan.insert.length, updated: plan.update.length, removed: deleteIds.length - moves.length, moved: moves.length, amountChanged: plan.amountChanged.length };
+  for (const p of pairs) {
+    await prisma.$transaction(async tx => {
+      const t = await tx.bankTransaction.create({ data: { userId, bankAccountId: acct!.id, providerTxnId: p.row.providerTxnId, source, ...data(p.row), matchStatus: 'ignored' } });
+      await tx.bankMatch.create({ data: { userId, txnId: t.id, kind: 'ignore', refId: 0, amountCents: Math.abs(p.row.amountCents), note: `duplicate of #${p.twinId}`, matchedBy: 'dedupe' } });
+    });
+  }
+  if (pairs.length) console.log(`[bank/ingest] ${pairs.length} row(s) stored as duplicates of rows from another source`);
+  return { accountId: acct.id, inserted: plan.insert.length + pairs.length, updated: plan.update.length, removed: deleteIds.length - moves.length, moved: moves.length, amountChanged: plan.amountChanged.length };
 }
 
 // ---- connect / sync ----
