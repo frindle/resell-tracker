@@ -19,6 +19,7 @@ export type PurchaseOrder = {
   darkbloomCategory: string | null; darkbloomMachineId: string | null;
   bloomEntryId: number | null; bloomPushedSig: string | null; bloomRev: number;
   cancelled: boolean;
+  refundCents?: number; // refunds that landed in the purchase's month (lib/darkbloomRefund.ts): the entry is for the net
   orderUrl?: string | null; // the store's page for the order (merchantUrl), kept in the entry's note
 };
 
@@ -63,16 +64,20 @@ export const entryRef = (orderId: number, rev: number) => `resell:order:${orderI
 
 const LINK_LINE = /^https:\/\/\S+$/;
 
+/** What the entry is for: the charge less the refunds that took the cost down. */
+export const netCents = (o: Parameters<typeof chargeCents>[0] & { refundCents?: number }): number => Math.max(0, chargeCents(o) - (o.refundCents ?? 0));
+
 /**
  * The body of POST /v1/accounting/entries. The caller has checked the order is ready (amount and items known).
  * The note is the order number, the store's order page (when there is one) and the item lines.
  */
 export function buildEntry(o: PurchaseOrder, lines: readonly ItemLine[]): CostEntry {
   const link = o.orderUrl && LINK_LINE.test(o.orderUrl) && o.orderUrl.length <= 300 ? [o.orderUrl] : [];
-  const note = [o.orderNumber ? `Order ${o.orderNumber}` : `Order #${o.id}`, ...link, ...lines.map(lineText)].join('\n').slice(0, 1000);
+  const refund = o.refundCents ? [`Less refund ${(o.refundCents / 100).toFixed(2)}`] : [];
+  const note = [o.orderNumber ? `Order ${o.orderNumber}` : `Order #${o.id}`, ...link, ...lines.map(lineText), ...refund].join('\n').slice(0, 1000);
   const category = isBloomCategory(o.darkbloomCategory) ? o.darkbloomCategory : DEFAULT_CATEGORY;
   return {
-    kind: 'cost', date: o.orderDate, amount_cents: chargeCents(o), category, vendor: o.platform.slice(0, 120), note,
+    kind: 'cost', date: o.orderDate, amount_cents: netCents(o), category, vendor: o.platform.slice(0, 120), note,
     purpose: o.cardLast4 && /^\d{4}$/.test(o.cardLast4) ? `Paid with card ending ${o.cardLast4}` : 'Darkbloom purchase',
     business_pct: 100, ref: entryRef(o.id, o.bloomRev),
     ...(category === 'hardware' && o.darkbloomMachineId ? { machine_id: o.darkbloomMachineId } : {}),
@@ -97,11 +102,12 @@ export type PushPlan =
 export type PlanInput = {
   marked: boolean; cancelled: boolean; entryId: number | null; pushedSig: string | null;
   lines: ItemLine[] | null; amountCents: number; sig: string | null; url: boolean; token: boolean;
+  fullyRefunded?: boolean; // the refunds in the purchase's month cover the whole charge: no cost entry stands
 };
 
 /** What to do next for one order. Never posts twice: an order with an entry id is only ever re-posted after a void. */
 export function planPush(i: PlanInput): PushPlan {
-  if (!i.marked || i.cancelled) return i.entryId != null ? (i.token && i.url ? { do: 'void' } : { do: 'pending', why: i.url ? 'no-key' : 'no-ledger' }) : { do: 'none' };
+  if (!i.marked || i.cancelled || i.fullyRefunded) return i.entryId != null ? (i.token && i.url ? { do: 'void' } : { do: 'pending', why: i.url ? 'no-key' : 'no-ledger' }) : { do: 'none' };
   if (!i.lines) return { do: 'wait', why: 'items' };
   if (!(i.amountCents > 0)) return { do: 'wait', why: 'amount' };
   if (!i.url) return { do: 'pending', why: 'no-ledger' };
@@ -117,6 +123,7 @@ export function purchaseStatus(o: { darkbloomCategory: string | null; bloomEntry
   if (o.darkbloomCategory == null) return o.bloomEntryId != null ? { state: 'void-pending', text: 'Unmarked; the ledger entry still has to be voided' } : { state: 'none', text: '' };
   if (o.bloomEntryId != null && !o.bloomPushNote) return { state: 'synced', text: `In bloom-ledger as entry ${o.bloomEntryId}` };
   const n = o.bloomPushNote ?? '';
+  if (n === 'refunded' && o.bloomEntryId == null) return { state: 'synced', text: 'Fully refunded: no entry stands in bloom-ledger' };
   if (n.startsWith('receipt') && o.bloomEntryId != null) return { state: 'error', text: `In bloom-ledger as entry ${o.bloomEntryId}, but the receipt is not uploaded yet (${n})` };
   if (n === 'items') return { state: 'waiting-items', text: 'Waiting for item details from the merchant page' };
   if (n === 'no-key' || n === 'no-ledger') return { state: 'pending-push', text: 'Pending push: set the bloom-ledger address and key' };

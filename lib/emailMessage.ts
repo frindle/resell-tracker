@@ -7,6 +7,7 @@ import { classifyNonOrder, parseBgExpiry, type NoiseClass, type BgExpiry } from 
 import { parseBgPriceChange, type BgPriceChange } from './bgPriceChange.ts';
 import { parseWalmartReturnLabel, type WalmartReturnLabel } from './walmartReturnLabel.ts';
 import { parseAmazonReturnEmail, type AmazonReturn } from './amazonReturnEmail.ts';
+import { parseAmazonReturnEvent, type AmazonReturnEvent } from './amazonReturnEvent.ts';
 import { pickLabelPdfs, labelPdfMeta, type LabelPdfMeta } from './walmartLabelPdf.ts';
 import { parseExpectedDelivery } from './expectedDelivery.ts';
 import { chooseEmailDate, emailDeliveredAt, type DateSource } from './orderedAt.ts';
@@ -76,6 +77,7 @@ export type ParsedEmailOrder = {
   merchandiseSubtotal?: number; // Costco order emails: merchandise after discounts, before tax and shipping
   returnLabel?: WalmartReturnLabel & { labelPdfs?: LabelPdfMeta[] }; // a Walmart return-label email: the return's FedEx tracking (lib/walmartReturnLabelDb.ts)
   amazonReturn?: AmazonReturn; // an Amazon "Return request confirmed" email: the ids the extension needs to fetch the label (lib/amazonReturnLabelDb.ts)
+  amazonReturnEvent?: AmazonReturnEvent; // an Amazon return started / drop-off / refund email: becomes an OrderReturn row (lib/amazonReturnEventDb.ts)
   // Costco eGift delivery emails: the secret delivery link. NON-ENUMERABLE on purpose, so it never
   // reaches JSON.stringify (the /api/email/sync response) or a spread copy. Read only by lib/egiftIngest.
   readonly egiftDelivery?: EgiftDelivery;
@@ -195,6 +197,9 @@ export async function parseRawOrderEmail(
   const returnLabel = labelParse && { ...labelParse, ...(labelPdfs.length ? { labelPdfs } : {}) };
   // The text part keeps the plain link; the HTML part is the fallback (parseAmazonReturnEmail reads both).
   const amazonReturn = parseAmazonReturnEmail({ subject: p.subject, body: parsed.text || p.body, html, receivedAt: parsed.date ?? new Date() });
+  const amazonReturnEvent = p.platform === 'Amazon'
+    ? parseAmazonReturnEvent({ subject: p.subject, body: parsed.text || p.body, html, messageId: parsed.messageId ?? String(id), receivedAt: parsed.date ?? new Date() })
+    : null;
   if (opts.shared && !isOrderEmail(p) && !egift) return null;
 
   // A forward's own Date is when it was forwarded; the retailer's is in the
@@ -243,5 +248,6 @@ export async function parseRawOrderEmail(
     ...(p.merchandiseSubtotal != null ? { merchandiseSubtotal: p.merchandiseSubtotal } : {}),
     ...(returnLabel ? { returnLabel } : {}),
     ...(amazonReturn ? { amazonReturn } : {}),
+    ...(amazonReturnEvent ? { amazonReturnEvent } : {}),
   }, egift ? { ...egift, ...(deliveredAt ? { deliveredAt } : {}) } : null);
 }

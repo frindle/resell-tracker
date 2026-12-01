@@ -9,12 +9,14 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { formatOrderDateIso } from '@/lib/formatOrderDate';
 import {
-  buildEntry, chargeCents, entrySig, isBloomCategory, itemLines, planPush, DEFAULT_CATEGORY,
+  buildEntry, chargeCents, netCents, entrySig, isBloomCategory, itemLines, planPush, DEFAULT_CATEGORY,
   type PackageItems, type PurchaseOrder, type BloomCategory, type ItemLine,
 } from '@/lib/darkbloomPurchase';
 import { checkReceiptBytes, orderReceiptDoc, receiptAttachments } from '@/lib/darkbloomReceipt';
 import { buildReceiptPdf } from '@/lib/darkbloomReceiptPdf';
 import { merchantUrl } from '@/lib/merchantUrl';
+import { buildIncome, splitRefunds } from '@/lib/darkbloomRefund';
+import { laDay } from '@/lib/books/dates';
 
 type Resp = { status: number; ok: boolean; text(): Promise<string> };
 export type Deps = {
@@ -89,6 +91,7 @@ const ROW = {
   id: true, userId: true, platform: true, orderNumber: true, orderDate: true, cost: true, shippingCost: true, taxAmount: true,
   subtotalAmount: true, itemDescription: true, sourceUrl: true, darkbloomCategory: true, darkbloomMachineId: true, bloomEntryId: true,
   bloomPushedSig: true, bloomRev: true, bloomPushNote: true, bloomReceiptEntryId: true, cancelled: true, card: { select: { last4: true } }, packages: { select: { itemsKnown: true, itemsJson: true } },
+  returns: { select: { id: true, status: true, refundAmount: true, refundedAt: true, createdAt: true } },
 } as const;
 
 function packageItems(rows: { itemsKnown: boolean; itemsJson: string }[]): PackageItems[] {
@@ -103,14 +106,18 @@ function packageItems(rows: { itemsKnown: boolean; itemsJson: string }[]): Packa
 async function load(id: number) {
   const r = await prisma.order.findUnique({ where: { id }, select: ROW });
   if (!r) return null;
+  const day = formatOrderDateIso(r.orderDate);
+  const split = splitRefunds(day, chargeCents(r), r.returns.map(x => ({
+    id: x.id, status: x.status, refundAmount: x.refundAmount, refundedDay: x.refundedAt ? laDay(x.refundedAt) : null, createdDay: laDay(x.createdAt),
+  })));
   const o: PurchaseOrder = {
     id: r.id, platform: r.platform, orderNumber: r.orderNumber, orderDate: formatOrderDateIso(r.orderDate), cost: r.cost, shippingCost: r.shippingCost,
     taxAmount: r.taxAmount, subtotalAmount: r.subtotalAmount, itemDescription: r.itemDescription, cardLast4: r.card?.last4 ?? null,
     darkbloomCategory: r.darkbloomCategory, darkbloomMachineId: r.darkbloomMachineId, bloomEntryId: r.bloomEntryId,
-    bloomPushedSig: r.bloomPushedSig, bloomRev: r.bloomRev, cancelled: r.cancelled,
+    bloomPushedSig: r.bloomPushedSig, bloomRev: r.bloomRev, cancelled: r.cancelled, refundCents: split.netCents,
     orderUrl: merchantUrl(r.platform, r.orderNumber, r.sourceUrl),
   };
-  return { row: r, o, lines: itemLines(r.itemDescription, packageItems(r.packages)) };
+  return { row: r, o, split, lines: itemLines(r.itemDescription, packageItems(r.packages)) };
 }
 
 const note = (id: number, bloomPushNote: string | null) => prisma.order.update({ where: { id }, data: { bloomPushNote } });
@@ -130,16 +137,43 @@ export async function voidEntry(d: Deps, id: number): Promise<'ok' | 'auth' | 'e
 
 /** Bring one order's ledger entry in line with the order. Safe to call any number of times. */
 export async function pushOrder(orderId: number, d: Deps = envDeps()): Promise<PushResult> {
+  const r = await pushCost(orderId, d);
+  // Refunds that came after the purchase's month are income, whatever the cost entry did.
+  const income = await pushRefundIncome(orderId, d).catch(e => { console.error('[darkbloom] refund income failed:', String(e).slice(0, 120)); return 'error' as const; });
+  return income === 'error' ? 'error' : r;
+}
+
+/** Post each refund that came after the purchase's month as other income. The ref makes a repeat a no-op in the ledger. */
+export async function pushRefundIncome(orderId: number, d: Deps = envDeps()): Promise<'none' | 'ok' | 'pending' | 'error'> {
+  const cur = await load(orderId);
+  if (!cur || cur.o.darkbloomCategory == null || cur.o.cancelled || !cur.split.incomes.length) return 'none';
+  if (!d.url || !d.token) return 'pending';
+  const cat: BloomCategory = isBloomCategory(cur.o.darkbloomCategory) ? cur.o.darkbloomCategory : DEFAULT_CATEGORY;
+  for (const i of cur.split.incomes) {
+    let r: { status: number; json: unknown };
+    try { r = await call(d, '/v1/accounting/entries', 'POST', buildIncome(cur.o, i, cat)); } catch { return 'error'; }
+    if (r.status === 401) return 'pending';
+    if (r.status < 200 || r.status >= 300 || entryId(r.json) == null) return 'error';
+  }
+  return 'ok';
+}
+
+async function pushCost(orderId: number, d: Deps): Promise<PushResult> {
   const cur = await load(orderId);
   if (!cur) return 'none';
   const { o, lines } = cur;
-  const entry = lines ? buildEntry(o, lines) : null;
+  const gross = chargeCents(o);
+  const fullyRefunded = gross > 0 && netCents(o) <= 0;
+  const entry = lines && !fullyRefunded ? buildEntry(o, lines) : null;
   const plan = planPush({
     marked: o.darkbloomCategory != null, cancelled: o.cancelled, entryId: o.bloomEntryId, pushedSig: o.bloomPushedSig,
-    lines, amountCents: chargeCents(o), sig: entry ? sha(entrySig(entry)) : null, url: !!d.url, token: !!d.token,
+    lines, amountCents: gross, sig: entry ? sha(entrySig(entry)) : null, url: !!d.url, token: !!d.token, fullyRefunded,
   });
   switch (plan.do) {
-    case 'none': return 'none';
+    case 'none':
+      // Fully refunded and nothing stands in the ledger: say so, so the page does not read "pending".
+      if (fullyRefunded && o.darkbloomCategory != null && !o.cancelled && cur.row.bloomPushNote !== 'refunded') await note(orderId, 'refunded');
+      return 'none';
     case 'synced':
       // A receipt still owed (the upload failed before, or an older entry has none): retry only that, never the entry.
       if (cur.row.bloomReceiptEntryId !== o.bloomEntryId) return (await receipt(cur, lines!, o.bloomEntryId!, d)) ? 'synced' : 'error';
@@ -150,7 +184,7 @@ export async function pushOrder(orderId: number, d: Deps = envDeps()): Promise<P
     case 'void': {
       const v = await voidEntry(d, o.bloomEntryId!);
       if (v !== 'ok') { await note(orderId, v === 'auth' ? 'auth' : 'void failed; will retry'); return v === 'auth' ? 'pending' : 'error'; }
-      await prisma.order.update({ where: { id: orderId }, data: { bloomEntryId: null, bloomPushedSig: null, bloomSyncedAt: null, bloomPushNote: null, bloomReceiptEntryId: null, ...(o.darkbloomCategory == null ? { darkbloomMachineId: null } : {}) } });
+      await prisma.order.update({ where: { id: orderId }, data: { bloomEntryId: null, bloomPushedSig: null, bloomSyncedAt: null, bloomPushNote: fullyRefunded && o.darkbloomCategory != null ? 'refunded' : null, bloomReceiptEntryId: null, ...(o.darkbloomCategory == null ? { darkbloomMachineId: null } : {}) } });
       return 'voided';
     }
     case 'repost': {
