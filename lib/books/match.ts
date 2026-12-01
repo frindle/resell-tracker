@@ -183,6 +183,22 @@ export function orderNumberHit(orderNumber: string | null, description: string):
   return (description.match(/\d+/g) ?? []).some(run => run.length >= ORDER_PREFIX_MIN_DIGITS && run.length < digits.length && digits.startsWith(run));
 }
 
+/** The 12+ digit runs in a description numbered like this order (the same first 4 digits): order numbers of its shop. */
+function orderNumberRuns(orderNumber: string | null, description: string): string[] {
+  const digits = (orderNumber ?? '').replace(/\D/g, '');
+  if (digits.length < ORDER_PREFIX_MIN_DIGITS) return [];
+  return (description.match(/\d+/g) ?? []).filter(run => run.length >= ORDER_PREFIX_MIN_DIGITS && run.startsWith(digits.slice(0, 4)));
+}
+
+/**
+ * The description names another order of this order's shop: it is the shop's charge and carries an order number in the same
+ * numbering that is not this order's. Walmart's descriptor names its order ("WALMART200015835557214"), and orders placed the
+ * same week share their first 12 digits, so a charge naming one order is never put on a neighbour that only shares the amount.
+ */
+export function namesOtherOrder(orderNumber: string | null, platform: string, description: string): boolean {
+  return retailerHit(platform, description) && orderNumberRuns(orderNumber, description).length > 0 && !orderNumberHit(orderNumber, description);
+}
+
 /** The order's notes carry the line lib/paypalApply.ts writes for a PayPal payment. */
 export function notesShowPayPal(notes: string | null | undefined): boolean {
   return /^PayPal: paid\b/im.test(String(notes ?? ''));
@@ -260,6 +276,8 @@ export function inChargeWindow(o: MatchOrder, t: Pick<MatchTxn, 'postedDate'>): 
  */
 export function suggestCharges(
   txns: MatchTxn[], accounts: MatchAccount[], orders: MatchOrder[], cardLastFours: CardLastFours, takenOrderIds: Set<number> = new Set(),
+  /** Filled with the charges an order fitted by amount but was left out for, because the description names another order. */
+  namedOther?: Map<number, MatchOrder>,
 ): ChargeSuggestion[] {
   const acct = new Map(accounts.map(a => [a.id, a]));
   const out: ChargeSuggestion[] = [];
@@ -277,6 +295,7 @@ export function suggestCharges(
       if (namesOtherShop(o.platform, t.description)) continue;
       const e = remainingChargeCents(o);
       if (charge < e.min || charge > e.max) continue;
+      if (namesOtherOrder(o.orderNumber, o.platform, t.description)) { namedOther?.set(t.id, o); continue; }
       found.push({ orderId: o.id, exact: e.exact || charge === e.min, o });
     }
     if (found.length === 0) continue;
@@ -328,7 +347,7 @@ export function suggestLateCharges(
       const d = dayDiff(o.day ?? o.orderDate, t.postedDate);
       if (d <= CHARGE_MAX_DAYS || d > LATE_CHARGE_MAX_DAYS) return false;
       const e = remainingChargeCents(o);
-      return e.exact && charge === e.min && retailerHit(o.platform, t.description);
+      return e.exact && charge === e.min && retailerHit(o.platform, t.description) && !namesOtherOrder(o.orderNumber, o.platform, t.description);
     }).sort((x, y) => x.id - y.id);
     if (hits.length) out.push({ txnId: t.id, candidates: hits.map(o => ({ orderId: o.id, exact: true })) });
   }
@@ -544,7 +563,7 @@ export function suggestSplits(
       if (!a || (a.creditCardId == null && !a.last4)) return false;
       if (!sameCard(a, o.cardId!, cardLastFours)) return false;
       // another shop's charge (a vending machine, a coffee) is never part of this order's shipments
-      return inChargeWindow(o, t) && retailerHit(o.platform, t.description);
+      return inChargeWindow(o, t) && retailerHit(o.platform, t.description) && !namesOtherOrder(o.orderNumber, o.platform, t.description);
     });
     if (cand.length < 2 || cand.length > SPLIT_MAX_CHARGES) continue;
     const e = remainingChargeCents(o);
@@ -883,6 +902,8 @@ export type MatchPayout = {
   groupPaid?: boolean;
   /** BuyingGroup only: the day its receipt for this order was paid out (Order.bgPayoutDay). Its deposit posts 0-3 days later. */
   payoutDay?: string | null;
+  /** The buyer's name: a deposit whose payee is no known alias but names one buyer is searched among that buyer's orders. */
+  buyerName?: string | null;
 };
 /** The cents of an order a search should count: what the group actually paid when known, else its open amount. */
 const searchCents = (p: MatchPayout): number => p.payOpenCents != null && p.payOpenCents > 0 ? Math.min(p.payOpenCents, p.openCents) : p.openCents;
@@ -1007,12 +1028,26 @@ export function subsetSums(vals: number[], lo: number, hi: number, minSize: numb
 
 
 /** True when the deposit is from the payment's buyer: its payee name is that buyer's alias, or its text holds the buyer's name. */
+const normWords = (x: string) => x.toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+/** The buyer's name (3+ characters) is a word of the description. */
+const namesBuyer = (buyerName: string | null | undefined, description: string): boolean => {
+  const name = buyerName ? normWords(buyerName) : '';
+  return name.length >= 3 && ` ${normWords(description)} `.includes(` ${name} `);
+};
+
 function fromPaymentBuyer(g: MatchGroupPayment, alias: number | null, description: string): boolean {
   if (g.buyerId == null) return false;
   if (alias != null) return alias === g.buyerId;
-  const norm = (x: string) => x.toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
-  const name = g.buyerName ? norm(g.buyerName) : '';
-  return name.length >= 3 && ` ${norm(description)} `.includes(` ${name} `);
+  return namesBuyer(g.buyerName, description);
+}
+
+/**
+ * The one buyer a deposit's description names (a new account's descriptor, "CARDCENTER- 6354 | CREDITS", that is no alias yet),
+ * or null when it names none or several.
+ */
+function namedBuyer(description: string, names: Map<number, string>): number | null {
+  const hits = [...names].filter(([, name]) => namesBuyer(name, description)).map(([id]) => id);
+  return hits.length === 1 ? hits[0] : null;
 }
 
 /**
@@ -1180,6 +1215,8 @@ export function suggestDeposits(
   // that happens to fit (a single, a batch, a subset or a bonus guess), so a deposit is never put on another payment's orders.
   const listed = new Set(groupPayments.flatMap(g => g.orders.filter(o => o.cents > 0).map(o => o.orderId)));
   const guessable = openPayouts.filter(p => !listed.has(p.orderId));
+  const buyerNames = new Map<number, string>();
+  for (const x of [...payouts, ...groupPayments]) if (x.buyerId != null && x.buyerName) buyerNames.set(x.buyerId, x.buyerName);
   for (const t of txns) {
     if (!open(t) || t.amountCents <= 0 || !depositAccountIds.has(t.accountId)) continue;
     const tok = genericPayee(t.description) ? '' : payeeToken(t.description);
@@ -1188,7 +1225,10 @@ export function suggestDeposits(
     const label = labeledPayment(t, alias, groupPayments);
     const labeled = label != null ? searchLabeled(t, label, guessable, label.group === 'bg' || (label.buyerId != null && bonusBuyerIds.has(label.buyerId))) : [];
     if (labeled.length > 0) { out.push({ txnId: t.id, buyerId: label!.buyerId, aliased: true, fromGroup: true, options: labeled.slice(0, DEPOSIT_MAX_OPTIONS) }); continue; }
-    const pool = alias != null ? guessable.filter(p => p.buyerId === alias) : guessable;
+    // No alias, but the description names one buyer: only that buyer's orders (a CardCenter deposit is never put on a BFMR order).
+    const named = alias == null ? namedBuyer(t.description, buyerNames) : null;
+    const payee = alias ?? named;
+    const pool = payee != null ? guessable.filter(p => p.buyerId === payee) : guessable;
     const A = t.amountCents;
     const done = (options: DepositOption[]) => { const s: DepositSuggestion = { txnId: t.id, buyerId: alias, aliased: alias != null, options: options.slice(0, DEPOSIT_MAX_OPTIONS) }; out.push(s); return s; };
     // 4-0. a group's payment of exactly this amount: its own orders, no guessing
@@ -1200,8 +1240,10 @@ export function suggestDeposits(
       continue;
     }
     // 4a. one order, exact. Identical amounts are told apart below, by the day the group really paid each (see assignClosest).
-    // Never an order paid after the deposit (a day's slack for a group whose record trails its transfer).
-    const single = pool.filter(p => searchCents(p) === A && dayDiff(p.paidDay, t.postedDate) >= -GROUP_PAYMENT_EARLY_DAYS).sort((a, b) => a.orderId - b.orderId);
+    // Never an order paid after the deposit (a day's slack for a group whose record trails its transfer). With no payee known,
+    // only an order paid in the DEPOSIT_DAYS before: an unnamed credit is not put on a months-old order that only shares the amount.
+    const single = pool.filter(p => searchCents(p) === A && dayDiff(p.paidDay, t.postedDate) >= -GROUP_PAYMENT_EARLY_DAYS
+      && (payee != null || dayDiff(p.paidDay, t.postedDate) <= DEPOSIT_DAYS)).sort((a, b) => a.orderId - b.orderId);
     if (single.length > 0) {
       const s = done(single.map(p => optionOf('single', p.buyerId, [p], A)));
       if (single.length > 1) singleCands.set(t.id, { s, gaps: new Map(single.filter(p => p.groupPaid).map(p => [p.orderId, dayDiff(p.paidDay, t.postedDate)] as const).filter(([, g]) => g >= -GROUP_PAYMENT_EARLY_DAYS && g <= DEPOSIT_DAYS)) });
@@ -1322,7 +1364,12 @@ export type Suggestion =
   /** A credit that clears cashback receivables: several options means the user picks one. */
   | { kind: 'cashback'; portal: boolean; options: CashbackOption[] }
   /** A credit that clears undeposited payouts. `aliased`: the payee is a known buyer (needed to auto-accept). */
-  | { kind: 'deposit'; buyerId: number | null; aliased: boolean; fromGroup?: boolean; options: DepositOption[] };
+  | { kind: 'deposit'; buyerId: number | null; aliased: boolean; fromGroup?: boolean; options: DepositOption[] }
+  /**
+   * Nothing to accept: a charge that fits an order by amount but names another order (`number`). `orderId`: that order when it is
+   * in the tracker (already linked to another row, so one of the two links is wrong), null when it is not.
+   */
+  | { kind: 'named_order'; orderId: number | null; number: string; fitOrderId: number; linked?: boolean };
 
 export type MatchExtras = {
   returns?: MatchReturn[]; takenReturnIds?: Set<number>; recvs?: MatchRecv[];
@@ -1385,7 +1432,8 @@ export function suggestAll(
   }
   // 2a. charge -> order, 1:1
   const orderById = new Map(orders.map(o => [o.id, o])), txnById = new Map(txns.map(t => [t.id, t]));
-  for (const s of suggestCharges(left(), accounts, orders, cardLastFours, receiptTaken)) {
+  const namedOther = new Map<number, MatchOrder>();
+  for (const s of suggestCharges(left(), accounts, orders, cardLastFours, receiptTaken, namedOther)) {
     const ids = s.candidates.map(c => c.orderId);
     const byNumber = ids.length === 1 && orderNumberHit(orderById.get(ids[0])?.orderNumber ?? null, txnById.get(s.txnId)!.description);
     out.set(s.txnId, byNumber ? { kind: 'order', orderIds: ids, byNumber: true } : { kind: 'order', orderIds: ids });
@@ -1420,6 +1468,16 @@ export function suggestAll(
   for (const v of out.values()) if (v.kind === 'order' || v.kind === 'receipt_split') for (const id of v.kind === 'order' ? v.orderIds : [v.orderId]) offered.add(id);
   for (const r of suggestReceiptCharges(left(), accounts, orders, [], cardLastFours, offered, 'warehouse')) {
     out.set(r.txnId, { kind: 'receipt_split', orderId: r.orderId, orderCents: r.orderCents, personalCents: r.personalCents, certain: false, from: r.from });
+  }
+  // 2e. a charge left out of an order it fitted because it names another order: say which, so the wrong link can be found
+  for (const [txnId, fit] of namedOther) {
+    const t = txnById.get(txnId);
+    if (!t || out.has(txnId)) continue;
+    const named = orders.find(o => o.id !== fit.id && retailerHit(o.platform, t.description) && orderNumberHit(o.orderNumber, t.description));
+    const run = orderNumberRuns(fit.orderNumber, t.description)[0];
+    const width = (fit.orderNumber ?? '').replace(/\D/g, '').length;
+    const linked = named != null && (takenOrderIds.has(named.id) || orderCovered(named));
+    out.set(txnId, { kind: 'named_order', orderId: named?.id ?? null, number: named?.orderNumber ?? run.slice(0, width), fitOrderId: fit.id, ...(linked ? { linked: true } : {}) });
   }
   // 3a. refunds to returns
   for (const s of suggestRefunds(left(), accounts, extras.returns ?? [], cardLastFours, extras.takenReturnIds)) {
