@@ -82,7 +82,7 @@ export async function reconcileInner(userId: number, now: Date): Promise<Reconci
   await seedChart(store, userId);
   const goLive = await getGoLive(userId);
   const orders = await reconcileOrders(store, userId, await loadOrders(userId), { goLive, now });
-  const costs = await reconcileCosts(store, userId, await loadCosts(userId), now);
+  const costs = await reconcileCosts(store, userId, await loadCosts(userId), now, goLive);
   // Off means nothing from bank rows stays posted: turning it off reverses what an earlier 'on' posted.
   const bank = (await bankPostingEnabled(userId))
     ? await reconcileBankRows(userId, goLive, now)
