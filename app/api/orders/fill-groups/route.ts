@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { NextRequest } from 'next/server';
 import { getSessionUserId } from '@/lib/auth';
 import { fillGroups } from '@/lib/groupFillRun';
@@ -37,6 +38,7 @@ export async function POST(req: NextRequest) {
     }
     return Response.json({ apply, days, ...result.counts, byPlatform: result.byPlatform, written: result.written, pageReads: apply ? reads : wouldRead });
   } catch (e) {
+    reportRouteFailure('app/api/orders/fill-groups/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

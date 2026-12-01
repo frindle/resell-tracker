@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import type { NextRequest } from 'next/server';
 import { prisma } from '@/lib/db';
 import { canCancel } from '@/lib/extensionCommandActions';
@@ -16,6 +17,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     if (res.count === 0) return Response.json({ error: 'command was just claimed' }, { status: 409 });
     return Response.json({ id: cmd.id, action: 'cancelled' });
   } catch (e) {
+    reportRouteFailure('app/api/extension/commands/[id]/cancel/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

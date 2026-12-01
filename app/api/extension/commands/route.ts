@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import type { NextRequest } from 'next/server';
 import { prisma } from '@/lib/db';
 import { verifyExtensionSecret, resolveExtensionUserId } from '@/lib/extensionAuth';
@@ -107,6 +108,7 @@ export async function GET(req: NextRequest) {
   // the extension can fetch a newer config (/api/extension/scrape-config) at once.
   return Response.json(commands, scrapeConfigVersion != null ? { headers: { 'X-Scrape-Config-Version': String(scrapeConfigVersion) } } : undefined);
   } catch (e) {
+    reportRouteFailure('app/api/extension/commands/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -174,6 +176,7 @@ export async function POST(req: NextRequest) {
   kickSidecarPoll();
   return Response.json(command, { status: 201 });
   } catch (e) {
+    reportRouteFailure('app/api/extension/commands/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

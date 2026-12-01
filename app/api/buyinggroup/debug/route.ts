@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { getBgAccessToken, isBgConfigured } from '@/lib/bgAuth';
 import { getSessionUserId } from '@/lib/auth';
 
@@ -58,6 +59,7 @@ export async function GET(req: Request) {
 
   return Response.json({ receiptsRaw, ordersRaw });
   } catch (e) {
+    reportRouteFailure('app/api/buyinggroup/debug/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

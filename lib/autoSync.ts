@@ -1,4 +1,5 @@
 import { prisma, getSetting } from './db';
+import { reportJobFailure } from '@/lib/escalationFailures';
 import { sendPushover } from './pushover';
 import { gated } from './primaryFlag.ts';
 
@@ -127,6 +128,7 @@ export async function runAutoSync(): Promise<void> {
       console.log(`[auto-sync] uid=${u.uid}: notified ${nowPaid.length} newly-paid order(s), $${total.toFixed(2)}`);
     } catch (e) {
       console.error(`[auto-sync] uid=${u.uid} pass failed:`, e);
+      reportJobFailure('sync-job', e);
     }
   }
 }

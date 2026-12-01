@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { parseEntryBody, mergeEntryPatch } from '@/lib/loans';
@@ -20,6 +21,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const updated = await prisma.loanEntry.update({ where: { id: entry.id }, data: parsed.ok });
     return Response.json(updated);
   } catch (e) {
+    reportRouteFailure('app/api/loans/[id]/entries/[entryId]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -35,6 +37,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     if (r.count === 0) return Response.json({ error: 'entry not found' }, { status: 404 });
     return new Response(null, { status: 204 });
   } catch (e) {
+    reportRouteFailure('app/api/loans/[id]/entries/[entryId]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { NextRequest } from 'next/server';
@@ -80,6 +81,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   
   return Response.json(fullCard);
   } catch (e) {
+    reportRouteFailure('app/api/cards/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -91,6 +93,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   await prisma.creditCard.delete({ where: { id: parseInt(id), userId: userId ?? null } });
   return new Response(null, { status: 204 });
   } catch (e) {
+    reportRouteFailure('app/api/cards/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

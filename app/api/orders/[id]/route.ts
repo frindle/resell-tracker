@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { scheduleBooksReconcile } from '@/lib/books/service';
 import { getSessionUserId } from '@/lib/auth';
@@ -31,6 +32,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!order) return Response.json({ error: 'Not found' }, { status: 404 });
   return Response.json(order);
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -213,11 +215,13 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   }
   return Response.json(order);
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/route.ts', e);
     const msg = e instanceof Error ? e.message : String(e);
     console.error('[PUT /api/orders/:id]', msg);
     return Response.json({ error: msg }, { status: 500 });
   }
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -330,11 +334,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
     return Response.json(order);
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/route.ts', e);
     const msg = e instanceof Error ? e.message : String(e);
     console.error('[PATCH /api/orders/:id]', msg);
     return Response.json({ error: msg }, { status: 500 });
   }
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -361,6 +367,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   }
   return new Response(null, { status: 204 });
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

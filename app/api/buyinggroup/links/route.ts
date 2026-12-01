@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { recalcSalePrice } from '@/lib/commitmentSalePrice';
@@ -50,6 +51,7 @@ export async function POST(req: NextRequest) {
 
     return Response.json({ ...link, salePrice });
   } catch (e) {
+    reportRouteFailure('app/api/buyinggroup/links/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

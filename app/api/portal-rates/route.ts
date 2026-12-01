@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { NextRequest } from 'next/server';
 import { prisma } from '@/lib/db';
 import { parseClickUrl } from '@/lib/portalPicker';
@@ -7,6 +8,7 @@ export async function GET() {
   const rates = await prisma.portalRate.findMany({ orderBy: [{ merchant: 'asc' }, { portal: 'asc' }] });
   return Response.json(rates);
   } catch (e) {
+    reportRouteFailure('app/api/portal-rates/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -26,6 +28,7 @@ export async function POST(req: NextRequest) {
   });
   return Response.json(row, { status: 201 });
   } catch (e) {
+    reportRouteFailure('app/api/portal-rates/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

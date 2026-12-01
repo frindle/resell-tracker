@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 
@@ -14,6 +15,7 @@ export async function GET() {
   const custom = rows.map(r => r.platform).filter(p => p && !DEFAULT_PLATFORMS.includes(p));
   return Response.json(custom);
   } catch (e) {
+    reportRouteFailure('app/api/orders/platforms/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

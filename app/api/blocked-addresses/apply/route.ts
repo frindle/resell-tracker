@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { planBlockedApply } from '@/lib/blockedApply';
@@ -43,6 +44,7 @@ export async function POST() {
 
   return Response.json({ flagged });
   } catch (e) {
+    reportRouteFailure('app/api/blocked-addresses/apply/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

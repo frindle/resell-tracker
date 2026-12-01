@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { NextRequest } from 'next/server';
 
@@ -14,6 +15,7 @@ export async function GET(req: NextRequest) {
 
   return Response.json(snapshots);
   } catch (e) {
+    reportRouteFailure('app/api/buyinggroup/deals/history/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

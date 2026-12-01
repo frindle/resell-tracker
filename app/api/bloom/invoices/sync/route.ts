@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { bloomUser } from '@/lib/bloomRequest';
 import { runBloomAndBooks } from '@/lib/bloomInvoiceService';
 
@@ -12,6 +13,7 @@ export async function POST() {
     if ('disabled' in r) return Response.json({ error: 'BLOOM_LEDGER_URL is not set' }, { status: 409 });
     return Response.json(r);
   } catch (e) {
+    reportRouteFailure('app/api/bloom/invoices/sync/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 
 export async function GET() {
@@ -8,6 +9,7 @@ export async function GET() {
   });
   return Response.json(users);
   } catch (e) {
+    reportRouteFailure('app/api/auth/users/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

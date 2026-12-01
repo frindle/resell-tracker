@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { NextRequest } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
@@ -5,6 +6,7 @@ import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { parseCarrierPage } from '@/lib/carrierPage';
 import { carrierKey } from '@/lib/carrierQueue';
 import { nextCarrierStatus } from '@/lib/carrierPlan';
+import { reportCarrierPageUnknown } from '@/lib/escalationFailures';
 import { recordExpectedForTracking } from '@/lib/expectedDeliveryDb';
 
 export const dynamic = 'force-dynamic';
@@ -27,6 +29,7 @@ export async function POST(req: NextRequest) {
 
     const now = new Date();
     const result = parseCarrierPage(body.text, now);
+    if (result.status === 'unknown') reportCarrierPageUnknown(carrier, body.text);
     const existing = await prisma.carrierDelivery.findUnique({ where: { userId_trackingNumber: { userId, trackingNumber } } });
     // A delivery already recorded is not undone by a later page that reads differently.
     if (existing?.status === 'delivered' && existing.deliveredAt) {
@@ -49,6 +52,7 @@ export async function POST(req: NextRequest) {
     if (result.status !== 'delivered') await recordExpectedForTracking(userId, trackingNumber, body.text, now);
     return Response.json({ ok: true, status: result.status });
   } catch (e) {
+    reportRouteFailure('app/api/extension/carrier-page/route.ts', e);
     console.error('[carrier-page] failed:', String(e).slice(0, 200));
     return Response.json({ error: 'failed' }, { status: 500 });
   }

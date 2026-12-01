@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
@@ -191,6 +192,7 @@ export async function POST(req: NextRequest) {
 
   return Response.json({ updated, confirmed, missing, total: groups.length });
   } catch (e) {
+    reportRouteFailure('app/api/bigsky/sync-orders/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

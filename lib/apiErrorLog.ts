@@ -1,4 +1,5 @@
 import { prisma, getSetting } from '@/lib/db';
+import { reportApiFailure } from '@/lib/escalationFailures';
 
 // Record a non-2xx response (or other failure) from one of the buying-group
 // integrations. Safe to call from anywhere — never throws, never blocks the
@@ -15,6 +16,7 @@ export async function logApiError(input: {
   orderId?: number;
   context?: string;
 }): Promise<void> {
+  reportApiFailure(input);
   try {
     const row = await prisma.apiError.create({
       data: {

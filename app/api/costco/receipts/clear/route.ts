@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { isSafeReceiptBarcode } from '@/lib/costcoReceiptMatch';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
@@ -40,6 +41,7 @@ export async function POST(req: NextRequest) {
   const { count } = await prisma.costcoReceipt.deleteMany({ where: { orderId: null } });
   return Response.json({ deleted: count });
   } catch (e) {
+    reportRouteFailure('app/api/costco/receipts/clear/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
