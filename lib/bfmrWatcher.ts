@@ -5,7 +5,22 @@ import { gated } from './primaryFlag.ts';
 
 const POLL_MS = 2 * 60 * 1000; // 2 minutes
 
+// A cycle still running when the next tick fires (slow BFMR) must not be
+// overlapped: the second one would read the same still-active watcher and
+// reserve the same deal again.
+let cycleRunning = false;
+
 async function runCycle() {
+  if (cycleRunning) return;
+  cycleRunning = true;
+  try {
+    await runCycleOnce();
+  } finally {
+    cycleRunning = false;
+  }
+}
+
+async function runCycleOnce() {
   let watchers;
   try {
     watchers = await prisma.bfmrWatcher.findMany({ where: { active: true } });

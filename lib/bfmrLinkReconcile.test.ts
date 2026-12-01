@@ -84,6 +84,21 @@ test('step-1 parent-drop unchanged; untracked links pass through', () => {
   assert.deepEqual(ids(out), [301, 302], 'split parent dropped; un-split untracked link kept');
 });
 
+test('partial ship: the untracked remainder of a split reservation still counts (finding 10)', () => {
+  // Reservation of 3 units, tracking submitted for 1: the link splits into a
+  // tracked 1-unit link plus an untracked 2-unit remainder. Both are real.
+  const tracked = { id: 400, reservationId: 50, trackingNumber: 'T-1', reservationTracking: 'T-1', quantity: 1, reservationQty: 3 };
+  const remainder = { id: 401, reservationId: 50, trackingNumber: null, quantity: 2, reservationQty: 3 };
+  assert.deepEqual(ids(selectCanonicalBfmrLinks([tracked, remainder])), [400, 401], 'remainder kept');
+  // The stale full-qty parent left behind after a split still goes.
+  const parent = { id: 402, reservationId: 51, trackingNumber: null, quantity: 3, reservationQty: 3 };
+  const child = { id: 403, reservationId: 51, trackingNumber: 'T-2', reservationTracking: 'T-2', quantity: 3, reservationQty: 3 };
+  assert.deepEqual(ids(selectCanonicalBfmrLinks([parent, child])), [403], 'phantom parent dropped');
+  const bigParent = { id: 404, reservationId: 52, trackingNumber: null, quantity: 3, reservationQty: 3 };
+  const smallChild = { id: 405, reservationId: 52, trackingNumber: 'T-3', reservationTracking: 'T-3', quantity: 1, reservationQty: 3 };
+  assert.deepEqual(ids(selectCanonicalBfmrLinks([bigParent, smallChild])), [405], 'full-qty parent over a 1-unit child is still a phantom');
+});
+
 test('returns a subset with same identities and input order; never mutates input', () => {
   const a = { id: 1, reservationId: 1, trackingNumber: 'T-A', reservationTracking: 'T-A' };
   const b = { id: 2, reservationId: 2, trackingNumber: 'T-B', reservationTracking: null };

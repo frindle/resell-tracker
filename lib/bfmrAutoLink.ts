@@ -2,7 +2,7 @@ import { prisma } from '@/lib/db';
 import { pickByItem } from '@/lib/itemMatch';
 import { recalcBfmrSalePrice } from '@/lib/bfmrSalePrice';
 import { expectedLinkValue } from '@/lib/bfmrLinkValue';
-import { guardLink, splitSiblingCoverage, staleSiblingAdjustments, supersededReservedLinks, normTracking } from './bfmrLinkGuard.ts';
+import { guardLink, applyLinkAdjustments, splitSiblingCoverage, staleSiblingAdjustments, supersededReservedLinks, normTracking } from './bfmrLinkGuard.ts';
 import { syncOrderFromLinks } from '@/lib/linkedItemsSync';
 
 function normDigits(s: string | null | undefined): string {
@@ -60,8 +60,9 @@ async function capOverallocatedBfmrLinks(userId: number | null): Promise<number>
       capped++;
     }
   }
+  // Background caller: a locked order keeps its hand-set values.
   for (const oid of touchedOrderIds) {
-    await recalcBfmrSalePrice(oid);
+    await recalcBfmrSalePrice(oid, { respectLock: true });
   }
   return capped;
 }
@@ -232,34 +233,24 @@ export async function autoLinkBfmrReservations(
         console.warn(`[bfmr/auto-link] skipping link for reservation ${r.id} → order ${orderId}: stale split parent — its ${r.qty} unit(s) already covered by sibling links in the same reserve_id family`);
         continue;
       }
-    } else {
-      // Tracked candidate supersedes an EARLIER-synced untracked sibling:
-      // shrink (or delete) that stale parent link so the split's units are not
-      // counted twice. Current rows (equal/newer sync timestamp) are untouched,
-      // so a real shipped-half + remainder pair still sums to the full qty.
-      for (const a of staleSiblingAdjustments(famLinks, { reservationId: r.id, quantity: r.qty, reserveId: r.reserveId, lastSyncedAtMs: r.lastSyncedAt.getTime() })) {
-        const l = orderLinks.find(x => x.id === a.linkId);
-        if (!l) continue;
-        if (a.newQuantity <= 0) {
-          await prisma.orderBfmrLink.delete({ where: { id: a.linkId } });
-        } else {
-          // Same value-proration rule as /api/bfmr/links/split: value is an
-          // ABSOLUTE total for the link's whole quantity, so shrink it by the
-          // surviving quantity ratio.
-          await prisma.orderBfmrLink.update({
-            where: { id: a.linkId },
-            data: { quantity: a.newQuantity, value: l.value != null ? Math.round(l.value * (a.newQuantity / l.quantity) * 100) / 100 : null },
-          });
-        }
-      }
     }
+    // Tracked candidate supersedes an EARLIER-synced untracked sibling: that
+    // stale parent link is shrunk (or deleted) so the split's units are not
+    // counted twice. Current rows (equal/newer sync timestamp) are untouched,
+    // so a real shipped-half + remainder pair still sums to the full qty.
+    // The adjustment is only PLANNED here: the guard below judges the order as
+    // it will look afterwards, and nothing is written unless the new link
+    // passes, so a refused link never leaves its sibling's units uncounted.
+    const siblingAdjustments = r.trackingNumber
+      ? staleSiblingAdjustments(famLinks, { reservationId: r.id, quantity: r.qty, reserveId: r.reserveId, lastSyncedAtMs: r.lastSyncedAt.getTime() })
+      : [];
 
     // Cross-order guard (order 219 class): the reservation's own bfmrOrderId
     // names a DIFFERENT order than the one this candidate matched — refuse via
     // guardLink's existing skip path. UNKNOWN on either side never blocks:
     // null/empty bfmrOrderId and 'N/A'/null orderNumber both pass through, so
     // legacy rows keep linking exactly as before.
-    const guard = guardLink(orderLinks, {
+    const guard = guardLink(applyLinkAdjustments(orderLinks, siblingAdjustments), {
       orderId,
       reservationId: r.id,
       quantity: r.qty,
@@ -274,15 +265,29 @@ export async function autoLinkBfmrReservations(
     }
 
     try {
-      await prisma.orderBfmrLink.create({
-        data: {
-          orderId,
-          reservationId: r.id,
-          trackingNumber: r.trackingNumber,
-          quantity: r.qty,
-          value: r.totalPayout,
-        },
-      });
+      // Shrinking the stale sibling and creating the new link are one unit: a failed create must not leave the sibling cut.
+      await prisma.$transaction([
+        ...siblingAdjustments.flatMap(a => {
+          const l = orderLinks.find(x => x.id === a.linkId);
+          if (!l) return [];
+          if (a.newQuantity <= 0) return [prisma.orderBfmrLink.delete({ where: { id: a.linkId } })];
+          // Same value-proration rule as /api/bfmr/links/split: value is an ABSOLUTE total for the link's whole
+          // quantity, so shrink it by the surviving quantity ratio.
+          return [prisma.orderBfmrLink.update({
+            where: { id: a.linkId },
+            data: { quantity: a.newQuantity, value: l.value != null ? Math.round(l.value * (a.newQuantity / l.quantity) * 100) / 100 : null },
+          })];
+        }),
+        prisma.orderBfmrLink.create({
+          data: {
+            orderId,
+            reservationId: r.id,
+            trackingNumber: r.trackingNumber,
+            quantity: r.qty,
+            value: r.totalPayout,
+          },
+        }),
+      ]);
       touchedOrderIds.add(orderId);
       linked++;
       console.log(`[bfmr/auto-link] reservation ${r.id} → order ${orderId} (${r.bfmrOrderId ? 'order#' : 'tracking'} match)`);
