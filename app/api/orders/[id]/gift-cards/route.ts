@@ -94,6 +94,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ccPaymentDueAt?: string | null;
     };
     const { cardId } = body;
+    // An undefined id would make Prisma drop the filter and update every card on the order.
+    if (!Number.isInteger(cardId)) return Response.json({ error: 'cardId required' }, { status: 400 });
     const data: Record<string, unknown> = {};
     // User-correctable fields — used to fix data-entry typos (most often
     // a misspelled merchant that's blocking the CC match) without dropping
@@ -150,6 +152,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (!order) return Response.json({ error: 'Not found' }, { status: 404 });
 
     const { cardId } = await req.json() as { cardId: number };
+    if (!Number.isInteger(cardId)) return Response.json({ error: 'cardId required' }, { status: 400 });
     await prisma.giftCard.deleteMany({ where: { id: cardId, orderId } });
     return Response.json({ ok: true });
   } catch (e) {

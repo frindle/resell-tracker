@@ -480,7 +480,7 @@ function OrdersPageInner() {
     fetch('/api/orders?all=1').then(r => r.json()).then(setOrders);
   }, []);
 
-  useEffect(() => { setSelected(new Set()); }, [platform, statuses, search, groupFilter, sortBy, hideCancelled]);
+  useEffect(() => { setSelected(new Set()); }, [platform, statuses, search, groupFilter, sortBy, hideCancelled, dateWindow]);
 
   function handleSort(col: SortKey) {
     if (sortBy === col) {
@@ -793,7 +793,7 @@ function OrdersPageInner() {
       // Reload orders and highlight changed rows (before the sidecar poll,
       // so the table refreshes as soon as the server-side syncs are done)
       const prevOrders = orders;
-      const res = await fetch('/api/orders');
+      const res = await fetch('/api/orders?all=1');
       if (res.ok) {
         const fresh = await res.json();
         const changed = new Set<number>();

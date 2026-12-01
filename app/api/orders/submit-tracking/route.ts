@@ -31,6 +31,8 @@ export async function POST(req: NextRequest) {
   for (const order of orders) {
     if (!order.trackingNumbers) continue;
     const trackings = order.trackingNumbers.split(',').map(normalizeTrackingForSubmit).filter(Boolean);
+    // Nothing valid left after normalising: nothing is sent, so the order must not be marked submitted.
+    if (trackings.length === 0) continue;
     const buyerName = order.buyer?.name?.toLowerCase() ?? '';
     if (buyerName.includes('buyinggroup') || buyerName.includes('buying group')) {
       bgTrackings.push(...trackings);

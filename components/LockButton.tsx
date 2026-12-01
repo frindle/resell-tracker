@@ -9,7 +9,8 @@ export default function LockButton({ orderId, locked }: { orderId: number; locke
   async function toggle() {
     setPending(true);
     try {
-      await fetch(`/api/orders/${orderId}/lock`, { method: locked ? 'DELETE' : 'POST' });
+      const res = await fetch(`/api/orders/${orderId}/lock`, { method: locked ? 'DELETE' : 'POST' });
+      if (!res.ok) { alert(`Couldn't ${locked ? 'unlock' : 'lock'} the order (HTTP ${res.status}).`); return; }
       router.refresh();
     } finally {
       setPending(false);

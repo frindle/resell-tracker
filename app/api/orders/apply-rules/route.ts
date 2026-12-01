@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
+import { mergeUserEditedFields } from '@/lib/orderFieldSync';
 import { matchShippingRule } from '@/lib/shippingRuleMatch';
 
 export async function POST() {
@@ -9,8 +10,8 @@ export async function POST() {
 
   const [orders, rules] = await Promise.all([
     prisma.order.findMany({
-      where: { ...userFilter, buyerId: null, shippingAddress: { not: null } },
-      select: { id: true, shippingAddress: true },
+      where: { ...userFilter, buyerId: null, locked: false, shippingAddress: { not: null } },
+      select: { id: true, shippingAddress: true, userEditedFields: true },
     }),
     prisma.shippingRule.findMany({
       where: { ...userFilter, buyerId: { not: null } },
@@ -22,7 +23,7 @@ export async function POST() {
   for (const order of orders) {
     const match = matchShippingRule(order.shippingAddress, rules);
     if (match?.buyerId) {
-      await prisma.order.update({ where: { id: order.id }, data: { buyerId: match.buyerId } });
+      await prisma.order.update({ where: { id: order.id }, data: { buyerId: match.buyerId, userEditedFields: mergeUserEditedFields(order.userEditedFields, ['buyerId']) } });
       updated++;
     }
   }

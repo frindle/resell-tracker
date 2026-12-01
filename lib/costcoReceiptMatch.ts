@@ -18,3 +18,8 @@ export function pickReceiptOrder(
   if (matching.length > 1) return { kind: 'review', reason: 'ambiguous' };
   return { kind: 'match', orderId: matching[0].id };
 }
+
+/** A barcode becomes part of a stored filename, so only plain characters are allowed (no slashes or dots to climb out of the order directory). */
+export function isSafeReceiptBarcode(b: unknown): b is string {
+  return typeof b === 'string' && /^[0-9A-Za-z_-]{1,64}$/.test(b);
+}

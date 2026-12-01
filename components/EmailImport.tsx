@@ -115,7 +115,8 @@ function AddressPopover({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),
       });
-      const buyer: Buyer = await res.json();
+      const buyer: Buyer = await res.json().catch(() => null as never);
+      if (!res.ok || !buyer || typeof buyer.id !== 'number') { alert("Couldn't create that buyer. Nothing was assigned."); return; }
       await saveRule(buyer.id, buyer.name);
       onAssign(String(buyer.id), buyer.name);
     } finally {
