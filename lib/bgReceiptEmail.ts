@@ -91,7 +91,9 @@ export type ReceiptSyncSummary = { failed: number; synced: number; failedUserIds
  * single user's and at least one other user synced, which counts as done.
  */
 export function receiptSyncOutcome(s: ReceiptSyncSummary): 'ok' | 'partial' | 'failed' {
-  if (s.failed === 0) return 'ok';
+  // Nobody synced at all (every login expired) is not a successful sync: the
+  // receipt emails must stay for the next run, not be deleted unprocessed.
+  if (s.failed === 0) return s.synced === 0 && (s.expiredUserIds?.length ?? 0) > 0 ? 'failed' : 'ok';
   return s.synced > 0 && s.failed === s.failedUserIds.length ? 'partial' : 'failed';
 }
 

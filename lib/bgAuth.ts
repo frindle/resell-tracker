@@ -1,3 +1,4 @@
+import { createSharedFlight } from './singleFlight.ts';
 import { getSetting, upsertSetting } from '@/lib/db';
 import { login, refreshAccessToken } from '@/lib/buyinggroup';
 import { logApiError } from '@/lib/apiErrorLog';
@@ -24,7 +25,17 @@ async function markWorking(userId: number | null, wasExpired: string | null | un
 const who = (userId: number | null) => `user ${userId ?? '-'}`;
 const until = (t: BgTokenSet) => (t.refresh ? `session renewed until ${t.refreshExpiresAt ?? 'unknown'}` : 'no new session in the reply');
 
-export async function getBgAccessToken(userId: number | null): Promise<string> {
+// BuyingGroup rotates the refresh token on every use. Two overlapping callers
+// for one user would both read the old token; the loser is refused, read as a
+// dead session, and falls to a password login that needs a CAPTCHA. Callers
+// for the same user therefore share one in-flight run.
+const bgTokenFlight = createSharedFlight<number | null>();
+
+export function getBgAccessToken(userId: number | null): Promise<string> {
+  return bgTokenFlight(userId, () => getBgAccessTokenOnce(userId));
+}
+
+async function getBgAccessTokenOnce(userId: number | null): Promise<string> {
   const [storedRefresh, emailSetting, passSetting, expiredSetting] = await Promise.all([
     getSetting(userId, 'bg_refresh_token'),
     getSetting(userId, 'bg_email'),
