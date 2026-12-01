@@ -1240,10 +1240,8 @@ export function suggestDeposits(
       continue;
     }
     // 4a. one order, exact. Identical amounts are told apart below, by the day the group really paid each (see assignClosest).
-    // Never an order paid after the deposit (a day's slack for a group whose record trails its transfer). With no payee known,
-    // only an order paid in the DEPOSIT_DAYS before: an unnamed credit is not put on a months-old order that only shares the amount.
-    const single = pool.filter(p => searchCents(p) === A && dayDiff(p.paidDay, t.postedDate) >= -GROUP_PAYMENT_EARLY_DAYS
-      && (payee != null || dayDiff(p.paidDay, t.postedDate) <= DEPOSIT_DAYS)).sort((a, b) => a.orderId - b.orderId);
+    // Never an order paid after the deposit (a day's slack for a group whose record trails its transfer).
+    const single = pool.filter(p => searchCents(p) === A && dayDiff(p.paidDay, t.postedDate) >= -GROUP_PAYMENT_EARLY_DAYS).sort((a, b) => a.orderId - b.orderId);
     if (single.length > 0) {
       const s = done(single.map(p => optionOf('single', p.buyerId, [p], A)));
       if (single.length > 1) singleCands.set(t.id, { s, gaps: new Map(single.filter(p => p.groupPaid).map(p => [p.orderId, dayDiff(p.paidDay, t.postedDate)] as const).filter(([, g]) => g >= -GROUP_PAYMENT_EARLY_DAYS && g <= DEPOSIT_DAYS)) });
