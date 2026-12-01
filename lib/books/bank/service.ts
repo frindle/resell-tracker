@@ -719,7 +719,11 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_refund', refId: pick, amountCents: abs }], 'matched');
       } else if (s.kind === 'cashback' && s.options?.length) {
         const opts = s.options;
-        const pick = act.action === 'accept' ? (act.orderId != null ? opts.find(o => o.units.some(u => u.orderId === act.orderId)) : opts.length === 1 ? opts[0] : undefined) : undefined;
+        const ids = act.action === 'accept' ? act.orderIds : undefined;
+        const pick = act.action !== 'accept' ? undefined
+          : ids ? opts.find(o => sameSet(o.units.map(u => u.orderId), ids))
+          : act.orderId != null ? opts.find(o => o.units.some(u => u.orderId === act.orderId))
+          : opts.length === 1 ? opts[0] : undefined;
         if (!pick) throw new HttpError(400, 'choose one of the suggested orders');
         await writeCashbackLinks(t.id, userId, pick, abs, 'user');
       } else if (s.kind === 'deposit' && (s.options as unknown as DepositOption[] | undefined)?.length) {

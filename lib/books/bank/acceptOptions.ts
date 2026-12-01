@@ -70,9 +70,13 @@ export function acceptOptions(sg: Suggestion | null | undefined, fmt: (cents: nu
     case 'cashback':
       // A suggestion can carry no options (the one-to-one pass gave its payment to another deposit): nothing to accept.
       if (!sg.options?.length) return [];
-      return sg.options.length > 1
-        ? sg.options.map(o => ({ key: `c${o.units[0].orderId}`, label: `Accept #${o.units[0].orderId}`, body: { action: 'accept', orderId: o.units[0].orderId } }))
-        : [{ key: 'one', label: `Accept${sg.options[0].aggregate ? ` ${sg.options[0].units.length} orders` : ''}`, body: plain }];
+      if (sg.options.length === 1) return [{ key: 'one', label: `Accept${sg.options[0].aggregate ? ` ${sg.options[0].units.length} orders` : ''}`, body: plain }];
+      // Sets of orders can share an order, so each set is sent whole; single orders keep the one-id body.
+      if (sg.options.some(o => o.units.length > 1)) {
+        const all = sg.options.map(o => o.units.map(u => u.orderId));
+        return all.map((ids, i) => ({ key: `c${i}`, label: depositLabel(ids, all), body: { action: 'accept', orderIds: ids } }));
+      }
+      return sg.options.map(o => ({ key: `c${o.units[0].orderId}`, label: `Accept #${o.units[0].orderId}`, body: { action: 'accept', orderId: o.units[0].orderId } }));
     case 'deposit':
       if (!sg.options?.length) return [];
       return sg.options.length > 1
