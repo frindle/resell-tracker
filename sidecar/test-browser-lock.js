@@ -97,12 +97,29 @@ const LIVE_OTHER_PID = process.ppid; // parent process: alive and not us
   writeHolder(DEAD_PID, 'login', 'costco');
   await (await lib.acquireBrowserLock('sync', { site: 'walmart' }))();
   clear();
+  // A live holder with a fresh heartbeat is NOT stolen however long it has run
+  // (finding 21): only a stale heartbeat or a dead pid frees the lock.
   writeHolder(LIVE_OTHER_PID, 'login', 'costco', Date.now() - 3 * 60 * 60 * 1000);
-  await (await lib.acquireBrowserLock('sync', { site: 'walmart' }))();
+  await rejects(() => lib.acquireBrowserLock('sync', { site: 'walmart' }), /login/i, 'long-running heartbeating holder not stolen');
+  const veryOld = new Date(Date.now() - 3 * 60 * 60 * 1000); fs.utimesSync(lockFile, veryOld, veryOld);
+  await (await lib.acquireBrowserLock('sync', { site: 'walmart' }))(); // no heartbeat for 3h: stolen
   clear();
   writeHolder(LIVE_OTHER_PID, 'login', 'costco', Date.now() - 60 * 1000);
   await rejects(() => lib.acquireBrowserLock('sync', { site: 'walmart', staleMs: 5 * 60 * 1000 }), null, 'fresh live lock not stolen');
-  await (await lib.acquireBrowserLock('sync', { site: 'walmart', staleMs: 1000 }))(); // custom staleMs steals the 60s-old lock
+  clear();
+  // Two contenders racing for one stale lock: exactly one wins, the other is
+  // told the lock is busy, and the winner's lock is never unlinked (finding 87).
+  writeHolder(DEAD_PID, 'login', 'costco');
+  const racers = await Promise.allSettled([
+    lib.acquireBrowserLock('sync', { site: 'walmart' }),
+    lib.acquireBrowserLock('login', { site: 'costco' }),
+  ]);
+  const won = racers.filter(r => r.status === 'fulfilled');
+  assert.strictEqual(won.length, 1, 'exactly one contender takes a stale lock');
+  const lost = racers.find(r => r.status === 'rejected');
+  assert(lost.reason instanceof lib.BrowserBusyError, 'loser gets BrowserBusyError, not EEXIST');
+  assert.strictEqual(readHolder().pid, process.pid);
+  await won[0].value();
   clear();
   fs.writeFileSync(lockFile, 'not json');
   const old = new Date(Date.now() - 3 * 60 * 60 * 1000); fs.utimesSync(lockFile, old, old);
@@ -143,6 +160,10 @@ const LIVE_OTHER_PID = process.ppid; // parent process: alive and not us
   assert.strictEqual(calls.launch, 1, 'sync launches when nobody holds the lock');
   assert(lockSeenDuringLaunch && lockSeenDuringLaunch.kind === 'sync' && lockSeenDuringLaunch.pid === process.pid, 'sync lock held while the browser launches');
   assert(!fs.existsSync(lockFile), 'sync lock released after the command finishes (even on failure)');
+  // finding 44: a non-expiry failure must not rewrite the session status
+  const lastSettings = calls.settings[calls.settings.length - 1];
+  assert(lastSettings && !Object.keys(lastSettings).some(k => /session_status/.test(k)), 'non-expiry sync failure must not touch session status: ' + JSON.stringify(lastSettings));
+  assert(Object.keys(lastSettings).some(k => /session_checked_at/.test(k)), 'checked_at is still recorded');
 
   }
   if (on('lq') || SEC === 'lq2') {
@@ -153,7 +174,8 @@ const LIVE_OTHER_PID = process.ppid; // parent process: alive and not us
   const fakePage = {};
   const fakeCtx = { newPage: async () => fakePage, close: async () => {}, addInitScript: async () => {}, pages: () => [] };
   calls.launch = 0;
-  lib.launchBrowser = async () => { calls.launch++; return { newContext: async () => fakeCtx, close: async () => {} }; };
+  let lockHeldAtBrowserClose = null;
+  lib.launchBrowser = async () => { calls.launch++; return { newContext: async () => fakeCtx, close: async () => { lockHeldAtBrowserClose = fs.existsSync(lockFile); } }; };
   const lq = require('./src/loginQueue');
 
   writeHolder(LIVE_OTHER_PID, 'sync', 'walmart');
@@ -167,6 +189,7 @@ const LIVE_OTHER_PID = process.ppid; // parent process: alive and not us
   assert(calls.launch >= 1 && waitCalls >= 1, 'loginQueue opens login windows when idle');
   assert(lockDuringLogin && lockDuringLogin.kind === 'login' && lockDuringLogin.pid === process.pid, 'login lock held while waiting for the human');
   assert(!fs.existsSync(lockFile), 'login lock released after the cycle');
+  assert.strictEqual(lockHeldAtBrowserClose, true, 'login lock must still be held while the browser closes (finding 43)');
 
   throwInWait = true;
   await lq.runQueueOnce();

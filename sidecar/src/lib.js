@@ -397,10 +397,11 @@ function createPageDiagnostics(page, site, options) {
  * writes the diagnostics summary to DATA_DIR/debug as JSON. Returns {screenshot, html, diag}.
  */
 async function saveDiagnostics(page, site, label, diag) {
+  let shot = null;
   try {
     await fsp.mkdir(path.join(DATA_DIR, 'debug'), { recursive: true });
 
-    const shot = captureFailure ? await captureFailure(page, site, label).catch(() => ({ screenshot: null, html: null })) : { screenshot: null, html: null };
+    shot = captureFailure ? await captureFailure(page, site, label).catch(() => ({ screenshot: null, html: null })) : { screenshot: null, html: null };
     
     const diagJson = JSON.stringify(
       (typeof diag === 'object' && typeof diag.summary === 'function') ? diag.summary() : {}, null, 2);
@@ -462,7 +463,8 @@ async function acquireBrowserLock(kind, { site, waitMs = 0, pollMs = 250, staleM
   const isStale = (holder) => {
     if (!holder || typeof holder !== 'object') return true;
     if (!isPidAlive(holder.pid)) return true;
-    if (Date.now() - holder.startedAt > staleMs) return true;
+    // No absolute startedAt cutoff: a long run (many pages, captcha waits) is
+    // alive as long as its heartbeat keeps the file's mtime fresh.
     try {
       const stats = fs.statSync(lockFile);
       if (Date.now() - stats.mtimeMs > heartbeatStaleMs) return true;
@@ -470,19 +472,36 @@ async function acquireBrowserLock(kind, { site, waitMs = 0, pollMs = 250, staleM
     return false;
   };
 
-  const checkFile = async () => {
-    if (!fs.existsSync(lockFile)) return null;
+  // Reads the lock once. null = free; { stale, raw } = takeable; { holder } = busy.
+  const inspect = () => {
+    let raw;
+    try { raw = fs.readFileSync(lockFile, 'utf8'); } catch { return null; }
+    let holder = null;
+    try { holder = JSON.parse(raw); } catch {}
+    if (holder && typeof holder === 'object') {
+      return isStale(holder) ? { stale: true, raw } : { holder };
+    }
+    // Unparsable: a writer may be mid-write, so it is stale only once old.
     try {
-      const holder = readHolder();
-      if (isStale(holder)) return 'stale';
-      return holder;
-    } catch {
-      // unparsable
-      try {
-        const stats = fs.statSync(lockFile);
-        if (Date.now() - stats.mtimeMs > staleMs) return 'stale';
-      } catch {}
-      return null;
+      if (Date.now() - fs.statSync(lockFile).mtimeMs > staleMs) return { stale: true, raw };
+    } catch {}
+    return { holder: { kind: 'unknown', site: 'unknown' } };
+  };
+
+  // rename() is atomic, so of several contenders only one moves a given file
+  // away. If what we moved is not the stale content we judged (a live holder
+  // wrote a fresh lock in between), put it back instead of destroying it.
+  const takeOverStale = (staleRaw) => {
+    const moved = `${lockFile}.stale-${token}`;
+    try { fs.renameSync(lockFile, moved); } catch { return; }
+    try {
+      let movedRaw = null;
+      try { movedRaw = fs.readFileSync(moved, 'utf8'); } catch {}
+      if (movedRaw !== staleRaw) {
+        try { fs.linkSync(moved, lockFile); } catch {}
+      }
+    } finally {
+      try { fs.unlinkSync(moved); } catch {}
     }
   };
 
@@ -508,32 +527,21 @@ async function acquireBrowserLock(kind, { site, waitMs = 0, pollMs = 250, staleM
     } catch {}
   };
 
-  const holder = await checkFile();
-  if (holder === 'stale') {
-    fs.unlinkSync(lockFile);
-    await writeLock({ kind, site });
-    startHeartbeat();
-    return release;
-  }
-
-  if (holder) {
-    const startTime = Date.now();
-    while (true) {
-      const elapsed = Date.now() - startTime;
-      if (elapsed >= waitMs) {
-        const current = await checkFile();
-        if (current && current !== 'stale') {
-          throw new BrowserBusyError(current);
-        }
-        break;
-      }
-      await new Promise(r => setTimeout(r, pollMs));
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    try {
+      await writeLock({ kind, site });
+      startHeartbeat();
+      return release;
+    } catch (e) {
+      if (!e || e.code !== 'EEXIST') throw e;
     }
+    const current = inspect();
+    if (!current) continue; // vanished between the write and the read: retry
+    if (current.stale) { takeOverStale(current.raw); continue; }
+    if (Date.now() >= deadline) throw new BrowserBusyError(current.holder);
+    await new Promise(r => setTimeout(r, pollMs));
   }
-
-  await writeLock({ kind, site });
-  startHeartbeat();
-  return release;
 }
 
 // MGCP capture endpoints (app/api/extension/mgcp/route.ts). Links returned here
