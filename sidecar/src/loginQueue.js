@@ -174,9 +174,10 @@ async function runQueueOnce() {
     } catch (e) {
       console.error(`[login-queue] ${site} login attempt failed:`, e.message);
     } finally {
-      if (release) await release();
+      // Close the browser first: the lock must outlive the Chrome that uses the profile.
       if (context) await context.close().catch(() => {});
       if (browser) await browser.close().catch(() => {});
+      if (release) await release();
 
       // After finishing, re-evaluate fresh again and push any newly needy unvisited sites.
       const postFresh = await sitesNeedingLogin();

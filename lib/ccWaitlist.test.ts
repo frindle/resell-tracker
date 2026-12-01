@@ -19,6 +19,7 @@ import {
   pickCurrentRate,
   planWaitlistRun,
   reserveReplyError,
+  reserveSubmittedIds,
   type WaitlistCard,
 } from './ccWaitlist.ts';
 
@@ -179,4 +180,13 @@ test('reserveReplyError: a 200 with submitError is not a submission', () => {
   assert.equal(reserveReplyError({}), 'reserve reply has no submitted cards');
   assert.equal(reserveReplyError({ submitted: 0 }), 'reserve reply has no submitted cards');
   assert.equal(reserveReplyError(null), 'reserve returned no reply');
+});
+
+test('reserveSubmittedIds: only cards the route actually submitted', () => {
+  assert.deepEqual(reserveSubmittedIds([1, 2, 3], { submitted: 3, submittedIds: [1, 2, 3] }), [1, 2, 3]);
+  assert.deepEqual(reserveSubmittedIds([1, 2, 3], { submitted: 2, submittedIds: [1, 3], skipped: [2] }), [1, 3]);
+  // Older reply shape without submittedIds: drop skipped, then cap at the count.
+  assert.deepEqual(reserveSubmittedIds([1, 2, 3], { submitted: 2, skipped: [1] }), [2, 3]);
+  assert.deepEqual(reserveSubmittedIds([1, 2, 3], { submitted: 1 }), [1]);
+  assert.deepEqual(reserveSubmittedIds([1, 2], null), [1, 2]);
 });

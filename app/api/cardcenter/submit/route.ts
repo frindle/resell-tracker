@@ -4,6 +4,7 @@ import { submitCards } from '@/lib/cardcenter';
 import { autoSendImages } from '@/lib/cardcenterImages';
 import { splitReview } from '@/lib/giftCardReview';
 import { NextRequest } from 'next/server';
+import { matchBySuffix } from '@/lib/ccCodeMatch';
 
 export async function POST(req: NextRequest) {
   try {
@@ -51,19 +52,20 @@ export async function POST(req: NextRequest) {
     // from submission detail. Persisting the per-card payout lets us show
     // it on the order's gift-card row without re-hitting the CardCenter API.
     if (result.ccGiftCardIds?.length) {
-      for (const card of unsubmitted) {
-        const match = result.ccGiftCardIds.find(sc =>
-          card.cardNumber.endsWith(sc.code.replace(/^…/, ''))
-        );
-        if (match) {
-          await prisma.giftCard.update({
-            where: { id: card.id },
-            data: {
-              ccGiftCardId: match.ccGiftCardId,
-              ccPurchasePrice: match.purchasePrice ?? null,
-            },
-          });
-        }
+      // Only a code that fits exactly one card (and one entry) is matched; the
+      // rest stay unmatched rather than sharing a CardCenter id.
+      const { matches: idMatches, ambiguous } = matchBySuffix(unsubmitted, result.ccGiftCardIds, sc => sc.code);
+      for (const a of ambiguous) {
+        console.warn(`[cardcenter/submit] ambiguous code suffix for CC card ${a.sub.ccGiftCardId}: ${a.cards.length} local cards fit, left unmatched`);
+      }
+      for (const { card, sub: match } of idMatches) {
+        await prisma.giftCard.update({
+          where: { id: card.id },
+          data: {
+            ccGiftCardId: match.ccGiftCardId,
+            ccPurchasePrice: match.purchasePrice ?? null,
+          },
+        });
       }
       const firstReceivedOn = result.ccGiftCardIds[0]?.paymentReceivedOn;
       const orderUpdate: Record<string, unknown> = {};
