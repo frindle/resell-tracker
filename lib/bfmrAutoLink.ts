@@ -265,30 +265,29 @@ export async function autoLinkBfmrReservations(
     }
 
     try {
-      for (const a of siblingAdjustments) {
-        const l = orderLinks.find(x => x.id === a.linkId);
-        if (!l) continue;
-        if (a.newQuantity <= 0) {
-          await prisma.orderBfmrLink.delete({ where: { id: a.linkId } });
-        } else {
-          // Same value-proration rule as /api/bfmr/links/split: value is an
-          // ABSOLUTE total for the link's whole quantity, so shrink it by the
-          // surviving quantity ratio.
-          await prisma.orderBfmrLink.update({
+      // Shrinking the stale sibling and creating the new link are one unit: a failed create must not leave the sibling cut.
+      await prisma.$transaction([
+        ...siblingAdjustments.flatMap(a => {
+          const l = orderLinks.find(x => x.id === a.linkId);
+          if (!l) return [];
+          if (a.newQuantity <= 0) return [prisma.orderBfmrLink.delete({ where: { id: a.linkId } })];
+          // Same value-proration rule as /api/bfmr/links/split: value is an ABSOLUTE total for the link's whole
+          // quantity, so shrink it by the surviving quantity ratio.
+          return [prisma.orderBfmrLink.update({
             where: { id: a.linkId },
             data: { quantity: a.newQuantity, value: l.value != null ? Math.round(l.value * (a.newQuantity / l.quantity) * 100) / 100 : null },
-          });
-        }
-      }
-      await prisma.orderBfmrLink.create({
-        data: {
-          orderId,
-          reservationId: r.id,
-          trackingNumber: r.trackingNumber,
-          quantity: r.qty,
-          value: r.totalPayout,
-        },
-      });
+          })];
+        }),
+        prisma.orderBfmrLink.create({
+          data: {
+            orderId,
+            reservationId: r.id,
+            trackingNumber: r.trackingNumber,
+            quantity: r.qty,
+            value: r.totalPayout,
+          },
+        }),
+      ]);
       touchedOrderIds.add(orderId);
       linked++;
       console.log(`[bfmr/auto-link] reservation ${r.id} → order ${orderId} (${r.bfmrOrderId ? 'order#' : 'tracking'} match)`);

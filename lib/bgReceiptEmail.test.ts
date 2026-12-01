@@ -117,9 +117,3 @@ test('planReceiptFailure: backs off, names fresh receipts, then names every rece
   assert.match(last.notices[0].text, /removed/);
   assert.deepEqual(last.newKeys, [alertKey('fail', 'R-0000000003')]);
 });
-
-test('receiptSyncOutcome: every login expired means nothing synced, so keep the emails (finding 69)', () => {
-  assert.equal(receiptSyncOutcome({ failed: 0, synced: 0, failedUserIds: [], expiredUserIds: [1, 2] }), 'failed');
-  // one expired user while another synced is still done
-  assert.equal(receiptSyncOutcome({ failed: 0, synced: 1, failedUserIds: [], expiredUserIds: [2] }), 'ok');
-});

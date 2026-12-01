@@ -42,9 +42,11 @@ export function acceptedRowsFromPartial(
   invalid: unknown[],
 ): { qty: number; trackingNumber: string }[] {
   const mentions = (items: unknown[], t: string) => JSON.stringify(items).toUpperCase().includes(canon(t));
-  const any = (items: unknown[]) => rows.some((r) => canon(r.trackingNumber) !== '' && mentions(items, r.trackingNumber));
-  if (any(valid)) return rows.filter((r) => mentions(valid, r.trackingNumber));
-  if (any(invalid)) return rows.filter((r) => !mentions(invalid, r.trackingNumber));
+  // A row with no tracking number can never be shown to be accepted.
+  const named = rows.filter((r) => canon(r.trackingNumber) !== '');
+  const any = (items: unknown[]) => named.some((r) => mentions(items, r.trackingNumber));
+  if (any(valid)) return named.filter((r) => mentions(valid, r.trackingNumber));
+  if (any(invalid)) return named.filter((r) => !mentions(invalid, r.trackingNumber));
   return [];
 }
 
