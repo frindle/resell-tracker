@@ -33,6 +33,14 @@ export function desiredCostEntry(c: CostForBooks): DesiredEntry[] {
   return [{ sourceKey: `cost:${c.id}`, date: c.date, memo: `Cost: ${c.category}${who} (${pct}% business)`, source: 'cost', lines }];
 }
 
-export async function reconcileCosts(store: BooksStore, userId: number, costs: CostForBooks[], now: Date): Promise<ReconcileResult> {
-  return applyDesired(store, userId, costs.flatMap(desiredCostEntry), { prefix: 'cost:' }, now);
+/**
+ * Costs dated before go-live are not posted: the user-typed opening balances (bank, card, loans) are as of the day
+ * before go-live and already include that spending, so a posting would count it twice. Orders follow the same rule.
+ * A pre-go-live cost that already has a live entry keeps it (untouched, so posted totals do not move); void the cost
+ * to remove it.
+ */
+export async function reconcileCosts(store: BooksStore, userId: number, costs: CostForBooks[], now: Date, goLive: string): Promise<ReconcileResult> {
+  const posted = new Set((await store.livePosted(userId, 'cost:')).map(e => e.sourceKey));
+  const wanted = costs.filter(c => c.date >= goLive || posted.has(`cost:${c.id}`));
+  return applyDesired(store, userId, wanted.flatMap(desiredCostEntry), { prefix: 'cost:' }, now);
 }

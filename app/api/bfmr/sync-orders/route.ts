@@ -3,8 +3,10 @@ import { AMAZON_EXTENSION_TARGET } from '@/lib/amazonSync';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import type { TrackerItem } from '@/lib/bfmr';
+import { collectRejectedItems } from '@/lib/bfmrRejected';
 import { getShipmentStatus, deriveBfmrStatus, BFMR_STATUS_RANK, computeBfmrPaidRollup } from '@/lib/bfmr';
 import { NextRequest } from 'next/server';
+import { createOrderOnce } from '@/lib/orderCreateOnce';
 import { getReturnableLines, recalcAfterReturnChange } from '@/lib/orderReturns';
 import { bfmrSyncBuyerMismatch } from '@/lib/buyerMismatch';
 import { bfmrOwnsPayout } from '@/lib/groupPayoutOwnership';
@@ -271,7 +273,11 @@ export async function POST(req: NextRequest) {
         const reservedAt = reservedAtDate ?? new Date();
         const trackingNums = [...new Set(group.map(i => i.tracking_number).filter(Boolean))].join(', ');
         if (isAmazonOrder) newAmazonOrderNumbers.push(String(bestItem.order_id));
-        await prisma.order.create({
+        // Another import or sync may have created this order since `order` was
+        // looked up; re-check under the shared lock so it is never inserted twice.
+        const { created: madeNow } = await createOrderOnce(
+          () => prisma.order.findFirst({ where: { userId: uid, orderNumber: String(bestItem.order_id) }, select: { id: true } }),
+          () => prisma.order.create({
           data: {
             userId: uid,
             platform: isAmazonOrder ? 'Amazon' : 'Other',
@@ -290,8 +296,9 @@ export async function POST(req: NextRequest) {
             bfmrStatus: laggardStatus,
             notes: 'Imported from BFMR – add cost, card, and shipping info',
           },
-        });
-        created++;
+        }),
+        );
+        if (madeNow) created++;
       } else {
         unmatched++;
       }
@@ -379,26 +386,9 @@ export async function POST(req: NextRequest) {
     const transitioningToProcessed = laggardStatus === 'processed' && order.bfmrStatus !== 'processed';
     if (transitioningToProcessed && bfmrCreds) {
       const trackingsToCheck = [...new Set(group.map(i => i.tracking_number).filter(Boolean))] as string[];
-      const rejected: { name: string; reason: string }[] = [];
-      const shipResults = await Promise.all(trackingsToCheck.map(async t => {
-        try {
-          return await getShipmentStatus(bfmrCreds, t) as Array<Record<string, unknown>>;
-        } catch {
-          return []; // don't fail sync if shipment check fails
-        }
-      }));
-      for (const shipData of shipResults) {
-        for (const shipment of shipData) {
-          const rejItems = shipment.rejected_items as Array<Record<string, unknown>> | undefined;
-          if (rejItems?.length) {
-            for (const item of rejItems) {
-              const reasons = Array.isArray(item.issue_with_reason) ? item.issue_with_reason.join(', ') : String(item.issue_with_reason ?? '');
-              rejected.push({ name: String(item.name ?? ''), reason: reasons });
-            }
-          }
-        }
-      }
-      if (rejected.length > 0) patch.bfmrRejectedItems = JSON.stringify(rejected);
+      // A failed lookup stores nothing: the field stays null and the backfill below retries it.
+      const { rejected, failed } = await collectRejectedItems(trackingsToCheck, t => getShipmentStatus(bfmrCreds, t) as Promise<Array<Record<string, unknown>>>);
+      if (!failed && rejected.length > 0) patch.bfmrRejectedItems = JSON.stringify(rejected);
     }
 
     let salePriceWasPatched = false;
@@ -500,25 +490,9 @@ export async function POST(req: NextRequest) {
     await Promise.all(needsCheck.map(async o => {
       if (!o.trackingNumbers) return;
       const trackings = o.trackingNumbers.split(',').map(s => s.trim()).filter(Boolean);
-      const rejected: { name: string; reason: string }[] = [];
-      const shipResults = await Promise.all(trackings.map(async t => {
-        try {
-          return await getShipmentStatus(bfmrCreds, t) as Array<Record<string, unknown>>;
-        } catch {
-          return []; // don't fail sync
-        }
-      }));
-      for (const shipData of shipResults) {
-        for (const shipment of shipData) {
-          const rejItems = shipment.rejected_items as Array<Record<string, unknown>> | undefined;
-          if (rejItems?.length) {
-            for (const item of rejItems) {
-              const reasons = Array.isArray(item.issue_with_reason) ? item.issue_with_reason.join(', ') : String(item.issue_with_reason ?? '');
-              rejected.push({ name: String(item.name ?? ''), reason: reasons });
-            }
-          }
-        }
-      }
+      const { rejected, failed } = await collectRejectedItems(trackings, t => getShipmentStatus(bfmrCreds, t) as Promise<Array<Record<string, unknown>>>);
+      // A failed lookup must not be recorded as "checked, no rejections": leave the field null so the next sync retries.
+      if (failed) return;
       // Store result either way — empty array means "checked, no rejections", so we use a sentinel
       await prisma.order.updateMany({
         where: { id: o.id, locked: false },

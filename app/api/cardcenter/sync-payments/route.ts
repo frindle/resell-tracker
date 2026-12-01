@@ -5,6 +5,7 @@ import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { ccApiFetch, ccJson, errCause, CcPayment } from '@/lib/cardcenter';
 import { recordGroupPayment, paymentDay, cardNetPrice } from '@/lib/groupPayments';
 import { NextRequest } from 'next/server';
+import { uniqueSuffixCard } from '@/lib/ccCodeMatch';
 
 const STATUS_SEGMENT: Record<string, string> = {
   Waiting: 'Scheduled',
@@ -275,7 +276,12 @@ export async function POST(req: NextRequest) {
             const available = orphans.filter(o => !consumed.has(o.id));
 
             // Tier 1: code-suffix match against stored cardNumber.
-            let match = codeStripped ? available.find(o => o.cardNumber && o.cardNumber.endsWith(codeStripped)) : undefined;
+            // A suffix that fits several cards identifies none of them.
+            const byCode = uniqueSuffixCard(available, codeStripped);
+            if (byCode.candidates > 1) {
+              console.warn(`[cc/sync-payments] listing ${listingId}: code suffix fits ${byCode.candidates} orphan cards, left unmatched`);
+            }
+            let match = byCode.card ?? undefined;
             let how = 'code';
 
             // Tier 2: merchant + face value uniqueness.

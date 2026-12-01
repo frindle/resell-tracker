@@ -1,5 +1,6 @@
 'use client';
 
+import { savePendingCards } from '@/lib/pendingCardSave';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { computeCashback } from '@/lib/cashback';
@@ -88,6 +89,10 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
   const [saving, setSaving] = useState(false);
   type PendingCard = { merchant: string; value: string; cardNumber: string; pin: string };
   const [pendingCards, setPendingCards] = useState<PendingCard[]>([]);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  // Set once POST /api/orders succeeded, so a retry after a partial failure
+  // (gift cards that did not save) never creates a second order.
+  const createdIdRef = useRef<number | null>(null);
   const [gcForm, setGcForm] = useState<PendingCard>({ merchant: '', value: '', cardNumber: '', pin: '' });
   const [addingGc, setAddingGc] = useState(false);
   // Unsorted photos (Sort & Assign) that can go on a new CardCenter order and fill it in.
@@ -370,26 +375,41 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
           ? initialData.updatedAt
           : new Date(initialData.updatedAt).toISOString();
       }
-      const res = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (res.status === 409) {
-        alert('This order was modified by another session. Reload to see the latest and try again.');
-        return;
+      let createdId: number | null = initialData ? null : createdIdRef.current;
+      if (createdId == null) {
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (res.status === 409) {
+          alert('This order was modified by another session. Reload to see the latest and try again.');
+          return;
+        }
+        // Form state (including typed gift-card numbers and PINs) stays as is.
+        if (!res.ok) { setSaveError(`Save failed (HTTP ${res.status}). Nothing was cleared, try again.`); return; }
+        if (!initialData) {
+          createdId = (await res.json()).id as number;
+          createdIdRef.current = createdId;
+        }
       }
-      if (!res.ok) return;
-      if (!initialData) {
-        const created = await res.json();
+      setSaveError(null);
+      if (!initialData && createdId != null) {
+        const created = { id: createdId };
         if (pendingCards.length > 0) {
-          await Promise.all(pendingCards.map(c =>
+          const { failed } = await savePendingCards(pendingCards, c =>
             fetch(`/api/orders/${created.id}/gift-cards`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ merchant: c.merchant, value: parseFloat(c.value), cardNumber: c.cardNumber, pin: c.pin || null }),
             })
-          ));
+          );
+          if (failed.length > 0) {
+            setPendingCards(failed);
+            setSaveError(`Order saved, but ${failed.length} gift card${failed.length !== 1 ? 's' : ''} did not. They are still listed below, press Save again to retry.`);
+            return;
+          }
+          setPendingCards([]);
         }
         // Attach the picked photos to the new order.
         for (const photoId of picked) {
@@ -405,12 +425,14 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
         router.push(`/orders/${created.id}`);
       } else {
         if (opts?.lockAfterSave) {
-          await fetch(`/api/orders/${initialData.id}/lock`, { method: 'POST' });
+          await fetch(`/api/orders/${initialData?.id}/lock`, { method: 'POST' });
         }
         // Stay on the order detail page after Save so the user can keep
         // editing or lock without bouncing back to /orders.
       }
       router.refresh();
+    } catch (err) {
+      setSaveError(`Save failed: ${String(err)}. Nothing was cleared, try again.`);
     } finally {
       setSaving(false);
     }
@@ -508,6 +530,7 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6 max-w-2xl">
+      {saveError && <p className="text-sm text-red-400 bg-red-950/30 border border-red-900/50 rounded px-3 py-2">{saveError}</p>}
       {draggingPhotos && (
         <div className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center bg-gray-950/70 border-4 border-dashed border-blue-500">
           <p className="text-lg font-medium text-white">Drop photos to add them to this order</p>

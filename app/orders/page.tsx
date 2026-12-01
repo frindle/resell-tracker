@@ -23,6 +23,7 @@ import type { PendingLookup } from '@/lib/pendingLookups';
 import DeliveryBadge from '@/components/DeliveryBadge';
 import type { DeliveryDisplay } from '@/lib/deliveryVsReceived';
 import { commandTarget, commandWorker } from '@/lib/commandWorker';
+import { summarizeBulk, type BulkItemResult } from '@/lib/bulkResult';
 
 /** The tracker's own order number (the id in /orders/<id>), typed as "1056" or "#1056". */
 function matchesTrackerId(id: number, q: string): boolean {
@@ -435,6 +436,7 @@ function OrdersPageInner() {
   const [trackingMsg, setTrackingMsg] = useState('');
   const [resyncing, setResyncing] = useState(false);
   const [resyncMsg, setResyncMsg] = useState('');
+  const [bulkMsg, setBulkMsg] = useState('');
   // True when the sidecar's BFMR sync failed with a "log in again" result;
   // the status line then also shows the connect-to-sidecar link.
   const [resyncNeedsLogin, setResyncNeedsLogin] = useState(false);
@@ -622,17 +624,34 @@ function OrdersPageInner() {
     });
   }
 
+  // Runs one request per id and records whether the server accepted it.
+  async function bulkRequest(ids: number[], send: (id: number) => Promise<Response>): Promise<BulkItemResult[]> {
+    setBulkMsg('');
+    return Promise.all(ids.map(async (id): Promise<BulkItemResult> => {
+      try {
+        const res = await send(id);
+        if (res.ok) return { id, ok: true };
+        const body = await res.json().catch(() => null);
+        return { id, ok: false, reason: body?.error ?? `HTTP ${res.status}` };
+      } catch (e) {
+        return { id, ok: false, reason: String(e) };
+      }
+    }));
+  }
+
   async function markSelectedPaid() {
     setMarkingPaid(true);
-    await Promise.all([...selected].map(id =>
+    const sum = summarizeBulk('Mark paid', await bulkRequest([...selected], id =>
       fetch(`/api/orders/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ salePriceSynced: true, overdueAt: null }),
       })
     ));
-    setOrders(prev => prev.map(o => selected.has(o.id) ? { ...o, salePriceSynced: true, overdueAt: null } : o));
-    setSelected(new Set());
+    const done = new Set(sum.okIds);
+    setOrders(prev => prev.map(o => done.has(o.id) ? { ...o, salePriceSynced: true, overdueAt: null } : o));
+    setSelected(new Set(sum.failedIds));
+    setBulkMsg(sum.message);
     setMarkingPaid(false);
   }
 
@@ -642,15 +661,17 @@ function OrdersPageInner() {
   const [markingProcessed, setMarkingProcessed] = useState(false);
   async function markSelectedProcessed() {
     setMarkingProcessed(true);
-    await Promise.all([...selected].map(id =>
+    const sum = summarizeBulk('Mark processed', await bulkRequest([...selected], id =>
       fetch(`/api/orders/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ bfmrStatus: 'processed' }),
       })
     ));
-    setOrders(prev => prev.map(o => selected.has(o.id) ? { ...o, bfmrStatus: 'processed' } : o));
-    setSelected(new Set());
+    const done = new Set(sum.okIds);
+    setOrders(prev => prev.map(o => done.has(o.id) ? { ...o, bfmrStatus: 'processed' } : o));
+    setSelected(new Set(sum.failedIds));
+    setBulkMsg(sum.message);
     setMarkingProcessed(false);
   }
 
@@ -799,24 +820,38 @@ function OrdersPageInner() {
   async function lockSelected() {
     if (!confirm(`Lock ${selected.size} order${selected.size !== 1 ? 's' : ''}?`)) return;
     setLocking(true);
-    await Promise.all([...selected].map(id =>
+    const sum = summarizeBulk('Lock', await bulkRequest([...selected], id =>
       fetch(`/api/orders/${id}/lock`, { method: 'POST' })
     ));
-    setOrders(prev => prev.map(o => selected.has(o.id) ? { ...o, locked: true } : o));
-    setSelected(new Set());
+    const done = new Set(sum.okIds);
+    setOrders(prev => prev.map(o => done.has(o.id) ? { ...o, locked: true } : o));
+    setSelected(new Set(sum.failedIds));
+    setBulkMsg(sum.message);
     setLocking(false);
   }
 
   async function deleteSelected() {
     if (!confirm(`Delete ${selected.size} order${selected.size !== 1 ? 's' : ''}? This cannot be undone.`)) return;
     setDeleting(true);
-    await fetch('/api/orders/batch-delete', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids: [...selected] }),
-    });
-    setOrders(prev => prev.filter(o => !selected.has(o.id)));
-    setSelected(new Set());
+    let results: BulkItemResult[];
+    try {
+      const res = await fetch('/api/orders/batch-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: [...selected] }),
+      });
+      const data = res.ok ? await res.json().catch(() => null) : null;
+      results = Array.isArray(data?.results)
+        ? data.results
+        : [...selected].map(id => ({ id, ok: false, reason: `HTTP ${res.status}` }));
+    } catch (e) {
+      results = [...selected].map(id => ({ id, ok: false, reason: String(e) }));
+    }
+    const sum = summarizeBulk('Delete', results);
+    const done = new Set(sum.okIds);
+    setOrders(prev => prev.filter(o => !done.has(o.id)));
+    setSelected(new Set(sum.failedIds));
+    setBulkMsg(sum.message);
     setDeleting(false);
   }
 
@@ -976,8 +1011,8 @@ function OrdersPageInner() {
         )}
       </p>
       <div className="text-right -mt-4 min-h-[1rem]">
-        {(syncPlatformMsg || resyncMsg) && (
-          <span className="text-xs text-gray-500">{syncPlatformMsg || resyncMsg}</span>
+        {(syncPlatformMsg || resyncMsg || bulkMsg) && (
+          <span className="text-xs text-gray-500">{syncPlatformMsg || resyncMsg || bulkMsg}</span>
         )}
         {!syncPlatformMsg && resyncNeedsLogin && (
           sidecarNeedsSetup ? (

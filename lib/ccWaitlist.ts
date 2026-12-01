@@ -167,3 +167,21 @@ export function reserveReplyError(reply: unknown): string | null {
   if (typeof r.submitted !== 'number' || r.submitted < 1) return 'reserve reply has no submitted cards';
   return null;
 }
+
+/**
+ * Which of the cards sent to /api/cardcenter/reserve were actually submitted.
+ * The route claims cards first and reserves only as many as it holds, so the
+ * reply can cover fewer cards than were sent; only those may be marked
+ * SUBMITTED. Cards the route reports as skipped, or that are beyond the
+ * submitted count, stay on the waitlist.
+ */
+export function reserveSubmittedIds(cardIds: number[], reply: unknown): number[] {
+  const r = (reply && typeof reply === 'object' ? reply : {}) as { submittedIds?: unknown; skipped?: unknown; submitted?: unknown };
+  if (Array.isArray(r.submittedIds)) {
+    const ids = new Set(r.submittedIds.map(Number));
+    return cardIds.filter(id => ids.has(id));
+  }
+  const skipped = new Set(Array.isArray(r.skipped) ? r.skipped.map(Number) : []);
+  const n = typeof r.submitted === 'number' ? r.submitted : cardIds.length;
+  return cardIds.filter(id => !skipped.has(id)).slice(0, n);
+}
