@@ -1417,6 +1417,24 @@ model AmazonCaptureFailure {
   @@index([userId, createdAt])
 }
 
+// One charge row of Amazon's "Your Payments" transactions page: the order, the card's last 4 digits, the day and the
+// amount. Amazon's card descriptor carries no order number, so these rows are what lets a bank charge link to its order
+// (lib/books/bank/amazonCharges.ts). Re-captures are idempotent through the unique key.
+model AmazonCharge {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  orderNumber String   // 111-0000000-0000001
+  chargedAt   String   // 'YYYY-MM-DD'
+  amountCents Int      // always positive; status says charge or refund
+  cardLast4   String
+  status      String   // charged | refunded
+  source      String   @default("extension-page")
+  createdAt   DateTime @default(now())
+
+  @@unique([userId, orderNumber, chargedAt, amountCents, cardLast4, status])
+  @@index([userId, chargedAt])
+}
+
 // One row per captured Amazon page: the raw HTML (gzipped) kept 30 days so a
 // parser change can be replayed against real pages (npm run amazon:replay),
 // plus the per-field backtest summary (lib/amazonBacktest.ts): for each
