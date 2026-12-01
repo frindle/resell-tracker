@@ -83,6 +83,17 @@ test('thrown errors: infrastructure is dropped, others keep only the name and sh
   assert.ok(!JSON.stringify(f).includes('sam@'));
 });
 
+test('thrown errors: the top frame is read, and a stack of blank lines stays fast', () => {
+  const e = new TypeError('x');
+  e.stack = 'TypeError: x\n    at async loadOrders (/app/lib/orders.ts:10:5)\n    at next (/app/x.js:1:1)';
+  assert.equal(classifyThrown('api-route', 'route-500', e)?.fields.top_frame, 'loadOrders');
+  const slow = new Error('y');
+  slow.stack = '\n'.repeat(200_000);
+  const t0 = performance.now();
+  assert.equal(classifyThrown('api-route', 'route-500', slow)?.fields.top_frame, undefined);
+  assert.ok(performance.now() - t0 < 500);
+});
+
 test('carrier page failure carries the shaped page text', () => {
   const f = classifyCarrierPage('ups', 'Delivered Thursday 11/26/2026 to Sam Example at 123 Main St\nSign in');
   assert.equal(f.component, 'carrier-page');

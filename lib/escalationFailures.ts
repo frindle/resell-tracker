@@ -236,7 +236,8 @@ export function classifyThrown(component: string, signal: string, e: unknown, ro
   if (v.cls === 'ignore') return null;
   const cls: EscalationClass = isHumanClass(v.cls) ? v.cls as EscalationClass : 'logic';
   const shape = shapeFailureLine(msg);
-  const frame = typeof err.stack === 'string' ? /\n\s*at (?:async )?([A-Za-z_$][A-Za-z0-9_$.]{1,59}) \(/.exec(err.stack)?.[1] : undefined;
+  // [ \t]* rather than \s*: \s also matches newlines, which makes this regex quadratic on a stack of blank lines.
+  const frame = typeof err.stack === 'string' ? /\n[ \t]*at (?:async )?([A-Za-z_$][A-Za-z0-9_$.]{1,59}) \(/.exec(err.stack.slice(0, 8000))?.[1] : undefined;
   const fields: Record<string, string> = { error_name: name };
   if (prisma) fields.db_code = prisma;
   if (shape) fields.message_shape = cap(shape);
