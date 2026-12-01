@@ -9,9 +9,17 @@ type FetchFn = typeof fetch;
 export type InboxArea = '/messages' | '/archive';
 
 export type ListedMessage = { id: string; to: string; from: string; size: number; receivedAt: string };
-type ListPage = { messages: ListedMessage[]; cursor: string | null; complete: boolean };
+type ListPage = { messages?: ListedMessage[]; cursor?: string | null; complete?: boolean; unchanged?: boolean; rev?: string };
 
 const MAX_PAGES = 50; // 5000 messages at 100 per page
+
+// Cloudflare KV's free plan allows 1,000 lists a day, and the worker is polled every few minutes by
+// several callers. The worker stamps each listing with a change marker (`rev`) and answers "unchanged"
+// (one cheap KV read) when a caller sends the marker it last saw. The last full listing is kept per
+// worker and area; it is trusted for an hour at most, since mail that expires from KV changes no
+// marker. A worker without the marker never sends `rev`, so nothing is cached and every call lists.
+const REV_MAX_AGE_MS = 60 * 60 * 1000;
+const listCache = new Map<string, { rev: string; at: number; messages: ListedMessage[] }>();
 
 function endpoint(creds: CloudflareCreds, path: string): string {
   return creds.url.replace(/\/+$/, '') + path;
@@ -21,9 +29,10 @@ function headers(creds: CloudflareCreds): HeadersInit {
   return { Authorization: `Bearer ${creds.token}` };
 }
 
-async function listPage(creds: CloudflareCreds, fetchFn: FetchFn, cursor: string | null, limit: number, area: InboxArea = '/messages'): Promise<ListPage> {
+async function listPage(creds: CloudflareCreds, fetchFn: FetchFn, cursor: string | null, limit: number, area: InboxArea = '/messages', rev?: string): Promise<ListPage> {
   const qs = new URLSearchParams({ limit: String(limit) });
   if (cursor) qs.set('cursor', cursor);
+  if (rev && !cursor) qs.set('rev', rev);
   const res = await fetchFn(endpoint(creds, `${area}?${qs}`), { headers: headers(creds) });
   if (!res.ok) throw new Error(`Cloudflare inbox list failed: HTTP ${res.status}`);
   return (await res.json()) as ListPage;
@@ -42,17 +51,27 @@ export async function testCloudflare(creds: CloudflareCreds, fetchFn: FetchFn = 
  */
 export type ParsedCache = Map<string, ParsedEmailOrder | null>;
 
-/** Every message in the inbox (metadata only), following the worker's cursor. */
+/** Every message in the inbox (metadata only), following the worker's cursor. Unchanged since the last call: no KV list. */
 export async function listCloudflareMessages(creds: CloudflareCreds, fetchFn: FetchFn = fetch, area: InboxArea = '/messages'): Promise<ListedMessage[]> {
+  const cacheKey = `${endpoint(creds, '')}|${area}`;
+  const cached = listCache.get(cacheKey);
+  const fresh = cached && Date.now() - cached.at < REV_MAX_AGE_MS ? cached : undefined;
   const all: ListedMessage[] = [];
   let cursor: string | null = null;
+  let rev: string | undefined;
   for (let i = 0; i < MAX_PAGES; i++) {
-    const page: ListPage = await listPage(creds, fetchFn, cursor, 100, area);
-    all.push(...page.messages);
+    const page: ListPage = await listPage(creds, fetchFn, cursor, 100, area, i === 0 ? fresh?.rev : undefined);
+    if (i === 0) {
+      if (page.unchanged && fresh) return [...fresh.messages];
+      rev = typeof page.rev === 'string' && page.rev ? page.rev : undefined;
+    }
+    all.push(...(page.messages ?? []));
     if (page.complete || !page.cursor) break;
     cursor = page.cursor;
   }
-  return all;
+  if (rev) listCache.set(cacheKey, { rev, at: Date.now(), messages: all });
+  else listCache.delete(cacheKey);
+  return [...all];
 }
 
 /** One message's raw MIME, or null when it is gone or unreadable. */
