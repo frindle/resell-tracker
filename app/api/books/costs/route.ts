@@ -43,6 +43,8 @@ export async function POST(req: NextRequest) {
     if (!DAY_RE.test(date)) return Response.json({ error: 'date must be YYYY-MM-DD' }, { status: 400 });
     const acct = await prisma.ledgerAccount.findFirst({ where: { id: paidFromAccountId, userId } });
     if (!acct) return Response.json({ error: 'paid-from account not found' }, { status: 400 });
+    // Only a bank or card account can pay: an income or expense account would distort the P&L.
+    if (acct.type !== 'asset' && acct.type !== 'liability') return Response.json({ error: 'paid-from account must be an asset or liability account' }, { status: 400 });
 
     let bytes: Buffer | null = null;
     if (file) {

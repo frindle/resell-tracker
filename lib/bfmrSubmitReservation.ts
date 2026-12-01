@@ -3,13 +3,14 @@ import { submitTrackingForReservation, reconcileReservationSubmission, BfmrNotSu
 import { isAlreadyRecorded, submitAndReconcile } from '@/lib/bfmrSubmitFlow';
 import { isRestWrites } from '@/lib/bfmrTransport';
 import {
-  RestNotSubmittedError, findMissingRestId, makeRestFetch,
+  RestNotSubmittedError, RestPartialAcceptError, findMissingRestId, makeRestFetch,
   submitReservationRest, reconcileReservationRest,
 } from '@/lib/bfmrRestFlows';
 import { applySubmittedTrackingToLinks } from '@/lib/bfmrAutoLink';
 import { BFMR_STATUS_RANK, BFMR_TERMINAL_STATUSES } from '@/lib/bfmr';
 import { recalcBfmrSalePrice } from '@/lib/bfmrSalePrice';
 import { logApiError } from '@/lib/apiErrorLog';
+import { createKeyedGuard } from '@/lib/singleFlight';
 
 // Per-reservation tracking submit. Two callers share this one implementation:
 //   * 'manual': POST /api/bfmr/submit-reservation-tracking (the order-detail
@@ -49,7 +50,29 @@ export type SubmitRowInput = { qty?: unknown; trackingNumber?: unknown };
 
 const ENDPOINT = '/api/bfmr/submit-reservation-tracking';
 
-export async function submitReservationTracking(
+// One submit per reservation at a time, shared by the manual route and the
+// auto path: a double click, or auto firing during a manual submit, would
+// otherwise pass the idempotency check twice before either recorded and POST
+// the same tracking to BFMR twice.
+const submitGuard = createKeyedGuard<number>();
+
+export function submitReservationTracking(
+  userId: number,
+  reservationIdIn: unknown,
+  rowsIn: readonly SubmitRowInput[],
+  source: SubmitSource,
+): Promise<SubmitResult> {
+  if (!Number.isInteger(reservationIdIn) || !reservationIdIn) {
+    return submitReservationTrackingOnce(userId, reservationIdIn, rowsIn, source);
+  }
+  return submitGuard(
+    reservationIdIn as number,
+    () => submitReservationTrackingOnce(userId, reservationIdIn, rowsIn, source),
+    () => ({ status: 409, body: { error: 'a tracking submit for this reservation is already in progress' } }),
+  );
+}
+
+async function submitReservationTrackingOnce(
   userId: number,
   reservationIdIn: unknown,
   rowsIn: readonly SubmitRowInput[],
@@ -340,6 +363,20 @@ export async function submitReservationTracking(
       // that makes the UI warn "may still have reached BFMR".
       if (BfmrNotSubmittedError.is(e) || RestNotSubmittedError.is(e)) {
         return fail(409, e.message);
+      }
+      if (RestPartialAcceptError.is(e) && e.accepted.length > 0) {
+        // BFMR holds these rows already: record them so a retry resubmits only
+        // the rest (the idempotency check above would otherwise see nothing
+        // recorded and POST the accepted rows a second time).
+        try {
+          await prisma.bfmrSubmittedShipment.createMany({
+            data: e.accepted.map(r => ({ reservationId, qty: r.qty, trackingNumber: r.trackingNumber })),
+          });
+          await applySubmittedTrackingToLinks(reservationId, e.accepted);
+        } catch (recErr) {
+          console.warn('[%s] could not record the accepted rows of a partial submit for reservation %s:', tag, reservationId, recErr);
+        }
+        return fail(502, `${e.message} — the accepted rows (${e.accepted.map(r => r.trackingNumber).join(', ')}) were recorded; submit only the rest.`);
       }
       return fail(502, String(e));
     }

@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 
 import {
   guardLink,
+  applyLinkAdjustments,
   orderNumbersAgree,
   reservationContradictsOrder,
 } from './bfmrLinkGuard.ts';
@@ -189,4 +190,13 @@ test('guardLink: omitting the optional fields behaves exactly as before (no regr
     { orderId: 5, reservationId: 7, quantity: 2, trackingNumber: 'TBA2', reservationQty: 3 },
   );
   assert.equal(over.ok, false);
+});
+
+// A refused tracked link must not have already shrunk its stale sibling: the
+// guard is judged on the order AS IT WILL BE after the planned adjustments.
+test('applyLinkAdjustments: shrinks, drops zeroed links, leaves the rest (finding 64)', () => {
+  const links = [{ id: 1, quantity: 2 }, { id: 2, quantity: 1 }, { id: 3, quantity: 4 }];
+  const out = applyLinkAdjustments(links, [{ linkId: 1, newQuantity: 0 }, { linkId: 3, newQuantity: 1 }]);
+  assert.deepEqual(out, [{ id: 2, quantity: 1 }, { id: 3, quantity: 1 }]);
+  assert.deepEqual(applyLinkAdjustments(links, []), links);
 });
