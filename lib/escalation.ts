@@ -95,6 +95,11 @@ export type EscalationReport = {
 
 export type UnparsedMail = { id: string; group: string; subject: string; body: string; day: string };
 
+// First line of every sample. Whoever writes a parser from the sample has only the shape to go on, and the shape
+// dropped case and punctuation: a pattern copied from it word for word misses the real mail ("Action Required: ...").
+export const FIXTURE_LEGEND = 'Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, '
+  + '<money>, <date>, <url>, <email>; "+" means one or more.';
+
 const ACTION_RE = /\b(?:action|attention|response|reply|update|verif\w*|confirm\w*)\s+(?:is\s+)?(?:required|needed)\b|\bplease\s+(?:confirm|verify|respond|reply|update|provide|upload|submit)\b/i;
 
 /**
@@ -120,7 +125,7 @@ export class UnparsedTally {
       const bodyShape = shapeOfText(m.body);
       row = {
         group, subjectShape, action: ACTION_RE.test(`${m.subject}\n${m.body}`), ids: new Set(), first: m.day, last: m.day, sentCount: 0,
-        fixture: `Sender group: ${group}\nSubject: ${subjectShape}\n\n${bodyShape}\n`,
+        fixture: `${FIXTURE_LEGEND}\nSender group: ${group}\nSubject: ${subjectShape}\n\n${bodyShape}\n`,
       };
       this.rows.set(fp, row);
     }

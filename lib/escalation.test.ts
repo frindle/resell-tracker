@@ -67,7 +67,8 @@ test('the tally counts each message once and groups by sender group and subject 
   assert.equal(r.last_day, '2026-11-30');
   assert.deepEqual(r.fields, { sender_group: 'buyinggroup', subject_shape: 'action required tracking needed for commitment <n>', asks_for_action: 'yes' });
   assert.match(r.fixture!.name, /^unparsed-buyinggroup-[0-9a-f]{8}\.txt$/);
-  assert.match(r.fixture!.text, /^Sender group: buyinggroup\nSubject: action required tracking needed for commitment <n>\n\nhi <w>\+\n/);
+  // The first line says how to read the sample; the mail's shape follows.
+  assert.match(r.fixture!.text, /^Format: lower-cased, punctuation removed[^\n]*\nSender group: buyinggroup\nSubject: action required tracking needed for commitment <n>\n\nhi <w>\+\n/);
   assert.equal(due[1].fields.asks_for_action, 'no');
   // The whole report is free of the mail's own data.
   const json = JSON.stringify(due);
