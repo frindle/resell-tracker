@@ -154,3 +154,16 @@ export async function bundleReturnLabelPdf(parts: readonly LabelPart[]): Promise
     doc.end();
   });
 }
+
+/**
+ * The QR code image as stored on the order: PNG and JPEG as they came; a GIF becomes a PNG, because the
+ * order page's file server and viewer only open PNG and JPEG. Throws when the bytes are not an image we take.
+ */
+export async function qrForStorage(bytes: Buffer): Promise<{ bytes: Buffer; mime: 'image/png' | 'image/jpeg'; ext: 'png' | 'jpg' }> {
+  const type = labelImageType(bytes);
+  if (!type) throw new Error('qr is not a GIF, PNG or JPEG');
+  if (type === 'image/png') return { bytes, mime: 'image/png', ext: 'png' };
+  if (type === 'image/jpeg') return { bytes, mime: 'image/jpeg', ext: 'jpg' };
+  const png = await sharp(bytes).flatten({ background: '#ffffff' }).png().toBuffer();
+  return { bytes: png, mime: 'image/png', ext: 'png' };
+}
