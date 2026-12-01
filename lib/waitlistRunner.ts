@@ -4,6 +4,7 @@ import { isReviewCard } from './giftCardReview';
 import {
   planWaitlistRun,
   reserveReplyError,
+  reserveSubmittedIds,
   type BuyOrderRate,
   type WaitlistCardWithBrand,
 } from './ccWaitlist';
@@ -199,11 +200,14 @@ export async function runWaitlistForUser(
       // A failed submission leaves the cards WAITING so the next run retries.
       const failure = reserveReplyError(reply);
       if (failure) throw new Error(failure);
+      // Only the cards the route actually submitted: it skips cards another
+      // run already claimed and reserves no more than it holds.
+      const done = reserveSubmittedIds(cardIds, reply);
       await prisma.giftCard.updateMany({
-        where: { id: { in: cardIds } },
+        where: { id: { in: done } },
         data: { waitlistStatus: 'SUBMITTED', waitlistUpdatedAt: new Date() },
       });
-      summary.submitted.push(...cardIds);
+      summary.submitted.push(...done);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       // One failing buy order must not abandon the others.
