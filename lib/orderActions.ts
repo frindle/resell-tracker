@@ -149,7 +149,8 @@ export function classifyActionOrders(orders: readonly ActionOrder[], shortfalls:
     if (o.buyerMismatch && !o.lost) add({ group: 'dispute', code: 'buyer_mismatch', amount: owed, since: o.bgPaidAt ?? o.orderDate, reason: 'paid by a different group than assigned', action: 'confirm which group owes this order' });
     if (shortCents > 0) add({ group: 'dispute', code: 'deposit_short', amount: round2(shortCents / 100), since: o.bgPaidAt ?? o.orderDate, reason: 'deposit came in short of the payout', action: 'ask the group where the rest is' });
     if (!o.lost && !paidInFull && !credited && o.overdueAt && pastDue(o.overdueAt, now) && (o.buyerId != null || o.buyerName)) {
-      add({ group: 'dispute', code: 'overdue', amount: owed, since: o.overdueAt, reason: 'payment is past its due date', action: 'ask the group for the payment' });
+      // A partly paid order owes only the unpaid remainder.
+      add({ group: 'dispute', code: 'overdue', amount: short > 0 ? short : owed, since: o.overdueAt, reason: 'payment is past its due date', action: 'ask the group for the payment' });
     }
     const d = o.delivery;
     if (!o.lost && !paidInFull && !credited && d && d.state === 'delivered' && d.lateReceipt && (d.daysSinceDelivered ?? 0) >= Math.max(LATE_RECEIPT_DAYS, DELIVERED_NOT_CREDITED_DAYS)) {
@@ -167,14 +168,16 @@ export function classifyActionOrders(orders: readonly ActionOrder[], shortfalls:
     // Review.
     // TODO: switch to the bgShortPaid / over-linked-commitment helper once branch bg-short-paid-final merges: the
     // expected payout is overstated when a commitment is linked for more units than it holds, so this is not yet a dispute.
-    if (short > 0) add({ group: 'review', code: 'paid_below_expected', amount: short, since: o.bgPaidAt ?? o.orderDate, reason: 'paid below the expected payout', action: 'check the payout against the group' });
+    // A partial payment is normal while the rest is not yet due (an order with a due date): once it is past due the
+    // overdue rule above takes it. With no due date there is nothing to wait for, so a short payment is flagged.
+    if (short > 0 && !o.overdueAt) add({ group: 'review', code: 'paid_below_expected', amount: short, since: o.bgPaidAt ?? o.orderDate, reason: 'paid below the expected payout', action: 'check the payout against the group' });
     if (o.belowCostAlert) add({ group: 'review', code: 'below_cost', amount: o.cost, since: o.orderDate, reason: 'sale price fell below cost', action: 'check the new price' });
     if (hasRejectedItems(o.bfmrRejectedItems)) add({ group: 'review', code: 'rejected_items', amount: owed || o.cost, since: o.orderDate, reason: 'the group rejected items', action: 'check the rejection' });
     if (o.staleOpenReturn) add({ group: 'review', code: 'stale_return', amount: o.cost, since: o.orderDate, reason: 'a return is open with no refund', action: 'chase the refund' });
 
     if (cands.length === 0) continue;
     // Old paid-and-forgotten history is not a to-do, except money still short.
-    if (o.orderDate.getTime() < windowStart && !cands.some(c => c.code === 'paid_below_expected' || c.code === 'deposit_short')) continue;
+    if (o.orderDate.getTime() < windowStart && !cands.some(c => c.code === 'paid_below_expected' || c.code === 'deposit_short' || (c.code === 'overdue' && short > 0))) continue;
     const best = cands.sort((a, b) => ACTION_GROUPS.indexOf(a.group) - ACTION_GROUPS.indexOf(b.group))[0];
     out[best.group].push({
       orderId: o.id, orderNumber: o.orderNumber, platform: o.platform, group: o.buyerName,

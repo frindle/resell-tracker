@@ -99,6 +99,25 @@ test('each group is sorted by money at stake, then age', () => {
   assert.deepEqual(g.dispute.map(i => i.orderId), [3, 2, 1]);
 });
 
+test('partly paid: not an item while the rest is not yet due, overdue (for the remainder) after, short only with no due date', () => {
+  const part = { salePrice: 320, bgPaidAmount: 160, bgPaidAt: daysAgo(1) };
+  const g = classifyActionOrders([
+    o(1, { ...part, overdueAt: daysAgo(-5) }),
+    o(2, { ...part, overdueAt: NOW }),
+    o(3, { ...part, overdueAt: daysAgo(1) }),
+    o(4, { ...part, overdueAt: null }),
+    o(5, { salePrice: 320, bgPaidAmount: 320, overdueAt: daysAgo(1) }),
+  ], none, NOW);
+  assert.deepEqual(g.dispute.map(i => [i.orderId, i.code, i.amount]), [[3, 'overdue', 160]]);
+  assert.deepEqual(g.review.map(i => [i.orderId, i.code, i.amount]), [[4, 'paid_below_expected', 160]]);
+  assert.equal(g.manual.length, 0);
+});
+
+test('an old partly paid order stays listed once overdue', () => {
+  const g = classifyActionOrders([o(1, { orderDate: daysAgo(400), salePrice: 320, bgPaidAmount: 160, overdueAt: daysAgo(30) })], none, NOW);
+  assert.deepEqual(g.dispute.map(i => [i.code, i.amount]), [['overdue', 160]]);
+});
+
 test('very old orders drop out unless money is still short', () => {
   const g = classifyActionOrders([o(1, { orderDate: daysAgo(400), buyerMismatch: true }), o(2, { orderDate: daysAgo(400), bgPaidAmount: 1, bgExpectedPayout: 5 })], none, NOW);
   assert.deepEqual(g.review.map(i => i.orderId), [2]);
