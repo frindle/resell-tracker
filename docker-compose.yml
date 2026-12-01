@@ -120,6 +120,7 @@ services:
       # Either unset: does nothing.
       DIGEST_QUEUE_URL: ${DIGEST_QUEUE_URL:-}
       DIGEST_QUEUE_TOKEN: ${DIGEST_QUEUE_TOKEN:-}
+      DIGEST_LINK_BASE: ${DIGEST_LINK_BASE:-}
       # Optional. The queue's prompt-jobs token (the same value as QUEUE_PROMPT_TOKEN in the
       # queue's own .env). Inbox triage sends unrecognized mail, redacted, to the local model
       # through it. Unset: triage stays off even when switched on in Settings.

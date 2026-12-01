@@ -137,6 +137,14 @@ export function daysToPost(now: Date, digestHour = 6): number[] {
 
 export type PostResult = { result: 'sent' | 'skipped' | 'failed'; status?: number; error?: string };
 
+const LINK_BASE_RE = /^https?:\/\/[A-Za-z0-9.-]{1,80}(?::\d{1,5})?$/;
+
+/** The queue's link fields for DIGEST_LINK_BASE, or none when it is unset or not a bare http(s) origin. */
+export function digestLinkFields(raw: string | undefined): { link_base?: string; id_path?: string } {
+  const base = (raw ?? '').trim().replace(/\/$/, '');
+  return LINK_BASE_RE.test(base) ? { link_base: base, id_path: '/orders/{id}' } : {};
+}
+
 /**
  * One POST, 10 s timeout, no retry (the next hourly tick re-sends anyway).
  * Skipped, not failed, when the env isn't set, on 404 (a queue without the
@@ -146,7 +154,7 @@ export async function postDigestLines(
   day: string,
   lines: string[],
   needsYou: boolean,
-  env: { url?: string; token?: string } = { url: process.env.DIGEST_QUEUE_URL, token: process.env.DIGEST_QUEUE_TOKEN },
+  env: { url?: string; token?: string; linkBase?: string } = { url: process.env.DIGEST_QUEUE_URL, token: process.env.DIGEST_QUEUE_TOKEN, linkBase: process.env.DIGEST_LINK_BASE },
   fetchFn: typeof fetch = fetch,
 ): Promise<PostResult> {
   if (!env.url || !env.token) return { result: 'skipped' };
@@ -154,7 +162,7 @@ export async function postDigestLines(
     const res = await fetchFn(`${env.url.replace(/\/+$/, '')}/api/digest-lines`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ app: 'resell', day, lines, needs_you: needsYou }),
+      body: JSON.stringify({ app: 'resell', day, lines, needs_you: needsYou, ...digestLinkFields(env.linkBase) }),
       signal: AbortSignal.timeout(10_000),
     });
     if (res.ok) return { result: 'sent', status: res.status };
