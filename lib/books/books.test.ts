@@ -235,13 +235,13 @@ test('cost entry at 60% business sends 40% to owner draws; void reverses', async
     id: 1, business: 'resell', date: '2027-02-02', amountCents: 10000, category: 'supplies', vendor: 'Example',
     purpose: 'Boxes', businessPct: 60, paidFromAccountId: bank.id, voidedAt: null,
   };
-  await reconcileCosts(s, U, [c], T1);
+  await reconcileCosts(s, U, [c], T1, GO);
   assert.equal(s.balance(U, 'exp_supplies_postage'), 6000);
   assert.equal(s.balance(U, 'owner_draws'), 4000);
   assert.equal(s.balance(U, 'owner_draws') + s.balance(U, 'exp_supplies_postage'), 10000);
-  const r = await reconcileCosts(s, U, [c], T1);
+  const r = await reconcileCosts(s, U, [c], T1, GO);
   assert.deepEqual([r.posted, r.reversed], [0, 0]);
-  await reconcileCosts(s, U, [{ ...c, voidedAt: T2 }], T2);
+  await reconcileCosts(s, U, [{ ...c, voidedAt: T2 }], T2, GO);
   assert.equal(live(s).length, 0);
   assert.equal(s.balance(U, 'owner_draws'), 0);
 });

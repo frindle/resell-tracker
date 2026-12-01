@@ -1,4 +1,6 @@
 import { prisma } from '@/lib/db';
+import { getSessionUserId } from '@/lib/auth';
+import { linkedReceiptWhere } from '@/lib/costcoReceiptScope';
 import { NextRequest } from 'next/server';
 import { unlink } from 'fs/promises';
 import { join } from 'path';
@@ -7,12 +9,13 @@ const FILES_DIR = '/data/files';
 
 export async function POST(req: NextRequest) {
   try {
+  const userId = await getSessionUserId();
   const body = await req.json().catch(() => ({})) as { all?: boolean };
 
   if (body.all) {
     // Unlink all receipts: delete their costco-receipt attachments and clear orderId
     const linked = await prisma.costcoReceipt.findMany({
-      where: { orderId: { not: null } },
+      where: linkedReceiptWhere(userId),
       select: { id: true, transactionBarcode: true, orderId: true },
     });
     for (const r of linked) {
