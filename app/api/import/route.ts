@@ -16,6 +16,7 @@ import { resolveOrderSyncFields, parseUserEditedFields } from '@/lib/orderFieldS
 import { isPlaceholderDescription, isReplaceableDescription } from '@/lib/gapFill';
 import { cancelledOrderMoney } from '@/lib/orderNotes';
 import { NextRequest } from 'next/server';
+import { serializeOrderImports } from '@/lib/orderCreateOnce';
 import { matchShippingRule } from '@/lib/shippingRuleMatch';
 import { cleanSubtotal, costcoReward, isCostco } from '@/lib/costcoReward';
 import { rewardRate, syncMemberReward } from '@/lib/memberRewardSync';
@@ -81,7 +82,13 @@ export async function OPTIONS() {
   });
 }
 
-export async function POST(req: NextRequest) {
+// One import at a time: each pass reads the existing orders and then creates
+// the missing ones, so two overlapping passes would both insert the same order.
+export function POST(req: NextRequest) {
+  return serializeOrderImports(() => importOrders(req));
+}
+
+async function importOrders(req: NextRequest) {
   try {
   // Extension passes user id via header; fall back to session
   const sessionUid = await getSessionUserId();
