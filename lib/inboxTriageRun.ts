@@ -1,27 +1,28 @@
 import { simpleParser } from 'mailparser';
 import { prisma, getSetting } from '@/lib/db';
-import { fetchCloudflareRawChecked, type CloudflareCreds, type ParsedCache } from '@/lib/emailCloudflare';
+import { fetchCloudflareRawChecked, listCloudflareMessages, type CloudflareCreds, type ParsedCache } from '@/lib/emailCloudflare';
 import { htmlToText, plainTextWithMarkup } from '@/lib/emailParse';
+import { autoBackfill, autoHandle, autoIsOn, rememberRecognizedDomains, AUTO_KEY, TRIAGE_KEY } from '@/lib/inboxTriageAuto';
 import { promptJobsEnv, submitPromptJob, getPromptJob } from '@/lib/promptJobs';
 import { TRIAGE_SYSTEM, cutChars, findIgnoreRule, parseTriageResult, redactForTriage, senderDomain, submitStep, triageRef } from '@/lib/inboxTriage';
 
 // Sends each message the app did not recognize, once and redacted, to the home
 // lab's local model (lib/promptJobs.ts) and stores the answer for a person to act
-// on (/import?tab=triage). Off unless the global setting inbox_triage is "on" and
+// on (/import?tab=triage) and, unless inbox_triage_auto is off, decides most of them itself (lib/inboxTriageAuto.ts). Off unless the global setting inbox_triage is "on" and
 // the queue is configured. It never deletes, moves or imports mail, and logs only
 // row ids and statuses, never a subject or text.
 
-export const TRIAGE_KEY = 'inbox_triage';
+export { TRIAGE_KEY };
 const GIVE_UP_MS = 48 * 60 * 60 * 1000;
 
 // Everything here shares one time budget, so a queue that is down or slow cannot hold up the mail import.
 type Opts = { maxSubmit: number; maxPoll: number; budgetMs: number };
 
 type PromptReq = Parameters<typeof submitPromptJob>[1];
-type Prepared = { base: { fromDomain: string; subject: string; receivedAt: Date | null }; domain: string; subject: string; req: PromptReq };
+export type Prepared = { base: { fromDomain: string; subject: string; receivedAt: Date | null }; domain: string; subject: string; req: PromptReq };
 
 // The account's own names and saved address rules: removed from every message before it leaves. Throws when they cannot be read.
-async function redactTerms(): Promise<string[]> {
+export async function redactTerms(): Promise<string[]> {
   const [users, shipping, blocked] = await Promise.all([
     prisma.user.findMany({ select: { name: true } }),
     prisma.shippingRule.findMany({ select: { pattern: true } }),
@@ -32,7 +33,7 @@ async function redactTerms(): Promise<string[]> {
 }
 
 // Parse and redact one fetched message. Throws when it cannot be read.
-async function prepare(raw: Buffer, id: string, terms: readonly string[]): Promise<Prepared> {
+export async function prepare(raw: Buffer, id: string, terms: readonly string[]): Promise<Prepared> {
   const parsed = await simpleParser(raw);
   const subject = parsed.subject ?? '';
   // The address, not the display text: "service@paypal.com" <x@evil.example> is evil.example.
@@ -71,6 +72,18 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
 
   // Switched off: nothing new is sent and no retry is processed, but rows already out still get their answer or time out.
   const on = (await getSetting(null, TRIAGE_KEY))?.value === 'on';
+  const auto = on && autoIsOn((await getSetting(null, AUTO_KEY))?.value);
+  // Remember which sender domains carry mail the importer recognizes (a forwarder), so no domain-wide rule is made for them.
+  if (on) {
+    try {
+      const recognized = new Set([...cache].filter(([, v]) => v !== null).map(([id]) => id));
+      if (recognized.size) await rememberRecognizedDomains((await listCloudflareMessages(cf)).filter(m => recognized.has(m.id)).map(m => senderDomain(m.from)));
+    } catch (e) {
+      console.error('[inbox-triage] could not note recognized senders:', String(e).slice(0, 160));
+    }
+  }
+  // Backfill: rows answered before auto handling existed, or while it was off.
+  if (auto) await autoBackfill().catch(e => console.error('[inbox-triage] auto backfill failed:', String(e).slice(0, 160)));
   const env = promptJobsEnv();
   if (!env) {
     await failStale().catch(e => console.error('[inbox-triage] stale sweep failed:', String(e).slice(0, 160)));
@@ -125,7 +138,7 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
         const rule = findIgnoreRule(rules, domain, subject);
         if (rule) {
           const now = new Date();
-          const data = { ...base, status: 'done', error: null, recommend: 'ignore', reason: 'Matched an ignore rule', decision: 'ignored', decidedAt: now };
+          const data = { ...base, status: 'done', error: null, recommend: 'ignore', reason: 'Matched an ignore rule', decision: 'ignored', decidedAt: now, decidedBy: 'auto' };
           await prisma.inboxTriage.upsert({ where: { messageId: id }, create: { messageId: id, ...data }, update: data });
           await prisma.inboxIgnoreRule.update({ where: { id: rule.id }, data: { hits: { increment: 1 }, lastHitAt: now } });
           rule.hits += 1;
@@ -198,7 +211,7 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
       if (job.status === 'done') {
         const r = parseTriageResult(job.result);
         if (!r) { await fail('bad answer'); continue; }
-        await prisma.inboxTriage.update({
+        const done = await prisma.inboxTriage.update({
           where: { id: row.id },
           data: {
             status: 'done', error: null, category: r.category, recommend: r.recommend, reason: r.reason, ingestKind: r.ingestKind,
@@ -206,6 +219,7 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
           },
         });
         console.log(`[inbox-triage] ${row.id} done`);
+        if (auto) await autoHandle([done]).catch(e => console.error(`[inbox-triage] ${row.id} auto failed:`, String(e).slice(0, 160)));
       } else if (job.status === 'failed') {
         await fail((job.error ?? 'failed').slice(0, 100));
       } else if (tooOld) {

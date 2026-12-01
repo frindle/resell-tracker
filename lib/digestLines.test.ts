@@ -39,13 +39,13 @@ test('routine parts spill into a second line, never a third', () => {
   assert.ok(lines[1].endsWith('5 BG payout requests open.'));
 });
 
-test('emails to review are an ALERT line; other triage counts are routine', () => {
-  const quiet = buildDigestLines({ ...none, unseenErrors: 1, triage: { found: 3, ignore: 2, ingest: 1, review: 0 } });
-  assert.deepEqual(quiet.lines, ['No new orders; 1 unread API error; inbox triage: 3 unrecognized emails (1 to ingest, 2 to ignore).']);
+test('inbox triage is a routine line, never an ALERT, even with emails left for review', () => {
+  const quiet = buildDigestLines({ ...none, unseenErrors: 1, triage: { found: 5, ignore: 3, ingest: 2, review: 0 } });
+  assert.deepEqual(quiet.lines, ['No new orders; 1 unread API error; inbox triage handled itself: 3 dismissed, 2 queued for a parser.']);
   assert.equal(quiet.needsYou, false);
   const review = buildDigestLines({ ...none, triage: { found: 3, ignore: 1, ingest: 0, review: 2 } });
-  assert.deepEqual(review.lines, ['ALERT Inbox triage: 3 unrecognized emails (1 to ignore, 2 to review).', 'No new orders.']);
-  assert.equal(review.needsYou, true);
+  assert.deepEqual(review.lines, ['No new orders; inbox triage handled itself: 1 dismissed, 2 left for review.']);
+  assert.equal(review.needsYou, false);
   assert.deepEqual(buildDigestLines({ ...none, triage: { found: 0, ignore: 0, ingest: 0, review: 0 } }).lines, ['No new orders.']);
 });
 
@@ -59,7 +59,6 @@ test('needs_you is true exactly when an ALERT line is sent', () => {
   const alertCases: Array<Partial<DigestCounts>> = [
     { pastShipBy: 1 },
     { payout: { lines: ['ALERT BG payout: 1 request voided.'], alert: true } },
-    { triage: { found: 1, ignore: 0, ingest: 0, review: 1 } },
   ];
   for (const x of alertCases) {
     const r = buildDigestLines({ ...none, ...x });
@@ -94,7 +93,7 @@ test('the 11-29 digest: alerts first, one routine line', () => {
   const firstRoutine = lines.findIndex(l => !l.startsWith('ALERT '));
   assert.ok(lines.slice(0, firstRoutine).length >= 5 && lines.slice(firstRoutine).every(l => !l.startsWith('ALERT ')));
   assert.equal(lines.length - firstRoutine, 1);
-  assert.equal(lines[lines.length - 1], '2 new orders (Amazon 1, Walmart 1); 27 syncs updated 69 orders; 3 waiting on tracking; 5 BG payout requests open.');
+  assert.equal(lines[lines.length - 1], '2 new orders (Amazon 1, Walmart 1); 27 syncs updated 69 orders; 3 waiting on tracking; inbox triage handled itself: 2 left for review; 5 BG payout requests open.');
   assert.equal(needsYou, true);
 });
 
