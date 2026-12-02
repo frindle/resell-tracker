@@ -1,9 +1,10 @@
 import { prisma } from '@/lib/db';
 import { gated } from '@/lib/primaryFlag';
-import { matchOrdersToCommitments } from '@/lib/commitmentMatchRun';
+import { matchOrdersToCommitments, LIVE_COMMITMENT } from '@/lib/commitmentMatchRun';
 import { changedLines as changed } from '@/lib/commitmentMatchIds';
 
-// Re-runs the commitment matcher over recent orders that still have no group link. An order is often
+// Re-runs the commitment matcher over recent orders that still have no group link (a link to a BG
+// commitment that BG voided does not count). An order is often
 // imported before its reservation or commitment has synced, and the import-time run never looks again.
 // Same rules as at import (exactly one candidate, never submits anything). It does not alert: the
 // "could not link" alert belongs to the import. Logs one line per order, and only when that order's
@@ -20,7 +21,7 @@ export async function sweepRecentOrders(userId: number, nowMs = Date.now()): Pro
   const orders = await prisma.order.findMany({
     where: {
       userId, cancelled: false, locked: false, orderDate: { gte: since },
-      bfmrLinks: { none: {} }, commitmentLinks: { none: {} }, bigSkyLinks: { none: {} },
+      bfmrLinks: { none: {} }, commitmentLinks: { none: LIVE_COMMITMENT }, bigSkyLinks: { none: {} },
     },
     select: { id: true },
   });

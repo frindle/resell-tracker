@@ -63,6 +63,11 @@ export type MatchOrder = {
   itemCount?: number | null;
   /** UPC, ASIN or part numbers known for the order beyond its title (a package's ASIN). The title's own are read too. */
   identifiers?: readonly string[];
+  /**
+   * BG deal ids of commitments the order was linked to that BG has since voided. A new commitment on one of
+   * those deals replaces the voided one, so it is not held to the order's date.
+   */
+  replacesDeals?: readonly string[];
 };
 
 /** One reservation or commitment the order's units go to. */
@@ -447,11 +452,12 @@ export function matchOrder(order: MatchOrder, candidates: readonly Candidate[]):
   const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
   if (candidates.length === 0) return { kind: 'none', detail: 'no-open-rows' };
   // Only the order's own group, and only a reservation or commitment that
-  // already existed on the order's day.
+  // already existed on the order's day (or that replaces a voided BG commitment the order had).
   const ofGroup = candidates.filter(c => allowed == null || allowed.includes(c.group));
   if (ofGroup.length === 0) return { kind: 'none', detail: allowed != null && allowed.length === 0 ? 'buyer-not-a-group' : 'group-has-none' };
   const dated = ofGroup.filter(c => c.createdAt === undefined
-    || (c.createdAt != null && order.orderDateMs != null && day(order.orderDateMs) >= day(c.createdAt)));
+    || (c.createdAt != null && order.orderDateMs != null && day(order.orderDateMs) >= day(c.createdAt))
+    || (c.group === 'BG' && c.itemKey != null && (order.replacesDeals ?? []).includes(c.itemKey)));
   if (dated.length === 0) return { kind: 'none', detail: 'date' };
   // A shared UPC, ASIN or part number comes before names: when any row shares one, only those rows are tried.
   const orderIds = [...(order.identifiers ?? []), ...itemIdentifiers(order.itemDescription)];

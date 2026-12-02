@@ -13,13 +13,18 @@ import { orderAsins, bfmrModelNumber } from '@/lib/commitmentMatchIds';
 // sync, or a personal buy that was already there, is never linked here). It
 // only ever ADDS a link, and only when exactly one open reservation or
 // commitment fits the order's item, buyer, price-derived units and date. An order that already has any link is left
-// alone. A BFMR reservation, BG commitment or BigSky commitment the person
+// alone, except a link to a BG commitment that BG voided: it holds no units, so the order is matched again (a
+// new commitment on the same deal may be newer than the order) and the voided link is dropped when the new
+// one is written. A BFMR reservation, BG commitment or BigSky commitment the person
 // unlinked on purpose (autoLinkDismissedAt) is not a candidate. The order's item
 // name is never replaced from a link; a blank buyer is still filled the way a
 // manual link does. Nothing here writes an address. Logs counts only. The
 // result names the orders it could not place so the caller can alert on them.
 // It logs one line per order: its id and why it was or was not linked.
 export type { MatchRunResult };
+
+/** A link to any BG commitment BG has not voided: the order counts as linked. */
+export const LIVE_COMMITMENT = { commitment: { status: { not: 'VOIDED' } } };
 
 export async function matchOrdersToCommitments(
   userId: number | null,
@@ -34,14 +39,19 @@ export async function matchOrdersToCommitments(
       const rows = await prisma.order.findMany({
         where: {
           id: { in: [...ids] }, userId, cancelled: false, locked: false,
-          bfmrLinks: { none: {} }, commitmentLinks: { none: {} }, bigSkyLinks: { none: {} },
+          bfmrLinks: { none: {} }, commitmentLinks: { none: LIVE_COMMITMENT }, bigSkyLinks: { none: {} },
         },
         select: {
           id: true, itemDescription: true, orderDate: true, subtotalAmount: true, cost: true, buyer: { select: { name: true } },
           packages: { select: { itemsJson: true } },
+          commitmentLinks: { select: { commitment: { select: { dealId: true } } } }, // all voided (see the where)
         },
       });
-      return rows.map(({ packages, ...o }) => ({ ...o, identifiers: orderAsins(packages.map(p => p.itemsJson)) }));
+      return rows.map(({ packages, commitmentLinks, ...o }) => ({
+        ...o,
+        identifiers: orderAsins(packages.map(p => p.itemsJson)),
+        replacesDeals: commitmentLinks.map(l => l.commitment.dealId).filter((d): d is string => !!d),
+      }));
     },
     loadCandidateRows: async () => {
       const [bfmr, bg, bigsky] = await Promise.all([
@@ -85,6 +95,13 @@ export async function matchOrdersToCommitments(
       }
       // keepItem: the order's own item name stays; only a blank buyer is filled.
       await syncOrderFromLinks(orderId, { keepItem: true });
+      // Links to commitments BG voided hold nothing; the new link takes their place. Last, so a failure
+      // above leaves them (and the replacesDeals they give the next sweep) in place.
+      const stale = await prisma.orderCommitmentLink.deleteMany({ where: { orderId, commitment: { status: 'VOIDED' } } });
+      if (stale.count > 0) {
+        console.log(`[commitment-match] order ${orderId}: dropped ${stale.count} link(s) to voided BG commitments`);
+        await recalcSalePrice(orderId);
+      }
     },
     unlink: async (c, orderId) => {
       if (c.group === 'BG') {
