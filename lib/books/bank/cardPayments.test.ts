@@ -40,7 +40,7 @@ test('learned to two different cards: not learned (falls back to the words)', ()
 });
 
 test('fallback word match suggests but never auto-accepts', () => {
-  const p = run([pay(10, '2027-02-10', 'To ZEPHYR CARD 4455')]).get(10)!;
+  const p = run([pay(10, '2027-02-10', 'To ZEPHYR CARD PMT 4455')]).get(10)!;
   assert.deepEqual(p.suggestion, { kind: 'card_payment', accountId: 2, before: true });
   assert.equal(p.learned, false);
   assert.equal(cardPaymentAuto(p), false);
@@ -59,11 +59,11 @@ test('fallback: generic words, short words and partial words do not match; two c
 
 test('an open credit of the same amount within the window on the card: a normal transfer, no card payment', () => {
   const near = cardRows('2027-03-01', [{ accountId: 2, postedDate: '2027-02-13', amountCents: 50000, open: true }]);
-  assert.equal(run([pay(10, '2027-02-10', 'To ZEPHYR CARD')], { cardRows: near }).size, 0);
+  assert.equal(run([pay(10, '2027-02-10', 'To ZEPHYR CARD PMT')], { cardRows: near }).size, 0);
   const far = cardRows('2027-03-01', [{ accountId: 2, postedDate: '2027-02-20', amountCents: 50000, open: true }]);
-  assert.equal(run([pay(10, '2027-02-10', 'To ZEPHYR CARD')], { cardRows: far }).size, 1);
+  assert.equal(run([pay(10, '2027-02-10', 'To ZEPHYR CARD PMT')], { cardRows: far }).size, 1);
   const linked = cardRows('2027-03-01', [{ accountId: 2, postedDate: '2027-02-13', amountCents: 50000, open: false }]);
-  assert.equal(run([pay(10, '2027-02-10', 'To ZEPHYR CARD')], { cardRows: linked }).size, 1);
+  assert.equal(run([pay(10, '2027-02-10', 'To ZEPHYR CARD PMT')], { cardRows: linked }).size, 1);
 });
 
 test('a pending credit of the same amount on the card blocks the suggestion (it is open: the posted row will pair)', () => {
