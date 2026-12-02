@@ -102,6 +102,19 @@ export type TransferPair = { aId: number; bId: number; days: number };
  * account, and such pairs go first. Then the closest dates win, ties go to the lower ids.
  */
 export function suggestTransfers(txns: MatchTxn[], accounts: MatchAccount[] = []): TransferPair[] {
+  return transferPicks(txns, accounts).pairs;
+}
+
+/**
+ * The suggested transfers that are unique both ways: neither row had any other candidate partner (same amount, opposite sign,
+ * another account, within TRANSFER_DAYS, the last-four naming constraint), so there is nothing to choose. Same pairs as suggestTransfers.
+ */
+export function uniqueTransferPairs(txns: MatchTxn[], accounts: MatchAccount[] = []): TransferPair[] {
+  const { pairs, partners } = transferPicks(txns, accounts);
+  return pairs.filter(p => partners.get(p.aId) === 1 && partners.get(p.bId) === 1);
+}
+
+function transferPicks(txns: MatchTxn[], accounts: MatchAccount[]): { pairs: TransferPair[]; partners: Map<number, number> } {
   const cards = new Set(accounts.filter(a => a.creditCardId != null).map(a => a.id));
   const byLast4 = new Map<string, number[]>();
   for (const a of accounts) if (a.last4 && /^\d{4}$/.test(a.last4)) (byLast4.get(a.last4) ?? byLast4.set(a.last4, []).get(a.last4)!).push(a.id);
@@ -126,6 +139,8 @@ export function suggestTransfers(txns: MatchTxn[], accounts: MatchAccount[] = []
       if (days <= TRANSFER_DAYS) all.push({ aId: n.id, bId: p.id, days, hits: (nn.size ? 1 : 0) + (pn.size ? 1 : 0) });
     }
   }
+  const partners = new Map<number, number>(); // row id -> how many candidate partners it had
+  for (const p of all) for (const id of [p.aId, p.bId]) partners.set(id, (partners.get(id) ?? 0) + 1);
   all.sort((x, y) => y.hits - x.hits || x.days - y.days || Math.min(x.aId, x.bId) - Math.min(y.aId, y.bId) || x.aId - y.aId || x.bId - y.bId);
   const used = new Set<number>();
   const out: TransferPair[] = [];
@@ -134,7 +149,7 @@ export function suggestTransfers(txns: MatchTxn[], accounts: MatchAccount[] = []
     used.add(p.aId); used.add(p.bId);
     out.push({ aId: p.aId, bId: p.bId, days: p.days });
   }
-  return out;
+  return { pairs: out, partners };
 }
 
 // ---- Rule 2: card charge -> order ----
@@ -153,7 +168,7 @@ const RETAILER_WORDS: Record<string, RegExp> = {
   target: /\btarget\b/i,
 };
 
-function retailerHit(platform: string, description: string): boolean {
+export function retailerHit(platform: string, description: string): boolean {
   const p = platform.toLowerCase();
   for (const [k, re] of Object.entries(RETAILER_WORDS)) if (p.includes(k)) return re.test(description);
   const w = p.replace(/[^a-z0-9]+/g, ' ').trim();
@@ -184,7 +199,7 @@ export function orderNumberHit(orderNumber: string | null, description: string):
 }
 
 /** The 12+ digit runs in a description numbered like this order (the same first 4 digits): order numbers of its shop. */
-function orderNumberRuns(orderNumber: string | null, description: string): string[] {
+export function orderNumberRuns(orderNumber: string | null, description: string): string[] {
   const digits = (orderNumber ?? '').replace(/\D/g, '');
   if (digits.length < ORDER_PREFIX_MIN_DIGITS) return [];
   return (description.match(/\d+/g) ?? []).filter(run => run.length >= ORDER_PREFIX_MIN_DIGITS && run.startsWith(digits.slice(0, 4)));
@@ -778,8 +793,8 @@ export function exactSubsets(units: (CashbackUnit & { date: string })[], amount:
  * from orders in the cashback window (`inCashbackWindow`); an Amex offer on its own posts on Amex's schedule, so it
  * matches any earlier order. One order exact first (its card cashback, its Amex offer, or both; several that fit are
  * all reported and the user picks), else every exact set of window orders (`exactSubsets`, only ever suggested). A
- * rewards redemption that fits neither is offered as `oldestFirstPartial` over the window orders (suggested, never
- * auto-accepted).
+ * rewards redemption that fits neither is offered as `oldestFirstPartial` over the window orders. A rewards redemption with
+ * exactly one option, exact or partial, is linked at once (rewardsAutoPick in bank/autofix.ts), autoMatch or not.
  */
 export function suggestCashbackCredits(txns: MatchTxn[], accounts: MatchAccount[], recvs: MatchRecv[], cardLastFours: CardLastFours): CashbackSuggestion[] {
   const acct = new Map(accounts.map(a => [a.id, a]));
@@ -851,7 +866,11 @@ export function ruleMatches(rule: MatchRuleIn, t: Pick<MatchTxn, 'accountId' | '
     if (rule.pattern.length > 200) return false;
     try { return new RegExp(rule.pattern, 'i').test(t.description); } catch { return false; }
   }
-  return t.description.toLowerCase().includes(rule.pattern.toLowerCase());
+  const d = t.description.toLowerCase(), p = rule.pattern.toLowerCase();
+  if (d.includes(p)) return true;
+  // "Eigen Labs" also matches "EigenLabs": spaces differ between banks' descriptors
+  const ds = d.replace(/\s+/g, ''), ps = p.replace(/\s+/g, '');
+  return ps.length > 0 && ds.includes(ps);
 }
 
 /**
@@ -1367,7 +1386,9 @@ export type Suggestion =
    * Nothing to accept: a charge that fits an order by amount but names another order (`number`). `orderId`: that order when it is
    * in the tracker (already linked to another row, so one of the two links is wrong), null when it is not.
    */
-  | { kind: 'named_order'; orderId: number | null; number: string; fitOrderId: number; linked?: boolean };
+  | { kind: 'named_order'; orderId: number | null; number: string; fitOrderId: number; linked?: boolean }
+  /** A row like earlier ones the user marked Personal (same account, sign and description): `txnId` is one of them. Accept links it Personal. */
+  | { kind: 'personal_like'; txnId: number; count: number };
 
 export type MatchExtras = {
   returns?: MatchReturn[]; takenReturnIds?: Set<number>; recvs?: MatchRecv[];

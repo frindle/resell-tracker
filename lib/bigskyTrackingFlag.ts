@@ -12,6 +12,12 @@ export function orderTrackings(trackingNumbers: string | null | undefined): stri
   return (trackingNumbers ?? '').split(',').map(s => normalizeTracking(s.trim())).filter(Boolean);
 }
 
+/** The order has tracking numbers and the list holds every one of them. */
+export function allTrackingsKnown(trackingNumbers: string | null | undefined, known: Set<string>): boolean {
+  const nums = orderTrackings(trackingNumbers);
+  return nums.length > 0 && nums.every(n => bigSkyKnows(known, n));
+}
+
 export interface FlagOrder {
   trackingNumbers: string | null;
   trackingSubmittedToBg: boolean;

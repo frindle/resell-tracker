@@ -15,6 +15,7 @@ export default function TxnStatus({ t }: { t: Txn }) {
       {t.amountChanged && <div className="text-xs text-amber-400">the links don't add up to the amount (it may have changed when it posted): check them, Undo to match again</div>}
       {sg?.kind === 'transfer' && <div className="text-xs text-gray-500">{t.amountCents < 0 ? 'transfer to' : 'transfer from'} {peerText(t, sg.txnId)}</div>}
       {sg?.kind === 'pair' && <div className="text-xs text-gray-500">charge and refund with {peerText(t, sg.txnId)}</div>}
+      {sg?.kind === 'personal_like' && <div className="text-xs text-gray-500">Personal, like t#{sg.txnId}</div>}
       {sg?.kind === 'order' && <div className="text-xs text-gray-500">order{sg.orderIds.length > 1 ? 's' : ''}: {sg.orderIds.map(o => `#${o}`).join(', ')}{sg.late ? ' (charged late: exact amount, 8-21 days after the order)' : ''}</div>}
       {sg?.kind === 'darkbloom_cost' && <div className="text-xs text-gray-500">Darkbloom purchase{sg.orderIds.length > 1 ? 's' : ''}: {sg.orderIds.map(o => `#${o}`).join(', ')} (links as a Darkbloom cost)</div>}
       {sg?.kind === 'personal_order' && <div className="text-xs text-gray-500">Personal: blocked order{sg.orderIds.length > 1 ? 's' : ''} {sg.orderIds.map((o, i) => `#${sg.numbers?.[i] ?? o}`).join(', ')}</div>}
