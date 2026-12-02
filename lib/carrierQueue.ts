@@ -8,7 +8,7 @@ import {
   carrierPlanPayload, supportsTrackCarrierPlan, type CarrierCandidate, type CarrierCommandPayload,
 } from '@/lib/carrierPlan';
 import { loadNegotiation } from '@/lib/extensionNegotiationDb';
-import { loadedPlans } from '@/lib/stepPlanLoaded';
+import { currentPlans } from '@/lib/stepPlanLoaded';
 
 // Database side of lib/carrierPlan.ts: loads the group-bound shipments (BG, BFMR, BigSky), asks the planner what is due, and hands
 // the extension the lookups: one RUN_PLAN trackCarrier command per number when the extension runs that plan, else one
@@ -87,7 +87,8 @@ export async function materializeCarrierChecks(now = new Date()): Promise<number
     if (!items.length) return 0;
     // The command first: if it cannot be created, the numbers keep their try.
     // An extension that holds the signed trackCarrier plan runs it (one command per number); any other gets the old command.
-    const usePlan = supportsTrackCarrierPlan(await loadNegotiation().catch(() => null), loadedPlans.ok ? loadedPlans.etag : null, now);
+    const served = currentPlans();
+    const usePlan = supportsTrackCarrierPlan(await loadNegotiation().catch(() => null), served.ok ? served.etag : null, now);
     if (usePlan) {
       for (const it of items) {
         await prisma.extensionCommand.create({ data: { type: RUN_PLAN, targetBrowser: CARRIER_EXTENSION_TARGET, payload: carrierPlanPayload(it) } });
