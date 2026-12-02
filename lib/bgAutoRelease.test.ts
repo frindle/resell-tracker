@@ -40,6 +40,20 @@ test('an expiry earlier than the window moves the release time', () => {
   assert.equal(planAutoRelease(base({ expiry, now: at(76) })).kind, 'release');
 });
 
+test('a tracking deadline earlier than the window moves the release time', () => {
+  // Tracking must be linked by 72h after creation: release at 66h, warning from 42h.
+  const t = { trackingDeadline: at(72) };
+  assert.equal(planAutoRelease(base({ ...t, now: at(41) })).kind, 'none');
+  assert.deepEqual(planAutoRelease(base({ ...t, now: at(42) })), { kind: 'warn', from: 3, to: 0, releaseAt: at(66) });
+  assert.deepEqual(planAutoRelease(base({ ...t, now: at(66) })), { kind: 'release', from: 3, to: 0 });
+  // Still planned from the deadline when the creation time is missing.
+  assert.equal(planAutoRelease(base({ ...t, created: null, now: at(66) })).kind, 'release');
+});
+
+test('past the tracking deadline BG locks the count, whatever editable says', () => {
+  assert.deepEqual(planAutoRelease(base({ trackingDeadline: at(72), trackingExpired: true, now: at(80) })), { kind: 'skip', reason: 'tracking deadline passed' });
+});
+
 test('warns only once', () => {
   assert.deepEqual(planAutoRelease(base({ now: at(300), warnedAt: at(290) })), { kind: 'none' });
   assert.equal(planAutoRelease(base({ now: at(314), warnedAt: at(290) })).kind, 'release');

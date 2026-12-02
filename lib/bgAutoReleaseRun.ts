@@ -40,6 +40,8 @@ function plan(row: Row, rec: Rec, count: number, fulfilled: number, windowHours:
     linkedLive: row.orderLinks.reduce((n, l) => n + l.quantity, 0),
     created: parseBgDateTime(rec?.created_dt) ?? row.createdDt,
     expiry: parseBgDay(rec?.expiry_day) ?? row.expiryDay,
+    trackingDeadline: rec?.tracking_linked_required === true ? parseBgDateTime(rec.tracking_link_expiry_date) : null,
+    trackingExpired: rec?.tracking_linked_required === true && rec.tracking_link_state === 'EXPIRED',
     now,
     warnedAt: row.autoReleaseWarnedAt,
     windowHours,
