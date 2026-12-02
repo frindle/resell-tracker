@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -408,6 +408,172 @@
                 {
                   "role": "page",
                   "from": "pagePdf"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "trackCarrier": {
+      "format": 2,
+      "minInterpreter": 3,
+      "needs": [
+        "pause",
+        "pageWindow"
+      ],
+      "hosts": [
+        "www.fedex.com",
+        "www.ups.com"
+      ],
+      "inputs": {
+        "carrier": {
+          "type": "id",
+          "pattern": "^(fedex|ups)$"
+        },
+        "trackingNumber": {
+          "type": "id",
+          "pattern": "^[A-Z0-9]{8,40}$"
+        },
+        "pageUrl": {
+          "type": "url",
+          "path": "^/(fedextrack|track)/?$"
+        }
+      },
+      "limits": {
+        "steps": 40,
+        "runMs": 240000,
+        "tabs": 1
+      },
+      "steps": [
+        {
+          "id": "spaceOut",
+          "do": "pause",
+          "minMs": 5000,
+          "maxMs": 15000
+        },
+        {
+          "id": "open",
+          "do": "open",
+          "url": "{pageUrl}"
+        },
+        {
+          "id": "settle",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "text": "\\b(delivered|in transit|out for delivery|on the way|exception|delivery exception|label created|shipment created|pending|delayed|picked up|arriving|signed for by|proof of delivery|how was your delivery)\\b"
+              },
+              {
+                "text": "\\bwe can.?t find that tracking number\\b|\\bduplicate results found\\b|\\bmore than one shipment was found\\b"
+              }
+            ]
+          },
+          "timeoutMs": 40000,
+          "pollMs": 2000,
+          "optional": true
+        },
+        {
+          "id": "noResult",
+          "do": "if",
+          "when": {
+            "text": "\\bwe can.?t find that tracking number\\b|\\bduplicate results found\\b|\\bmore than one shipment was found\\b"
+          },
+          "then": [
+            {
+              "id": "confirmNoResult",
+              "do": "wait",
+              "until": {
+                "not": {
+                  "text": "\\bwe can.?t find that tracking number\\b|\\bduplicate results found\\b|\\bmore than one shipment was found\\b"
+                }
+              },
+              "timeoutMs": 3500,
+              "pollMs": 2000,
+              "optional": true
+            },
+            {
+              "id": "stillNoResult",
+              "do": "if",
+              "when": {
+                "text": "\\bwe can.?t find that tracking number\\b|\\bduplicate results found\\b|\\bmore than one shipment was found\\b"
+              },
+              "then": [
+                {
+                  "id": "noResultFail",
+                  "do": "fail",
+                  "code": "no-result"
+                }
+              ]
+            },
+            {
+              "id": "afterNoResult",
+              "do": "wait",
+              "until": {
+                "text": "\\b(delivered|in transit|out for delivery|on the way|exception|delivery exception|label created|shipment created|pending|delayed|picked up|arriving|signed for by|proof of delivery|how was your delivery)\\b"
+              },
+              "timeoutMs": 30000,
+              "pollMs": 2000,
+              "optional": true
+            }
+          ]
+        },
+        {
+          "id": "rendered",
+          "do": "if",
+          "when": {
+            "text": "\\b(delivered|in transit|out for delivery|on the way|exception|delivery exception|label created|shipment created|pending|delayed|picked up|arriving|signed for by|proof of delivery|how was your delivery)\\b"
+          },
+          "then": [
+            {
+              "id": "readPage",
+              "do": "read",
+              "fields": {
+                "text": {
+                  "selector": "body"
+                }
+              },
+              "into": "page"
+            },
+            {
+              "id": "postPage",
+              "do": "post",
+              "to": "result",
+              "data": {
+                "carrier": "{carrier}",
+                "trackingNumber": "{trackingNumber}",
+                "url": "{pageUrl}",
+                "text": "{page.text}"
+              }
+            }
+          ],
+          "else": [
+            {
+              "id": "walled",
+              "do": "if",
+              "when": {
+                "any": [
+                  {
+                    "text": "\\b(access denied|unusual traffic|verify you are|confirm you are|are you a robot|captcha|forbidden|you have been blocked)\\b"
+                  },
+                  {
+                    "title": "\\b(access denied|unusual traffic|verify you are|confirm you are|are you a robot|captcha|forbidden|you have been blocked|blocked|cookie|consent|privacy choices)\\b"
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "id": "botFail",
+                  "do": "fail",
+                  "code": "bot-check"
+                }
+              ],
+              "else": [
+                {
+                  "id": "timeoutFail",
+                  "do": "fail",
+                  "code": "page-timeout"
                 }
               ]
             }

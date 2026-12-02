@@ -126,10 +126,11 @@ test('a format-2 plan that does not validate rejects the file; a bad command map
 });
 
 test('parseNegotiation reads interp and step names and ignores junk', () => {
-  assert.deepEqual(parseNegotiation('?interp=2&steps=open,wait,image'), { interp: 2, steps: ['open', 'wait', 'image'] });
-  assert.deepEqual(parseNegotiation(''), { interp: null, steps: [] });
+  assert.deepEqual(parseNegotiation('?interp=2&steps=open,wait,image'), { interp: 2, steps: ['open', 'wait', 'image'], caps: [] });
+  assert.deepEqual(parseNegotiation(''), { interp: null, steps: [], caps: [] });
   assert.equal(parseNegotiation('?interp=abc').interp, null);
   assert.equal(parseNegotiation('?interp=0').interp, null);
   assert.deepEqual(parseNegotiation('?steps=ok,Bad Name,<x>,fine').steps, ['ok', 'fine']);
+  assert.deepEqual(parseNegotiation('?interp=3&caps=debugger,pageWindow,<x>').caps, ['debugger', 'pageWindow']);
 });
 

@@ -4,12 +4,15 @@ import { withKeyedLock } from '@/lib/keyedLock';
 import { detectCarrierForOrder } from '@/lib/carrierDetect';
 import { CARRIER_STATUS_WORDS } from '@/lib/carrierPage';
 import {
-  TRACK_CARRIER, CARRIER_EXTENSION_TARGET, CARRIER_ORDER_SCAN_MS, planCarrierChecks, shipDateFor, countQueuedItems,
-  type CarrierCandidate, type CarrierCommandPayload,
+  TRACK_CARRIER, RUN_PLAN, CARRIER_PLAN_PAYLOAD_MARK, CARRIER_EXTENSION_TARGET, CARRIER_ORDER_SCAN_MS, planCarrierChecks, shipDateFor, countQueuedItems,
+  carrierPlanPayload, supportsTrackCarrierPlan, type CarrierCandidate, type CarrierCommandPayload,
 } from '@/lib/carrierPlan';
+import { loadNegotiation } from '@/lib/extensionNegotiationDb';
+import { loadedPlans } from '@/lib/stepPlanLoaded';
 
 // Database side of lib/carrierPlan.ts: loads the group-bound shipments (BG, BFMR, BigSky), asks the planner what is due, and hands
-// the extension one TRACK_CARRIER command. checkedAt and attempts are bumped here, when the command is queued,
+// the extension the lookups: one RUN_PLAN trackCarrier command per number when the extension runs that plan, else one
+// TRACK_CARRIER command for all of them. checkedAt and attempts are bumped here, when the command is queued,
 // so a number is never queued twice while its command is out.
 
 /** A running command older than this is treated as dead. */
@@ -18,13 +21,15 @@ const RUNNING_STALE_MS = 30 * 60_000;
 /** One stored form per tracking number: no spaces, upper case. */
 export const carrierKey = (s: string) => String(s ?? '').trim().replace(/\s+/g, '').toUpperCase();
 
+// A command for this lookup, old or new: TRACK_CARRIER, or RUN_PLAN of the trackCarrier plan.
+const carrierCommandWhere = { OR: [{ type: TRACK_CARRIER }, { type: RUN_PLAN, payload: { contains: CARRIER_PLAN_PAYLOAD_MARK } }] };
+
 const locked = <T>(uid: number, work: () => Promise<T>) => withKeyedLock(`carrier_queue:${uid}`, work);
 
 async function inFlight(now: Date): Promise<boolean> {
   const n = await prisma.extensionCommand.count({
     where: {
-      type: TRACK_CARRIER,
-      OR: [{ status: 'pending' }, { status: 'running', updatedAt: { gte: new Date(now.getTime() - RUNNING_STALE_MS) } }],
+      AND: [carrierCommandWhere, { OR: [{ status: 'pending' }, { status: 'running', updatedAt: { gte: new Date(now.getTime() - RUNNING_STALE_MS) } }] }],
     },
   });
   return n > 0;
@@ -74,17 +79,25 @@ export async function materializeCarrierChecks(now = new Date()): Promise<number
     }
     // Every number handed out in the last day counts toward the daily cap, rechecks too.
     const recent = await prisma.extensionCommand.findMany({
-      where: { type: TRACK_CARRIER, createdAt: { gte: new Date(now.getTime() - 24 * 60 * 60_000) } },
+      where: { ...carrierCommandWhere, createdAt: { gte: new Date(now.getTime() - 24 * 60 * 60_000) } },
       select: { payload: true },
     });
     const sentLast24h = countQueuedItems(recent.map(c => c.payload));
     const items = planCarrierChecks({ candidates, rows, sentLast24h, now });
     if (!items.length) return 0;
     // The command first: if it cannot be created, the numbers keep their try.
-    const payload: CarrierCommandPayload = { userId: uid, items, statusWords: CARRIER_STATUS_WORDS };
-    await prisma.extensionCommand.create({
-      data: { type: TRACK_CARRIER, targetBrowser: CARRIER_EXTENSION_TARGET, payload: JSON.stringify(payload) },
-    });
+    // An extension that holds the signed trackCarrier plan runs it (one command per number); any other gets the old command.
+    const usePlan = supportsTrackCarrierPlan(await loadNegotiation().catch(() => null), loadedPlans.ok ? loadedPlans.etag : null, now);
+    if (usePlan) {
+      for (const it of items) {
+        await prisma.extensionCommand.create({ data: { type: RUN_PLAN, targetBrowser: CARRIER_EXTENSION_TARGET, payload: carrierPlanPayload(it) } });
+      }
+    } else {
+      const payload: CarrierCommandPayload = { userId: uid, items, statusWords: CARRIER_STATUS_WORDS };
+      await prisma.extensionCommand.create({
+        data: { type: TRACK_CARRIER, targetBrowser: CARRIER_EXTENSION_TARGET, payload: JSON.stringify(payload) },
+      });
+    }
     for (const it of items) {
       await prisma.carrierDelivery.upsert({
         where: { userId_trackingNumber: { userId: uid, trackingNumber: it.trackingNumber } },
@@ -92,7 +105,7 @@ export async function materializeCarrierChecks(now = new Date()): Promise<number
         update: { checkedAt: now, attempts: { increment: 1 } },
       });
     }
-    console.log(`[carrier-track] queued ${items.length} number(s) user=${uid}`);
+    console.log(`[carrier-track] queued ${items.length} number(s) user=${uid} via ${usePlan ? 'plan' : 'command'}`);
     return items.length;
   });
 }

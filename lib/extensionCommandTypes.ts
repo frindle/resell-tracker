@@ -33,7 +33,7 @@ export const EXTENSION_COMMAND_TYPES = [
   // Extension-only (the sidecar does not claim it): opens the store's return-label page and posts the
   // images to /api/extension/return-label (lib/amazonReturnLabelDb.ts).
   'FETCH_RETURN_LABEL',
-  // Runs a named format-2 plan with typed inputs ({plan, inputs}); the result posts to /api/extension/plan-result. Nothing queues RUN_PLAN yet.
+  // Runs a named format-2 plan with typed inputs ({plan, inputs}); the result posts to /api/extension/plan-result. The Track Carrier lookups queue it (lib/carrierQueue.ts) for an extension that runs the trackCarrier plan.
   'RUN_PLAN',
 ] as const;
 
