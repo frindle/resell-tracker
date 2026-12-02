@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { errorsVisibleTo } from '@/lib/apiErrorScope';
@@ -25,6 +26,7 @@ export async function POST() {
     await prisma.apiError.updateMany({ where: { ...errorsVisibleTo(userId), seen: false }, data: { seen: true } });
     return Response.json({ ok: true });
   } catch (e) {
+    reportRouteFailure('app/api/api-errors/unread-count/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

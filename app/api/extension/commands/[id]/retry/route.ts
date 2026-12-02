@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import type { NextRequest } from 'next/server';
 import { prisma } from '@/lib/db';
 import { retryDedupeWhere } from '@/lib/extensionCommandDedupe';
@@ -59,6 +60,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
       }
     }
   } catch (e) {
+    reportRouteFailure('app/api/extension/commands/[id]/retry/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

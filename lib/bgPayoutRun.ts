@@ -86,6 +86,7 @@ async function runForUser(userId: number, mode: 'shadow' | 'on'): Promise<void> 
   const prev = parseWatchState((await getSetting(userId, WATCH_SETTING))?.value);
   const next = advanceWatch(prev, payments, now, {
     overCap: plan.action === 'skip' && plan.reason === 'over-cap',
+    balance: inputs.balance,
     shadowWould: mode === 'shadow' && plan.action === 'request',
   });
   await upsertSetting(userId, WATCH_SETTING, JSON.stringify(next));

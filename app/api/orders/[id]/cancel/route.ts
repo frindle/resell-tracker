@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { getSessionUserId } from '@/lib/auth';
 import { requireOrderUnlocked } from '@/lib/orderLock';
 import { cancelOrder } from '@/lib/orderCancel';
@@ -14,6 +15,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     const { order } = await cancelOrder(orderId, userId ?? null);
     return Response.json(order);
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/cancel/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

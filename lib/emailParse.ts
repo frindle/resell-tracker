@@ -185,15 +185,16 @@ export function emailKind(subject: string): EmailKind {
   const head = status ? status[0] : unquoted;
   if (/\bcancel(?:l?ed|l?ations?|s)?\b/.test(head)) return 'cancelled';
   if (/\brefund|\breturn(?:s|ed)?\b/.test(head)) return 'refund';
+  // Only the event part is read (head), never the item title: "Ordered: Delayed Gratification" is an order.
   // Walmart: "Your delivery is delayed"; Amazon: "Delivery estimate update: <category>".
   // "Shipped ... delayed" still carries the shipment's tracking, so it stays 'shipped'.
-  if (/\bdelayed\b|^delivery estimate update\b/.test(s) && !/\bshipped\b|\bhas shipped\b/.test(s)) return 'delayed';
+  if (/\bdelayed\b|^delivery estimate update\b/.test(head) && !/\bshipped\b|\bhas shipped\b/.test(head)) return 'delayed';
   // Walmart's delivered email is subject "Arrived: Your <item>... +N item".
-  if (/\bdelivered\b|^arrived\s*:/.test(s)) return 'delivered';
-  if (/\bshipped\b|\bon (?:its|the) way\b|\bout for delivery\b|\bshipment\b|\bhas shipped\b|\barriving\b/.test(s)) return 'shipped';
+  if (/\bdelivered\b|^arrived\s*:/.test(head)) return 'delivered';
+  if (/\bshipped\b|\bon (?:its|the) way\b|\bout for delivery\b|\bshipment\b|\bhas shipped\b|\barriving\b/.test(head)) return 'shipped';
   // Costco's "Manage Your Order" is a gift-delivery notice with no figures.
-  if (/\bmanage your order\b/.test(s)) return 'other';
-  if (/\bordered\b|\border confirm|\bthanks for your order|\bthank you for your order|\byour order\b|\border (?:placed|received)\b|\byour .*order\b/.test(s)) return 'ordered';
+  if (/\bmanage your order\b/.test(head)) return 'other';
+  if (/\bordered\b|\border confirm|\bthanks for your order|\bthank you for your order|\byour order\b|\border (?:placed|received)\b|\byour .*order\b/.test(head)) return 'ordered';
   return 'other';
 }
 

@@ -43,7 +43,7 @@ export type DigestCounts = {
   resets?: { day: string; orders: ResetOrder[] };
   /** Now: orders that need a person (lib/orderActions.ts). The section is left out when there are none. */
   actions?: ActionGroups;
-  /** Unrecognized emails the local model finished that day and nobody has acted on, by recommendation (lib/inboxTriage.ts). */
+  /** Inbox triage: ignore = auto-dismissed that day, ingest = auto-queued for a parser that day, review = all still undecided. found is their sum (lib/inboxTriage.ts). */
   /** BG payout watcher (lib/bgPayoutWatch.ts): alert lines (start "ALERT ") and routine notes. */
   payout?: { lines: string[]; notes?: string[]; alert: boolean };
   triage?: { found: number; ignore: number; ingest: number; review: number };
@@ -87,7 +87,6 @@ export function buildDigestLines(c: DigestCounts): { lines: string[]; needsYou: 
   if (c.pastShipBy > 0) alerts.push(`${ALERT_PREFIX}${plural(c.pastShipBy, 'order')} past the ship-by date with no tracking.`);
   alerts.push(...(c.payout?.lines ?? []));
   const triage = c.triage ? triageDigestLine(c.triage) : null;
-  if (triage && c.triage!.review > 0) alerts.push(`${ALERT_PREFIX}${triage}`);
 
   // Routine parts, in the order they matter, packed into at most two lines (review lines count as routine).
   const parts: string[] = [];
@@ -106,7 +105,7 @@ export function buildDigestLines(c: DigestCounts): { lines: string[]; needsYou: 
   if (c.cardsSubmitted > 0) parts.push(`${plural(c.cardsSubmitted, 'gift card')} submitted to CardCenter`);
   if (c.waitingToShip > 0) parts.push(`${c.waitingToShip} waiting on tracking`);
   if (c.unseenErrors > 0) parts.push(`${plural(c.unseenErrors, 'unread API error')}`);
-  if (triage && c.triage!.review === 0) parts.push(triage.replace(/^Inbox/, 'inbox').replace(/\.$/, ''));
+  if (triage) parts.push(triage.replace(/^Inbox/, 'inbox').replace(/\.$/, ''));
   parts.push(...(c.payout?.notes ?? []));
   const reviews = reviewLines.map(cutLine).filter(l => !lineLooksPrivate(l)).slice(0, 1);
   const routine = [...reviews, ...packRoutine(parts, 2 - reviews.length)];
@@ -137,6 +136,14 @@ export function daysToPost(now: Date, digestHour = 6): number[] {
 
 export type PostResult = { result: 'sent' | 'skipped' | 'failed'; status?: number; error?: string };
 
+const LINK_BASE_RE = /^https?:\/\/[A-Za-z0-9.-]{1,80}(?::\d{1,5})?$/;
+
+/** The queue's link fields for DIGEST_LINK_BASE, or none when it is unset or not a bare http(s) origin. */
+export function digestLinkFields(raw: string | undefined): { link_base?: string; id_path?: string } {
+  const base = (raw ?? '').trim().replace(/\/$/, '');
+  return LINK_BASE_RE.test(base) ? { link_base: base, id_path: '/orders/{id}' } : {};
+}
+
 /**
  * One POST, 10 s timeout, no retry (the next hourly tick re-sends anyway).
  * Skipped, not failed, when the env isn't set, on 404 (a queue without the
@@ -146,7 +153,7 @@ export async function postDigestLines(
   day: string,
   lines: string[],
   needsYou: boolean,
-  env: { url?: string; token?: string } = { url: process.env.DIGEST_QUEUE_URL, token: process.env.DIGEST_QUEUE_TOKEN },
+  env: { url?: string; token?: string; linkBase?: string } = { url: process.env.DIGEST_QUEUE_URL, token: process.env.DIGEST_QUEUE_TOKEN, linkBase: process.env.DIGEST_LINK_BASE },
   fetchFn: typeof fetch = fetch,
 ): Promise<PostResult> {
   if (!env.url || !env.token) return { result: 'skipped' };
@@ -154,7 +161,7 @@ export async function postDigestLines(
     const res = await fetchFn(`${env.url.replace(/\/+$/, '')}/api/digest-lines`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ app: 'resell', day, lines, needs_you: needsYou }),
+      body: JSON.stringify({ app: 'resell', day, lines, needs_you: needsYou, ...digestLinkFields(env.linkBase) }),
       signal: AbortSignal.timeout(10_000),
     });
     if (res.ok) return { result: 'sent', status: res.status };

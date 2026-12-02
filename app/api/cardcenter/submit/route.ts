@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { submitCards } from '@/lib/cardcenter';
@@ -107,6 +108,7 @@ export async function POST(req: NextRequest) {
       heldForReview: heldForReview.length,
     });
   } catch (e) {
+    reportRouteFailure('app/api/cardcenter/submit/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

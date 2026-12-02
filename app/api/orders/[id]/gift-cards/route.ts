@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { canonicalGiftBrand } from '@/lib/giftBrand';
 import { prisma } from '@/lib/db';
 import { scheduleBooksReconcile } from '@/lib/books/service';
@@ -22,6 +23,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     const cards = await prisma.giftCard.findMany({ where: { orderId }, orderBy: { createdAt: 'asc' } });
     return Response.json(cards);
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/gift-cards/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -58,6 +60,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     try { await linkOrderPhotos(orderId); } catch (e) { console.warn(`[photo-links] order ${orderId}: ${String(e).slice(0, 200)}`); }
     return Response.json(card);
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/gift-cards/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -132,6 +135,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const updated = await prisma.giftCard.findUnique({ where: { id: cardId } });
     return Response.json(updated);
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/gift-cards/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -156,6 +160,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     await prisma.giftCard.deleteMany({ where: { id: cardId, orderId } });
     return Response.json({ ok: true });
   } catch (e) {
+    reportRouteFailure('app/api/orders/[id]/gift-cards/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

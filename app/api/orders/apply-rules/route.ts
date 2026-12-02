@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { mergeUserEditedFields } from '@/lib/orderFieldSync';
@@ -30,6 +31,7 @@ export async function POST() {
 
   return Response.json({ updated, scanned: orders.length });
   } catch (e) {
+    reportRouteFailure('app/api/orders/apply-rules/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
@@ -43,6 +44,7 @@ export async function GET(req: NextRequest) {
   if (egiftEmail) settings[EGIFT_DEFAULT_EMAIL_MASKED_KEY] = maskEgiftEmail(egiftEmail);
   return Response.json(settings);
   } catch (e) {
+    reportRouteFailure('app/api/settings/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -83,6 +85,7 @@ export async function POST(req: NextRequest) {
   }
   return new Response(null, { status: 204 });
   } catch (e) {
+    reportRouteFailure('app/api/settings/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

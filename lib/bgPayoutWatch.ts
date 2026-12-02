@@ -1,9 +1,9 @@
 // Read-only watcher for payment requests: what changed since the last run, plus alerts. Pure, unit tested.
 // The state is kept in a Setting row (no schema change) and holds payment ids and statuses only.
 
-import { payTime } from './bgPayout.ts';
+import { payTime, num } from './bgPayout.ts';
 
-export const STALE_DAYS = 5;
+export const STALE_DAYS = 14;
 const VOID_ALERT_DAYS = 14;
 const KEEP_EVENTS_MS = 48 * 3600 * 1000;
 export const EVENT_WINDOW_MS = 26 * 3600 * 1000;
@@ -34,7 +34,9 @@ export function parseWatchState(json: string | null | undefined): WatchState | n
   } catch { return null; }
 }
 
-export function advanceWatch(prev: WatchState | null, payments: WatchPayment[], now: number, flags: { overCap: boolean; shadowWould?: boolean }): WatchState {
+export function advanceWatch(prev: WatchState | null, payments: WatchPayment[], now: number, flags: { overCap: boolean; shadowWould?: boolean; balance?: unknown }): WatchState {
+  // Voids are manual: one only alerts while BG still owes a balance (remaining_balance above 0; unknown counts as none).
+  const owed = (num(flags.balance) ?? 0) > 0;
   const statuses: Record<string, string> = {};
   const events = (prev?.events ?? []).filter(e => e.at > now - KEEP_EVENTS_MS);
   let voided = 0, stale = 0, open = 0;
@@ -53,7 +55,7 @@ export function advanceWatch(prev: WatchState | null, payments: WatchPayment[], 
       open++;
       if (created != null && created < now - STALE_DAYS * 86400000) stale++;
     }
-    if (isVoid(st) && created != null && created > now - VOID_ALERT_DAYS * 86400000) voided++;
+    if (owed && isVoid(st) && created != null && created > now - VOID_ALERT_DAYS * 86400000) voided++;
   }
   return {
     statuses, events,

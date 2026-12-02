@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { NextRequest } from 'next/server';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
@@ -14,6 +15,7 @@ export async function POST(req: NextRequest) {
     const answer = await saveAmazonReturnLabel(userId, await req.json().catch(() => null));
     return Response.json(answer.json, { status: answer.status });
   } catch (e) {
+    reportRouteFailure('app/api/extension/return-label/route.ts', e);
     console.error('[return-label] failed:', String(e).slice(0, 200));
     return Response.json({ error: 'failed' }, { status: 500 });
   }

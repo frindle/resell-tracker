@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { buildSessionCookie } from '@/lib/auth';
 import { TRUST_COOKIE, buildTrustCookie, isTrustedBrowser, trustUserIdFor } from '@/lib/trustBrowser';
@@ -51,6 +52,7 @@ export async function POST(req: NextRequest) {
     }
     return res;
   } catch (e) {
+    reportRouteFailure('app/api/auth/login/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

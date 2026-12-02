@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { NextRequest } from 'next/server';
 import { prisma } from '@/lib/db';
 
@@ -29,6 +30,7 @@ export async function POST(req: NextRequest) {
 
   return Response.json({ upserted });
   } catch (e) {
+    reportRouteFailure('app/api/portal-rates/bulk/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

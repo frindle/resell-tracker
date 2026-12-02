@@ -3,7 +3,8 @@ import { getSetting, upsertSetting } from '@/lib/db';
 import { login, refreshAccessToken } from '@/lib/buyinggroup';
 import { logApiError } from '@/lib/apiErrorLog';
 import {
-  BgAuthError, BgSessionExpiredError, needsBrowserLogin, refreshIsDead, shouldTryPasswordLogin, type BgTokenSet,
+  BgAuthError, BgSessionExpiredError, deadSessionNext, needsBrowserLogin, refreshIsDead, shouldTryPasswordLogin,
+  type BgTokenSet,
 } from '@/lib/bgAuthTokens';
 
 // Why the rotated refresh token is kept, and why a CAPTCHA refusal stops the password login: lib/bgAuthTokens.ts.
@@ -43,6 +44,10 @@ async function getBgAccessTokenOnce(userId: number | null): Promise<string> {
     getSetting(userId, EXPIRED_KEY),
   ]);
 
+  const now = new Date();
+  const configured = Boolean(emailSetting?.value && passSetting?.value);
+  const loginAllowed = shouldTryPasswordLogin(expiredSetting?.value, now);
+
   if (storedRefresh?.value) {
     try {
       const t = await refreshAccessToken(storedRefresh.value, userId);
@@ -52,7 +57,7 @@ async function getBgAccessTokenOnce(userId: number | null): Promise<string> {
       return t.access;
     } catch (e) {
       const dead = e instanceof BgAuthError && refreshIsDead(e.status);
-      console.log(`[BG] ${who(userId)}: ${String(e)}${dead ? '; the saved session is dead, trying the password login' : ''}`);
+      console.log(`[BG] ${who(userId)}: ${String(e)}${dead ? `; ${deadSessionNext(configured, loginAllowed)}` : ''}`);
       // A BuyingGroup outage or network error: a password login would fail the same way, so report this one.
       if (!dead) throw e;
     }
@@ -61,7 +66,7 @@ async function getBgAccessTokenOnce(userId: number | null): Promise<string> {
   if (!emailSetting?.value || !passSetting?.value) {
     throw new Error('BuyingGroup not configured');
   }
-  if (!shouldTryPasswordLogin(expiredSetting?.value, new Date())) {
+  if (!loginAllowed) {
     throw new BgSessionExpiredError();
   }
 

@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { NextRequest } from 'next/server';
@@ -8,6 +9,7 @@ export async function GET() {
   const rows = await prisma.bgResolvedOrder.findMany({ select: { orderId: true } });
   return Response.json(rows.map(r => r.orderId));
   } catch (e) {
+    reportRouteFailure('app/api/buyinggroup/resolve-order/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -24,6 +26,7 @@ export async function POST(req: NextRequest) {
   });
   return Response.json({ ok: true });
   } catch (e) {
+    reportRouteFailure('app/api/buyinggroup/resolve-order/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -36,6 +39,7 @@ export async function DELETE(req: NextRequest) {
   await prisma.bgResolvedOrder.deleteMany({ where: { orderId } });
   return Response.json({ ok: true });
   } catch (e) {
+    reportRouteFailure('app/api/buyinggroup/resolve-order/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

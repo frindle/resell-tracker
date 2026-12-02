@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { getSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { testConnection } from '@/lib/bfmr';
@@ -18,6 +19,7 @@ export async function POST(req: NextRequest) {
   const ok = await testConnection({ apiKey, apiSecret });
   return new Response(ok ? null : 'BFMR rejected this key and secret', { status: ok ? 200 : 401 });
   } catch (e) {
+    reportRouteFailure('app/api/bfmr/test/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -32,6 +34,7 @@ export async function GET() {
   const ok = await testConnection({ apiKey: k.value, apiSecret: s.value });
   return new Response(ok ? null : 'BFMR rejected this key and secret', { status: ok ? 200 : 401 });
   } catch (e) {
+    reportRouteFailure('app/api/bfmr/test/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

@@ -116,3 +116,24 @@ test('auto pick needs exactly one order and an exact fit', () => {
   assert.equal(darkbloomAutoPick({ kind: 'darkbloom_cost', orderIds: [7, 8], exact: true }), null);
   assert.equal(darkbloomAutoPick({ kind: 'darkbloom_cost', orderIds: [7], exact: false }), null);
 });
+
+test('a refund in the purchase tax year: the entry is for the net, its sig changes, the note says why', () => {
+  const full = buildEntry(order(), [{ qty: 1, name: 'x' }]);
+  const net = buildEntry(order({ refundCents: 500 }), [{ qty: 1, name: 'x' }]);
+  assert.equal(net.amount_cents, 1558);
+  assert.match(net.note, /Less refund 5\.00$/);
+  assert.notEqual(entrySig(net), entrySig(full));
+  assert.equal(chargeCents(order({ refundCents: 500 })), 2058); // the bank matcher still sees the gross charge
+});
+
+test('a fully refunded purchase voids its entry and posts nothing; with no entry there is nothing to do', () => {
+  assert.deepEqual(planPush({ ...base, entryId: 5, pushedSig: 's1', fullyRefunded: true }), { do: 'void' });
+  assert.deepEqual(planPush({ ...base, fullyRefunded: true }), { do: 'none' });
+  assert.deepEqual(planPush({ ...base, entryId: 5, pushedSig: 's1', fullyRefunded: true, token: false }), { do: 'pending', why: 'no-key' });
+  assert.deepEqual(planPush({ ...base, entryId: 5, pushedSig: 's1', fullyRefunded: false }), { do: 'synced' });
+});
+
+test('a fully refunded purchase reads as done, not pending', () => {
+  const s = purchaseStatus({ darkbloomCategory: 'supplies', bloomEntryId: null, bloomPushNote: 'refunded' });
+  assert.equal(s.state, 'synced');
+});

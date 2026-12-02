@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { NextRequest } from 'next/server';
 import { getSetting } from '@/lib/db';
 import { checkAndReserve } from '@/lib/bfmrWeb';
@@ -20,6 +21,7 @@ export async function POST(req: NextRequest) {
   const result = await checkAndReserve(emailRow.value, passwordRow.value, dealSlug, itemId, qty ?? 1, uid);
   return Response.json(result);
   } catch (e) {
+    reportRouteFailure('app/api/bfmr/reserve/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

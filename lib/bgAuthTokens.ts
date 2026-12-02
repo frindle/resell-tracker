@@ -111,6 +111,15 @@ export function shouldTryPasswordLogin(expiredAt: string | null | undefined, now
   return !Number.isFinite(t) || now.getTime() - t >= BG_LOGIN_RETRY_MS;
 }
 
+/** What the log says happens next once the saved session is dead, so it never claims a login that is not tried. */
+export function deadSessionNext(configured: boolean, loginAllowed: boolean): string {
+  if (!configured) return 'the saved session is dead and no BuyingGroup password is saved';
+  if (!loginAllowed) {
+    return 'the saved session is dead and the password login is paused after a CAPTCHA: paste a fresh session in Settings > BuyingGroup';
+  }
+  return 'the saved session is dead, trying the password login';
+}
+
 /**
  * The refresh token in what a person pasted: the bare token, the same in quotes (as the browser console prints
  * it), or a JSON object with refresh / refresh_token (a copied localStorage or reply). '' when there is none.

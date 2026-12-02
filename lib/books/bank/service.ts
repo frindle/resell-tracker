@@ -23,6 +23,7 @@ import { claimSetupToken, fetchAccounts, SimpleFinError, dateWindows, type Clien
 import { pruneRequestLog, budgetAllows, syncRange, MIN_MANUAL_SYNC_GAP_MS, scheduleSlot, scheduledSyncDue, historyGap, historyStart } from './window.ts';
 import { planIngest, postedCopies, pairCrossSource } from './dedupe.ts';
 import { transferRefusal } from './transferPair.ts';
+import { amazonPaymentPicks } from './amazonCharges.ts';
 import { groupMerchants } from './merchants.ts';
 import { parseOfx, looksLikeOfx, MAX_OFX_BYTES } from './ofx.ts';
 import {
@@ -383,7 +384,7 @@ async function runMatchingInner(userId: number) {
   const depositAccountIds = new Set(accts.filter(a => a.ledgerAccountId != null && a.creditCardId == null).map(a => a.id));
   let payouts: MatchPayout[] | undefined, aliases: Map<string, number> | undefined, groupPayments: MatchGroupPayment[] | undefined, bonusBuyerIds: Set<number> | undefined;
   if (txns.some(t => t.amountCents > 0 && depositAccountIds.has(t.accountId)) && (await booksEnabled(userId))) {
-    payouts = (await loadPayoutOrders(userId)).all.map(p => ({ orderId: p.orderId, buyerId: p.buyerId, paidDay: p.paidDay, paidCents: p.paidCents, openCents: p.openCents, payOpenCents: p.payOpenCents, groupPaid: p.groupPaid, payoutDay: p.payoutDay }));
+    payouts = (await loadPayoutOrders(userId)).all.map(p => ({ orderId: p.orderId, buyerId: p.buyerId, paidDay: p.paidDay, paidCents: p.paidCents, openCents: p.openCents, payOpenCents: p.payOpenCents, groupPaid: p.groupPaid, payoutDay: p.payoutDay, buyerName: p.buyerName }));
     aliases = await loadAliases(userId);
     groupPayments = await loadGroupPayments(userId);
     bonusBuyerIds = new Set((await prisma.buyer.findMany({ select: { id: true, name: true } })).filter(b => isBuyingGroupName(b.name)).map(b => b.id));
@@ -471,6 +472,16 @@ async function runMatchingInner(userId: number) {
     if (!t || ruled.has(id) || noRule.has(id)) continue;
     try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_charge', refId: orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:order_number'); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
   }
+  // Amazon's own "Your Payments" rows (card, amount, day, order): a bank row on the same card for the same amount posted 0-3 days
+  // later, unique both ways, links to that order. Only open rows are considered, so a manual link is never overwritten.
+  try {
+    const open = txns.filter(t => !ruled.has(t.id) && !noRule.has(t.id));
+    for (const p of await amazonPaymentPicks(userId, open, accts as MatchAccount[], lastFours, taken)) {
+      const t = hitTxn.get(p.txnId);
+      if (!t || ruled.has(t.id)) continue;
+      try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_charge', refId: p.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:amazon_payment'); sug.delete(t.id); ruled.add(t.id); } catch { /* stays suggested */ }
+    }
+  } catch (e) { console.error('[books] amazon payments failed:', e instanceof Error ? e.message : 'error'); }
   // A closed set of interchangeable twins (N charges, N identical orders, nothing else in play) links one-to-one.
   if ((await getSetting(userId, 'accounting.autoMatch'))?.value === 'true') {
     for (const p of closedTwinPairs(txns, accts as MatchAccount[], orders, lastFours, taken)) {

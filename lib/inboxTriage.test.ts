@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { senderDomain, redactForTriage, parseTriageResult, matchesIgnoreRule, normalizeDomain, safeIgnoreRule, submitErrorKind, submitStep, cutChars, triageRef, triageDigestLine, TRIAGE_SYSTEM } from './inboxTriage.ts';
+import { senderDomain, redactForTriage, parseTriageResult, matchesIgnoreRule, normalizeDomain, safeIgnoreRule, cleanRuleSubject, planAutoTriage, isPendingRow, submitErrorKind, submitStep, cutChars, triageRef, triageDigestLine, TRIAGE_SYSTEM } from './inboxTriage.ts';
 import { lineLooksPrivate, MAX_LINE_CHARS } from './digestPrivate.ts';
 
 const redact = (text: string, subject = '') => redactForTriage({ fromDomain: 'shop.example.com', subject, text });
@@ -183,17 +183,17 @@ test('normalizeDomain strips "@", schemes, paths and ports, and rejects non-doma
 test('safeIgnoreRule: the model may only narrow the sender domain', () => {
   const row = (fromDomain: string, ruleFromDomain: string | null, ruleSubject: string | null = null) => ({ fromDomain, ruleFromDomain, ruleSubject });
   // Too broad or unrelated: the sender's own domain, no subject.
-  assert.deepEqual(safeIgnoreRule(row('deals.shop.com', 'com', 'Sale')), { fromDomain: 'deals.shop.com', subjectContains: null });
-  assert.deepEqual(safeIgnoreRule(row('mail.klarna.com', 'paypal.com', 'Sale')), { fromDomain: 'mail.klarna.com', subjectContains: null });
+  assert.deepEqual(safeIgnoreRule(row('deals.shop.com', 'com', 'Summer Sale')), { fromDomain: 'deals.shop.com', subjectContains: null });
+  assert.deepEqual(safeIgnoreRule(row('mail.klarna.com', 'paypal.com', 'Summer Sale')), { fromDomain: 'mail.klarna.com', subjectContains: null });
   assert.deepEqual(safeIgnoreRule(row('mail.example.co.uk', 'co.uk')), { fromDomain: 'mail.example.co.uk', subjectContains: null });
   assert.deepEqual(safeIgnoreRule(row('mail.gmail.com', 'gmail.com')), { fromDomain: 'mail.gmail.com', subjectContains: null });
   assert.deepEqual(safeIgnoreRule(row('shop.com', 'deals.shop.com')), { fromDomain: 'shop.com', subjectContains: null });
   assert.deepEqual(safeIgnoreRule(row('notshop.com', 'shop.com')), { fromDomain: 'notshop.com', subjectContains: null });
   assert.deepEqual(safeIgnoreRule(row('shop.com', null)), { fromDomain: 'shop.com', subjectContains: null });
   // The sender's domain or a parent of it is kept, with the subject.
-  assert.deepEqual(safeIgnoreRule(row('deals.shop.com', 'shop.com', ' Sale ')), { fromDomain: 'shop.com', subjectContains: 'Sale' });
+  assert.deepEqual(safeIgnoreRule(row('deals.shop.com', 'shop.com', ' Summer Sale ')), { fromDomain: 'shop.com', subjectContains: 'Summer Sale' });
   assert.deepEqual(safeIgnoreRule(row('klarna.com', '@klarna.com')), { fromDomain: 'klarna.com', subjectContains: null });
-  assert.deepEqual(safeIgnoreRule(row('klarna.com', 'https://klarna.com', 'Deals')), { fromDomain: 'klarna.com', subjectContains: 'Deals' });
+  assert.deepEqual(safeIgnoreRule(row('klarna.com', 'https://klarna.com', 'Weekly Deals')), { fromDomain: 'klarna.com', subjectContains: 'Weekly Deals' });
   // Nothing safe to ignore.
   for (const own of ['', 'gmail.com', 'co.uk', 'com', 'proton.me']) assert.equal(safeIgnoreRule(row(own, own || null)), null, own);
 });
@@ -305,8 +305,8 @@ test('8+ character codes need two digits and two letters, and dates and versions
 
 test('safeIgnoreRule: a public suffix is never a rule, whatever its depth', () => {
   const row = (fromDomain: string, ruleFromDomain: string | null, ruleSubject: string | null = null) => ({ fromDomain, ruleFromDomain, ruleSubject });
-  assert.deepEqual(safeIgnoreRule(row('news.tienda.com.mx', 'com.mx', 'Sale')), { fromDomain: 'news.tienda.com.mx', subjectContains: null });
-  assert.deepEqual(safeIgnoreRule(row('news.tienda.com.mx', 'tienda.com.mx', 'Sale')), { fromDomain: 'tienda.com.mx', subjectContains: 'Sale' });
+  assert.deepEqual(safeIgnoreRule(row('news.tienda.com.mx', 'com.mx', 'Summer Sale')), { fromDomain: 'news.tienda.com.mx', subjectContains: null });
+  assert.deepEqual(safeIgnoreRule(row('news.tienda.com.mx', 'tienda.com.mx', 'Summer Sale')), { fromDomain: 'tienda.com.mx', subjectContains: 'Summer Sale' });
   assert.deepEqual(safeIgnoreRule(row('shop.myshopify.com', 'myshopify.com', 'Sale')), { fromDomain: 'shop.myshopify.com', subjectContains: null });
   assert.deepEqual(safeIgnoreRule(row('a.b.shop.co.za', 'b.shop.co.za')), { fromDomain: 'b.shop.co.za', subjectContains: null });
   assert.deepEqual(safeIgnoreRule(row('a.b.shop.co.za', 'co.za')), { fromDomain: 'a.b.shop.co.za', subjectContains: null });
@@ -330,11 +330,11 @@ test('triageRef fits the queue ref rule and is stable', () => {
   assert.match(triageRef('x'.repeat(500) + ' <odd/id>'), /^[A-Za-z0-9._:-]{1,64}$/);
 });
 
-test('triageDigestLine: nothing at zero, counts without the empty parts', () => {
+test('triageDigestLine: reports what handled itself and what is left, and asks for nothing', () => {
   assert.equal(triageDigestLine({ found: 0, ignore: 0, ingest: 0, review: 0 }), null);
-  assert.equal(triageDigestLine({ found: 3, ignore: 2, ingest: 1, review: 0 }), 'Inbox triage: 3 unrecognized emails (1 to ingest, 2 to ignore).');
-  assert.equal(triageDigestLine({ found: 1, ignore: 0, ingest: 0, review: 1 }), 'Inbox triage: 1 unrecognized email (1 to review).');
-  assert.equal(triageDigestLine({ found: 1, ignore: 0, ingest: 0, review: 0 }), 'Inbox triage: 1 unrecognized email.');
+  assert.equal(triageDigestLine({ found: 5, ignore: 3, ingest: 2, review: 0 }), 'Inbox triage handled itself: 3 dismissed, 2 queued for a parser.');
+  assert.equal(triageDigestLine({ found: 4, ignore: 3, ingest: 0, review: 1 }), 'Inbox triage handled itself: 3 dismissed, 1 left for review.');
+  assert.equal(triageDigestLine({ found: 1, ignore: 0, ingest: 0, review: 1 }), 'Inbox triage handled itself: 1 left for review.');
 });
 
 test('triageDigestLine passes the queue privacy check and fits', () => {
@@ -343,4 +343,79 @@ test('triageDigestLine passes the queue privacy check and fits', () => {
     assert.equal(lineLooksPrivate(line), false, line);
     assert.ok(Array.from(line).length <= MAX_LINE_CHARS);
   }
+});
+
+const rrow = (fromDomain: string, ruleFromDomain: string | null, ruleSubject: string | null = null) => ({ fromDomain, ruleFromDomain, ruleSubject });
+
+test('safeIgnoreRule: a shared domain (it also carries recognized mail) needs a subject', () => {
+  const shared = ['forwarder.example.com'];
+  assert.equal(safeIgnoreRule(rrow('forwarder.example.com', 'forwarder.example.com'), shared), null);
+  assert.equal(safeIgnoreRule(rrow('forwarder.example.com', null, null), shared), null);
+  assert.equal(safeIgnoreRule(rrow('forwarder.example.com', 'example.com', 'IPHONE'), shared), null, 'shorter than 8 characters');
+  assert.deepEqual(safeIgnoreRule(rrow('forwarder.example.com', 'forwarder.example.com', 'Weekly IPHONE DUO deals'), shared), { fromDomain: 'forwarder.example.com', subjectContains: 'Weekly IPHONE DUO deals' });
+  // A rule on the parent would also cover a shared subdomain.
+  assert.equal(safeIgnoreRule(rrow('mail.example.com', 'example.com'), shared), null);
+  // Other domains are unaffected.
+  assert.deepEqual(safeIgnoreRule(rrow('news.other.com', null), shared), { fromDomain: 'news.other.com', subjectContains: null });
+});
+
+test('cleanRuleSubject keeps the literal run before the first placeholder, at least 8 characters', () => {
+  assert.equal(cleanRuleSubject('Your ticket: T-[number] has a response!'), 'Your ticket: T-');
+  assert.equal(cleanRuleSubject('Order [number] shipped'), null);
+  assert.equal(cleanRuleSubject('Hi [name], your code [code]'), null);
+  assert.equal(cleanRuleSubject('  Weekly   deals  from [link example.com] '), 'Weekly deals from');
+  assert.equal(cleanRuleSubject('Sale'), null);
+  assert.equal(cleanRuleSubject(null), null);
+  assert.equal(cleanRuleSubject('Price drop alert'), 'Price drop alert');
+});
+
+test('safeIgnoreRule: placeholders cut the subject and a too-short subject gives no rule, not a wider one', () => {
+  assert.deepEqual(safeIgnoreRule(rrow('shop.example.com', 'shop.example.com', 'Your ticket: T-[number] has a response!')), { fromDomain: 'shop.example.com', subjectContains: 'Your ticket: T-' });
+  assert.equal(safeIgnoreRule(rrow('shop.example.com', 'shop.example.com', 'Order [number]')), null);
+  assert.equal(safeIgnoreRule(rrow('shop.example.com', 'shop.example.com', 'Sale')), null);
+});
+
+const arow = (o: Partial<Parameters<typeof planAutoTriage>[0][number]> & { id: number }) => ({
+  status: 'done', decision: null, recommend: 'ignore', category: 'marketing', fromDomain: 'news.example.com', ruleFromDomain: 'news.example.com', ruleSubject: 'Weekly newsletter', ...o,
+});
+
+test('planAutoTriage: ignore is dismissed, ingest needs a parser, review stays undecided', () => {
+  const plan = planAutoTriage([arow({ id: 1 }), arow({ id: 2, recommend: 'ingest', category: 'bill' }), arow({ id: 3, recommend: 'review' })], []);
+  assert.deepEqual(plan.decisions, [{ id: 1, decision: 'dismissed' }, { id: 2, decision: 'needs_parser' }]);
+});
+
+test('planAutoTriage: decided, unanswered and failed rows are left alone', () => {
+  const plan = planAutoTriage([arow({ id: 1, decision: 'kept' }), arow({ id: 2, status: 'pending' }), arow({ id: 3, status: 'failed' })], []);
+  assert.deepEqual(plan, { decisions: [], rules: [] });
+});
+
+test('planAutoTriage: a rule only for marketing with a subject rule, never domain-only, never on a shared domain', () => {
+  assert.deepEqual(planAutoTriage([arow({ id: 1 })], []).rules, [{ fromDomain: 'news.example.com', subjectContains: 'Weekly newsletter' }]);
+  assert.deepEqual(planAutoTriage([arow({ id: 1, category: 'other' })], []).rules, []);
+  assert.deepEqual(planAutoTriage([arow({ id: 1, ruleSubject: null })], []).rules, []);
+  assert.deepEqual(planAutoTriage([arow({ id: 1, ruleSubject: 'Sale' })], []).rules, []);
+  const shared = planAutoTriage([arow({ id: 1, ruleSubject: null })], [], ['news.example.com']);
+  assert.deepEqual(shared.rules, []);
+  assert.deepEqual(shared.decisions, [{ id: 1, decision: 'dismissed' }]);
+});
+
+test('planAutoTriage: each rule once, and a second backfill changes nothing', () => {
+  const rows = [arow({ id: 1 }), arow({ id: 2 }), arow({ id: 3, ruleSubject: 'Another newsletter' })];
+  const first = planAutoTriage(rows, []);
+  assert.equal(first.decisions.length, 3);
+  assert.deepEqual(first.rules, [{ fromDomain: 'news.example.com', subjectContains: 'Weekly newsletter' }, { fromDomain: 'news.example.com', subjectContains: 'Another newsletter' }]);
+  // Apply it, then plan again over the same rows.
+  const applied = rows.map(r => ({ ...r, decision: 'dismissed' }));
+  assert.deepEqual(planAutoTriage(applied, first.rules), { decisions: [], rules: [] });
+  // Undecided rows with the rules already stored plan no new rule.
+  assert.deepEqual(planAutoTriage(rows, first.rules).rules, []);
+});
+
+test('isPendingRow: undecided review rows and needs_parser rows only', () => {
+  assert.equal(isPendingRow({ status: 'done', decision: null, recommend: 'review' }), true);
+  assert.equal(isPendingRow({ status: 'done', decision: 'needs_parser', recommend: 'ingest' }), true);
+  assert.equal(isPendingRow({ status: 'done', decision: 'dismissed', recommend: 'review' }), false);
+  assert.equal(isPendingRow({ status: 'done', decision: null, recommend: 'ignore' }), false);
+  assert.equal(isPendingRow({ status: 'pending', decision: null, recommend: 'review' }), false);
+  assert.equal(isPendingRow({ status: 'done', decision: 'kept', recommend: 'ingest' }), false);
 });

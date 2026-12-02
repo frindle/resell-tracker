@@ -12,13 +12,17 @@ const ORDER = '111-2223334-4445556';
 const SECRET = 'whsec-e2e';
 
 function fakeKV() {
-  const store = new Map<string, { value: Uint8Array; opts: { metadata?: unknown } }>();
+  const store = new Map<string, { value: Uint8Array | string; opts: { metadata?: unknown } }>();
   return {
     store,
-    async put(key: string, value: Uint8Array, opts: { metadata?: unknown }) { store.set(key, { value, opts }); },
-    async get(key: string) {
+    async put(key: string, value: Uint8Array | string, opts?: { metadata?: unknown }) { store.set(key, { value, opts: opts ?? {} }); },
+    async get(key: string, type?: string) {
       const e = store.get(key);
-      return e ? e.value.buffer.slice(e.value.byteOffset, e.value.byteOffset + e.value.byteLength) : null;
+      if (!e) return null;
+      const v = e.value;
+      if (typeof v === 'string') return v;
+      if (type === 'text') return new TextDecoder().decode(v);
+      return v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength);
     },
     async delete(key: string) { store.delete(key); },
     async list({ prefix, limit }: { prefix: string; limit: number }) {

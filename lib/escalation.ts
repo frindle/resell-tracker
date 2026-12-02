@@ -17,7 +17,7 @@ export const MAX_LINE_TOKENS = 24;
 export const MAX_FIELD_CHARS = 160;
 
 /** Words a shape may keep. Everything else becomes a placeholder. Lowercase, letters only. */
-const VOCAB = new Set(`
+export const VOCAB = new Set(`
 a about above accept accepted account action added address affected after all already an and any approve approved
 are arrived as at attention available awaiting back balance be been before below box by can cancel canceled
 cancelled cannot card carrier change changed check claim click close closed commitment commitments complete completed
@@ -37,7 +37,7 @@ const EMAIL_RE = /^\S+@\S+\.\S+$/;
 const MONEY_RE = /^(?:[$€£¥]\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*\.\d{2})$/;
 const DATE_RE = /^(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)$/;
 
-function kindOf(token: string): string {
+export function kindOf(token: string, vocab: ReadonlySet<string> = VOCAB): string {
   if (URL_RE.test(token)) return '<url>';
   if (EMAIL_RE.test(token)) return '<email>';
   const bare = token.replace(/^[^\p{L}\p{N}$€£¥]+|[^\p{L}\p{N}]+$/gu, '');
@@ -46,14 +46,14 @@ function kindOf(token: string): string {
   if (DATE_RE.test(bare)) return '<date>';
   if (/\d/.test(bare)) return '<n>';
   const word = bare.toLowerCase();
-  return VOCAB.has(word) ? word : '<w>';
+  return vocab.has(word) ? word : '<w>';
 }
 
 /** One line of text as a shape: known words kept, the rest as placeholders, a run of one placeholder written once with "+". */
-export function shapeOfLine(line: string, maxTokens = MAX_LINE_TOKENS): string {
+export function shapeOfLine(line: string, maxTokens = MAX_LINE_TOKENS, vocab: ReadonlySet<string> = VOCAB): string {
   const out: string[] = [];
   for (const token of String(line ?? '').split(/\s+/)) {
-    const k = kindOf(token);
+    const k = kindOf(token, vocab);
     if (!k) continue;
     const last = out[out.length - 1];
     if (k.startsWith('<') && last && (last === k || last === `${k}+`)) out[out.length - 1] = `${k}+`;
@@ -64,10 +64,10 @@ export function shapeOfLine(line: string, maxTokens = MAX_LINE_TOKENS): string {
 }
 
 /** The shape of a body: its first non-empty lines, each as shapeOfLine. */
-export function shapeOfText(text: string, maxLines = MAX_SHAPE_LINES): string {
+export function shapeOfText(text: string, maxLines = MAX_SHAPE_LINES, vocab: ReadonlySet<string> = VOCAB): string {
   const lines: string[] = [];
   for (const raw of String(text ?? '').split(/\r?\n/)) {
-    const s = shapeOfLine(raw);
+    const s = shapeOfLine(raw, MAX_LINE_TOKENS, vocab);
     if (!s) continue;
     lines.push(s);
     if (lines.length >= maxLines) break;
@@ -80,10 +80,15 @@ export function fingerprint(parts: readonly string[]): string {
   return createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 16);
 }
 
+export type EscalationClass = 'selector' | 'parse' | 'schema' | 'logic' | 'auth' | 'captcha' | 'money' | 'account' | 'policy' | 'rate-limit';
+
+/** Where a fix belongs, from a static map in this repo (lib/escalationPointers.ts). The queue checks every part again. */
+export type CodePointer = { files: string[]; fn?: string; step?: string; test?: string };
+
 export type EscalationReport = {
   repo: string;
   component: string;
-  error_class: 'selector' | 'parse' | 'schema' | 'logic';
+  error_class: EscalationClass;
   signal: string;
   fingerprint: string;
   count: number;
@@ -91,6 +96,7 @@ export type EscalationReport = {
   last_day: string;
   fields: Record<string, string>;
   fixture?: { name: string; text: string };
+  pointer?: CodePointer;
 };
 
 export type UnparsedMail = { id: string; group: string; subject: string; body: string; day: string };

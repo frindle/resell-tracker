@@ -1,7 +1,9 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { promptJobsEnv } from '@/lib/promptJobs';
 import { TRIAGE_KEY } from '@/lib/inboxTriageRun';
+import { AUTO_KEY, autoIsOn, loadSharedDomains } from '@/lib/inboxTriageAuto';
 import { safeIgnoreRule } from '@/lib/inboxTriage';
 import { NextRequest } from 'next/server';
 
@@ -17,25 +19,39 @@ function parseFields(s: string | null): Record<string, string> {
 const bad = (msg: string) => Response.json({ error: msg }, { status: 400 });
 const DECISIONS: Record<string, string> = { keep: 'kept', needs_parser: 'needs_parser', dismiss: 'dismissed' };
 
-export async function GET() {
+// Undecided review rows and rows queued for a parser: the work left for an assistant or a developer.
+const PENDING_WHERE = { OR: [{ decision: null, status: 'done', recommend: 'review' }, { decision: 'needs_parser' }] };
+
+export async function GET(req: NextRequest) {
   try {
     const userId = await getSessionUserId();
     if (!userId) return new Response('Unauthorized', { status: 401 });
 
-    const [setting, found, rules] = await Promise.all([
+    if (req.nextUrl.searchParams.get('pending') === '1') {
+      const rows = await prisma.inboxTriage.findMany({ where: PENDING_WHERE, orderBy: { createdAt: 'asc' } });
+      return Response.json({
+        rows: rows.map(r => ({ id: r.id, subject: r.subject, receivedAt: r.receivedAt, category: r.category, reason: r.reason, decision: r.decision, fields: parseFields(r.fields) })),
+      });
+    }
+
+    const [setting, autoSetting, found, rules, shared] = await Promise.all([
       getSetting(null, TRIAGE_KEY),
+      getSetting(null, AUTO_KEY),
       // Undecided first (null decision sorts first in SQLite ascending), then newest.
       prisma.inboxTriage.findMany({ orderBy: [{ decision: 'asc' }, { createdAt: 'desc' }], take: 100 }),
       prisma.inboxIgnoreRule.findMany({ orderBy: { createdAt: 'desc' } }),
+      loadSharedDomains(),
     ]);
     return Response.json({
       enabled: setting?.value === 'on',
+      autoEnabled: autoIsOn(autoSetting?.value),
       configured: promptJobsEnv() !== null,
       // The rule "Ignore sender" would create (the same check as the POST), or null when there is no safe one.
-      rows: found.map(r => ({ ...r, fields: parseFields(r.fields), ignoreRule: safeIgnoreRule(r) })),
+      rows: found.map(r => ({ ...r, fields: parseFields(r.fields), ignoreRule: safeIgnoreRule(r, shared) })),
       rules,
     });
   } catch (e) {
+    reportRouteFailure('app/api/inbox-triage/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
@@ -52,6 +68,12 @@ export async function POST(req: NextRequest) {
     if (action === 'toggle') {
       if (typeof on !== 'boolean') return bad('on must be true or false');
       await upsertSetting(null, TRIAGE_KEY, on ? 'on' : 'off');
+      return Response.json({ ok: true });
+    }
+
+    if (action === 'toggle_auto') {
+      if (typeof on !== 'boolean') return bad('on must be true or false');
+      await upsertSetting(null, AUTO_KEY, on ? 'on' : 'off');
       return Response.json({ ok: true });
     }
 
@@ -82,14 +104,15 @@ export async function POST(req: NextRequest) {
     if (action === 'ignore_sender') {
       decision = 'ignored';
       // The model's domain came from the mail body, so it may only narrow the rule, never widen it.
-      const rule = safeIgnoreRule(row);
-      if (!rule) return bad('No safe sender domain to ignore');
+      const rule = safeIgnoreRule(row, await loadSharedDomains());
+      if (!rule) return bad('No safe rule to ignore this sender (its domain also sends mail the app uses, or there is no usable subject)');
       const same = await prisma.inboxIgnoreRule.findFirst({ where: { fromDomain: rule.fromDomain, subjectContains: rule.subjectContains } });
       if (!same) await prisma.inboxIgnoreRule.create({ data: { fromDomain: rule.fromDomain, subjectContains: rule.subjectContains } });
     }
-    await prisma.inboxTriage.update({ where: { id }, data: { decision, decidedAt: new Date() } });
+    await prisma.inboxTriage.update({ where: { id }, data: { decision, decidedAt: new Date(), decidedBy: 'manual' } });
     return Response.json({ ok: true });
   } catch (e) {
+    reportRouteFailure('app/api/inbox-triage/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

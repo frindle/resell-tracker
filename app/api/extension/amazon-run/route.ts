@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { NextRequest } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
@@ -17,6 +18,7 @@ export async function POST(req: NextRequest) {
     });
     return Response.json({ ok: true, id: ev.id, status: typeof b.status === 'string' ? b.status : null });
   } catch (e) {
+    reportRouteFailure('app/api/extension/amazon-run/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

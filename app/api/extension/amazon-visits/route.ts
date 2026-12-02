@@ -1,3 +1,4 @@
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { NextRequest } from 'next/server';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
@@ -16,6 +17,7 @@ export async function POST(req: NextRequest) {
     const { visits, listDue } = await pickClickVisits(userId);
     return Response.json({ ok: true, visits, listDue });
   } catch (e) {
+    reportRouteFailure('app/api/extension/amazon-visits/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }

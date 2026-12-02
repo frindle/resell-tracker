@@ -1,7 +1,8 @@
 // Paid orders and what their deposits have cleared (Books P3 step 3c). Reads only.
 import { prisma } from '../../db';
 import { loadOrders, getGoLive, readOpeningInput, todayLA } from '../service.ts';
-import { orderState, orderDay, depositPaidDay } from '../orderPostings.ts';
+import { orderState, orderDay, depositPaidDay, isGiftCardOrder } from '../orderPostings.ts';
+import { laDay } from '../dates.ts';
 import { PrismaStore } from '../prismaStore.ts';
 import { cents } from '../money.ts';
 import { clearedByOrder, agingByBuyer, isPreFeed, goLiveCheckSum, inGoLiveWindow, goLiveCheckStart, type PayoutLink } from '../payoutReview.ts';
@@ -13,6 +14,8 @@ export type PayoutOrder = MatchPayout & {
   orderDay: string; saleCents: number; finalPay: boolean;
   /** Paid more than 30 days before the bank history starts: its deposit predates the feed and can never be linked. */
   preFeed: boolean;
+  /** A gift card order paid in parts whose last part is still to come: listed for what its paid parts came to (see loadPayoutOrders). */
+  partPaid?: boolean;
 };
 
 export async function loadPayoutLinks(userId: number): Promise<PayoutLink[]> {
@@ -87,15 +90,29 @@ export async function loadPayoutOrders(userId: number, now = new Date()): Promis
   const events = await new PrismaStore().eventDates(live.map(o => o.id));
   const paid = live.filter(o => orderState(o, now, events.get(o.id)).paid);
   const ids = paid.map(o => o.id);
+  // A gift card order paid in parts (CardCenter spreads one order's cards over several payments, weeks apart) is not paid until
+  // its last part is, so the books do not count it yet. A part already paid is money the group has sent, and its stored payment
+  // names the order: list the order for what its paid parts came to, so that payment's deposit goes on it (rule 4-0), not on a guess.
+  const paidIds = new Set(ids);
+  const parted = live.filter(o => !paidIds.has(o.id) && isGiftCardOrder(o)).map(o => o.id);
+  const partRows = parted.length === 0 ? [] : await prisma.groupPaymentOrder.findMany({
+    where: { orderId: { in: parted }, amountCents: { gt: 0 }, payment: { userId, paidDate: { lte: laDay(now) } } },
+    select: { orderId: true, amountCents: true, payment: { select: { paidDate: true } } },
+  });
+  const partBy = new Map<number, { cents: number; day: string }>();
+  for (const r of partRows) {
+    const prev = partBy.get(r.orderId);
+    partBy.set(r.orderId, { cents: (prev?.cents ?? 0) + r.amountCents, day: prev && prev.day < r.payment.paidDate ? prev.day : r.payment.paidDate });
+  }
   const [stamps, meta, buyers, bfmrPaid] = await Promise.all([
     new PrismaStore().eventStamps(ids, 'paid'),
-    prisma.order.findMany({ where: { userId, id: { in: ids } }, select: { id: true, orderNumber: true, platform: true, itemDescription: true, bgPayoutDay: true } }),
+    prisma.order.findMany({ where: { userId, id: { in: [...ids, ...partBy.keys()] } }, select: { id: true, orderNumber: true, platform: true, itemDescription: true, bgPayoutDay: true } }),
     prisma.buyer.findMany({ select: { id: true, name: true } }),
     loadBfmrPaid(userId, now),
   ]);
   const metaBy = new Map(meta.map(m => [m.id, m])), buyerBy = new Map(buyers.map(b => [b.id, b.name]));
   const cleared = clearedByOrder(links);
-  const all = paid.map(o => {
+  const all: PayoutOrder[] = paid.map(o => {
     const S = cents(o.salePrice!), P = o.bgPaidAmount != null ? cents(o.bgPaidAmount) : S;
     const m = metaBy.get(o.id);
     const paidDay = depositPaidDay(o, stamps.get(o.id), { goLive, now });
@@ -110,6 +127,16 @@ export async function loadPayoutOrders(userId: number, now = new Date()): Promis
       buyerName: o.buyerId != null ? buyerBy.get(o.buyerId) ?? null : null, orderDay: orderDay(o), saleCents: S, finalPay: orderState(o, now, events.get(o.id)).finalPay, preFeed: isPreFeed(paidDay, feedStart),
     };
   });
+  const liveBy = new Map(live.map(o => [o.id, o]));
+  for (const [orderId, part] of partBy) {
+    const o = liveBy.get(orderId)!, m = metaBy.get(orderId);
+    all.push({
+      orderId, buyerId: o.buyerId, paidDay: part.day, paidCents: part.cents, openCents: Math.max(0, part.cents - (cleared.get(orderId) ?? 0)), groupPaid: true,
+      orderNumber: m?.orderNumber ?? null, platform: o.platform, itemDescription: m?.itemDescription ?? null,
+      buyerName: o.buyerId != null ? buyerBy.get(o.buyerId) ?? null : null, orderDay: orderDay(o), saleCents: cents(o.salePrice!), finalPay: false,
+      preFeed: isPreFeed(part.day, feedStart), partPaid: true,
+    });
+  }
   return { all, links, goLive, feedStart };
 }
 

@@ -11,6 +11,7 @@
  * DORMANT: 404s unless GIFTCARD_OCR_ENABLED === 'true'.
  */
 
+import { reportRouteFailure } from '@/lib/escalationFailures';
 import { NextRequest } from 'next/server';
 import { linkPhotoToCard } from '@/lib/cardcenterImagesDeps';
 import { prisma } from '@/lib/db';
@@ -55,6 +56,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     return Response.json({ ok: true, created, skipped });
   } catch (e) {
+    reportRouteFailure('app/api/giftcard-ocr/orders/[id]/apply/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
