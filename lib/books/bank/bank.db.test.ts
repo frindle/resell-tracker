@@ -407,7 +407,8 @@ test('Personal posts on a mapped account, Ignore is refused there (duplicate all
   assert.deepEqual([r2.bank?.posted, r2.bank?.reversed], [0, 0]);
   // Ignore on a mapped account is refused; as a duplicate it is allowed and posts nothing
   await assert.rejects(svc.applyMatchAction(u3, dup.id, { action: 'ignore' }), /in your books/);
-  assert.equal((await prisma.bankTransaction.findUniqueOrThrow({ where: { id: dup.id } })).matchStatus, 'unmatched');
+  // still open: 'suggested' is fine (it looks like the Personal row above: same account, sign and text apart from digits)
+  assert.ok(['unmatched', 'suggested'].includes((await prisma.bankTransaction.findUniqueOrThrow({ where: { id: dup.id } })).matchStatus));
   await svc.applyMatchAction(u3, dup.id, { action: 'ignore', duplicate: true });
   await svc.applyMatchAction(u3, away.id, { action: 'ignore' });
   assert.equal((await liveBank(u3)).length, 1);
