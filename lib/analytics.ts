@@ -118,12 +118,24 @@ export type OrderForStats = {
   giftCards?: CardForShare[];
 };
 
-export function calcMiles(o: Pick<OrderForStats, 'cost' | 'shippingCost' | 'platform' | 'card' | 'orderDate'>): number {
+/**
+ * Share of an order's spend that stayed spent after returns: 1 with no returns,
+ * 0 once all of it was refunded. A refund reverses the card charge, and the
+ * issuer takes back the points it earned, so miles follow this share.
+ */
+export function keptShare(o: { cost: number; shippingCost: number; insuranceCost?: number | null; returnedCost?: number | null }): number {
+  const returned = o.returnedCost ?? 0;
+  const spend = o.cost + o.shippingCost + (o.insuranceCost ?? 0);
+  if (returned <= 0 || spend <= 0) return 1;
+  return Math.max(0, 1 - returned / spend);
+}
+
+export function calcMiles(o: Pick<OrderForStats, 'cost' | 'shippingCost' | 'insuranceCost' | 'returnedCost' | 'platform' | 'card' | 'orderDate'>): number {
   if (!o.card) return 0;
   const rate = o.card.merchantRates.find(r => r.merchant.toLowerCase() === o.platform.toLowerCase())?.pointsPerDollar
     ?? ratesOn(o.card, o.orderDate).basePointsPerDollar
     ?? 0;
-  return Math.floor((o.cost + o.shippingCost) * rate);
+  return Math.floor((o.cost + o.shippingCost) * rate * keptShare(o));
 }
 
 /**
@@ -150,13 +162,12 @@ export function calcMiles(o: Pick<OrderForStats, 'cost' | 'shippingCost' | 'plat
  *    because clamping would hide the good case.
  *  - Cashback counts against the cost of the points (both the merchant
  *    cashback and the portal cashback), exactly as it counts toward profit.
- *  - Returns come out of the numerator only. `returnedCost` is netted out of
- *    the cost and `salePrice` already excludes the returned units, so a
- *    returned order contributes close to nothing to the outlay. The points
- *    stay at the full estimated earn, because the denominator here is the
- *    same calcMiles() figure rendered right next to it on the page -- if an
- *    issuer claws points back on a refund, the Miles number is wrong too, and
- *    the fix belongs there, not in a second, quietly different points total.
+ *  - Returns come out of both sides. `returnedCost` is netted out of the
+ *    cost and `salePrice` already excludes the returned units, so a returned
+ *    order contributes close to nothing to the outlay; issuers take back the
+ *    points on a refund, so calcMiles() scales by keptShare() and a fully
+ *    refunded order earns nothing. The denominator stays the same calcMiles()
+ *    figure rendered next to it on the page, never a second points total.
  *  - Cancelled and ignoredByRule orders are not filtered here at all. They
  *    never reach calcStats: app/api/analytics/route.ts excludes them in the
  *    query, and 52e729d is the commit about what happens when two surfaces

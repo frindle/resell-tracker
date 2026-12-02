@@ -87,7 +87,7 @@ export async function saveAmazonReturnLabel(userId: number, body: unknown): Prom
 
   // Never overwrite: only the order's one return row that has no tracking yet.
   if (returnTracking) {
-    const open = await prisma.orderReturn.findMany({ where: { orderId: order.id, returnTracking: null }, select: { id: true } });
+    const open = await prisma.orderReturn.findMany({ where: { orderId: order.id, returnTracking: null, status: { not: 'cancelled' } }, select: { id: true } });
     if (open.length === 1) {
       await prisma.orderReturn.updateMany({ where: { id: open[0].id, returnTracking: null }, data: { returnTracking } });
     }

@@ -89,7 +89,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // so a double-submit (double-click, retry) can't slip past a stale read.
     const remaining = await prisma.$transaction(async tx => {
       const already = await tx.orderReturn.findMany({
-        where: { orderId, bfmrLinkId: line.bfmrLinkId, commitmentLinkId: line.commitmentLinkId },
+        where: { orderId, bfmrLinkId: line.bfmrLinkId, commitmentLinkId: line.commitmentLinkId, status: { not: 'cancelled' } },
         select: { quantity: true },
       });
       const left = line.quantity - already.reduce((s, r) => s + r.quantity, 0);

@@ -296,7 +296,7 @@ export function nextCashbackStamp(
  */
 export function returnShares(o: OrderForBooks): Map<number, number> {
   const R = cents(o.returnedCost);
-  const live = o.returns.filter(r => r.status !== 'rejected').sort((a, b) => a.id - b.id);
+  const live = o.returns.filter(r => r.status !== 'rejected' && r.status !== 'cancelled').sort((a, b) => a.id - b.id);
   const out = new Map<number, number>();
   if (live.length === 0) return out;
   const qty = (r: ReturnForBooks) => Math.max(r.quantity, 0);

@@ -449,6 +449,9 @@ model BuyingGroupCommitment {
   // was told BG pays less than the tier that date earned.
   fulfilledAt       DateTime?
   tierShortAt       DateTime?
+  // Unlinked units released before the edit window closes (lib/bgAutoRelease.ts): when the user was warned, and when released.
+  autoReleaseWarnedAt DateTime?
+  autoReleasedAt      DateTime?
   status          String   // "ACTIVE", etc.
   raw             String?  // JSON of the full BG record for future fields
   createdDt       DateTime?
@@ -1499,4 +1502,25 @@ model BfmrDryRunLog {
 
   @@index([userId, createdAt])
   @@index([userId, orderId, trackingNumber])
+}
+
+// One row per outbound WRITE the app sent to a buying group's API, shown on the order page.
+// No FKs (like AuditLog): rows outlive the order's links. `detail` is JSON of the values sent, never credentials.
+model GroupAction {
+  id            Int      @id @default(autoincrement())
+  userId        Int?
+  at            DateTime @default(now())
+  group         String   // 'BFMR' | 'BG' | 'BigSky'
+  action        String   // fixed snake_case name per call site
+  orderId       Int?
+  reservationId Int?
+  commitmentId  String?
+  source        String   // 'auto' | 'manual'
+  result        String   // 'ok' | 'error' | 'skipped'
+  status        Int?
+  summary       String
+  detail        String?  // JSON
+
+  @@index([userId, orderId, at])
+  @@index([userId, at])
 }

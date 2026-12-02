@@ -1,6 +1,8 @@
 import { prisma, getSetting } from './db';
 import { checkAndReserve } from './bfmrWeb';
 import { sendPushover } from './pushover';
+import { recordGroupAction } from './groupActionLog';
+import { groupActionOutcome } from './groupActionLabels';
 import { gated } from './primaryFlag.ts';
 
 const POLL_MS = 2 * 60 * 1000; // 2 minutes
@@ -37,7 +39,22 @@ async function runCycleOnce() {
         continue;
       }
 
-      const result = await checkAndReserve(emailRow.value, passwordRow.value, w.dealSlug, w.itemId, w.qty, w.userId);
+      let result: Awaited<ReturnType<typeof checkAndReserve>>;
+      try {
+        result = await checkAndReserve(emailRow.value, passwordRow.value, w.dealSlug, w.itemId, w.qty, w.userId);
+      } catch (e) {
+        await recordGroupAction({
+          userId: w.userId, group: 'BFMR', action: 'reserve', source: 'auto', ...groupActionOutcome(e),
+          summary: `reserve qty ${w.qty} failed`, detail: { dealSlug: w.dealSlug, itemId: w.itemId, qty: w.qty },
+        });
+        throw e;
+      }
+      await recordGroupAction({
+        userId: w.userId, group: 'BFMR', action: 'reserve', source: 'auto',
+        result: result.reserved ? 'ok' : 'skipped',
+        summary: result.reserved ? `reserved qty ${result.qtyReserved}` : 'nothing available to reserve',
+        detail: { dealSlug: w.dealSlug, itemId: w.itemId, qtyRequested: w.qty, qtyReserved: result.qtyReserved },
+      });
 
       if (result.reserved) {
         await prisma.bfmrWatcher.update({

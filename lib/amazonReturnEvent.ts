@@ -88,7 +88,9 @@ export type ReturnPlan =
   | { do: 'create'; key: string; itemName: string; data: ReturnWrite }
   | { do: 'update'; id: number; data: Partial<ReturnWrite> };
 
-const RANK: Record<string, number> = { requested: 0, in_transit: 1, received: 2, refunded: 3 };
+// 'cancelled' (BG kept the unit) ranks with 'requested': a re-read of the same email never reopens it, but real
+// return progress (in transit, received, refunded) still moves it on.
+const RANK: Record<string, number> = { cancelled: 0, requested: 0, in_transit: 1, received: 2, refunded: 3 };
 const OPEN = ['requested', 'in_transit', 'received'];
 
 /** The refund the "return started" email promised, kept in the row's notes until the refund email brings the real figure. */
