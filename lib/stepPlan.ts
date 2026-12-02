@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import { verifyExtensionSecret } from './extensionAuth.ts';
 import { etagMatches } from './scrapeConfig.ts';
+import { validatePlan2, type Plan2 } from './plan2.ts';
 
 export type PlanOpened = 'new-tab' | 'same-tab' | 'kept-in-tab';
 
@@ -91,7 +92,16 @@ export interface Plan {
   patterns?: Record<string, string>;
   steps: Step[];
 }
-export interface PlanFile { version: number; plans: Record<string, Plan> }
+export interface PlanFile {
+  version: number;
+  plans: Record<string, Plan>;
+  /** Format-2 plans that validate (derived from the file, not a file key). */
+  plans2?: Record<string, Plan2>;
+  /** Format-2 plans the validator set aside, with the reason (needs a newer interpreter, or invalid). */
+  unavailable?: Record<string, string>;
+  /** Command type -> plan name: the extension runs the plan instead of its built-in runner. */
+  commands?: Record<string, string>;
+}
 
 export const DEFAULT_TIMING: Timing = { pollMs: 1500, waitMs: 40_000, newTabWaitMs: 10_000 };
 
@@ -418,18 +428,50 @@ export function validatePlan(raw: unknown): PlanCheck {
   }
 }
 
-/** Checks a whole plan file ({ version, plans }). A plan file with any bad plan is rejected whole. */
+/**
+ * Checks a whole plan file ({ version, plans, commands? }). A bad format-1 plan rejects the file. A format-2 plan
+ * that does not validate also rejects it here (the tracker must never serve one), unlike the extension, which sets
+ * such a plan aside. Mirrors the extension's validatePlanFile.
+ */
 export function validatePlanFile(raw: unknown): PlanFileCheck {
   if (!isObj(raw)) return { ok: false, reason: 'plan file must be an object' };
-  for (const k of Object.keys(raw)) if (k !== 'version' && k !== 'plans') return { ok: false, reason: `unknown top-level key "${k}"` };
+  for (const k of Object.keys(raw)) if (k !== 'version' && k !== 'plans' && k !== 'commands' && k !== 'schema') return { ok: false, reason: `unknown top-level key "${k}"` };
   if (typeof raw.version !== 'number' || !Number.isInteger(raw.version) || raw.version < 1) return { ok: false, reason: 'version must be a positive integer' };
   if (!isObj(raw.plans)) return { ok: false, reason: 'plans must be an object' };
+  const plans: Record<string, Plan> = {};
+  const plans2: Record<string, Plan2> = {};
   for (const [name, plan] of Object.entries(raw.plans)) {
     if (!ID_RE.test(name)) return { ok: false, reason: `bad plan name "${name}"` };
+    if (isObj(plan) && plan.format === 2) {
+      const c2 = validatePlan2(plan);
+      if (!c2.ok) return { ok: false, reason: `plan "${name}": ${c2.reason}` };
+      plans2[name] = plan as unknown as Plan2;
+      continue;
+    }
     const c = validatePlan(plan);
     if (!c.ok) return { ok: false, reason: `plan "${name}": ${c.reason}` };
+    plans[name] = plan as unknown as Plan;
   }
-  return { ok: true, file: raw as unknown as PlanFile };
+  let commands: Record<string, string> | undefined;
+  if ('commands' in raw) {
+    if (!isObj(raw.commands)) return { ok: false, reason: 'commands must be an object' };
+    commands = {};
+    for (const [type, target] of Object.entries(raw.commands)) {
+      if (!/^[A-Z][A-Z0-9_]{2,40}$/.test(type) || typeof target !== 'string' || !ID_RE.test(target)) return { ok: false, reason: `bad command mapping "${type}"` };
+      if (!(target in plans2) && !(target in plans)) return { ok: false, reason: `command "${type}" maps to unknown plan "${target}"` };
+      commands[type] = target;
+    }
+  }
+  return { ok: true, file: { version: raw.version, plans, plans2, ...(commands ? { commands } : {}) } };
+}
+
+/** What a fetching extension can run: its interpreter version and step names (the plan route's query string). Never throws. */
+export function parseNegotiation(search: string): { interp: number | null; steps: string[] } {
+  const q = new URLSearchParams(search);
+  const n = Number(q.get('interp'));
+  const interp = Number.isInteger(n) && n >= 1 && n <= 1000 ? n : null;
+  const steps = (q.get('steps') ?? '').split(',').map(s => s.trim()).filter(s => /^[a-z][A-Za-z]{1,19}$/.test(s)).slice(0, 40);
+  return { interp, steps };
 }
 
 // ---- serving ----

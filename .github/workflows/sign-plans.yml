@@ -1,12 +1,13 @@
 name: Sign plans
 
 # Signs config/plans.json with the PLANS_SIGNING_KEY secret and commits config/plans.json.sig
-# to the PR branch. The deployed image is built on the server from main, so the signature must
-# be in the branch before merge. GitHub holds the pull-request runs the bot's push starts for
-# approval, so the last step names the held CI run for a maintainer to rerun.
+# to the dispatched branch. Signing is a deliberate act, never automatic on a pull request:
+#   gh workflow run sign-plans.yml -R frindle/resell-tracker --ref <branch>
+# then approve the plans-signing environment (set a required reviewer on it). The deployed image
+# is built on the server from main, so the signature must be in the branch before merge. GitHub
+# holds the pull-request runs the bot's push starts for approval, so the last step names the
+# held CI run for a maintainer to rerun.
 on:
-  pull_request:
-    paths: [config/plans.json, config/plans.pub]
   workflow_dispatch:
 
 permissions:
@@ -20,9 +21,7 @@ concurrency:
 jobs:
   sign:
     name: Sign plans
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
+    environment: plans-signing
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4.2.2
