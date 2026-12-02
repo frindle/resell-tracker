@@ -61,8 +61,21 @@ export async function GET(req: NextRequest) {
   const pending = await loadPendingLookups(userId ?? null, orders).catch(() => new Map());
   const delivery = await loadDeliveryVsReceived(userId ?? null, orders).catch(() => new Map());
   const units = await loadCommitmentUnits(orders.map(o => o.id)).catch(() => null);
+  // BgReturnTask has no relation on Order (plain orderId), so its accepted/damaged rows are fetched separately.
+  const bgRows = orders.length === 0 ? [] : await prisma.bgReturnTask.findMany({
+    where: { orderId: { in: orders.map(o => o.id) }, voided: false, OR: [{ effect: { not: null } }, { damaged: true }] },
+    select: { orderId: true, status: true, effect: true, damaged: true, discount: true },
+    orderBy: { id: 'asc' },
+  }).catch(() => []);
+  const bgByOrder = new Map<number, { status: string; effect: string | null; damaged: boolean; discount: number | null }[]>();
+  for (const { orderId, ...t } of bgRows) {
+    if (orderId == null) continue;
+    const list = bgByOrder.get(orderId) ?? [];
+    list.push(t);
+    bgByOrder.set(orderId, list);
+  }
   const now = new Date();
-  const withPending = orders.map(o => ({ ...o, commitOverLink: units ? orderOverLink(o.id, units.links, units.counts) : null, pendingLookup: pending.get(o.id) ?? null, delivery: deliveryDisplay(delivery.get(o.id), expectedOf(o), now) }));
+  const withPending = orders.map(o => ({ ...o, bgTasks: bgByOrder.get(o.id) ?? [], commitOverLink: units ? orderOverLink(o.id, units.links, units.counts) : null, pendingLookup: pending.get(o.id) ?? null, delivery: deliveryDisplay(delivery.get(o.id), expectedOf(o), now) }));
 
   return new Response(JSON.stringify(withPending), {
     status: 200,
