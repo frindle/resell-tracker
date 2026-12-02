@@ -465,13 +465,14 @@ export function validatePlanFile(raw: unknown): PlanFileCheck {
   return { ok: true, file: { version: raw.version, plans, plans2, ...(commands ? { commands } : {}) } };
 }
 
-/** What a fetching extension can run: its interpreter version and step names (the plan route's query string). Never throws. */
-export function parseNegotiation(search: string): { interp: number | null; steps: string[] } {
+/** What a fetching extension can run: its interpreter version, step names and capabilities (the plan route's query string). Never throws. */
+export function parseNegotiation(search: string): { interp: number | null; steps: string[]; caps: string[] } {
   const q = new URLSearchParams(search);
   const n = Number(q.get('interp'));
   const interp = Number.isInteger(n) && n >= 1 && n <= 1000 ? n : null;
   const steps = (q.get('steps') ?? '').split(',').map(s => s.trim()).filter(s => /^[a-z][A-Za-z]{1,19}$/.test(s)).slice(0, 40);
-  return { interp, steps };
+  const caps = (q.get('caps') ?? '').split(',').map(s => s.trim()).filter(s => /^[a-z][A-Za-z]{1,19}$/.test(s)).slice(0, 40);
+  return { interp, steps, caps };
 }
 
 // ---- serving ----

@@ -34,11 +34,74 @@ export function countQueuedItems(payloads: readonly (string | null)[]): number {
   let n = 0;
   for (const raw of payloads) {
     try {
-      const items = (JSON.parse(raw ?? 'null') as { items?: unknown } | null)?.items;
-      if (Array.isArray(items)) n += items.length;
+      const p = JSON.parse(raw ?? 'null') as { items?: unknown; plan?: unknown } | null;
+      if (Array.isArray(p?.items)) n += p.items.length;
+      // One RUN_PLAN trackCarrier command is one number.
+      else if (p?.plan === CARRIER_PLAN) n += 1;
     } catch { /* an unreadable payload counts as nothing */ }
   }
   return n;
+}
+
+// ---- Track Carrier as a signed plan (config/plans.json, plan trackCarrier) ----
+// An extension that advertises the capabilities below gets one RUN_PLAN command per number instead of the single
+// TRACK_CARRIER command, so the carrier words and checks live in plans.json and a wording change is not an extension release.
+
+export const CARRIER_PLAN = 'trackCarrier';
+export const RUN_PLAN = 'RUN_PLAN';
+/** What the plan needs from the extension: interpreter, step and capability (see the plan's minInterpreter and needs). */
+export const CARRIER_PLAN_NEEDS = { interp: 3, steps: ['pause'], caps: ['pageWindow'] } as const;
+/** A negotiation older than this is not trusted (the extension may have been downgraded since). */
+export const NEGOTIATION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** What an extension said on its last plan fetch, and the plan file it confirmed holding (the ETag it sent back). */
+export type SeenNegotiation = { interp: number | null; steps: readonly string[]; caps: readonly string[]; at: number; etag: string | null };
+
+/**
+ * True when this extension can run the trackCarrier plan: it advertised the interpreter, step and capability the
+ * plan needs recently, and it holds the plan file the tracker serves now (confirmed by sending its ETag back).
+ * Anything else falls back to the TRACK_CARRIER command.
+ */
+export function supportsTrackCarrierPlan(seen: SeenNegotiation | null | undefined, servedEtag: string | null | undefined, now: Date): boolean {
+  if (!seen || !servedEtag || seen.etag !== servedEtag) return false;
+  if (!Number.isFinite(seen.at) || now.getTime() - seen.at > NEGOTIATION_MAX_AGE_MS || seen.at > now.getTime() + 60_000) return false;
+  if (seen.interp == null || seen.interp < CARRIER_PLAN_NEEDS.interp) return false;
+  return CARRIER_PLAN_NEEDS.steps.every(x => seen.steps.includes(x)) && CARRIER_PLAN_NEEDS.caps.every(x => seen.caps.includes(x));
+}
+
+/** The public tracking page for a number (also the plan's pageUrl input). */
+export function carrierPageUrl(item: CarrierItem): string {
+  const n = encodeURIComponent(item.trackingNumber);
+  return item.carrier === 'fedex' ? `https://www.fedex.com/fedextrack/?trknbr=${n}` : `https://www.ups.com/track?tracknum=${n}`;
+}
+
+/** The RUN_PLAN payload for one number. The key order is fixed: the queue finds these commands by their text. */
+export function carrierPlanPayload(item: CarrierItem): string {
+  return JSON.stringify({ plan: CARRIER_PLAN, inputs: { carrier: item.carrier, trackingNumber: item.trackingNumber, pageUrl: carrierPageUrl(item) } });
+}
+
+/** The text that marks a trackCarrier RUN_PLAN payload (for a database `contains`). */
+export const CARRIER_PLAN_PAYLOAD_MARK = `"plan":"${CARRIER_PLAN}"`;
+
+/**
+ * The checks a plan result must pass before it is saved: the command it claims is a running RUN_PLAN for trackCarrier,
+ * and the carrier, number and url it reports are the ones that command asked for. Returns an error text, or null.
+ */
+export function checkCarrierPlanCommand(row: { type: string; payload: string | null; status: string } | null, data: Record<string, unknown>): string | null {
+  if (!row) return 'unknown command';
+  if (row.status !== 'running') return 'command is not running';
+  if (row.type !== RUN_PLAN) return 'command is not a plan command';
+  let p: unknown = null;
+  try { p = row.payload ? JSON.parse(row.payload) : null; } catch { return 'command payload is not valid'; }
+  const o = (p ?? {}) as { plan?: unknown; inputs?: Record<string, unknown> | null };
+  if (o.plan !== CARRIER_PLAN || !o.inputs || typeof o.inputs !== 'object') return 'command is for another plan';
+  const i = o.inputs;
+  if (i.carrier !== 'fedex' && i.carrier !== 'ups') return 'carrier is not valid';
+  if (typeof i.trackingNumber !== 'string' || !/^[A-Z0-9]{8,40}$/.test(i.trackingNumber)) return 'trackingNumber is not valid';
+  if (data.carrier !== i.carrier) return 'carrier does not match the command';
+  if (data.trackingNumber !== i.trackingNumber) return 'trackingNumber does not match the command';
+  if (typeof data.text !== 'string' || !data.text) return 'text required';
+  return null;
 }
 
 export type CarrierCandidate = {

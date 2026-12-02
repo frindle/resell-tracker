@@ -10,17 +10,18 @@
 // helpers and the pure validator. It imports nothing from stepPlan.ts (stepPlan.ts imports it).
 
 /** Bumped when a step, condition or rule is added. A plan says what it needs; an older extension marks it unavailable. */
-export const INTERPRETER_VERSION = 2;
+export const INTERPRETER_VERSION = 3;
 
 /** Every step this interpreter runs. Sent to the tracker with each plan fetch. */
 export const STEP_NAMES = [
   'open', 'navigate', 'wait', 'click', 'fill', 'select', 'key', 'scroll', 'read', 'image', 'pdf', 'fetch', 'download',
-  'set', 'if', 'each', 'break', 'stop', 'post', 'fail',
+  'set', 'if', 'each', 'break', 'stop', 'post', 'fail', 'pause',
 ] as const;
 export type StepName = typeof STEP_NAMES[number];
 
 /** Browser abilities a plan may list in `needs` (a plan can also name steps a newer interpreter adds). */
-export const CAPABILITIES = ['debugger', 'downloads', 'allFrames'] as const;
+/** `pageWindow`: every page a plan opens is in a minimized, unfocused window (a background tab where that fails), and a window left by a cut-short run is closed on worker start. */
+export const CAPABILITIES = ['debugger', 'downloads', 'allFrames', 'pageWindow'] as const;
 
 export const PLAN2_CAPS = {
   steps: 800, each: 200, runMs: 1_200_000, tabs: 4, files: 8,
@@ -123,6 +124,8 @@ export interface Cond2 {
   count?: { selector: string; min?: number; max?: number };
   text?: string;
   url?: string;
+  /** A regex over the tab's title (consent and bot walls often show only there). */
+  title?: string;
   clickable?: string;
   var?: string;
   any?: Cond2[];
@@ -130,7 +133,7 @@ export interface Cond2 {
   not?: Cond2;
 }
 /** The leaf conditions the page function can answer. */
-export type PageCond = Pick<Cond2, 'exists' | 'count' | 'text' | 'url' | 'clickable'>;
+export type PageCond = Pick<Cond2, 'exists' | 'count' | 'text' | 'url' | 'title' | 'clickable'>;
 
 export interface FieldSpec2 { selector?: string; attr?: string; regex?: string; group?: number }
 export interface ReadSpec2 {
@@ -293,12 +296,13 @@ function tpl(v: unknown, where: string, ctx: Ctx, onlyInputs = false, max = MAX_
 function cond(v: unknown, where: string, ctx: Ctx, depth = 0): void {
   if (!isObj(v)) return bad(`${where} must be an object`);
   if (depth > 4) bad(`${where} is nested too deep`);
-  onlyKeys(v, ['exists', 'count', 'text', 'url', 'clickable', 'var', 'any', 'all', 'not'], where);
+  onlyKeys(v, ['exists', 'count', 'text', 'url', 'title', 'clickable', 'var', 'any', 'all', 'not'], where);
   if (Object.keys(v).length !== 1) bad(`${where} needs exactly one condition`);
   if ('exists' in v) str(v.exists, `${where}.exists`);
   if ('clickable' in v) str(v.clickable, `${where}.clickable`);
   if ('text' in v) rx(v.text, `${where}.text`);
   if ('url' in v) rx(v.url, `${where}.url`);
+  if ('title' in v) rx(v.title, `${where}.title`);
   if ('count' in v) {
     const c = v.count;
     if (!isObj(c)) return bad(`${where}.count must be an object`);
@@ -371,8 +375,9 @@ function step(raw: unknown, ctx: Ctx, depth: { each: number; loop: number }): vo
       urlTpl(raw.url, `${w}.url`, ctx);
       return;
     case 'wait':
-      onlyKeys(raw, ['id', 'do', 'until', 'timeoutMs', 'pollMs', 'else'], w);
+      onlyKeys(raw, ['id', 'do', 'until', 'timeoutMs', 'pollMs', 'optional', 'else'], w);
       cond(raw.until, `${w}.until`, ctx);
+      optional();
       if ('timeoutMs' in raw) int(raw.timeoutMs, `${w}.timeoutMs`, 100, 300_000);
       if ('pollMs' in raw) int(raw.pollMs, `${w}.pollMs`, 100, 30_000);
       elseCode();
@@ -547,6 +552,14 @@ function step(raw: unknown, ctx: Ctx, depth: { each: number; loop: number }): vo
       onlyKeys(raw, ['id', 'do', 'code'], w);
       code(raw.code, `${w}.code`);
       return;
+    case 'pause': {
+      // A random delay between minMs and maxMs, to space out runs that visit the same site.
+      onlyKeys(raw, ['id', 'do', 'minMs', 'maxMs'], w);
+      int(raw.minMs, `${w}.minMs`, 0, 60_000);
+      int(raw.maxMs, `${w}.maxMs`, 0, 60_000);
+      if ((raw.maxMs as number) < (raw.minMs as number)) bad(`${w}.maxMs is below minMs`);
+      return;
+    }
   }
 }
 
