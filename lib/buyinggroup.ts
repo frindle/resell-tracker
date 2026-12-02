@@ -105,6 +105,8 @@ export type BGCommitment = {
   created_dt: string;                                       // "MM-DD-YYYY, HH:MM:SS"
   editable: boolean;
   tracking_linked_required: boolean;
+  tracking_link_expiry_date?: string | null;                // "MM-DD-YYYY, HH:MM:SS"; set when tracking is required
+  tracking_link_state?: string;                             // "NOT_REQUIRED", "EXPIRED", ...
   [key: string]: unknown;
 };
 

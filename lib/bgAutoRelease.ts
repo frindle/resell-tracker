@@ -4,6 +4,9 @@
 // stays true 12.5 days after `created_dt` and is false by 14.1 days. So the window is counted from the
 // commitment's creation time (UTC, like BG's timestamps), and BG's `editable` flag is still checked
 // before any edit. The window is a setting in case BG changes it.
+// Deals with tracking_linked_required lock earlier: once tracking_link_expiry_date passes
+// (tracking_link_state EXPIRED) BG refuses count edits on its site although `editable` stays true. So for
+// those the release is also kept before that deadline, and nothing is planned once it has passed.
 
 export const AUTO_RELEASE_KEY = 'bg_auto_release';
 export const EDIT_WINDOW_KEY = 'bg_edit_window_hours';
@@ -45,6 +48,10 @@ export type AutoReleaseInput = {
   linkedLive: number;
   created: Date | null;
   expiry: Date | null;
+  /** tracking_link_expiry_date when the deal requires tracking to be linked; null otherwise. */
+  trackingDeadline?: Date | null;
+  /** The deal requires tracking and its deadline has passed (tracking_link_state EXPIRED). */
+  trackingExpired?: boolean;
   now: Date;
   warnedAt: Date | null;
   windowHours?: number;
@@ -56,8 +63,10 @@ export type AutoReleasePlan =
   | { kind: 'release'; from: number; to: number }
   | { kind: 'skip'; reason: string };
 
-export function releaseTime(created: Date, expiry: Date | null, windowHours: number): Date {
-  let at = created.getTime() + windowHours * HOUR_MS - RELEASE_MARGIN_HOURS * HOUR_MS;
+export function releaseTime(created: Date | null, expiry: Date | null, windowHours: number, trackingDeadline: Date | null = null): Date {
+  let at = Infinity;
+  if (created) at = created.getTime() + windowHours * HOUR_MS - RELEASE_MARGIN_HOURS * HOUR_MS;
+  if (trackingDeadline) at = Math.min(at, trackingDeadline.getTime() - RELEASE_MARGIN_HOURS * HOUR_MS);
   if (expiry) at = Math.min(at, expiry.getTime() - DAY_MS);
   return new Date(at);
 }
@@ -68,8 +77,10 @@ export function planAutoRelease(i: AutoReleaseInput): AutoReleasePlan {
   if (i.status !== 'ACTIVE' && i.status !== 'PARTIALLY FULFILLED') return { kind: 'skip', reason: `status ${i.status || 'unknown'}` };
   if (!i.dealActive) return { kind: 'skip', reason: 'deal closed' };
   if (!i.editable) return { kind: 'skip', reason: 'not editable' };
-  if (!i.created) return { kind: 'skip', reason: 'no creation time' };
-  const releaseAt = releaseTime(i.created, i.expiry, i.windowHours ?? DEFAULT_WINDOW_HOURS);
+  if (i.trackingExpired) return { kind: 'skip', reason: 'tracking deadline passed' };
+  const trackingDeadline = i.trackingDeadline ?? null;
+  if (!i.created && !trackingDeadline) return { kind: 'skip', reason: 'no creation time' };
+  const releaseAt = releaseTime(i.created, i.expiry, i.windowHours ?? DEFAULT_WINDOW_HOURS, trackingDeadline);
   const now = i.now.getTime();
   if (now >= releaseAt.getTime()) return { kind: 'release', from: i.count, to: backed };
   if (now >= releaseAt.getTime() - WARN_LEAD_HOURS * HOUR_MS && !i.warnedAt) return { kind: 'warn', from: i.count, to: backed, releaseAt };

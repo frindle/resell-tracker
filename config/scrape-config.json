@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "sites": {
     "amazon": {
       "selectors": {
@@ -16,7 +16,9 @@
         "trackingPath": "^(?:/progress-tracker/package(?:/.*)?|/gp/your-account/ship-track|/gp/css/shiptrack/view\\.html)$"
       },
       "urls": {
-        "host": "www.amazon.com"
+        "host": "www.amazon.com",
+        "ordersStart": "https://www.amazon.com/your-orders/orders?timeFilter=last30",
+        "orderDetail": "https://www.amazon.com/gp/your-account/order-details?orderID={orderNumber}"
       },
       "timeoutsMs": {
         "quietMs": 1500,
@@ -26,18 +28,35 @@
       }
     },
     "costco": {
-      "selectors": {},
+      "selectors": {
+        "dateFilter": "#Showing"
+      },
       "labels": {
         "refreshTokenKey": "refreshtoken",
         "accessTokenKey": "accesstoken",
         "msalKeyMarker": "a3a5186b",
         "msalClientId": "a3a5186b-7c89-4b4c-93a8-dd604e930757",
-        "msalScope": "openid profile offline_access"
+        "msalScope": "openid profile offline_access",
+        "appId": "4900eb1f-0c10-4bd9-99c3-c59e6c1ecebf",
+        "authHeader": "costco-x-authorization",
+        "clientIdHeader": "costco-x-wcs-clientid",
+        "graphqlHeaders": "[[\"content-type\",\"application/json-patch+json\"],[\"costco-x-authorization\",\"Bearer {token}\"],[\"costco-x-wcs-clientid\",\"{clientId}\"],[\"costco.env\",\"ecom\"],[\"costco.service\",\"restOrders\"],[\"client-identifier\",\"{uuid}\"]]",
+        "ordersQuery": "query getOnlineOrders($startDate:String!, $endDate:String!, $pageNumber:Int, $pageSize:Int, $warehouseNumber:String!) {\n  getOnlineOrders(startDate:$startDate, endDate:$endDate, pageNumber:$pageNumber, pageSize:$pageSize, warehouseNumber:$warehouseNumber) {\n    pageNumber\n    pageSize\n    totalNumberOfRecords\n    bcOrders {\n      orderHeaderId\n      orderPlacedDate: orderedDate\n      orderNumber: sourceOrderNumber\n      orderTotal\n      warehouseNumber\n      status\n      orderLineItems {\n        itemDescription\n        status\n        carrierItemCategory\n        shipment {\n          trackingNumber\n          carrierName\n        }\n      }\n    }\n  }\n}",
+        "orderListKey": "getOnlineOrders",
+        "orderDetailsKey": "getOrderDetails",
+        "receiptsKey": "receiptsWithCounts",
+        "detailOrderNumberField": "orderNumber",
+        "receiptIdField": "transactionBarcode"
       },
       "patterns": {
         "warehouseKey": "store|warehouse|wh",
         "warehouseValue": "^\\d{3,4}$",
-        "appIdHash": "^#\\/app\\/([^/]+)\\/"
+        "appIdHash": "^#\\/app\\/([^/]+)\\/",
+        "skipStatus": "^(?:cancelled|canceled)$",
+        "digitalCarrier": "^(?:electronic delivery service|email delivery|email)$",
+        "notACard": "coupon|shop\\s*card|gift|cash|stored\\s*value|membership",
+        "signInUrl": "signin\\.costco\\.com|\\/logon|LogonForm|\\/login",
+        "dateFilterOption": "^(\\d{4})\\s+(\\w+)\\s*-\\s*(\\w+)$"
       },
       "urls": {
         "tokenRefresh": "https://signin.costco.com/e0714dd4-784d-46d6-a278-3e29553483eb/B2C_1A_SSO_WCS_signup_signin_209/oauth2/v2.0/token",
@@ -45,7 +64,8 @@
         "orders": "https://www.costco.com/myaccount/",
         "orderDetailHash": "#/app/{appId}/orderdetails/{orderNumber}",
         "apiHost": "ecom-api.costco.com",
-        "graphqlPath": "order/v1/orders/graphql"
+        "graphqlPath": "order/v1/orders/graphql",
+        "graphql": "https://ecom-api.costco.com/ebusiness/order/v1/orders/graphql"
       },
       "timeoutsMs": {
         "authWaitMs": 20000,
@@ -56,7 +76,10 @@
         "detailWaitMs": 20000,
         "ordersTimeoutMs": 300000,
         "detailDelayMs": 500,
-        "pollMs": 500
+        "pollMs": 500,
+        "dateFilterWaitMs": 8000,
+        "dateFilterPollMs": 200,
+        "dateFilterPauseMs": 400
       }
     },
     "walmart": {
@@ -75,7 +98,12 @@
         "deliveryPhoto": "img[alt=\"Proof of delivery location\"], img[src*=\"/delivery-photo/\"]"
       },
       "labels": {
-        "groupsKeyPrefix": "groups_"
+        "groupsKeyPrefix": "groups_",
+        "nextDataOrderPath": "props.pageProps.initialData.data.order",
+        "groupAddressPath": "deliveryAddress.address.addressString",
+        "groupItemNamePath": "items.0.productInfo.name",
+        "grandTotalPath": "priceDetails.grandTotal.value",
+        "scriptMarkers": "orderDate|placedDate|totalAmount|financeTotal"
       },
       "patterns": {
         "cancelledOrReturned": "(?:\\b(?:cancell?ed|cancellation|returned|refunded)\\b|we had to cancel|we['’]ve canceled|cancel these items|won['’]t be charged|released the temporary hold)",
@@ -177,6 +205,66 @@
       "selectors": {},
       "labels": {},
       "patterns": {},
+      "urls": {},
+      "timeoutsMs": {}
+    },
+    "bigsky": {
+      "selectors": {},
+      "labels": {
+        "scanProcedure": "scan.getScanByUser",
+        "notCheckedInProcedure": "tracking.getNotCheckedInTracking",
+        "batchInput": "{\"0\":{\"json\":null,\"meta\":{\"values\":[\"undefined\"]}}}",
+        "resultPath": "0.result.data.json",
+        "scanTrackingField": "trackingNumber",
+        "scanItemField": "itemName",
+        "scanTotalField": "lineTotal",
+        "scanDateField": "scanDate",
+        "scanPaidField": "paymentDate",
+        "notCheckedInTrackingField": "tracking"
+      },
+      "patterns": {},
+      "urls": {
+        "main": "https://www.bigskybuyers.com/main",
+        "trpc": "https://www.bigskybuyers.com/api/trpc/{procedure}?batch=1&input={input}"
+      },
+      "timeoutsMs": {}
+    },
+    "cashbackmonitor": {
+      "selectors": {
+        "sectionHeading": "h2, h3, h4, .cbm-section-title, .cbm_tab_title",
+        "rateTable": "table.cbm2",
+        "rateRow": "tr",
+        "rateCell": "td.l",
+        "portalLink": "a[href*=\"/go-to/\"]",
+        "rate": "span[id^=\"ra\"]"
+      },
+      "labels": {
+        "cashbackHeading": "cashback",
+        "portalCellIndex": "1",
+        "rateCellIndex": "2"
+      },
+      "patterns": {
+        "storePath": "/cashback-store/([^/]+)",
+        "noRate": "^(?:n/a|N/A)$",
+        "slugDrop": "[^a-z0-9-]"
+      },
+      "urls": {
+        "store": "https://www.cashbackmonitor.com/cashback-store/{slug}/?vendor={vendor}"
+      },
+      "timeoutsMs": {
+        "scrapeMs": 15000
+      }
+    },
+    "apiSpy": {
+      "selectors": {},
+      "labels": {},
+      "patterns": {
+        "cardcenterUrl": "cardcenter\\.cc",
+        "buyinggroupUrl": "buyinggroup\\.com|prod\\.buyinggroup\\.com",
+        "bfmrUrl": "bfmr\\.com",
+        "bigskyUrl": "bigskybuyers\\.com",
+        "bgCommitmentWrite": "buyinggroup\\.com.*\\/v1\\/commitment\\/(edit|create|delete|update|cancel)"
+      },
       "urls": {},
       "timeoutsMs": {}
     }
