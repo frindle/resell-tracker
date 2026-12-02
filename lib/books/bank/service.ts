@@ -23,6 +23,8 @@ import { claimSetupToken, fetchAccounts, SimpleFinError, dateWindows, type Clien
 import { pruneRequestLog, budgetAllows, syncRange, MIN_MANUAL_SYNC_GAP_MS, scheduleSlot, scheduledSyncDue, historyGap, historyStart } from './window.ts';
 import { planIngest, postedCopies, pairCrossSource } from './dedupe.ts';
 import { transferRefusal } from './transferPair.ts';
+import { cardPaymentRefusal, cardPaymentAuto, cardAccountIdOf } from './cardPayments.ts';
+import { loadCardPaymentPicks, loadCardSideFlags } from './cardPaymentsLoad.ts';
 import { amazonPaymentPicks } from './amazonCharges.ts';
 import { groupMerchants } from './merchants.ts';
 import { parseOfx, looksLikeOfx, MAX_OFX_BYTES } from './ofx.ts';
@@ -397,7 +399,14 @@ async function runMatchingInner(userId: number) {
   let costMade = false;
   const noRule = new Set(txnRows.filter(t => t.noRule).map(t => t.id));
   const mappedIds = new Set(mappedAccts.map(a => a.id));
-  const left = txns.filter(t => !sug.has(t.id) && !noRule.has(t.id));
+  // The card's own credit for a debit already linked as a card payment is left to the card_side flag, never ruled (it would post twice).
+  const cardSideIds = new Set<number>();
+  try {
+    const cardAcctIds = new Set(accts.filter(a => a.creditCardId != null).map(a => a.id));
+    const cardCredits = txns.filter(t => t.amountCents > 0 && cardAcctIds.has(t.accountId) && t.matchStatus !== 'matched' && t.matchStatus !== 'ignored');
+    for (const id of (await loadCardSideFlags(userId, cardCredits)).keys()) cardSideIds.add(id);
+  } catch { /* no flags: rules run as before */ }
+  const left = txns.filter(t => !sug.has(t.id) && !noRule.has(t.id) && !cardSideIds.has(t.id));
   const hits = matchRules(left, rules, mappedIds);
   const hitTxn = new Map(txnRows.map(t => [t.id, t]));
   for (const h of hits) {
@@ -513,6 +522,23 @@ async function runMatchingInner(userId: number) {
       } catch { /* stays suggested */ }
     }
   }
+  // A debit that pays a card whose own payment row is not imported: suggested as a card payment, linked at once only when
+  // learned from the user's own earlier link and dated before that card's history. Whether or not autoMatch is on.
+  try {
+    const cpRows = txns.filter(t => t.amountCents < 0 && !sug.has(t.id) && !noRule.has(t.id) && !ruled.has(t.id));
+    for (const [id, pick] of await loadCardPaymentPicks(userId, cpRows)) {
+      const t = hitTxn.get(id);
+      if (!t) continue;
+      if (cardPaymentAuto(pick)) {
+        try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'card_payment', refId: pick.suggestion.accountId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:card_payment'); ruled.add(id); continue; } catch { /* stays suggested */ }
+      }
+      sug.set(id, pick.suggestion);
+    }
+    // A credit on a card that matches a debit already linked as a card payment: flagged, never linked here (it would post twice).
+    const cardIds = new Set((await prisma.bankAccount.findMany({ where: { userId, creditCardId: { not: null } }, select: { id: true } })).map(a => a.id));
+    const credits = txns.filter(t => t.amountCents > 0 && cardIds.has(t.accountId) && !ruled.has(t.id) && t.matchStatus !== 'matched' && t.matchStatus !== 'ignored');
+    for (const [creditId, paymentId] of await loadCardSideFlags(userId, credits)) sug.set(creditId, { kind: 'card_side', paymentTxnId: paymentId });
+  } catch (e) { console.error('[books] card payments failed:', e instanceof Error ? e.message : 'error'); }
   const ops = [];
   // Pending rows and posted copies left out above: no suggestion of their own.
   for (const t of allTxnRows) if ((t.pending || copies.has(t.id)) && (t.matchStatus !== 'unmatched' || t.suggestion != null)) ops.push(prisma.bankTransaction.update({ where: { id: t.id }, data: { matchStatus: 'unmatched', suggestion: null } }));
@@ -537,6 +563,8 @@ export type MatchAction =
   | { action: 'personal' }
   /** Pair by hand with another account's row: money out of one, the same amount into the other. */
   | { action: 'transfer'; partnerId: number }
+  /** A debit on a bank account that paid one of your cards, whose own payment row is not imported (cardPayments.ts). */
+  | { action: 'card_payment'; cardAccountId: number }
   /** Make a cost entry from this debit (paid from the row's account) and link the row as `cost`. */
   | { action: 'cost'; category: string; business?: string; vendor?: string; purpose?: string; businessPct?: number }
   | { action: 'reset' }
@@ -633,6 +661,13 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         { txnId: t.id, kind: 'transfer', refId: p!.id, amountCents: abs },
         { txnId: p!.id, kind: 'transfer', refId: t.id, amountCents: abs },
       ], 'matched');
+    } else if (act.action === 'card_payment') {
+      const cardId = cardAccountIdOf(act.cardAccountId); // before any lookup: a missing id must not match the user's first account
+      if (cardId == null) throw new HttpError(400, 'cardAccountId: a card account id (a whole number above 0)');
+      const target = await prisma.bankAccount.findFirst({ where: { id: cardId, userId }, select: { creditCardId: true } });
+      const why = cardPaymentRefusal(t, target);
+      if (why) throw new HttpError(why.status, why.error);
+      await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'card_payment', refId: cardId, amountCents: abs }], 'matched');
     } else if (act.action === 'cost') {
       if (!open(t)) throw new HttpError(409, 'this transaction is already linked; undo it first');
       if (t.amountCents >= 0) throw new HttpError(400, 'a cost entry comes from a debit');
@@ -681,7 +716,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         }
       } else throw new HttpError(400, 'a zero row has nothing to link');
     } else {
-      let s: { kind?: string; txnId?: number; orderIds?: number[]; numbers?: (string | null)[]; orderId?: number; subsets?: number[][]; returns?: { returnId: number; orderId: number }[]; options?: CashbackOption[] } | null = null;
+      let s: { kind?: string; txnId?: number; accountId?: number; orderIds?: number[]; numbers?: (string | null)[]; orderId?: number; subsets?: number[][]; returns?: { returnId: number; orderId: number }[]; options?: CashbackOption[] } | null = null;
       try { s = t.suggestion ? JSON.parse(t.suggestion) : null; } catch { s = null; }
       if (t.matchStatus !== 'suggested' || !s) throw new HttpError(409, 'nothing suggested for this transaction');
       if ((s.kind === 'transfer' || s.kind === 'pair') && s.txnId != null) {
@@ -693,6 +728,11 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
           { txnId: t.id, kind, refId: other.id, amountCents: abs },
           { txnId: other.id, kind, refId: t.id, amountCents: abs },
         ], 'matched');
+      } else if (s.kind === 'card_payment' && s.accountId != null) {
+        const target = await prisma.bankAccount.findFirst({ where: { id: s.accountId, userId }, select: { creditCardId: true } });
+        const why = cardPaymentRefusal(t, target);
+        if (why) throw new HttpError(why.status, why.error);
+        await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'card_payment', refId: s.accountId, amountCents: abs }], 'matched');
       } else if (s.kind === 'order' && s.orderIds?.length) {
         const pick = act.action === 'accept' ? (act.orderId ?? (s.orderIds.length === 1 ? s.orderIds[0] : null)) : null;
         if (pick == null || !s.orderIds.includes(pick)) throw new HttpError(400, 'choose one of the suggested orders');
