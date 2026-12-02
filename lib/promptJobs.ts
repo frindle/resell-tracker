@@ -12,6 +12,7 @@ export type PromptJobRequest = {
   fallback?: 'paid';
   required?: string[];
   escalate_if?: { key: string; in: string[] };
+  paid_now?: boolean; // skip the local model and call the paid model directly (back-tests only)
 };
 export type PromptJobStatus = 'pending' | 'running' | 'done' | 'failed';
 export type PromptJob = { id: string; status: PromptJobStatus; lane: string | null; model: string | null; result: unknown; error: string | null; escalated: boolean; escalation: string | null };
@@ -24,7 +25,7 @@ export function answeredBy(job: Pick<PromptJob, 'escalated'>): 'paid' | 'local' 
 let loggedNotAllowed = false;
 
 function withoutFallback(req: PromptJobRequest): PromptJobRequest {
-  const { fallback: _f, required: _r, escalate_if: _e, ...rest } = req;
+  const { fallback: _f, required: _r, escalate_if: _e, paid_now: _p, ...rest } = req;
   return rest;
 }
 
@@ -53,7 +54,7 @@ export async function submitPromptJob(env: PromptJobsEnv, req: PromptJobRequest,
   });
   let res = await post(req);
   // The app is not allow-listed for the paid fallback: send the same job once without the fallback fields so it still runs locally.
-  if (res.status === 403 && (req.fallback || req.required || req.escalate_if)) {
+  if (res.status === 403 && (req.fallback || req.required || req.escalate_if || req.paid_now)) {
     const text = await res.text().catch(() => '');
     if (text.includes('paid_not_allowed')) {
       if (!loggedNotAllowed) {
