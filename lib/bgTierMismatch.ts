@@ -27,7 +27,7 @@ export type TierMismatch = {
 const pacificDay = (d: Date) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 
-function earnedOnDay(tiers: readonly BgTier[], day: string): BgTier | null {
+export function earnedOnDay(tiers: readonly BgTier[], day: string): BgTier | null {
   let best: BgTier | null = null;
   for (const t of tiers) {
     if (t.isLabel || pacificDay(t.deliverBy) < day) continue;

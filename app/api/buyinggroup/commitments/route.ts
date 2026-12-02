@@ -1,9 +1,10 @@
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { isExpiryDayPast } from '@/lib/bgCommitmentLinkable';
-import { bgPayoutTiers, reachableTier, underpaidTier } from '@/lib/bgPayoutTiers';
-import { tierMismatch, carrierScanLine, lastDelivery } from '@/lib/bgTierMismatch';
-import { carrierKey } from '@/lib/carrierQueue';
+import { bgPayoutTiers, reachableTier } from '@/lib/bgPayoutTiers';
+import { underpaidByDelivery, tierEarnedBy, unshippedUnits, tierDueSoon } from '@/lib/bgPriorityWatch';
+import { loadDeliveredAt, commitmentCarrierDelivery } from '@/lib/bgCommitmentDelivery';
+import { tierMismatch, carrierScanLine } from '@/lib/bgTierMismatch';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,19 +20,14 @@ export async function GET() {
     include: {
       orderLinks: {
         include: {
-          order: { select: { id: true, orderNumber: true, platform: true, orderDate: true, trackingNumbers: true, cost: true } },
+          order: { select: { id: true, orderNumber: true, platform: true, orderDate: true, trackingNumbers: true, cost: true, bgPaidAt: true } },
         },
       },
     },
   });
 
   // When the carrier delivered each linked tracking number (lib/carrierPage.ts), for the late-scan line.
-  const numbers = new Set<string>();
-  for (const c of rows) for (const l of c.orderLinks) for (const n of String(l.order.trackingNumbers ?? '').split(',')) if (carrierKey(n)) numbers.add(carrierKey(n));
-  const delivered = numbers.size
-    ? await prisma.carrierDelivery.findMany({ where: { userId: uid, trackingNumber: { in: [...numbers] }, deliveredAt: { not: null } }, select: { trackingNumber: true, deliveredAt: true } })
-    : [];
-  const deliveredAt = new Map(delivered.map(d => [d.trackingNumber, d.deliveredAt as Date]));
+  const deliveredAt = await loadDeliveredAt(uid, rows);
 
   const now = new Date();
   const commitments = rows.map(c => {
@@ -53,14 +49,14 @@ export async function GET() {
     // fulfilled one BG still pays below the tier it earned (only once the sync has alerted on it).
     const tiers = bgPayoutTiers(c.raw);
     const reach = c.status === 'ACTIVE' || c.status === 'PARTIALLY FULFILLED' ? reachableTier(tiers, c.commission, now) : null;
-    const owed = c.tierShortAt && c.fulfilledAt ? underpaidTier(tiers, c.commission, c.fulfilledAt) : null;
     // The last linked delivery is the one BG's fulfilled date waited on. Only known once every tracking number of
     // every linked order has a delivered date, so a partly known set never produces a late-scan line.
-    const linked = new Map<number, string[]>();
-    for (const l of c.orderLinks) {
-      linked.set(l.order.id, String(l.order.trackingNumbers ?? '').split(',').map(carrierKey).filter(Boolean));
-    }
-    const carrierDelivered = lastDelivery([...linked.values()], n => deliveredAt.get(n));
+    const carrierDelivered = commitmentCarrierDelivery(c, deliveredAt);
+    const owed = c.tierShortAt ? underpaidByDelivery(tiers, c.commission, carrierDelivered, c.fulfilledAt) : null;
+    const lateTier = c.payoutLateAt ? tierEarnedBy(tiers, carrierDelivered, c.fulfilledAt) : null;
+    const isOpen = c.status === 'ACTIVE' || c.status === 'PARTIALLY FULFILLED';
+    // Linked units whose order has no tracking number yet count as filled above but have not shipped.
+    const unshipped = isOpen ? unshippedUnits(c.orderLinks) : 0;
     const mm = carrierDelivered && c.fulfilledAt ? tierMismatch({ tiers, deliveredAt: carrierDelivered, scannedAt: c.fulfilledAt, paidCommission: c.commission }) : null;
     const carrierLine = mm?.late && carrierDelivered && c.fulfilledAt ? carrierScanLine(carrierDelivered, c.fulfilledAt) : null;
     return {
@@ -77,6 +73,8 @@ export async function GET() {
       overCommit,
       remaining,
       isShort,
+      unshipped,
+      unshippedUrgent: unshipped > 0 && tierDueSoon(tiers, now),
       expiryDay: c.expiryDay?.toISOString() ?? null,
       price: c.price,
       commission: c.commission,
@@ -93,6 +91,7 @@ export async function GET() {
         unit: owed.price + owed.commission,
         short: (owed.commission - c.commission) * c.fulfilled,
       },
+      payoutLate: lateTier && { label: lateTier.label, since: (carrierDelivered ?? c.fulfilledAt)?.toISOString().slice(0, 10) ?? null },
       carrierLine,
       lastSyncedAt: c.lastSyncedAt.toISOString(),
       orderLinks: c.orderLinks.map(l => ({

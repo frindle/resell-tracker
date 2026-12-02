@@ -90,10 +90,11 @@ export function underpaidTier(tiers: readonly BgTier[], commission: number, fulf
 // How long after BG marks a commitment fulfilled it gets to move the commission before we call it short.
 export const TIER_GRACE_MS = 24 * 60 * 60 * 1000;
 
-export function tierShortText(dealTitle: string, commitmentId: string, paid: number, earned: BgTier, units: number, fulfilledAt: Date): string {
+export function tierShortText(dealTitle: string, commitmentId: string, paid: number, earned: BgTier, units: number, fulfilledAt: Date, carrierDeliveredAt: Date | null = null): string {
   const per = earned.commission - paid;
   const day = fulfilledAt.toISOString().slice(0, 10);
-  return `${dealTitle.slice(0, 60)} (${commitmentId}): BuyingGroup marked it fulfilled ${day}, inside the ${earned.label} deadline, ` +
+  const when = carrierDeliveredAt ? `the carrier delivered it ${carrierDeliveredAt.toISOString().slice(0, 10)}` : `BuyingGroup marked it fulfilled ${day}`;
+  return `${dealTitle.slice(0, 60)} (${commitmentId}): ${when}, inside the ${earned.label} deadline, ` +
     `but pays $${paid.toFixed(2)} commission instead of $${earned.commission.toFixed(2)}. ` +
     `Short $${(per * units).toFixed(2)} on ${units} unit${units === 1 ? '' : 's'}.`;
 }

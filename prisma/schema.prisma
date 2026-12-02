@@ -450,6 +450,7 @@ model BuyingGroupCommitment {
   // was told BG pays less than the tier that date earned.
   fulfilledAt       DateTime?
   tierShortAt       DateTime?
+  payoutLateAt      DateTime? // told once: delivered inside a faster tier but unpaid PAYMENT_LATE_DAYS later (lib/bgPriorityWatch.ts)
   // Unlinked units released before the edit window closes (lib/bgAutoRelease.ts): when the user was warned, and when released.
   autoReleaseWarnedAt DateTime?
   autoReleasedAt      DateTime?

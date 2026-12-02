@@ -4,7 +4,9 @@ import { getCommitments } from '@/lib/buyinggroup';
 import { checkSyncGuard } from '@/lib/bgSyncGuard';
 import { sameTerms, unitPrice, parseCommitmentTerms, commitmentFulfilledAt, type PriceTerms } from '@/lib/bgPriceChange';
 import { repriceCommitmentOrders, notifyPriceChange, worthTelling } from '@/lib/commitmentReprice';
-import { bgPayoutTiers, underpaidTier, tierShortText, TIER_GRACE_MS } from '@/lib/bgPayoutTiers';
+import { bgPayoutTiers, tierShortText, TIER_GRACE_MS } from '@/lib/bgPayoutTiers';
+import { underpaidByDelivery, paymentLate, payoutLateText, type PayoutLate } from '@/lib/bgPriorityWatch';
+import { loadDeliveredAt, commitmentCarrierDelivery } from '@/lib/bgCommitmentDelivery';
 import { sendPushover } from '@/lib/pushover';
 
 // Sync the user's BuyingGroup commitments into our DB. Upserts by
@@ -167,29 +169,50 @@ export async function syncBgCommitments(uid: number): Promise<Response> {
   return Response.json({ synced: upserted, changed, missing: missing.length, repriced: priceChanges.length, tierShort });
 }
 
-// Tiered payouts: a commitment BG marked fulfilled inside a faster tier's deadline should carry that tier's
-// commission within a day. If it still doesn't, tell the user once (lib/bgPayoutTiers.ts).
+// Tiered payouts (lib/bgPayoutTiers.ts, lib/bgPriorityWatch.ts), each told to the user once. The tier is judged on
+// the carrier's delivery date when known, else on when BG marked the commitment fulfilled.
+//  (a) BG marked it fulfilled 24 h ago and pays less than the tier the delivery earned.
+//  (b) it was delivered inside a faster tier and an order carrying it is still unpaid PAYMENT_LATE_DAYS later.
 async function checkTierPayouts(uid: number, now: Date): Promise<number> {
   const rows = await prisma.buyingGroupCommitment.findMany({
-    where: { userId: uid, tierShortAt: null, fulfilledAt: { not: null, lte: new Date(now.getTime() - TIER_GRACE_MS) } },
-    select: { id: true, commitmentId: true, dealTitle: true, commission: true, fulfilled: true, fulfilledAt: true, raw: true },
+    where: { userId: uid, OR: [{ tierShortAt: null }, { payoutLateAt: null }], orderLinks: { some: {} } },
+    select: {
+      id: true, commitmentId: true, dealTitle: true, commission: true, fulfilled: true, fulfilledAt: true, raw: true, tierShortAt: true, payoutLateAt: true,
+      orderLinks: { select: { order: { select: { id: true, trackingNumbers: true, bgPaidAt: true } } } },
+    },
   });
-  const short = rows.flatMap(r => {
-    const earned = underpaidTier(bgPayoutTiers(r.raw), r.commission, r.fulfilledAt!);
-    return earned ? [{ r, earned }] : [];
-  });
-  if (short.length === 0) return 0;
-  const [key, token] = await Promise.all([getSetting(uid, 'pushover_user_key'), getSetting(uid, 'pushover_app_token')]);
-  for (const { r, earned } of short) {
-    const text = tierShortText(r.dealTitle, r.commitmentId, r.commission, earned, r.fulfilled, r.fulfilledAt!);
-    console.log(`[bg/sync-commitments] ${r.commitmentId} tier short: paid ${r.commission.toFixed(2)} earned ${earned.label} ${earned.commission.toFixed(2)}`);
-    if (key?.value && token?.value) {
-      await sendPushover(key.value, token.value, text, 'BuyingGroup paid the wrong tier')
-        .catch(e => console.error('[bg/sync-commitments] tier pushover failed:', String(e).slice(0, 160)));
+  const deliveredAt = await loadDeliveredAt(uid, rows);
+  const graceEnd = now.getTime() - TIER_GRACE_MS;
+  const short: { r: (typeof rows)[number]; earned: NonNullable<ReturnType<typeof underpaidByDelivery>>; carrier: Date | null }[] = [];
+  const late: { r: (typeof rows)[number]; late: PayoutLate }[] = [];
+  for (const r of rows) {
+    const tiers = bgPayoutTiers(r.raw);
+    const carrier = commitmentCarrierDelivery(r, deliveredAt);
+    if (!r.tierShortAt && r.fulfilledAt && r.fulfilledAt.getTime() <= graceEnd) {
+      const earned = underpaidByDelivery(tiers, r.commission, carrier, r.fulfilledAt);
+      if (earned) short.push({ r, earned, carrier });
     }
+    if (!r.payoutLateAt) {
+      const l = paymentLate({ tiers, carrierDeliveredAt: carrier, fulfilledAt: r.fulfilledAt, paidAts: r.orderLinks.map(x => x.order.bgPaidAt), now });
+      if (l) late.push({ r, late: l });
+    }
+  }
+  if (short.length === 0 && late.length === 0) return 0;
+  const [key, token] = await Promise.all([getSetting(uid, 'pushover_user_key'), getSetting(uid, 'pushover_app_token')]);
+  const push = (text: string, title: string) => key?.value && token?.value
+    ? sendPushover(key.value, token.value, text, title).catch(e => console.error('[bg/sync-commitments] tier pushover failed:', String(e).slice(0, 160)))
+    : Promise.resolve();
+  for (const { r, earned, carrier } of short) {
+    console.log(`[bg/sync-commitments] ${r.commitmentId} tier short: paid ${r.commission.toFixed(2)} earned ${earned.label} ${earned.commission.toFixed(2)}`);
+    await push(tierShortText(r.dealTitle, r.commitmentId, r.commission, earned, r.fulfilled, r.fulfilledAt!, carrier), 'BuyingGroup paid the wrong tier');
     await prisma.buyingGroupCommitment.update({ where: { id: r.id }, data: { tierShortAt: now } });
   }
-  return short.length;
+  for (const { r, late: l } of late) {
+    console.log(`[bg/sync-commitments] ${r.commitmentId} payout late: ${l.tier.label} delivered ${l.days} days ago, unpaid`);
+    await push(payoutLateText(r.dealTitle, r.commitmentId, l), 'BuyingGroup has not paid a Priority delivery');
+    await prisma.buyingGroupCommitment.update({ where: { id: r.id }, data: { payoutLateAt: now } });
+  }
+  return short.length + late.length;
 }
 
 function parseUsDate(s: string | null | undefined): Date | null {

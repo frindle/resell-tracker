@@ -14,6 +14,8 @@ type Commitment = {
   overCommit: boolean;
   remaining: number;
   isShort: boolean;
+  unshipped: number;
+  unshippedUrgent: boolean;
   expiryDay: string | null;
   price: number;
   commission: number;
@@ -21,6 +23,7 @@ type Commitment = {
   status: string;
   tier: { label: string; unit: number; deliverBy: string; extra: number } | null;
   tierShort: { label: string; unit: number; short: number } | null;
+  payoutLate: { label: string; since: string | null } | null;
   carrierLine: string | null;
   lastSyncedAt: string;
   orderLinks: Array<{
@@ -118,6 +121,9 @@ export default function CommitmentsPage() {
   const totals = {
     count: filtered.length,
     shortCount: filtered.filter(c => c.isShort).length,
+    shortUnits: filtered.reduce((s, c) => s + (c.isShort ? c.remaining : 0), 0),
+    unshipped: filtered.reduce((s, c) => s + c.unshipped, 0),
+    unshippedUrgent: filtered.some(c => c.unshippedUrgent),
     totalCommittedValue: filtered.reduce((s, c) => s + c.total, 0),
   };
 
@@ -128,7 +134,8 @@ export default function CommitmentsPage() {
           <h1 className="text-2xl font-semibold text-white">BuyingGroup Commitments</h1>
           <p className="text-sm text-gray-400 mt-1">
             {totals.count} {filter} commitments
-            {totals.shortCount > 0 && <span className="text-amber-400 ml-2">· {totals.shortCount} short</span>}
+            {totals.shortCount > 0 && <span className="text-amber-400 ml-2">· {totals.shortCount} short ({totals.shortUnits} unit{totals.shortUnits === 1 ? '' : 's'})</span>}
+            {totals.unshipped > 0 && <span className={`ml-2 ${totals.unshippedUrgent ? 'text-amber-400' : ''}`}>· {totals.unshipped} unit{totals.unshipped === 1 ? '' : 's'} linked but not shipped</span>}
             <span className="ml-2">· {fmtCurrency(totals.totalCommittedValue)} committed</span>
           </p>
         </div>
@@ -230,6 +237,11 @@ export default function CommitmentsPage() {
                   {c.tierShort && (
                     <div className="mt-1 text-xs text-red-400 font-medium">
                       ⚠ Fulfilled inside the {c.tierShort.label} deadline but paid {fmtCurrency(c.price + c.commission)} ea, not {fmtCurrency(c.tierShort.unit)}: short {fmtCurrency(c.tierShort.short)}
+                    </div>
+                  )}
+                  {c.payoutLate && (
+                    <div className="mt-1 text-xs text-red-400 font-medium">
+                      ⚠ Delivered{c.payoutLate.since ? ` ${c.payoutLate.since}` : ''} inside the {c.payoutLate.label} deadline but BuyingGroup has not paid it yet
                     </div>
                   )}
                   {c.overCommit && (
