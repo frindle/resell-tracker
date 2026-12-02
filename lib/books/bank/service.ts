@@ -399,7 +399,14 @@ async function runMatchingInner(userId: number) {
   let costMade = false;
   const noRule = new Set(txnRows.filter(t => t.noRule).map(t => t.id));
   const mappedIds = new Set(mappedAccts.map(a => a.id));
-  const left = txns.filter(t => !sug.has(t.id) && !noRule.has(t.id));
+  // The card's own credit for a debit already linked as a card payment is left to the card_side flag, never ruled (it would post twice).
+  const cardSideIds = new Set<number>();
+  try {
+    const cardAcctIds = new Set(accts.filter(a => a.creditCardId != null).map(a => a.id));
+    const cardCredits = txns.filter(t => t.amountCents > 0 && cardAcctIds.has(t.accountId) && t.matchStatus !== 'matched' && t.matchStatus !== 'ignored');
+    for (const id of (await loadCardSideFlags(userId, cardCredits)).keys()) cardSideIds.add(id);
+  } catch { /* no flags: rules run as before */ }
+  const left = txns.filter(t => !sug.has(t.id) && !noRule.has(t.id) && !cardSideIds.has(t.id));
   const hits = matchRules(left, rules, mappedIds);
   const hitTxn = new Map(txnRows.map(t => [t.id, t]));
   for (const h of hits) {

@@ -40,5 +40,6 @@ export async function loadCardSideFlags(userId: number, credits: CpRow[]): Promi
   const byId = new Map(debits.map(d => [d.id, d]));
   const linked: CpLinked[] = [];
   for (const l of links) { const d = byId.get(l.txnId); if (d && d.amountCents < 0) linked.push({ id: d.id, cardAccountId: l.refId, postedDate: d.postedDate, amountCents: -d.amountCents }); }
-  return cardSideOfPayments(credits, linked);
+  const accts = await prisma.bankAccount.findMany({ where: { userId }, select: { id: true, creditCardId: true } });
+  return cardSideOfPayments(credits, linked, accts);
 }

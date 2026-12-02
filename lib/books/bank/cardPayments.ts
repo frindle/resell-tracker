@@ -17,22 +17,30 @@ export type CpLinked = { id: number; cardAccountId: number; postedDate: string; 
 export const cardAccountIdOf = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : null);
 
 /** Words in a debit description that say it is a payment (a store purchase from a card-named shop has none). */
-const PAY_WORDS = new Set(['payment', 'payments', 'pymt', 'pmt', 'pay', 'autopay', 'epay', 'ach']);
+// Bare "pay"/"ach" are left out: "AMAZON PAY", "APPLE PAY" are wallets, not a card payment.
+const PAY_WORDS = new Set(['payment', 'payments', 'pymt', 'pmt', 'autopay', 'epay']);
 const saysPayment = (toks: Set<string>) => [...toks].some(w => PAY_WORDS.has(w));
+
+/** Two BankAccounts mapped to the same credit card are one card: a key equal for both. Unmapped accounts key by account id. */
+const cardKeyOf = (accounts: { id: number; creditCardId: number | null }[]) => {
+  const m = new Map(accounts.map(a => [a.id, a.creditCardId]));
+  return (accountId: number) => { const c = m.get(accountId); return c != null ? `card:${c}` : `acct:${accountId}`; };
+};
 
 /**
  * Credits on a card account that look like the card side of a debit already linked as a card payment to that card
  * (same amount, within TRANSFER_DAYS). credit id -> that debit's id. Each debit is claimed by its closest credit once.
  * A flag only: nothing is linked.
  */
-export function cardSideOfPayments(credits: CpRow[], linked: CpLinked[]): Map<number, number> {
+export function cardSideOfPayments(credits: CpRow[], linked: CpLinked[], accounts: { id: number; creditCardId: number | null }[] = []): Map<number, number> {
+  const same = cardKeyOf(accounts);
   const out = new Map<number, number>();
   const used = new Set<number>();
   for (const c of credits) {
     if (c.amountCents <= 0) continue;
     let best: CpLinked | null = null, bestDays = Infinity;
     for (const l of linked) {
-      if (used.has(l.id) || l.cardAccountId !== c.accountId || l.amountCents !== c.amountCents) continue;
+      if (used.has(l.id) || same(l.cardAccountId) !== same(c.accountId) || l.amountCents !== c.amountCents) continue;
       const d = Math.abs(dayDiff(l.postedDate, c.postedDate));
       if (d <= TRANSFER_DAYS && d < bestDays) { best = l; bestDays = d; }
     }
@@ -86,8 +94,9 @@ export function suggestCardPayments(input: { rows: CpRow[]; accounts: CpAccount[
     const k = normDesc(l.description);
     if (k) (learned.get(k) ?? learned.set(k, new Set()).get(k)!).add(l.cardAccountId);
   }
-  const first = new Map<number, string>();
-  for (const r of input.cardRows) if (!first.has(r.accountId) || r.postedDate < first.get(r.accountId)!) first.set(r.accountId, r.postedDate);
+  const same = cardKeyOf(input.accounts);
+  const first = new Map<string, string>();
+  for (const r of input.cardRows) { const k = same(r.accountId); if (!first.has(k) || r.postedDate < first.get(k)!) first.set(k, r.postedDate); }
 
   for (const t of input.rows) {
     if (t.amountCents >= 0 || byId.get(t.accountId)?.creditCardId != null) continue;
@@ -102,8 +111,8 @@ export function suggestCardPayments(input: { rows: CpRow[]; accounts: CpAccount[
     }
     if (card == null) continue;
     const abs = Math.abs(t.amountCents);
-    if (input.cardRows.some(r => r.accountId === card && r.open && r.amountCents === abs && Math.abs(dayDiff(t.postedDate, r.postedDate)) <= TRANSFER_DAYS)) continue;
-    const f = first.get(card);
+    if (input.cardRows.some(r => same(r.accountId) === same(card) && r.open && r.amountCents === abs && Math.abs(dayDiff(t.postedDate, r.postedDate)) <= TRANSFER_DAYS)) continue;
+    const f = first.get(same(card));
     out.set(t.id, { suggestion: { kind: 'card_payment', accountId: card, before: f != null && dayDiff(t.postedDate, f) > TRANSFER_DAYS }, learned: isLearned });
   }
   return out;

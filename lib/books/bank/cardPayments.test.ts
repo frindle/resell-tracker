@@ -150,3 +150,34 @@ test('card payment: pending, before go-live, a credit, a card-account row, or a 
   assert.equal(post([row(10, 2, '2027-02-04', -30000)], 3).length, 0);
   assert.equal(post([row(10, 1, '2027-02-04', -30000)], 4).length, 0);
 });
+
+test('two accounts mapped to the same card: the late credit on the second account is flagged', () => {
+  const accts = [{ id: 2, creditCardId: 7 }, { id: 9, creditCardId: 7 }, { id: 3, creditCardId: 8 }];
+  const linked = [{ id: 10, cardAccountId: 2, postedDate: '2027-02-10', amountCents: 50000 }];
+  const credit = { id: 20, accountId: 9, postedDate: '2027-02-12', amountCents: 50000, description: 'PAYMENT THANK YOU' };
+  assert.equal(cardSideOfPayments([credit], linked).size, 0); // no mapping given: by account id
+  assert.deepEqual([...cardSideOfPayments([credit], linked, accts)], [[20, 10]]);
+  assert.equal(cardSideOfPayments([{ ...credit, accountId: 3 }], linked, accts).size, 0); // another card
+});
+
+test('two accounts mapped to the same card: an open credit on either blocks the suggestion, history is per card', () => {
+  const accts: CpAccount[] = [...accounts, { id: 9, creditCardId: 7, names: ['Account 3333'] }];
+  const open: CpCardRow = { accountId: 9, postedDate: '2027-02-11', amountCents: 50000, open: true };
+  const learned = [{ description: 'online pmt acme', cardAccountId: 2 }];
+  const m = suggestCardPayments({ rows: [pay(10, '2027-02-10', 'ONLINE PMT ACME')], accounts: accts, cardRows: cardRows('2027-03-01', [open]), learned });
+  assert.equal(m.size, 0);
+  // the other account's older row means the payment is not before the card's history
+  const older: CpCardRow = { accountId: 9, postedDate: '2027-02-09', amountCents: -100, open: false };
+  const p = suggestCardPayments({ rows: [pay(10, '2027-02-10', 'ONLINE PMT ACME')], accounts: accts, cardRows: cardRows('2027-03-01', [older]), learned }).get(10)!;
+  assert.equal(p.suggestion.before, false);
+});
+
+test('wallet debits (AMAZON PAY, APPLE PAY) are not card payments; real payment words still are', () => {
+  const accts: CpAccount[] = [{ id: 1, creditCardId: null, names: ['Checking'] }, { id: 2, creditCardId: 7, names: ['Amazon Prime Visa'] }, { id: 3, creditCardId: 8, names: ['Apple Card'] }];
+  const go = (d: string) => suggestCardPayments({ rows: [pay(10, '2027-02-10', d)], accounts: accts, cardRows: [{ accountId: 2, postedDate: '2027-03-01', amountCents: -1, open: false }], learned: [] });
+  assert.equal(go('AMAZON PAY').size, 0);
+  assert.equal(go('APPLE PAY').size, 0);
+  assert.equal(go('AMAZON ACH').size, 0);
+  assert.equal(go('AMAZON VISA PAYMENT').get(10)?.suggestion.accountId, 2);
+  assert.equal(go('AMAZON EPAY').get(10)?.suggestion.accountId, 2);
+});
