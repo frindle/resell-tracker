@@ -36,6 +36,15 @@ export async function GET(req: NextRequest) {
     const label = labeller(await prisma.creditCard.findMany({ where: { userId }, select: { id: true, name: true, last4: true } }));
     const peerOf = new Map(peerRows.map(p => [p.id, { accountName: label(p.account), postedDate: p.postedDate }]));
     // The orders a suggestion or a link names, so the row can say which order it is (shop, number, date, items, total).
+    // The card account a card payment (suggested or linked) names.
+    const cardIds = new Set<number>();
+    for (const r of rows) {
+      const sg = parse(r.suggestion) as { kind?: string; accountId?: number } | null;
+      if (sg?.kind === 'card_payment' && typeof sg.accountId === 'number') cardIds.add(sg.accountId);
+      for (const l of r.links) if (l.kind === 'card_payment') cardIds.add(l.refId);
+    }
+    const cardAccts = cardIds.size === 0 ? [] : await prisma.bankAccount.findMany({ where: { userId, id: { in: [...cardIds] } }, select: { id: true, name: true, last4: true, creditCardId: true } });
+    const cardNameOf = new Map(cardAccts.map(a => [a.id, label(a)]));
     const allOrderIds = new Set<number>();
     for (const r of rows) for (const id of orderIdsOf(parse(r.suggestion), r.links)) allOrderIds.add(id);
     const orderRows = allOrderIds.size === 0 ? [] : await prisma.order.findMany({
@@ -53,6 +62,8 @@ export async function GET(req: NextRequest) {
       const sg = suggestion as { kind?: string; txnId?: number } | null;
       if (typeof sg?.txnId === 'number' && peerOf.has(sg.txnId)) peers[sg.txnId] = peerOf.get(sg.txnId)!;
       for (const l of r.links) if (PEER_LINKS.has(l.kind) && peerOf.has(l.refId)) peers[l.refId] = peerOf.get(l.refId)!;
+      const cards: Record<number, string> = {};
+      for (const id of cardIds) if (cardNameOf.has(id) && (r.links.some(l => l.kind === 'card_payment' && l.refId === id) || (suggestion as { accountId?: number } | null)?.accountId === id)) cards[id] = cardNameOf.get(id)!;
       const orders: Record<number, NonNullable<ReturnType<typeof orderOf.get>>> = {};
       for (const id of orderIdsOf(suggestion, r.links)) { const o = orderOf.get(id); if (o) orders[id] = o; }
       return {
@@ -61,7 +72,7 @@ export async function GET(req: NextRequest) {
         mapped: r.account.creditCardId != null || r.account.ledgerAccountId != null,
         depositable: r.account.ledgerAccountId != null && r.account.creditCardId == null,
         bloom: r.bloomEntryId != null ? { entryId: r.bloomEntryId, linked: r.bloomLinked, receiptDone: r.bloomReceiptDone, note: r.bloomNote } : null,
-        links: r.links.map(l => ({ id: l.id, kind: l.kind, refId: l.refId, amountCents: l.amountCents, note: l.note, matchedBy: l.matchedBy })), suggestion, peers, orders,
+        links: r.links.map(l => ({ id: l.id, kind: l.kind, refId: l.refId, amountCents: l.amountCents, note: l.note, matchedBy: l.matchedBy })), suggestion, peers, orders, cards,
         amountChanged: linksOffAmount(r, r.links),
       };
     }));

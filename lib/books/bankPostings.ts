@@ -2,7 +2,7 @@
 //
 // The one rule that prevents double counting: orders, costs, the tally and the opening post their own entries.
 // A bank row linked to one of them posts nothing for that part. A row posts only what no other source covers:
-//   - transfers between the user's own accounts (and to/from an unmapped personal account),
+//   - transfers between the user's own accounts (and to/from an unmapped personal account), and a card payment with no card-side row (as a transfer to that card),
 //   - personal spending (owner draw / contribution),
 //   - the pre-go-live case: a charge for an order dated before go-live (the opening card balance did not include it),
 //   - credits that clear cashback receivables (card: Dr card, Cr the receivable; portal: Dr cash, Cr 1310),
@@ -97,6 +97,15 @@ export function desiredBankEntries(input: {
       const lines = transferLines(row, other, accts, l.amountCents);
       if (!lines) continue;
       out.push({ sourceKey: `bank:${row.id}`, date, memo: `Transfer, ${row.description}`, source: 'bank', lines });
+    }
+
+    // Card payment with no card-side row: posts as a transfer to that card (a synthetic row on the card account, the other way).
+    for (const l of links.filter(x => x.kind === 'card_payment')) {
+      const card = accts.get(l.refId);
+      if (!card || card.creditCardId == null || accts.get(row.accountId)?.creditCardId != null || row.amountCents >= 0) continue;
+      const lines = transferLines(row, { id: 0, accountId: card.id, postedDate: row.postedDate, amountCents: -row.amountCents, pending: false, description: '' }, accts, l.amountCents);
+      if (!lines) continue;
+      out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Card payment, ${row.description}`, source: 'bank', lines });
     }
 
     // Personal: on a mapped account only. A debit is a draw, a credit is a contribution.

@@ -2,7 +2,7 @@
 // Pure, so the table row and the review card share one list (and the keyboard can pick the nth option).
 
 export type Suggestion =
-  | { kind: 'transfer'; txnId: number } | { kind: 'order'; orderIds: number[]; late?: boolean } | { kind: 'darkbloom_cost'; orderIds: number[]; exact: boolean } | { kind: 'personal_order'; orderIds: number[]; numbers: (string | null)[]; exact: boolean }
+  | { kind: 'transfer'; txnId: number } | { kind: 'card_payment'; accountId: number; before: boolean } | { kind: 'card_side'; paymentTxnId: number } | { kind: 'order'; orderIds: number[]; late?: boolean } | { kind: 'darkbloom_cost'; orderIds: number[]; exact: boolean } | { kind: 'personal_order'; orderIds: number[]; numbers: (string | null)[]; exact: boolean }
   | { kind: 'split'; orderId: number; subsets: number[][]; amounts: Record<string, number> }
   | { kind: 'receipt_split'; orderId: number; orderCents: number; personalCents: number; certain: boolean; from: 'total' | 'warehouse' }
   | { kind: 'refund'; returns: { returnId: number; orderId: number; partial?: boolean }[] }
@@ -88,7 +88,7 @@ export function acceptOptions(sg: Suggestion | null | undefined, fmt: (cents: nu
         : [{ key: 'one', label: `Accept ${sg.options[0].parts.length} order${sg.options[0].parts.length === 1 ? '' : 's'}${bonusText(sg.options[0].bonusCents, fmt)}`, body: plain }];
     case 'personal_like':
       return [{ key: 'one', label: 'Accept as personal', body: plain }];
-    case 'transfer': case 'pair':
+    case 'transfer': case 'pair': case 'card_payment':
       return [{ key: 'one', label: 'Accept', body: plain }];
     default:
       // A kind this build does not know (a newer one saved by another build): no buttons, rather than a page that fails.
@@ -96,10 +96,11 @@ export function acceptOptions(sg: Suggestion | null | undefined, fmt: (cents: nu
   }
 }
 
-/** "#12" is an order id, "r#7" a return id, "t#407" a bank row to pair as a transfer, anything else an order number. */
+/** "#12" is an order id, "r#7" a return id, "t#407" a bank row to pair as a transfer, "card:12" a card account the row paid (no row on its side), anything else an order number. */
 export function linkBody(v: string): Record<string, unknown> {
   const x = v.trim();
   const tr = /^t#(\d+)$/i.exec(x); if (tr) return { action: 'transfer', partnerId: Number(tr[1]) };
+  const cp = /^card:(\d+)$/i.exec(x); if (cp) return { action: 'card_payment', cardAccountId: Number(cp[1]) };
   const r = /^r#(\d+)$/i.exec(x); if (r) return { action: 'link', returnId: Number(r[1]) };
   const o = /^#(\d+)$/.exec(x); if (o) return { action: 'link', orderId: Number(o[1]) };
   return { action: 'link', orderNumber: x };

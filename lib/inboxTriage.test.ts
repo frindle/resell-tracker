@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { senderDomain, redactForTriage, parseTriageResult, matchesIgnoreRule, normalizeDomain, safeIgnoreRule, cleanRuleSubject, planAutoTriage, isPendingRow, submitErrorKind, submitStep, cutChars, triageRef, triageDigestLine, TRIAGE_SYSTEM, dataUnused, triageCandidates, recognizedIds, triageGroup, safeIngestKind } from './inboxTriage.ts';
+import { senderDomain, redactForTriage, parseTriageResult, matchesIgnoreRule, normalizeDomain, safeIgnoreRule, cleanRuleSubject, planAutoTriage, isPendingRow, submitErrorKind, submitStep, cutChars, triageRef, triageDigestLine, TRIAGE_SYSTEM, dataUnused, triageCandidates, recognizedIds, triageGroup, safeIngestKind, guardRefund } from './inboxTriage.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 import { lineLooksPrivate, MAX_LINE_CHARS } from './digestPrivate.ts';
 
@@ -454,8 +454,18 @@ test('dataUnused: each payload a consumer reads makes the row used, and so does 
   assert.equal(dataUnused(egift), false);
 });
 
-test('dataUnused: only kind other can be unused', () => {
-  for (const kind of ['ordered', 'shipped', 'delivered', 'cancelled', 'refund', 'delayed', 'payment'] as const) assert.equal(dataUnused(parsedRow({ kind })), false, kind);
+test('dataUnused: only kinds other and refund can be unused', () => {
+  for (const kind of ['ordered', 'shipped', 'delivered', 'cancelled', 'delayed', 'payment'] as const) assert.equal(dataUnused(parsedRow({ kind })), false, kind);
+});
+
+test('dataUnused: a refund the import only holds for a person is unused, one with a payload is not', () => {
+  const refund = parsedRow({ kind: 'refund', platform: 'Walmart', subject: 'Your refund has been issued', from: 'help@walmart.example.test' });
+  assert.equal(dataUnused(refund), true);
+  assert.equal(dataUnused({ ...refund, amazonReturnEvent: {} as never }), false);
+  assert.equal(dataUnused({ ...refund, returnLabel: {} as never }), false);
+  const cache = new Map<string, ParsedEmailOrder | null>([['refund', refund], ['order', parsedRow({ kind: 'ordered' })]]);
+  assert.deepEqual(triageCandidates(cache), ['refund']);
+  assert.deepEqual(recognizedIds(cache), ['order']);
 });
 
 test('triage candidates: unrecognized mail and unused rows, once each; recognized ids leave the unused rows out', () => {
@@ -482,6 +492,36 @@ test('the prompt names the matched store for an unused row, and carries no order
   // Only a plain platform name goes in the note.
   assert.ok(!redactForTriage({ ...m, matchedPlatform: 'Sam <sam@home.example.test>' }).includes('Note:'));
   assert.ok(!redactForTriage({ ...m, matchedPlatform: 'Unknown' }).includes('Note:'));
+});
+
+test('the prompt says a refund is money to keep, with the store when its name is plain', () => {
+  const m = { fromDomain: 'walmart.example.test', subject: 'Your refund has been issued', text: 'We refunded $24.99 for order 2000123-45678901.' };
+  const out = redactForTriage({ ...m, matchedPlatform: 'Walmart', matchedKind: 'refund' });
+  assert.ok(out.includes('\nNote: The app read this as Walmart refund mail but nothing records it.'));
+  assert.ok(out.includes('never "ignore"'));
+  assert.ok(!out.includes('order mail but reads nothing'));
+  assert.ok(!out.includes('45678901'));
+  const noStore = redactForTriage({ ...m, matchedPlatform: 'Sam <sam@home.example.test>', matchedKind: 'refund' });
+  assert.ok(noStore.includes('Note: The app read this as refund mail'));
+  assert.ok(!noStore.includes('sam@'));
+  // Another kind keeps the order-mail note.
+  assert.ok(redactForTriage({ ...m, matchedPlatform: 'Walmart', matchedKind: 'other' }).includes('Walmart order mail but reads nothing'));
+});
+
+test('guardRefund: an ignore answer for a refund becomes review with no rule; everything else is unchanged', () => {
+  const ignore = { category: 'marketing' as const, recommend: 'ignore' as const, reason: 'Looks like a notice', ignoreRule: { fromDomain: 'walmart.example.test', subjectContains: 'refund' }, ingestKind: null, fields: {} };
+  const g = guardRefund(ignore, 'refund');
+  assert.equal(g.recommend, 'review');
+  assert.equal(g.ignoreRule, null);
+  assert.equal(g.reason, 'Refund mail kept for review. Looks like a notice');
+  assert.ok(guardRefund({ ...ignore, reason: 'x'.repeat(200) }, 'refund').reason.length <= 200);
+  assert.equal(guardRefund(ignore, 'other'), ignore);
+  assert.equal(guardRefund(ignore, undefined), ignore);
+  assert.equal(guardRefund(ignore, null), ignore);
+  const ingest = { ...ignore, recommend: 'ingest' as const, ignoreRule: null, ingestKind: 'refund' };
+  assert.equal(guardRefund(ingest, 'refund'), ingest);
+  // A guarded row is a pending review row, and the auto plan leaves it for a person.
+  assert.equal(planAutoTriage([{ id: 1, status: 'done', decision: null, ...g }] as never, []).decisions.length, 0);
 });
 
 test('triageGroup: the platform, else the buying group, else other; always a plain lowercase name', () => {

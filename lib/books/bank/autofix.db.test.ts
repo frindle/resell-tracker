@@ -149,3 +149,20 @@ test('precedent: same text but a far amount stays open; a near amount links Pers
   assert.equal(await prisma.bankMatch.count({ where: { txnId: far.id } }), 0);
   assert.notEqual((await prisma.bankTransaction.findUniqueOrThrow({ where: { id: far.id } })).matchStatus, 'matched');
 });
+
+test('precedent: a card payment the user once marked Personal is suggested as a card payment, never linked Personal or personal_like', async () => {
+  const w = await world('precard');
+  const checking = await prisma.bankAccount.create({ data: { userId: w.userId, provider: 'ofx', providerAccountId: 'ofx:precard-chk', name: 'Checking', last4: '9999' } });
+  const mk = (cents: number, date: string, desc: string, n: number) => prisma.bankTransaction.create({ data: { userId: w.userId, bankAccountId: checking.id, providerTxnId: `precard-chk-${n}`, source: 'ofx', postedDate: date, amountCents: cents, description: desc } });
+  for (const n of [1, 2]) {
+    const r = await mk(-70000, '2027-01-10', `TEST CARD PAYMENT ${n}`, n);
+    await prisma.bankMatch.create({ data: { userId: w.userId, txnId: r.id, kind: 'personal', refId: 0, amountCents: 70000, matchedBy: 'user' } });
+    await prisma.bankTransaction.update({ where: { id: r.id }, data: { matchStatus: 'matched' } });
+  }
+  const pay = await mk(-70000, '2027-02-05', 'TEST CARD PAYMENT 77', 3);
+  await svc.runMatching(w.userId);
+  assert.equal(await prisma.bankMatch.count({ where: { txnId: pay.id } }), 0);
+  const after = await prisma.bankTransaction.findUniqueOrThrow({ where: { id: pay.id } });
+  assert.equal(after.matchStatus, 'suggested');
+  assert.equal(JSON.parse(after.suggestion ?? '{}').kind, 'card_payment');
+});
