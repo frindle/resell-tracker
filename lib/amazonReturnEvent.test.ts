@@ -90,6 +90,13 @@ test('a rejected return is never moved', () => {
   assert.deepEqual(planReturnEvent(ev(), [row({ status: 'rejected' })]), { do: 'none' });
 });
 
+test('a cancelled return is not reopened by a re-read, but real progress still moves it', () => {
+  assert.deepEqual(planReturnEvent(ev(), [row({ status: 'cancelled' })]), { do: 'none' });
+  assert.deepEqual(planReturnEvent(ev({ kind: 'dropoff', refundAmount: null }), [row({ status: 'cancelled' })]), { do: 'none' });
+  const p = planReturnEvent(ev({ kind: 'refunded', refundAmount: 20.58 }), [row({ status: 'cancelled' })]);
+  assert.equal(p.do === 'update' && p.data.status, 'refunded');
+});
+
 // The same email twice through the database layer, with an in-memory store.
 function memory() {
   const rows: (ExistingReturn & { orderId: number })[] = [];

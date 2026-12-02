@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { returnStage, leastAdvancedOpenStage, RETURN_STATUS_LABELS, RETURN_STAGE_LABELS } from './returnStatus.ts';
+import { returnStage, leastAdvancedOpenStage, hasOpenReturns, isFullyReturned, isReturnStatus, RETURN_STATUS_LABELS, RETURN_STAGE_LABELS } from './returnStatus.ts';
 
 test('requested with no label is pending', () => {
   assert.equal(returnStage({ status: 'requested' }), 'pending');
@@ -35,6 +35,20 @@ test('least advanced open stage ignores refunded and rejected', () => {
   assert.equal(leastAdvancedOpenStage(['processed', 'pending']), 'pending');
   assert.equal(leastAdvancedOpenStage(['refunded', 'rejected']), null);
   assert.equal(leastAdvancedOpenStage([]), null);
+});
+
+test('cancelled is its own closed stage, label or not, and is never open', () => {
+  assert.equal(returnStage({ status: 'cancelled', returnTracking: 'TRK-TEST-1' }, { hasLabelPdf: true }), 'cancelled');
+  assert.equal(RETURN_STATUS_LABELS.cancelled, 'Return not needed');
+  assert.equal(RETURN_STAGE_LABELS.cancelled, 'Return not needed');
+  assert.equal(leastAdvancedOpenStage(['cancelled']), null);
+  assert.equal(hasOpenReturns([{ status: 'cancelled' }]), false);
+  assert.ok(isReturnStatus('cancelled'));
+});
+
+test('a cancelled return counts no units and no cost', () => {
+  assert.equal(isFullyReturned([{ quantity: 1, status: 'cancelled' }], [1]), false);
+  assert.equal(isFullyReturned([{ quantity: 1, status: 'cancelled' }, { quantity: 1, status: 'requested' }], [1]), true);
 });
 
 test('labels', () => {

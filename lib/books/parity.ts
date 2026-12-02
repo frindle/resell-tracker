@@ -53,7 +53,7 @@ export function parityCheck(orders: OrderForBooks[], lines: LedgerLineRow[], goL
     const s = statsFor(o);
     const expected = -cents(s.profit);
     const settled = st.sold || st.lost;
-    const returnsOpen = o.returns.some(r => r.status !== 'rejected' && r.status !== 'refunded');
+    const returnsOpen = o.returns.some(r => r.status !== 'rejected' && r.status !== 'refunded' && r.status !== 'cancelled');
     let status: ParityStatus;
     let note = '';
     if (!settled) { status = 'timing'; note = 'not sold yet: analytics counts the cost now, the books carry it as inventory'; }
