@@ -2,7 +2,7 @@
 // Split out of lib/orderReturns.ts (which imports prisma) so client
 // components can share the same definitions instead of duplicating them.
 
-export const RETURN_STATUSES = ['requested', 'in_transit', 'received', 'refunded', 'rejected'] as const;
+export const RETURN_STATUSES = ['requested', 'in_transit', 'received', 'refunded', 'rejected', 'cancelled'] as const;
 export type ReturnStatus = typeof RETURN_STATUSES[number];
 
 export const RETURN_STATUS_LABELS: Record<ReturnStatus, string> = {
@@ -11,11 +11,12 @@ export const RETURN_STATUS_LABELS: Record<ReturnStatus, string> = {
   received: 'Processed',
   refunded: 'Refunded',
   rejected: 'Rejected by group (in transit back)',
+  cancelled: 'Return not needed',
 };
 
 // Display stage, derived from the stored status plus whether a return label exists.
 // No stored status of its own: 'label_sent' only splits `requested`.
-export const RETURN_STAGES = ['pending', 'label_sent', 'en_route', 'processed', 'refunded', 'rejected'] as const;
+export const RETURN_STAGES = ['pending', 'label_sent', 'en_route', 'processed', 'refunded', 'rejected', 'cancelled'] as const;
 export type ReturnStage = typeof RETURN_STAGES[number];
 
 export const RETURN_STAGE_LABELS: Record<ReturnStage, string> = {
@@ -25,6 +26,7 @@ export const RETURN_STAGE_LABELS: Record<ReturnStage, string> = {
   processed: 'Processed',
   refunded: 'Refunded',
   rejected: RETURN_STATUS_LABELS.rejected,
+  cancelled: RETURN_STATUS_LABELS.cancelled,
 };
 
 /**
@@ -44,6 +46,7 @@ export function returnStage(
     case 'received': return 'processed';
     case 'refunded': return 'refunded';
     case 'rejected': return 'rejected';
+    case 'cancelled': return 'cancelled';
     default: return (r.returnTracking ?? '').trim() !== '' || ctx.hasLabelPdf ? 'label_sent' : 'pending';
   }
 }
@@ -61,7 +64,7 @@ export function isReturnStatus(s: string): s is ReturnStatus {
   return (RETURN_STATUSES as readonly string[]).includes(s);
 }
 
-/** Still in flight — the order needs attention. Excludes both terminal states. */
+/** Still in flight — the order needs attention. Excludes the terminal states (refunded, rejected, cancelled). */
 export const OPEN_RETURN_STATUSES: readonly string[] = ['requested', 'in_transit', 'received'];
 
 export function hasOpenReturns(returns: Array<{ status: string }>): boolean {
@@ -78,9 +81,11 @@ export function hasOpenReturns(returns: Array<{ status: string }>): boolean {
  * order, whose synthetic whole-order line is 1 unit (see getReturnableLines).
  */
 export function isFullyReturned(
-  returns: Array<{ quantity: number }>,
+  allReturns: Array<{ quantity: number; status?: string }>,
   lineQuantities: number[],
 ): boolean {
+  // A cancelled return never happened: its units are still sold.
+  const returns = allReturns.filter(r => r.status !== 'cancelled');
   if (returns.length === 0) return false;
   const total = lineQuantities.length ? lineQuantities.reduce((a, b) => a + b, 0) : 1;
   return returns.reduce((s, r) => s + r.quantity, 0) >= total;

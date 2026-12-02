@@ -10,6 +10,7 @@ export function clampedReturns(
   bfmrLinks: { id: number; quantity: number }[],
   commitmentLinks: { id: number; quantity: number }[],
 ): ReturnForBooks[] {
+  returns = returns.filter(r => r.status !== 'cancelled'); // a cancelled return never happened
   const lines = [
     ...bfmrLinks.map(l => ({ key: `bfmr:${l.id}`, quantity: l.quantity })),
     ...commitmentLinks.map(l => ({ key: `commit:${l.id}`, quantity: l.quantity })),

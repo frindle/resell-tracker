@@ -48,7 +48,7 @@ export function returnedCostFor(
   perUnitCost: number,
 ): number {
   const total = returns.reduce((sum, r) => {
-    if (r.status === 'rejected') return sum;
+    if (r.status === 'rejected' || r.status === 'cancelled') return sum; // cancelled: the return never happened
     if (r.refundAmount != null) return sum + r.refundAmount;
     return sum + perUnitCost * r.quantity;
   }, 0);
@@ -91,7 +91,7 @@ export async function getReturnableLines(orderId: number): Promise<ReturnableLin
       orderBy: { id: 'asc' },
     }),
     prisma.orderReturn.findMany({
-      where: { orderId },
+      where: { orderId, status: { not: 'cancelled' } },
       select: { bfmrLinkId: true, commitmentLinkId: true, quantity: true },
     }),
     prisma.order.findUnique({
@@ -147,7 +147,7 @@ export async function getReturnableLines(orderId: number): Promise<ReturnableLin
 export async function returnedUnitsByLine(orderId: number): Promise<Map<string, number>> {
   const [returns, order] = await Promise.all([
     prisma.orderReturn.findMany({
-      where: { orderId },
+      where: { orderId, status: { not: 'cancelled' } },
       select: {
         bfmrLinkId: true, commitmentLinkId: true, quantity: true, source: true,
         status: true, refundAmount: true, returnTracking: true, notes: true, receivedAt: true, refundedAt: true,
@@ -187,7 +187,7 @@ export async function recalcReturnedCost(orderId: number): Promise<number> {
       where: { id: orderId },
       select: { cost: true, shippingCost: true, insuranceCost: true, locked: true },
     }),
-    prisma.orderReturn.findMany({ where: { orderId }, orderBy: { id: 'asc' } }),
+    prisma.orderReturn.findMany({ where: { orderId, status: { not: 'cancelled' } }, orderBy: { id: 'asc' } }),
     getReturnableLines(orderId),
   ]);
   if (!order) return 0;
@@ -237,7 +237,7 @@ export async function recalcAfterReturnChange(orderId: number) {
   // for exactly this reason; zero it instead, since returnedCost now carries
   // the money. Deleting the return does not restore the old figure.
   if (bfmrCount === 0 && commitCount === 0) {
-    const returns = await prisma.orderReturn.findMany({ where: { orderId }, select: { quantity: true } });
+    const returns = await prisma.orderReturn.findMany({ where: { orderId }, select: { quantity: true, status: true } });
     if (isFullyReturned(returns, [])) {
       await prisma.order.updateMany({ where: { id: orderId, locked: false, salePrice: { not: 0 } }, data: { salePrice: 0 } });
     }

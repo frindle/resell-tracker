@@ -35,6 +35,57 @@ async function candidateOrders(userId: number, task: BgTask): Promise<MatchableO
   }));
 }
 
+/**
+ * BG keeps the unit, so a retailer return another source opened for it (a retailer email, a person) is not needed.
+ * Return rows still at `requested` (nothing shipped, received or refunded) that no BG task made become
+ * `cancelled`, oldest first, up to the units BG kept (one accepted task per unit). On an order with several
+ * lines a row is closed only when it sits on a line that carries the task's SKU. Never touches a locked order.
+ * A second run finds no `requested` row left to close.
+ */
+async function closeUnneededReturns(userId: number, orderId: number, task: BgTask): Promise<void> {
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { userId: true, locked: true } });
+  if (!order || order.userId !== userId || order.locked) return;
+  const rows = await prisma.orderReturn.findMany({
+    where: { orderId, status: 'requested', OR: [{ source: null }, { source: { not: 'bg' } }] },
+    select: { id: true, quantity: true, notes: true, commitmentLinkId: true },
+    orderBy: { id: 'asc' },
+  });
+  if (!rows.length) return;
+  const lines = await getReturnableLines(orderId);
+  let tied: number[] | null = null; // null: a single line, every row is on it
+  if (lines.length > 1) {
+    const links = task.sku
+      ? await prisma.orderCommitmentLink.findMany({ where: { orderId, commitment: { itemId: task.sku } }, select: { id: true } })
+      : [];
+    tied = links.map(l => l.id);
+  }
+  const line = `BG accepted the unit (${task.status.replace(/_/g, ' ').toLowerCase()}); return not needed.`;
+  // BG makes one task per unit, so the units it kept are the accepted tasks matched to this order (on the task's SKU
+  // when the order has several lines), less the returns already closed. Counting every run lets a 2-unit return row
+  // close once its second task arrives, and a repeat run finds nothing left.
+  const kept = await prisma.bgReturnTask.count({
+    where: { userId, orderId, effect: { not: null }, ...(tied ? { sku: task.sku } : {}) },
+  });
+  const closed = await prisma.orderReturn.aggregate({
+    where: { orderId, status: 'cancelled', OR: [{ source: null }, { source: { not: 'bg' } }], ...(tied ? { commitmentLinkId: { in: tied } } : {}) },
+    _sum: { quantity: true },
+  });
+  let left = kept - (closed._sum.quantity ?? 0);
+  let changed = false;
+  for (const r of rows) {
+    if (left <= 0) break;
+    if (tied && (r.commitmentLinkId == null || !tied.includes(r.commitmentLinkId))) continue;
+    if (r.quantity > left) continue;
+    await prisma.orderReturn.update({
+      where: { id: r.id },
+      data: { status: 'cancelled', notes: [r.notes, line].filter(Boolean).join('\n') },
+    });
+    left -= r.quantity;
+    changed = true;
+  }
+  if (changed) await recalcAfterReturnChange(orderId);
+}
+
 /** Saves one parsed task and keeps the order's return row in step. Returns what happened, for the log. */
 export async function applyTask(userId: number, task: BgTask): Promise<'return' | 'accepted' | 'void' | 'other' | 'unmatched'> {
   const kind = classifyTask(task);
@@ -73,6 +124,7 @@ export async function applyTask(userId: number, task: BgTask): Promise<'return' 
     if (existing && !existing.order.locked && existing.order.returnedCost === 0 && isUntouchedSyncRow(existing)) {
       await prisma.orderReturn.delete({ where: { id: existing.id } });
     }
+    if (kind.kind === 'accepted' && m) await closeUnneededReturns(userId, m.orderId, task);
     return m || kind.kind !== 'accepted' ? kind.kind : 'unmatched';
   }
   if (!m) return 'unmatched';
