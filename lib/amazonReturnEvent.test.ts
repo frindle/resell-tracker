@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseAmazonReturnEvent, planReturnEvent, returnEventKind, eventKey, applyReturnEvent, type AmazonReturnEvent, type ExistingReturn, type EventDeps } from './amazonReturnEvent.ts';
+import { parseAmazonReturnEvent, planReturnEvent, returnEventKind, eventKey, applyReturnEvent, isUndeliverableReturnRow, type AmazonReturnEvent, type ExistingReturn, type EventDeps } from './amazonReturnEvent.ts';
 
 const ORDER = '111-0000001-0000002';
 const PREP = `https://www.amazon.com/spr/returns/prep?contractId=11111111-2222-4333-8444-555555555555&rmaId=QxTestAbcRRMA&orderId=${ORDER}`;
@@ -115,6 +115,22 @@ test('processing the same started and refund emails twice leaves one refunded re
   assert.equal(m.rows[0].status, 'refunded');
   assert.equal(m.rows[0].refundAmount, 20.58);
   assert.equal(m.calls.changed, 2);
+});
+
+test('isUndeliverableReturnRow: only the row an undeliverable refund email made on its own', () => {
+  const t0 = new Date('2026-12-01T12:00:00Z');
+  const row = { source: 'amazon_email', status: 'refunded', externalKey: `amz:${ORDER}:m0123456789abcdef`, bfmrLinkId: null, commitmentLinkId: null, createdAt: t0, updatedAt: new Date(t0.getTime() + 500) };
+  assert.equal(isUndeliverableReturnRow(row, ORDER), true);
+  assert.equal(isUndeliverableReturnRow(row, ORDER.replaceAll('-', '')), true, 'digits-only order number');
+  assert.equal(isUndeliverableReturnRow({ ...row, source: null }, ORDER), false);
+  assert.equal(isUndeliverableReturnRow({ ...row, source: 'bg' }, ORDER), false);
+  assert.equal(isUndeliverableReturnRow({ ...row, status: 'requested' }, ORDER), false);
+  assert.equal(isUndeliverableReturnRow({ ...row, externalKey: `amz:${ORDER}:QxTestAbcRRMA` }, ORDER), false, 'has an RMA');
+  assert.equal(isUndeliverableReturnRow({ ...row, externalKey: 'amz:111-0000009-0000009:m0123456789abcdef' }, ORDER), false, 'another order');
+  assert.equal(isUndeliverableReturnRow({ ...row, externalKey: null }, ORDER), false);
+  assert.equal(isUndeliverableReturnRow({ ...row, updatedAt: new Date(t0.getTime() + 5000) }, ORDER), false, 'edited');
+  assert.equal(isUndeliverableReturnRow({ ...row, bfmrLinkId: 3 }, ORDER), false);
+  assert.equal(isUndeliverableReturnRow({ ...row, commitmentLinkId: 4 }, ORDER), false);
 });
 
 test('an order number that matches two orders, or none, is left alone', async () => {

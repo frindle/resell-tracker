@@ -189,3 +189,32 @@ export function partialNoteLine(day: string, units: number, item: string, amount
   const name = item.replace(/\s+/g, ' ').trim().slice(0, 60);
   return `Partial cancel ${day}: ${units}× ${name}${amount > 0 ? `, $${amount.toFixed(2)} cancelled` : ''}. Order cost not changed: fix it`;
 }
+
+const noteName = (item: string) => item.replace(/\s+/g, ' ').trim().slice(0, 60);
+
+/**
+ * The order note for a partial cancel from an undeliverable package. It carries no amount, and
+ * undeliverableNoted ignores the day, so the "Undeliverable" email and the refund email for the
+ * same package (different amounts, maybe different days) are one cancel.
+ */
+export function undeliverableNoteLine(day: string, units: number, item: string): string {
+  return `Partial cancel ${day}: ${units}× ${noteName(item)} undeliverable. Order cost not changed: fix it`;
+}
+
+/** Whether the order's notes already record this undeliverable partial cancel. */
+export function undeliverableNoted(notes: string | null | undefined, units: number, item: string): boolean {
+  const tail = `: ${units}× ${noteName(item)} undeliverable.`;
+  return String(notes ?? '').split('\n').some(l => l.trim().startsWith('Partial cancel ') && l.includes(tail));
+}
+
+/**
+ * Whether an undeliverable email's item is all the order holds: the order's own description names the same single
+ * item (no "(+N more)" / "(N items)" suffix on either side). Anything unclear is not "the only item".
+ */
+export function undeliverableIsWholeOrder(item: string | undefined, orderDescription: string | null | undefined): boolean {
+  const it = cancelledItem(item);
+  const desc = String(orderDescription ?? '').trim();
+  if (!it || !it.name || it.quantity != null || !desc) return false;
+  if (/\(\+\d+ more\)|\(\d+ items\)|\(x\d+\)\s*$/i.test(desc) || /\(\d+ items\)/i.test(it.name)) return false;
+  return sameItem(it.name, desc);
+}

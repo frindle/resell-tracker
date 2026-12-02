@@ -15,7 +15,7 @@ import { queueEmailVisits } from '@/lib/amazonVisitQueue';
 import { trackingUserId } from '@/lib/amazonTracking';
 import { planGapFill, gapFillLine, isUselessDescription, type GapOrder } from '@/lib/gapFill';
 import { withDelayNote, withCancelledTotal, hasCancelledTotal, addLine } from '@/lib/orderNotes';
-import { CANCEL_REDUCE_KEY, cancelReduceOn, bgOutcomeLine, cancelledItem, planPartialCancel, planBfmrPartial, partialNoteLine, type PartialLine } from '@/lib/cancelReducePlan';
+import { CANCEL_REDUCE_KEY, cancelReduceOn, bgOutcomeLine, cancelledItem, planPartialCancel, planBfmrPartial, partialNoteLine, undeliverableNoteLine, undeliverableNoted, undeliverableIsWholeOrder, type PartialLine } from '@/lib/cancelReducePlan';
 import { reduceBgCommitments } from '@/lib/cancelReduceRun';
 import { planCommitmentExpiry, EXPIRED, type CommitmentRow } from '@/lib/commitmentExpiry';
 import { backfillTargets, fillsFromArchive, backfillLine, runBackfillOnce, digits as backfillDigits } from '@/lib/cancelledBackfill';
@@ -31,7 +31,7 @@ import { repriceCommitmentOrders, previewCommitmentReprice, notifyPriceChange, w
 import { loopbackPost } from '@/lib/autoSync';
 import { applyWalmartReturnLabels } from '@/lib/walmartReturnLabelDb';
 import { queueAmazonReturnLabelFetches } from '@/lib/amazonReturnLabelDb';
-import { applyAmazonReturnEvents } from '@/lib/amazonReturnEventDb';
+import { applyAmazonReturnEvents, deleteUndeliverableReturns } from '@/lib/amazonReturnEventDb';
 import { ingestEgiftEmails, sweepEgiftScrapes } from '@/lib/egiftIngestDb';
 import { recordRemittanceEmails } from '@/lib/remittanceRun';
 import { backfillEgiftFromArchive, egiftBackfillLine, EGIFT_BACKFILL_KEY } from '@/lib/egiftBackfill';
@@ -306,8 +306,10 @@ async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, 
   // today's date would differ on a later run and the same cancel would be applied again.
   const when = new Date(c.date ?? '');
   if (!c.date || Number.isNaN(when.getTime())) return null;
-  const note = partialNoteLine(when.toISOString().slice(0, 10), units, item, c.amount);
-  if ((o.notes ?? '').split('\n').some(l => l.trim() === note)) return 'already';
+  const day = when.toISOString().slice(0, 10);
+  // An undeliverable package's two emails differ in amount and maybe day: its note is matched without them.
+  const note = c.undeliverable ? undeliverableNoteLine(day, units, item) : partialNoteLine(day, units, item, c.amount);
+  if (c.undeliverable ? undeliverableNoted(o.notes, units, item) : (o.notes ?? '').split('\n').some(l => l.trim() === note)) return 'already';
 
   // Read the BFMR side before the link is cut.
   let bfmrPlan: BfmrCancelPlan | undefined;
@@ -342,7 +344,14 @@ async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, 
     }
   }
   console.log(`[email-auto-cancel] partial applied group=${line.group} units=${units} user=${uid}`);
-  return { platform: c.platform, orderId: o.id, wasCost: null, released: [{ group: line.group, name: line.name, quantity: units }], partial: { units, item }, groupLines };
+  return { platform: c.platform, orderId: o.id, wasCost: null, released: [{ group: line.group, name: line.name, quantity: units }], partial: { units, item }, groupLines, ...(c.undeliverable ? { undeliverable: true } : {}) };
+}
+
+/** Delete the return rows an earlier read of the undeliverable refund email made on this order (see lib/amazonReturnEvent.ts). */
+async function dropUndeliverableReturns(orderId: number, orderNumber: string | null): Promise<void> {
+  if (!orderNumber) return;
+  const n = await deleteUndeliverableReturns(orderId, digitsOf(orderNumber));
+  if (n) console.log(`[email-auto-cancel] removed ${n} return row(s) read from an undeliverable refund`);
 }
 
 async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<{ done: string[]; filled: CancelEmail[] }> {
@@ -364,8 +373,10 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
     }
     const notes: CancelNote[] = [];
     const reduceOn = cancelReduceOn((await getSetting(uid, CANCEL_REDUCE_KEY))?.value);
-    for (const c of list) {
-      const o = byNumber.get(c.order);
+    for (const email of list) {
+      const o = byNumber.get(email.order);
+      // An undeliverable item that is all the order holds cancels the whole order; otherwise it is a partial cancel.
+      const c: CancelEmail = email.undeliverable && !email.whole && undeliverableIsWholeOrder(email.item, o?.itemDescription) ? { ...email, whole: true } : email;
       const action = cancelAction(c, o);
       console.log(`[email-auto-cancel] platform=${c.platform} action=${action} user=${uid}`);
       try {
@@ -378,12 +389,15 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
           // Read the BFMR side before the cancel drops the links.
           const bfmrPlan = planBfmrCancel(o, await bfmrLinesFor(o.id, uid));
           const { released } = await cancelOrder(o.id, uid, { total: c.amount });
+          if (c.undeliverable) await dropUndeliverableReturns(o.id, o.orderNumber);
           const bfmr = released.some(r => r.group === 'BFMR') ? await cancelOnBfmr(o.id, uid, bfmrPlan) : undefined;
-          notes.push({ platform: c.platform, orderId: o.id, wasCost: o.cost, released, bfmr, groupLines: await bgReduceLines(uid, released, reduceOn) });
+          notes.push({ platform: c.platform, orderId: o.id, wasCost: o.cost, released, bfmr, groupLines: await bgReduceLines(uid, released, reduceOn), ...(c.undeliverable ? { undeliverable: true } : {}) });
           done.push(c.id);
           filled.push(c);
         } else if (action === 'already-cancelled' && o) {
           const released = await releaseCancelledOrder(o.id);
+          // An order the first undeliverable email already cancelled: the refund email's return row (if an older read made one) goes too.
+          if (c.undeliverable) await dropUndeliverableReturns(o.id, o.orderNumber);
           if (released.length) notes.push({ platform: c.platform, orderId: o.id, wasCost: null, released, groupLines: await bgReduceLines(uid, released, reduceOn) });
           // Keep the real total visible on an order cancelled before it was recorded.
           // Only when the cancel is the whole order: a partial amount is not its total.

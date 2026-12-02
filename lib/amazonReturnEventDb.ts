@@ -2,7 +2,7 @@
 // the order's cost is recalculated and, for a Darkbloom purchase, the ledger entry follows (lib/darkbloomRefund.ts).
 // Safe on every poll: the same email changes nothing the second time.
 import { prisma } from '@/lib/db';
-import { applyAmazonReturnEvents as applyAll, type EventDeps } from '@/lib/amazonReturnEvent';
+import { applyAmazonReturnEvents as applyAll, isUndeliverableReturnRow, type EventDeps } from '@/lib/amazonReturnEvent';
 import type { ParsedEmailOrder } from '@/lib/emailMessage';
 
 export const SOURCE = 'amazon_email';
@@ -31,6 +31,23 @@ export const defaultDeps: EventDeps = {
     }
   },
 };
+
+/**
+ * An order cancelled for an undeliverable package: delete the return rows an earlier read of the refund email made, then
+ * recalculate the order's returns. Returns how many rows were deleted.
+ */
+export async function deleteUndeliverableReturns(orderId: number, orderNumber: string): Promise<number> {
+  const rows = await prisma.orderReturn.findMany({
+    where: { orderId, source: SOURCE, status: 'refunded' },
+    select: { id: true, source: true, status: true, externalKey: true, bfmrLinkId: true, commitmentLinkId: true, createdAt: true, updatedAt: true },
+  });
+  const ids = rows.filter(r => isUndeliverableReturnRow(r, orderNumber)).map(r => r.id);
+  if (!ids.length) return 0;
+  const { count } = await prisma.orderReturn.deleteMany({ where: { id: { in: ids } } });
+  const { recalcAfterReturnChange } = await import('@/lib/orderReturns');
+  await recalcAfterReturnChange(orderId);
+  return count;
+}
 
 /** Every return email in a poll, applied to the database. */
 export const applyAmazonReturnEvents = (emails: readonly ParsedEmailOrder[]) => applyAll(emails, defaultDeps);

@@ -74,6 +74,27 @@ export function parseAmazonReturnEvent(
   };
 }
 
+// ---- cleanup of returns an undeliverable refund email created before it was read as a cancel ----
+
+export type ReturnRowFacts = {
+  source: string | null; status: string; externalKey: string | null;
+  bfmrLinkId: number | null; commitmentLinkId: number | null; createdAt: Date; updatedAt: Date;
+};
+
+/** The order number as Amazon writes it (111-0000000-0000000) from its digits; other input is returned as given. */
+export const dashedOrderNumber = (n: string): string => n.replace(/^(\d{3})(\d{7})(\d{7})$/, '$1-$2-$3');
+
+/**
+ * A row the undeliverable-refund email made by itself: the email's own key (no RMA), refunded, never edited, and not tied
+ * to a BFMR or commitment line. Nothing else may be deleted when the order is cancelled for being undeliverable.
+ */
+export function isUndeliverableReturnRow(r: ReturnRowFacts, orderNumber: string): boolean {
+  return r.source === 'amazon_email' && r.status === 'refunded'
+    && !!r.externalKey && r.externalKey.startsWith(`amz:${dashedOrderNumber(orderNumber)}:m`)
+    && r.bfmrLinkId == null && r.commitmentLinkId == null
+    && Math.abs(r.updatedAt.getTime() - r.createdAt.getTime()) <= 1000;
+}
+
 // ---- plan ----
 
 export type ExistingReturn = {
