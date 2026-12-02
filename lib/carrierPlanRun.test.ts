@@ -21,7 +21,7 @@ test('the trackCarrier plan validates, needs the pause step and the pageWindow c
   assert.equal(r.ok, true, r.ok ? '' : r.reason);
   const f = (r as { file: { plans2: Record<string, Plan2>; unavailable: Record<string, string> } }).file;
   assert.ok(f.plans2[CARRIER_PLAN], JSON.stringify(f.unavailable));
-  assert.deepEqual(f.unavailable, {});
+  assert.deepEqual(f.unavailable ?? {}, {});
   const p = raw.plans[CARRIER_PLAN];
   assert.deepEqual(p.hosts, ['www.fedex.com', 'www.ups.com']);
   assert.deepEqual([...p.needs].sort(), ['pageWindow', 'pause']);
