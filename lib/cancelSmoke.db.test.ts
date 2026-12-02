@@ -37,7 +37,10 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const method = (init?.method ?? 'GET').toUpperCase();
   const raw = typeof init?.body === 'string' ? init.body : null;
   let body: unknown = raw;
-  try { body = raw ? JSON.parse(raw) : null; } catch { /* form-encoded */ }
+  const form = init?.body instanceof FormData;
+  // Form fields arrive as strings; whole numbers are read back as numbers, as BG does.
+  if (init?.body instanceof FormData) body = Object.fromEntries([...init.body.entries()].map(([k, v]) => [k, /^\d+$/.test(String(v)) ? Number(v) : String(v)]));
+  else try { body = raw ? JSON.parse(raw) : null; } catch { /* form-encoded */ }
   const rec = (who: Req['who'], write: boolean) => reqs.push({ who, method, path: url.pathname, body, write });
   if (url.origin === CF) {
     rec('inbox', method === 'DELETE');
@@ -59,8 +62,9 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     if (url.pathname === '/v1/commitment/edit_commitment') {
       rec('bg', true);
       if (bg.failEdit) return json({ error: 'nope' }, 500);
-      // BG's web app body: the commitment's record key and the new count.
-      const b = body as { commitment_id: string; count: number };
+      // BG's web app body: the commitment's record key and the new count, as form fields. Like the live API, a JSON
+      // body is refused as NOT_ENOUGH_INFO.
+      const b = (form ? body : {}) as { commitment_id?: string; count: number };
       const hit = [...bgRecs.values()].find(r => r.key === b.commitment_id);
       if (!hit) return json({ status: 'FAIL', message: 'NOT_ENOUGH_INFO', payload: { POST: ['commitment_id'] } });
       hit.count = b.count;
