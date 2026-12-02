@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 import { MAX_LINE_CHARS, cutLine } from './digestPrivate.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 
-// Inbox triage: mail the app did not recognize, and mail it recognized but reads nothing from (dataUnused), is
-// redacted and sent to a local model for a recommendation. Pure, no I/O (lib/inboxTriageRun.ts does the work).
+// Inbox triage: mail the app did not recognize, and mail it recognized but reads nothing from (dataUnused: kind
+// 'other', and refunds the import only holds for a person), is redacted and sent to a local model for a
+// recommendation. Pure, no I/O (lib/inboxTriageRun.ts does the work).
 
 /**
- * True when the importer matched the mail (kind 'other') but nothing in the app uses its data, so triage should
- * judge it like unrecognized mail. A row is used when it carries any payload a consumer reads. The consumers are
+ * True when the importer matched the mail (kind 'other' or 'refund') but nothing in the app uses its data, so triage
+ * should judge it like unrecognized mail. A refund with no payload is held as "needs-review" by the plan and only
+ * alerted once, so without triage it was never judged or escalated (a store's refund email, for one). A row is used when it carries any payload a consumer reads. The consumers are
  * what lib/emailAutoImport.ts runs on every parsed row (lib/emailAutoImportPlan.ts planAutoImport and the calls after it):
  *   noise            -> plan.noise: deleted from the inbox (a rule already decided it)
  *   bgReceipt        -> plan.receipts: BuyingGroup receipt sync
@@ -18,12 +20,12 @@ import type { ParsedEmailOrder } from './emailMessage.ts';
  *   returnLabel      -> applyWalmartReturnLabels
  *   amazonReturn     -> queueAmazonReturnLabelFetches
  *   amazonReturnEvent-> applyAmazonReturnEvents
- * Not payloads for a kind 'other' row, because the plan holds it as "needs-review" before any of them is read:
+ * Not payloads for a kind 'other' or 'refund' row, because the plan holds it as "needs-review" before any of them is read:
  * tracking, expected, cancel, delay, extraOrders, orderLink, merchandiseSubtotal, itemDescription, cost, and
- * `payment` (only read with kind 'payment'). If the plan ever reads one of these for 'other', add it here.
+ * `payment` (only read with kind 'payment'). If the plan ever reads one of these for 'other' or 'refund', add it here.
  */
 export function dataUnused(row: ParsedEmailOrder): boolean {
-  if (row.kind !== 'other') return false;
+  if (row.kind !== 'other' && row.kind !== 'refund') return false;
   return !(row.noise || row.bgReceipt || row.bgExpiry || row.bgPriceChange || row.remittance
     || row.egiftDelivery || row.returnLabel || row.amazonReturn || row.amazonReturnEvent);
 }
@@ -234,12 +236,15 @@ function redactText(s: string, extra: RegExp | null, subject = false): string {
  * The one string sent to the model: the sender's domain, then subject and body with personal data removed.
  * extraTerms (the account's own names and saved address rules) are removed verbatim, in any case.
  */
-export function redactForTriage(m: { fromDomain: string; subject: string; text: string; matchedPlatform?: string }, extraTerms: readonly string[] = []): string {
+export function redactForTriage(m: { fromDomain: string; subject: string; text: string; matchedPlatform?: string; matchedKind?: string }, extraTerms: readonly string[] = []): string {
   const domain = String(m.fromDomain ?? '').replace(/[^a-z0-9.-]/gi, '').toLowerCase();
   const extra = termsRe(extraTerms);
   // matchedPlatform is the importer's fixed platform name for a dataUnused row; anything else is left out.
   const platform = /^[A-Za-z0-9-]{1,24}$/.test(m.matchedPlatform ?? '') && m.matchedPlatform !== 'Unknown' ? m.matchedPlatform : '';
-  const note = platform ? `Note: The app matched this to ${platform} order mail but reads nothing from it.\n` : '';
+  const refund = m.matchedKind === 'refund';
+  const note = refund
+    ? `Note: The app read this as ${platform ? platform + ' ' : ''}refund mail but nothing records it. A refund is money the tracker keeps: answer "ingest" (ingest_kind "refund") or "review", never "ignore".\n`
+    : platform ? `Note: The app matched this to ${platform} order mail but reads nothing from it.\n` : '';
   return `From domain: ${domain}\n${note}Subject: ${cutChars(redactText(m.subject, extra, true), SUBJECT_MAX_CHARS)}\n\n${cutChars(redactText(m.text, extra), BODY_MAX_CHARS)}`;
 }
 
@@ -275,6 +280,15 @@ const RECOMMENDS: readonly string[] = ['ingest', 'ignore', 'review'];
 const MAX_FIELDS = 12;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * A refund is never dismissed by the model alone: an "ignore" answer for mail the importer read as a refund becomes
+ * "review" (no ignore rule), so a person or the next step sees it. Everything else is returned unchanged.
+ */
+export function guardRefund(r: TriageResult, matchedKind: string | null | undefined): TriageResult {
+  if (matchedKind !== 'refund' || r.recommend !== 'ignore') return r;
+  return { ...r, recommend: 'review', ignoreRule: null, reason: cutChars(`Refund mail kept for review. ${r.reason}`, 200) };
+}
 
 /** The model's answer checked field by field; null when it is not the shape asked for. Unknown keys are dropped. */
 export function parseTriageResult(raw: unknown): TriageResult | null {
