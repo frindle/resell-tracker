@@ -1,0 +1,588 @@
+{
+  "version": 4,
+  "plans": {
+    "costcoEgift": {
+      "hosts": [
+        "www.memberedelivery.com"
+      ],
+      "inputs": [
+        "link",
+        "email",
+        "orderId"
+      ],
+      "limits": {
+        "steps": 600,
+        "repeat": 50,
+        "runMs": 900000,
+        "tabs": 3
+      },
+      "timing": {
+        "pollMs": 1500,
+        "waitMs": 40000,
+        "newTabWaitMs": 10000
+      },
+      "page": {
+        "clickables": "button, a, [role=\"button\"], input[type=\"button\"], input[type=\"submit\"]",
+        "labelCells": "td, th, div, p, li, span, label",
+        "alert": "div.ui-message[role=\"alert\"], [role=\"alert\"], .ui-messages-error, .ui-message-error, .ui-growl-message-error",
+        "alertText": "\\b(invalid|not match|incorrect|error|not found|unable|could ?n[o']t|not recogni[sz]ed|try again|not valid|no (?:order|record)s?)\\b",
+        "botCheck": "iframe[src*=\"_Incapsula_Resource\"], iframe[src*=\"captcha\" i], iframe[title*=\"challenge\" i]",
+        "botCheckText": "incapsula|incident id|additional security check|verify (?:that )?you are (?:a )?human|are you a robot|press (?:&|and) hold"
+      },
+      "patterns": {
+        "code": "\\bCode:\\s*([A-Za-z0-9-]{4,64})",
+        "codeValue": "^[A-Za-z0-9][A-Za-z0-9 -]{2,62}[A-Za-z0-9]$",
+        "pin": "\\bPIN:\\s*([A-Za-z0-9]{2,32})",
+        "pinValue": "^[A-Za-z0-9]{2,32}$",
+        "sequence": "\\b(\\d{1,3})\\s+of\\s+(\\d{1,3})\\b",
+        "amount": "\\$\\s?(\\d{1,3}(?:,\\d{3})*(?:\\.\\d{2})?|\\d+(?:\\.\\d{2})?)"
+      },
+      "steps": [
+        {
+          "id": "open",
+          "do": "open",
+          "url": "$link"
+        },
+        {
+          "id": "first",
+          "do": "wait",
+          "any": [
+            {
+              "when": {
+                "clickable": "Access eGift"
+              },
+              "go": "list"
+            },
+            {
+              "when": {
+                "label": "Code:"
+              },
+              "go": "list"
+            },
+            {
+              "when": {
+                "exists": "#p2, input[type=\"email\"], input[placeholder*=\"mail\" i], input[name*=\"email\" i], input[id*=\"email\" i]"
+              },
+              "go": "email"
+            }
+          ],
+          "timeout": "page-timeout",
+          "alert": "email-rejected"
+        },
+        {
+          "id": "email",
+          "do": "fill",
+          "selector": "#p2, input[type=\"email\"], input[placeholder*=\"mail\" i], input[name*=\"email\" i], input[id*=\"email\" i]",
+          "value": "$email",
+          "submit": true,
+          "submitButton": "#submitBtn, button[type=\"submit\"], input[type=\"submit\"]",
+          "buttons": "button",
+          "submitText": "submit|continue|next|view|access",
+          "delayMs": 3000
+        },
+        {
+          "id": "list",
+          "do": "wait",
+          "any": [
+            {
+              "when": {
+                "clickable": "Access eGift"
+              },
+              "go": "titles"
+            },
+            {
+              "when": {
+                "label": "Code:"
+              },
+              "go": "cards",
+              "opened": "same-tab"
+            }
+          ],
+          "timeout": "page-timeout",
+          "timeoutAlt": {
+            "when": {
+              "exists": "#p2, input[type=\"email\"], input[placeholder*=\"mail\" i], input[name*=\"email\" i], input[id*=\"email\" i]"
+            },
+            "code": "email-no-response"
+          },
+          "alert": "email-rejected"
+        },
+        {
+          "id": "titles",
+          "do": "read",
+          "into": "titles",
+          "all": "section.order-item .order-item-title"
+        },
+        {
+          "id": "access",
+          "do": "click",
+          "clickable": "Access eGift",
+          "follow": "new-tab-or-same",
+          "landed": {
+            "label": "Code:"
+          },
+          "retryKeepInTab": true,
+          "delayMs": 3000,
+          "else": "no-open-button"
+        },
+        {
+          "id": "cards",
+          "do": "repeat",
+          "max": 50,
+          "onMax": "ended-early",
+          "steps": [
+            {
+              "id": "cardWait",
+              "do": "wait",
+              "until": {
+                "label": "Code:",
+                "changed": true
+              },
+              "timeout": "ended-early",
+              "timeoutFirst": "page-timeout"
+            },
+            {
+              "id": "cardRead",
+              "do": "read",
+              "into": "card",
+              "fields": {
+                "code": {
+                  "label": "Code:"
+                },
+                "pin": {
+                  "label": "PIN:"
+                },
+                "counter": {
+                  "selector": "#wdt-page-counter"
+                },
+                "text": {
+                  "selector": "body"
+                }
+              },
+              "secret": [
+                "code",
+                "pin",
+                "text"
+              ],
+              "parse": "card"
+            },
+            {
+              "id": "cardShot",
+              "do": "shoot",
+              "selector": "#print-content-section, #body-canvas",
+              "into": "image"
+            },
+            {
+              "id": "cardPost",
+              "do": "post",
+              "to": "egift",
+              "body": {
+                "card": "$card",
+                "title": "$title",
+                "image": "$image"
+              },
+              "else": "save-failed"
+            },
+            {
+              "id": "cardEnd",
+              "do": "stopIf",
+              "when": {
+                "counterAtEnd": true
+              }
+            },
+            {
+              "id": "cardNext",
+              "do": "click",
+              "selector": "input[id$=\"wdt-nav-next\"], button[id$=\"wdt-nav-next\"]",
+              "orText": "^next\\b",
+              "delayMs": 3000,
+              "else": "ended-early"
+            }
+          ]
+        }
+      ]
+    },
+    "amazonReturnLabel": {
+      "format": 2,
+      "minInterpreter": 2,
+      "hosts": [
+        "www.amazon.com",
+        "trans-rmabarcode-images-na.s3.amazonaws.com",
+        "transportation-hazmat-images.s3.amazonaws.com",
+        "trans-qrcode-images-na.s3.amazonaws.com"
+      ],
+      "inputs": {
+        "orderId": {
+          "type": "number",
+          "min": 1,
+          "max": 2147483647
+        },
+        "rmaId": {
+          "type": "id",
+          "pattern": "^[A-Za-z0-9]{6,40}$"
+        },
+        "labelUrl": {
+          "type": "url",
+          "path": "^/spr/returns/label/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+        }
+      },
+      "steps": [
+        {
+          "id": "open",
+          "do": "open",
+          "url": "{labelUrl}"
+        },
+        {
+          "id": "ready",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "exists": "img[alt=\"Return Mailing Label\" i]"
+              },
+              {
+                "exists": "img[alt=\"QR Code Label\" i]"
+              },
+              {
+                "url": "/ap/signin|/ax/claim"
+              }
+            ]
+          },
+          "timeoutMs": 30000,
+          "else": "label-image-not-found"
+        },
+        {
+          "id": "signedOut",
+          "do": "if",
+          "when": {
+            "url": "/ap/signin|/ax/claim"
+          },
+          "then": [
+            {
+              "id": "signedOutFail",
+              "do": "fail",
+              "code": "signed-out"
+            }
+          ]
+        },
+        {
+          "id": "label",
+          "do": "image",
+          "altRx": "^\\s*return\\s+mailing\\s+label\\s*$",
+          "srcRx": "^https://www\\.amazon\\.com/documents/download/[A-Za-z0-9._-]+/ShipperLabel(?:\\?.*)?$",
+          "hosts": [
+            "www.amazon.com"
+          ],
+          "formats": [
+            "png",
+            "jpg",
+            "gif"
+          ],
+          "maxBytes": 5242880,
+          "optional": true,
+          "into": "labelImg"
+        },
+        {
+          "id": "format",
+          "do": "if",
+          "when": {
+            "var": "labelImg"
+          },
+          "then": [
+            {
+              "id": "slip",
+              "do": "image",
+              "altRx": "^\\s*return\\s+authorization\\s+slip\\s*$",
+              "hosts": [
+                "trans-rmabarcode-images-na.s3.amazonaws.com"
+              ],
+              "formats": [
+                "png",
+                "jpg",
+                "gif"
+              ],
+              "maxBytes": 5242880,
+              "optional": true,
+              "into": "slipImg"
+            },
+            {
+              "id": "hazmat",
+              "do": "image",
+              "altRx": "^\\s*hazmat\\s+label\\s*$",
+              "hosts": [
+                "transportation-hazmat-images.s3.amazonaws.com"
+              ],
+              "formats": [
+                "png",
+                "jpg",
+                "gif"
+              ],
+              "maxBytes": 5242880,
+              "optional": true,
+              "into": "hazmatImg"
+            },
+            {
+              "id": "readTrackingLabel",
+              "do": "read",
+              "fields": {
+                "tracking": {
+                  "regex": "\\b(1Z[0-9A-Z]{16})\\b",
+                  "group": 1
+                }
+              },
+              "into": "found"
+            },
+            {
+              "id": "postLabel",
+              "do": "post",
+              "to": "result",
+              "data": {
+                "orderId": "{orderId}",
+                "rmaId": "{rmaId}",
+                "returnTracking": "{found.tracking}"
+              },
+              "files": [
+                {
+                  "role": "label",
+                  "from": "labelImg"
+                },
+                {
+                  "role": "slip",
+                  "from": "slipImg"
+                },
+                {
+                  "role": "hazmat",
+                  "from": "hazmatImg"
+                }
+              ]
+            }
+          ],
+          "else": [
+            {
+              "id": "qr",
+              "do": "image",
+              "altRx": "^\\s*qr\\s+code\\s+label\\s*$",
+              "hosts": [
+                "trans-qrcode-images-na.s3.amazonaws.com"
+              ],
+              "formats": [
+                "png",
+                "jpg",
+                "gif"
+              ],
+              "maxBytes": 5242880,
+              "into": "qrImg",
+              "else": "label-image-not-found"
+            },
+            {
+              "id": "page",
+              "do": "pdf",
+              "optional": true,
+              "into": "pagePdf"
+            },
+            {
+              "id": "readTrackingQr",
+              "do": "read",
+              "fields": {
+                "tracking": {
+                  "regex": "\\b(1Z[0-9A-Z]{16})\\b",
+                  "group": 1
+                }
+              },
+              "into": "foundQr"
+            },
+            {
+              "id": "postQr",
+              "do": "post",
+              "to": "result",
+              "data": {
+                "orderId": "{orderId}",
+                "rmaId": "{rmaId}",
+                "returnTracking": "{foundQr.tracking}"
+              },
+              "files": [
+                {
+                  "role": "qr",
+                  "from": "qrImg"
+                },
+                {
+                  "role": "page",
+                  "from": "pagePdf"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "trackCarrier": {
+      "format": 2,
+      "minInterpreter": 3,
+      "needs": [
+        "pause",
+        "pageWindow"
+      ],
+      "hosts": [
+        "www.fedex.com",
+        "www.ups.com"
+      ],
+      "inputs": {
+        "carrier": {
+          "type": "id",
+          "pattern": "^(fedex|ups)$"
+        },
+        "trackingNumber": {
+          "type": "id",
+          "pattern": "^[A-Z0-9]{8,40}$"
+        },
+        "pageUrl": {
+          "type": "url",
+          "path": "^/(fedextrack|track)/?$"
+        }
+      },
+      "limits": {
+        "steps": 40,
+        "runMs": 240000,
+        "tabs": 1
+      },
+      "steps": [
+        {
+          "id": "spaceOut",
+          "do": "pause",
+          "minMs": 5000,
+          "maxMs": 15000
+        },
+        {
+          "id": "open",
+          "do": "open",
+          "url": "{pageUrl}"
+        },
+        {
+          "id": "settle",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "text": "\\b(delivered|in transit|out for delivery|on the way|exception|delivery exception|label created|shipment created|pending|delayed|picked up|arriving|signed for by|proof of delivery|how was your delivery)\\b"
+              },
+              {
+                "text": "\\bwe can.?t find that tracking number\\b|\\bduplicate results found\\b|\\bmore than one shipment was found\\b"
+              }
+            ]
+          },
+          "timeoutMs": 40000,
+          "pollMs": 2000,
+          "optional": true
+        },
+        {
+          "id": "noResult",
+          "do": "if",
+          "when": {
+            "text": "\\bwe can.?t find that tracking number\\b|\\bduplicate results found\\b|\\bmore than one shipment was found\\b"
+          },
+          "then": [
+            {
+              "id": "confirmNoResult",
+              "do": "wait",
+              "until": {
+                "not": {
+                  "text": "\\bwe can.?t find that tracking number\\b|\\bduplicate results found\\b|\\bmore than one shipment was found\\b"
+                }
+              },
+              "timeoutMs": 3500,
+              "pollMs": 2000,
+              "optional": true
+            },
+            {
+              "id": "stillNoResult",
+              "do": "if",
+              "when": {
+                "text": "\\bwe can.?t find that tracking number\\b|\\bduplicate results found\\b|\\bmore than one shipment was found\\b"
+              },
+              "then": [
+                {
+                  "id": "noResultFail",
+                  "do": "fail",
+                  "code": "no-result"
+                }
+              ]
+            },
+            {
+              "id": "afterNoResult",
+              "do": "wait",
+              "until": {
+                "text": "\\b(delivered|in transit|out for delivery|on the way|exception|delivery exception|label created|shipment created|pending|delayed|picked up|arriving|signed for by|proof of delivery|how was your delivery)\\b"
+              },
+              "timeoutMs": 30000,
+              "pollMs": 2000,
+              "optional": true
+            }
+          ]
+        },
+        {
+          "id": "rendered",
+          "do": "if",
+          "when": {
+            "text": "\\b(delivered|in transit|out for delivery|on the way|exception|delivery exception|label created|shipment created|pending|delayed|picked up|arriving|signed for by|proof of delivery|how was your delivery)\\b"
+          },
+          "then": [
+            {
+              "id": "readPage",
+              "do": "read",
+              "fields": {
+                "text": {
+                  "selector": "body"
+                }
+              },
+              "into": "page"
+            },
+            {
+              "id": "postPage",
+              "do": "post",
+              "to": "result",
+              "data": {
+                "carrier": "{carrier}",
+                "trackingNumber": "{trackingNumber}",
+                "url": "{pageUrl}",
+                "text": "{page.text}"
+              }
+            }
+          ],
+          "else": [
+            {
+              "id": "walled",
+              "do": "if",
+              "when": {
+                "any": [
+                  {
+                    "text": "\\b(access denied|unusual traffic|verify you are|confirm you are|are you a robot|captcha|forbidden|you have been blocked)\\b"
+                  },
+                  {
+                    "title": "\\b(access denied|unusual traffic|verify you are|confirm you are|are you a robot|captcha|forbidden|you have been blocked|blocked|cookie|consent|privacy choices)\\b"
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "id": "botFail",
+                  "do": "fail",
+                  "code": "bot-check"
+                }
+              ],
+              "else": [
+                {
+                  "id": "timeoutFail",
+                  "do": "fail",
+                  "code": "page-timeout"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "commands": {
+    "FETCH_RETURN_LABEL": "amazonReturnLabel"
+  }
+}
