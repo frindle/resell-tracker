@@ -16,6 +16,8 @@ import {
 } from '@/lib/bgPayout';
 import { advanceWatch, parseWatchState } from '@/lib/bgPayoutWatch';
 import { isBgSessionExpired } from '@/lib/bgAuthTokens';
+import { recordGroupAction } from '@/lib/groupActionLog';
+import { groupActionOutcome } from '@/lib/groupActionLabels';
 
 export const WATCH_SETTING = 'bg_payout_watch';
 export const LAST_POST_SETTING = 'bg_payout_last_post';
@@ -69,6 +71,10 @@ async function runForUser(userId: number, mode: 'shadow' | 'on'): Promise<void> 
       await upsertSetting(userId, LAST_POST_SETTING, String(now));
       try {
         const res = (await bgFetch('/payment/save_request', token, { method: 'POST', body: form(requestFields(plan)) })) as BgReply;
+        await recordGroupAction({
+          userId, group: 'BG', action: 'request_payout', source: 'auto', result: ok(res) ? 'ok' : 'error',
+          summary: `payout request, ${(plan.amountCents / 100).toFixed(2)}`, detail: { amountCents: plan.amountCents },
+        });
         if (!ok(res)) outcome = 'post-failed';
         else {
           payments = await getPayments(token);
@@ -76,6 +82,10 @@ async function runForUser(userId: number, mode: 'shadow' | 'on'): Promise<void> 
         }
       } catch (e) {
         outcome = 'post-failed';
+        await recordGroupAction({
+          userId, group: 'BG', action: 'request_payout', source: 'auto', ...groupActionOutcome(e),
+          summary: `payout request failed, ${(plan.amountCents / 100).toFixed(2)}`, detail: { amountCents: plan.amountCents },
+        });
         console.warn(`[bg-payout] post threw: ${String(e).slice(0, 80).replace(/[0-9a-f]{8,}/gi, '?')}`);
       }
     }
