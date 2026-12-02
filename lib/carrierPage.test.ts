@@ -104,3 +104,52 @@ test('an arrival estimate is not a delivery', () => {
   assert.equal(parseCarrierPage('Delivered\nArrives Nov 26', now, new Date('2026-11-20T00:00:00Z')).status, 'unknown');
   assert.equal(parseCarrierPage('Arriving by Nov 26 - will be delivered', now).status, 'unknown');
 });
+
+// FedEx's live page for a delivered package keeps "Delivered" hidden; these are made-up texts in its shape.
+const fedex = (...middle: string[]) => [
+  'Fedex Home', 'Shipping', 'Tracking', 'Sign Up or Log In', '#', '000000000000', ...middle,
+  'OUR COMPANY', 'About FedEx', 'Terms of Use', 'Privacy & Security', 'Your Privacy Choices',
+].join('\n');
+const SIGNED = fedex('Tuesday', '11/24/2026 at 1:35 pm', '', 'Signed for by: A.TESTER', '', 'FROM', 'SPRINGFIELD, ZZ US', 'TO',
+  'SHELBYVILLE, ZZ US', 'View more details', 'How was your delivery?', 'Report missing package', 'Obtain proof of delivery');
+
+test('FedEx delivered page with the status label hidden', () => {
+  const r = parseCarrierPage(SIGNED, NOW);
+  assert.equal(r.status, 'delivered');
+  assert.equal(r.deliveredAt?.toISOString(), '2026-11-24T13:35:00.000Z');
+  // Not signed for: the date still sits between the number and "How was your delivery?".
+  const left = fedex('Monday', '11/23/2026 at 10:02 am', 'FROM', 'SPRINGFIELD, ZZ US', 'TO', 'SHELBYVILLE, ZZ US',
+    'View more details', 'How was your delivery?', 'Report missing package', 'Obtain proof of delivery');
+  assert.equal(parseCarrierPage(left, NOW).deliveredAt?.toISOString(), '2026-11-23T10:02:00.000Z');
+  // The order date still bounds it.
+  assert.equal(parseCarrierPage(SIGNED, NOW, new Date('2026-11-25T00:00:00Z')).status, 'unknown');
+});
+
+test('FedEx delivered layout only counts in its own shape', () => {
+  // An estimate between the number and the marker is no delivery.
+  assert.equal(parseCarrierPage(fedex('Estimated delivery', '11/24/2026', 'Signed for by: A.TESTER'), NOW).status, 'unknown');
+  // A merchant page asking about the delivery, with a date, but no "#" and tracking number above it.
+  assert.equal(parseCarrierPage('Your order\nArriving soon\n11/24/2026\nHow was your delivery?', NOW).status, 'unknown');
+  assert.equal(parseCarrierPage('Order 11/24/2026\nObtain proof of delivery', NOW).status, 'unknown');
+  // The marker too far below the number.
+  const far = fedex('Tuesday', '11/24/2026 at 1:35 pm', ...Array.from({ length: 12 }, (_, i) => `Line ${i}`), 'Obtain proof of delivery');
+  assert.equal(parseCarrierPage(far, NOW).status, 'unknown');
+});
+
+test('FedEx in-transit, not-found and several-shipments pages', () => {
+  const transit = fedex('Estimated delivery', 'Friday', '11/27/2026 by end of day', 'Label created', 'On the way',
+    'Out for delivery', 'Delivered', 'FROM', 'SPRINGFIELD, ZZ US', 'TO', 'SHELBYVILLE, ZZ US', 'View more details');
+  assert.deepEqual(parseCarrierPage(transit, NOW), { status: 'in_transit' });
+  const notFound = 'Tracking\nTrack Another Shipment\nWe can’t find that tracking number. Please check with the shipper to make sure it’s the correct one.';
+  assert.deepEqual(parseCarrierPage(notFound, NOW), { status: 'unknown' });
+  const duplicate = 'Tracking\nDuplicate results found\nMore than one shipment was found with the following tracking number(s).';
+  assert.deepEqual(parseCarrierPage(duplicate, NOW), { status: 'unknown' });
+});
+
+test('the FedEx delivered lines are status words', () => {
+  assert.equal(hasCarrierStatusWord(SIGNED.replace(/Signed for by[^\n]*\n/, '')), true);
+  assert.equal(hasCarrierStatusWord('Obtain proof of delivery'), true);
+  assert.equal(hasCarrierStatusWord('How was your delivery?'), true);
+  assert.equal(hasCarrierStatusWord('Signed for by: A.TESTER'), true);
+  assert.equal(hasCarrierStatusWord('Your Privacy Choices'), false);
+});

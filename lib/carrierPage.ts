@@ -10,7 +10,8 @@
 // is deliberately strict about "delivered": a bare "Delivered" with no date is often just a step label in a
 // progress bar, so it counts as unknown rather than as a delivery. Whenever the text does not clearly give a
 // date (relative words like "today", an impossible day, a date in the future) the answer is "no date", never a
-// guess. Numeric dates are read month first, as US pages write them.
+// guess. Numeric dates are read month first, as US pages write them. The FedEx delivered layout further down is
+// the exception: it was checked against fedex.com's live page.
 
 /**
  * Words that show a tracking page has finished rendering and says something about the shipment. The tracker
@@ -19,6 +20,8 @@
 export const CARRIER_STATUS_WORDS: readonly string[] = [
   'delivered', 'in transit', 'out for delivery', 'on the way', 'exception', 'delivery exception',
   'label created', 'shipment created', 'pending', 'delayed', 'picked up', 'arriving',
+  // FedEx's page for a delivered package hides its "Delivered" label; these lines are what it shows instead.
+  'signed for by', 'proof of delivery', 'how was your delivery',
 ];
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -120,9 +123,35 @@ function deliveredAtFrom(lines: string[], now: Date, orderDate?: Date | null): D
 const EXCEPTION = /delivery exception|shipment exception|unable to deliver|delivery attempted|attempted delivery|delivery attempt|held at|return(?:ed)? to sender|address (?:issue|correction)|exception/i;
 const IN_TRANSIT = /in transit|on the way|out for delivery|on fedex vehicle|on vehicle for delivery|picked up|shipped|label created|shipment information received|departed|arrived at|at (?:the )?(?:local |fedex |ups )?facility|origin scan|destination scan/i;
 
+// FedEx's result page for a delivered package keeps its "Delivered" label hidden (display:none), so the visible
+// text has no "delivered" at all. It reads: a "#" line, the tracking number, the weekday, "11/24/2026 at 1:35 pm",
+// "Signed for by: ..." (when signed), from and to, "View more details", "How was your delivery?", "Report
+// missing package", "Obtain proof of delivery". The date counts only in that shape: the "#" line, the number,
+// then one of those lines within a few lines, with nothing in between that reads as an estimate, another event
+// or an exception. A merchant page that merely says "How was your delivery?" does not have that shape.
+const FEDEX_DELIVERED_MARK = /^(?:signed for by\b|how was your delivery\b|obtain proof of delivery\b)/i;
+const NUMBER_LINE = /^[A-Z0-9]{8,40}$/i;
+const FEDEX_WINDOW = 12;
+
+function fedexDeliveredAt(lines: string[], now: Date, orderDate?: Date | null): Date | null {
+  for (let i = 0; i + 2 < lines.length; i++) {
+    if (lines[i] !== '#' || !NUMBER_LINE.test(lines[i + 1])) continue;
+    let end = -1;
+    for (let k = i + 2; k < Math.min(lines.length, i + 2 + FEDEX_WINDOW); k++) {
+      if (FEDEX_DELIVERED_MARK.test(lines[k])) { end = k; break; }
+    }
+    if (end < 0) continue;
+    const between = lines.slice(i + 2, end);
+    if (between.some(l => NOT_YET.test(l) || OTHER_EVENT.test(l) || EXCEPTION.test(l))) continue;
+    const at = toWallClock(between.join(' '), now, orderDate);
+    if (at) return at;
+  }
+  return null;
+}
+
 export function parseCarrierPage(text: string, now: Date = new Date(), orderDate?: Date | null): CarrierPageResult {
   const lines = String(text ?? '').split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
-  const deliveredAt = deliveredAtFrom(lines, now, orderDate);
+  const deliveredAt = deliveredAtFrom(lines, now, orderDate) ?? fedexDeliveredAt(lines, now, orderDate);
   if (deliveredAt) return { status: 'delivered', deliveredAt };
   const all = lines.join('\n');
   if (EXCEPTION.test(all)) return { status: 'exception' };
