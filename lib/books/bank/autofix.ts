@@ -104,7 +104,7 @@ export type PastTransfer = { debitAccountId: number; creditAccountId: number; de
 
 /** A description carries the other account's last four. */
 function namesAccount(description: string, other: MatchAccount | undefined): boolean {
-  return !!other?.last4 && (description.match(/(?<!\d)\d{4}(?!\d)/g) ?? []).includes(other.last4);
+  return !!other?.last4 && ((description.match(/(?<!\d)\d{4}(?!\d)/g) ?? []) as string[]).includes(other.last4);
 }
 
 /**
