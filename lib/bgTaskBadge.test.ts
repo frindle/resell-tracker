@@ -18,6 +18,7 @@ test('bgTaskBadge: counts accepted units', () => {
 test('bgTaskBadge: largest discount and damaged suffix', () => {
   const b = bgTaskBadge([{ ...acc, discount: 5 }, { ...acc, discount: 10, damaged: true }])!;
   assert.equal(b.text, 'BG accepted (discount 10) · 2 units · damaged');
+  assert.deepEqual(b.parts, ['BG accepted (discount 10)', '2 units', 'damaged']);
 });
 
 test('bgTaskBadge: damaged-only task is not counted as accepted', () => {
