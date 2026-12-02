@@ -22,7 +22,7 @@ const realDeps: BgDeps = {
 };
 
 /** Every commitment BG lists, by BG's commitment id. Empty map when BG can't be read. */
-async function liveCommitments(userId: number): Promise<Map<string, BGCommitment> | null> {
+export async function liveCommitments(userId: number): Promise<Map<string, BGCommitment> | null> {
   try {
     const token = await getBgAccessToken(userId);
     const byId = new Map<string, BGCommitment>();

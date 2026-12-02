@@ -24,6 +24,7 @@ import { commandTarget } from '@/lib/commandWorker';
 import { alertCouldNotGet } from '@/lib/fillFailureRun';
 import { runBgReceiptSync } from '@/lib/bgSync';
 import { runBgAutoPayout } from '@/lib/bgPayoutRun';
+import { runBgAutoRelease } from '@/lib/bgAutoReleaseRun';
 import { unmatchedReceipts, shouldRunReceiptSync, freshAlerts, alertKey, receiptAlertText, planReceiptFailure, receiptSyncOutcome, dueUserFailAlerts, userSyncFailText, NO_RECEIPT_FAILURES, type ReceiptSyncSummary, type ReceiptFailState, type BgReceiptEmail } from '@/lib/bgReceiptEmail';
 import { gated } from './primaryFlag.ts';
 import { sameTerms, termsAfter } from '@/lib/bgPriceChange';
@@ -693,6 +694,8 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     });
     // Not tied to this run's mail: a scheduled BuyingGroup price change comes due on its own clock.
     await checkDuePriceChanges().catch(e => console.error('[email-bg-price] due check failed:', String(e).slice(0, 160)));
+    // Also on its own clock (hourly inside): unlinked BG commitment units are released before BG's edit window closes.
+    await runBgAutoRelease().catch(e => console.warn('[bg-auto-release] step failed:', String(e).slice(0, 80)));
     if (!emails.length) {
       // These read the 7-day archive or the DB, not this run's mail, so an empty inbox must not skip them.
       await sweepEgiftScrapes().catch(() => undefined);
