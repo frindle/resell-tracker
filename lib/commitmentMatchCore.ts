@@ -16,12 +16,17 @@ export type MatchRunResult = {
 };
 
 export type MatchStore = {
-  /** Orders from the id list that are unlinked, not cancelled, not locked and belong to the user. */
+  /**
+   * Orders from the id list that are unlinked, not cancelled, not locked and belong to the user. A link to a
+   * commitment BG voided does not count; its deal is in replacesDeals.
+   */
   loadOrders(ids: readonly number[]): Promise<{
     id: number; itemDescription: string | null; orderDate: Date;
     subtotalAmount?: number | null; cost?: number | null; buyer?: { name: string } | null;
     /** ASINs and the like from the order's captured packages. */
     identifiers?: readonly string[];
+    /** BG deal ids of the voided commitments the order is still linked to. */
+    replacesDeals?: readonly string[];
   }[]>;
   loadCandidateRows(): Promise<{ bfmr: BfmrRow[]; bg: BgRow[]; bigsky: BigSkyRow[] }>;
   /** Write the link and everything that follows from it. */
@@ -77,6 +82,7 @@ async function matchOrdersLocked(
       buyer: o.buyer === undefined ? undefined : o.buyer?.name ?? null,
       itemCount: itemCounts.get(o.id) ?? null,
       identifiers: o.identifiers,
+      replacesDeals: o.replacesDeals,
     }, candidates());
     if (out.kind !== 'link') {
       const detail = out.kind === 'none' ? out.detail : out.kind === 'several' ? `${out.candidates.length} rows` : undefined;

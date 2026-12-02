@@ -133,6 +133,15 @@ test('matchOrder: only candidates that existed on the order day; unknown dates n
   assert.equal(matchOrder({ ...o, orderDateMs: null }, [mk(day('2026-11-01'))]).kind, 'none');
 });
 
+test('matchOrder: a newer BG commitment on a deal whose commitment BG voided replaces it', () => {
+  const day = (d: string) => Date.parse(d + 'T00:00:00Z');
+  const o = { itemDescription: 'Acme Kettle Steel', quantity: 1, orderDateMs: day('2026-11-10') };
+  const later = { ...cand(1, 'Acme Kettle Steel', 2), createdAt: day('2026-11-20'), itemKey: 'DL-1' };
+  assert.equal(matchOrder({ ...o, replacesDeals: ['DL-1'] }, [later]).kind, 'link');
+  assert.equal(matchOrder({ ...o, replacesDeals: ['DL-2'] }, [later]).kind, 'none'); // another deal: date still applies
+  assert.equal(matchOrder({ ...o, replacesDeals: ['DL-1'] }, [{ ...later, group: 'BigSky' as const }]).kind, 'none'); // BG only
+});
+
 test('bfmrCandidates: only unlinked reservations still waiting for their order', () => {
   const row = (id: number, status: string, linkCount = 0) => ({ id, itemName: 'Acme Tab', dealTitle: null, qty: 2, status, linkCount });
   const out = bfmrCandidates([

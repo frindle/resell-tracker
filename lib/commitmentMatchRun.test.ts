@@ -9,6 +9,7 @@ const D = (s: string) => new Date(s + 'T00:00:00Z');
 type Order = {
   id: number; itemDescription: string | null; orderDate: Date;
   subtotalAmount?: number | null; cost?: number | null; buyer?: { name: string } | null;
+  replacesDeals?: string[];
 };
 function fakeStore(orders: Order[], rows: Partial<Awaited<ReturnType<MatchStore['loadCandidateRows']>>>) {
   const links: { c: Candidate; orderId: number; quantity: number }[] = [];
@@ -30,6 +31,16 @@ test('links the one fitting commitment and writes it once', async () => {
   const r = await matchOrdersWith(store, [1], new Map(), NOW);
   assert.equal(r.linked, 1);
   assert.deepEqual(links.map(l => [l.c.group, l.c.id, l.orderId, l.quantity]), [['BG', 7, 1, 1]]);
+});
+
+test('an order whose BG commitment was voided links to the newer commitment on the same deal', async () => {
+  const { store, links } = fakeStore(
+    [{ id: 1, itemDescription: 'Acme Kettle Steel', orderDate: D('2026-11-10'), replacesDeals: ['DL-5'] }],
+    { bg: [bg(7, 'Acme Kettle Steel', { createdDt: D('2026-11-15'), dealId: 'DL-5' })] },
+  );
+  const r = await matchOrdersWith(store, [1], new Map(), NOW);
+  assert.equal(r.linked, 1);
+  assert.deepEqual(links.map(l => [l.c.id, l.orderId]), [[7, 1]]);
 });
 
 test('units taken by one order come off what the next order sees', async () => {
