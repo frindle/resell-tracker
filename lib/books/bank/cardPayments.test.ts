@@ -1,0 +1,120 @@
+// Card payments with no card-side row: suggestion, auto-accept rule, refusals, postings. Made-up data only.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { suggestCardPayments, cardPaymentAuto, cardPaymentRefusal, normDesc, type CpAccount, type CpCardRow, type CpLearned, type CpRow } from './cardPayments.ts';
+import { desiredBankEntries, type BankAcctForBooks } from '../bankPostings.ts';
+import { linkBody, acceptOptions } from './acceptOptions.ts';
+
+const accounts: CpAccount[] = [
+  { id: 1, creditCardId: null, names: ['Checking'] },
+  { id: 2, creditCardId: 7, names: ['Account 1111', 'Zephyr Rewards Visa'] },
+  { id: 3, creditCardId: 8, names: ['Account 2222', 'Quartz Business Card'] },
+];
+const pay = (id: number, postedDate: string, description: string, amountCents = -50000, accountId = 1): CpRow => ({ id, accountId, postedDate, amountCents, description });
+const cardRows = (first: string, extra: CpCardRow[] = []): CpCardRow[] => [{ accountId: 2, postedDate: first, amountCents: -1200, open: false }, { accountId: 3, postedDate: '2027-01-01', amountCents: -900, open: false }, ...extra];
+const run = (rows: CpRow[], o: { cardRows?: CpCardRow[]; learned?: CpLearned[] } = {}) => suggestCardPayments({ rows, accounts, cardRows: o.cardRows ?? cardRows('2027-03-01'), learned: o.learned ?? [] });
+
+test('normDesc: lowercase, digits dropped, punctuation runs to one space', () => {
+  assert.equal(normDesc('  To ZEPHYR-CARD  #1234 / pmt '), 'to zephyr card pmt');
+});
+
+test('learned card: suggested, before the card history, and auto-accepted', () => {
+  const m = run([pay(10, '2027-02-10', 'ONLINE PMT 8841 ACME')], { learned: [{ description: 'online pmt 1234 acme', cardAccountId: 2 }] });
+  const p = m.get(10)!;
+  assert.deepEqual(p.suggestion, { kind: 'card_payment', accountId: 2, before: true });
+  assert.equal(p.learned, true);
+  assert.equal(cardPaymentAuto(p), true);
+});
+
+test('learned but not before the card history: suggestion only', () => {
+  const p = run([pay(10, '2027-03-02', 'ONLINE PMT ACME')], { learned: [{ description: 'online pmt acme', cardAccountId: 2 }] }).get(10)!;
+  assert.equal(p.suggestion.before, false);
+  assert.equal(cardPaymentAuto(p), false);
+  // exactly TRANSFER_DAYS before the first row is still inside the window
+  assert.equal(run([pay(10, '2027-02-24', 'ONLINE PMT ACME')], { learned: [{ description: 'online pmt acme', cardAccountId: 2 }] }).get(10)!.suggestion.before, false);
+});
+
+test('learned to two different cards: not learned (falls back to the words)', () => {
+  const learned = [{ description: 'pmt acme', cardAccountId: 2 }, { description: 'PMT ACME 9', cardAccountId: 3 }];
+  assert.equal(run([pay(10, '2027-02-10', 'PMT ACME')], { learned }).size, 0);
+});
+
+test('fallback word match suggests but never auto-accepts', () => {
+  const p = run([pay(10, '2027-02-10', 'To ZEPHYR CARD 4455')]).get(10)!;
+  assert.deepEqual(p.suggestion, { kind: 'card_payment', accountId: 2, before: true });
+  assert.equal(p.learned, false);
+  assert.equal(cardPaymentAuto(p), false);
+});
+
+test('fallback: generic words, short words and partial words do not match; two cards sharing a word are ambiguous', () => {
+  assert.equal(run([pay(10, '2027-02-10', 'rewards visa card payment')]).size, 0);
+  assert.equal(run([pay(10, '2027-02-10', 'ZEPHYRS PMT')]).size, 0);
+  const both = suggestCardPayments({
+    rows: [pay(10, '2027-02-10', 'Payment to Orbit card')], cardRows: cardRows('2027-03-01'), learned: [],
+    accounts: [accounts[0], { id: 2, creditCardId: 7, names: ['Orbit Silver'] }, { id: 3, creditCardId: 8, names: ['Orbit Gold'] }],
+  });
+  assert.equal(both.size, 0);
+  assert.equal(run([pay(10, '2027-02-10', 'zephyr and quartz')]).size, 0); // names two cards
+});
+
+test('an open credit of the same amount within the window on the card: a normal transfer, no card payment', () => {
+  const near = cardRows('2027-03-01', [{ accountId: 2, postedDate: '2027-02-13', amountCents: 50000, open: true }]);
+  assert.equal(run([pay(10, '2027-02-10', 'To ZEPHYR CARD')], { cardRows: near }).size, 0);
+  const far = cardRows('2027-03-01', [{ accountId: 2, postedDate: '2027-02-20', amountCents: 50000, open: true }]);
+  assert.equal(run([pay(10, '2027-02-10', 'To ZEPHYR CARD')], { cardRows: far }).size, 1);
+  const linked = cardRows('2027-03-01', [{ accountId: 2, postedDate: '2027-02-13', amountCents: 50000, open: false }]);
+  assert.equal(run([pay(10, '2027-02-10', 'To ZEPHYR CARD')], { cardRows: linked }).size, 1);
+});
+
+test('credits and rows on a card account are never card payments', () => {
+  assert.equal(run([pay(10, '2027-02-10', 'To ZEPHYR CARD', 50000), pay(11, '2027-02-10', 'To ZEPHYR CARD', -50000, 3)]).size, 0);
+});
+
+test('hand action refusals: linked, credit, card account row, target not a card', () => {
+  const ok = { amountCents: -500, matchStatus: 'unmatched', account: { creditCardId: null } };
+  const card = { creditCardId: 7 };
+  assert.equal(cardPaymentRefusal(ok, card), null);
+  assert.equal(cardPaymentRefusal({ ...ok, matchStatus: 'suggested' }, card), null);
+  assert.equal(cardPaymentRefusal({ ...ok, matchStatus: 'matched' }, card)?.status, 409);
+  assert.equal(cardPaymentRefusal({ ...ok, amountCents: 500 }, card)?.status, 400);
+  assert.equal(cardPaymentRefusal({ ...ok, account: { creditCardId: 3 } }, card)?.status, 400);
+  assert.equal(cardPaymentRefusal(ok, { creditCardId: null })?.status, 400);
+  assert.equal(cardPaymentRefusal(ok, null)?.status, 400);
+});
+
+test('accept options and the card: picker', () => {
+  assert.deepEqual(acceptOptions({ kind: 'card_payment', accountId: 2, before: true }, c => String(c)).map(o => [o.label, o.body]), [['Accept', { action: 'accept' }]]);
+  assert.deepEqual(linkBody('card:12'), { action: 'card_payment', cardAccountId: 12 });
+});
+
+// ---- postings ----
+const GO = '2027-01-01';
+const accts: BankAcctForBooks[] = [
+  { id: 1, creditCardId: null, ledgerAccountId: 50 }, // mapped checking
+  { id: 4, creditCardId: null, ledgerAccountId: null }, // unmapped personal
+  { id: 2, creditCardId: 7, ledgerAccountId: null }, // card
+  { id: 3, creditCardId: 8, ledgerAccountId: null },
+];
+const row = (id: number, accountId: number, postedDate: string, amountCents: number, pending = false) => ({ id, accountId, postedDate, amountCents, pending, description: `row ${id}` });
+const post = (rows: ReturnType<typeof row>[], refId = 2) => desiredBankEntries({ rows, links: rows.map(r => ({ txnId: r.id, kind: 'card_payment', refId, amountCents: Math.abs(r.amountCents) })), accounts: accts, orderDays: new Map(), goLive: GO });
+
+test('card payment from a mapped account posts Dr card, Cr the account, like a transfer', () => {
+  const d = post([row(10, 1, '2027-02-04', -30000)]);
+  assert.equal(d.length, 1);
+  assert.equal(d[0].sourceKey, 'bank:10');
+  assert.equal(d[0].date, '2027-02-04');
+  assert.deepEqual(d[0].lines.map(l => [l.account, l.amountCents]), [['card:7', 30000], [50, -30000]]);
+});
+
+test('card payment from an unmapped account: Dr card, Cr owner contributions', () => {
+  const d = post([row(10, 4, '2027-02-04', -30000)], 3);
+  assert.deepEqual(d[0].lines.map(l => [l.account, l.amountCents]), [['card:8', 30000], ['owner_contributions', -30000]]);
+});
+
+test('card payment: pending, before go-live, a credit, a card-account row, or a non-card target post nothing', () => {
+  assert.equal(post([row(10, 1, '2027-02-04', -30000, true)]).length, 0);
+  assert.equal(post([row(10, 1, '2026-12-30', -30000)]).length, 0);
+  assert.equal(post([row(10, 1, '2027-02-04', 30000)]).length, 0);
+  assert.equal(post([row(10, 2, '2027-02-04', -30000)], 3).length, 0);
+  assert.equal(post([row(10, 1, '2027-02-04', -30000)], 4).length, 0);
+});

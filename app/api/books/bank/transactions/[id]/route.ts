@@ -5,7 +5,7 @@ import { markRowPurchase } from '@/lib/darkbloomPurchaseService';
 import { isBloomCategory } from '@/lib/darkbloomPurchase';
 
 /**
- * Body { action: 'accept' | 'link' | 'ignore' | 'personal' | 'transfer' (partnerId) | 'cost' | 'split' (parts) | 'reset' | 'deposit' | 'darkbloom' | 'darkbloom_topup' | 'darkbloom_cost' | 'interest' | 'shortfall', orderId?, orderIds?, choice?, orderNumber?, txnIds?, returnId?, duplicate?, parts?, bonusCents? }.
+ * Body { action: 'accept' | 'link' | 'ignore' | 'personal' | 'transfer' (partnerId) | 'card_payment' (cardAccountId: a card account the debit paid, no row on its side) | 'cost' | 'split' (parts) | 'reset' | 'deposit' | 'darkbloom' | 'darkbloom_topup' | 'darkbloom_cost' | 'interest' | 'shortfall', orderId?, orderIds?, choice?, orderNumber?, txnIds?, returnId?, duplicate?, parts?, bonusCents? }.
  * For 'deposit', parts (optional) are [{ orderId, cents }] per chosen order and bonusCents the BG bonus the deposit holds (0-5c an order).
  * Writes BankMatch links; the books change only when accounting.bankPosting is on.
  * 'darkbloom_purchase' (orderId, category?, machineId?) links a debit to one of its suggested orders and marks that order
@@ -26,7 +26,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         throw e;
       }
     }
-    if (!['accept', 'link', 'ignore', 'personal', 'transfer', 'cost', 'reset', 'deposit', 'darkbloom', 'darkbloom_topup', 'darkbloom_cost', 'interest', 'shortfall', 'split'].includes(body.action)) return Response.json({ error: 'action must be accept, link, ignore, personal, transfer, cost, split, reset, deposit, darkbloom, a Darkbloom top-up or cost, interest or shortfall' }, { status: 400 });
+    if (!['accept', 'link', 'ignore', 'personal', 'transfer', 'card_payment', 'cost', 'reset', 'deposit', 'darkbloom', 'darkbloom_topup', 'darkbloom_cost', 'interest', 'shortfall', 'split'].includes(body.action)) return Response.json({ error: 'action must be accept, link, ignore, personal, transfer, card_payment, cost, split, reset, deposit, darkbloom, a Darkbloom top-up or cost, interest or shortfall' }, { status: 400 });
     const ints = (v: unknown) => (Array.isArray(v) && v.every(x => Number.isInteger(x)) ? (v as number[]) : undefined);
     const act = {
       action: body.action,
@@ -36,6 +36,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(['fee', 'returns', 'more'].includes(body.choice) ? { choice: body.choice } : {}),
       ...(ints(body.txnIds) ? { txnIds: ints(body.txnIds) } : {}),
       ...(Number.isInteger(body.returnId) ? { returnId: body.returnId } : {}),
+      ...(Number.isInteger(body.cardAccountId) ? { cardAccountId: body.cardAccountId } : {}),
       ...(Number.isInteger(body.partnerId) ? { partnerId: body.partnerId } : {}),
       ...(body.duplicate === true ? { duplicate: true } : {}),
       ...(typeof body.category === 'string' ? { category: body.category } : {}),

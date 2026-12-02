@@ -1345,6 +1345,8 @@ export function certainDepositOption(
 
 export type Suggestion =
   | { kind: 'transfer'; txnId: number }
+  /** A debit paying a card whose own payment row is not imported (bank/cardPayments.ts). `before`: dated before that card's history. */
+  | { kind: 'card_payment'; accountId: number; before: boolean }
   | { kind: 'order'; orderIds: number[]; /** Charged after the usual window (suggestLateCharges): offered, never auto-accepted. */ late?: boolean;
       /** The description carries the one order's number (Walmart's descriptor does): see orderNumberAutoPicks. */ byNumber?: boolean }
   /** The charge for a Darkbloom purchase (an order marked Darkbloom): linked as a Darkbloom cost, not an order charge. */
