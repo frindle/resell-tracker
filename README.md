@@ -154,18 +154,45 @@ attempting an automated re-login — repeat step 2-3 to fix it.
 Failure screenshots + page HTML land in `/data/debug/` for post-mortem
 since there's no live DevTools access to an unattended run.
 
-**Step plans (signed).** The extension's step plans live in `config/plans.json`
-(a byte-for-byte copy of the extension's `src/lib/plans.default.json`) and are
-served with a detached Ed25519 signature at `GET /api/extension/plans`
-(`{plans, sig}`). To change a plan, edit `config/plans.json` in a pull request:
-the `Sign plans` workflow signs it with the `PLANS_SIGNING_KEY` secret, commits
-`config/plans.json.sig` to the branch. GitHub holds the pull-request runs that the
-bot's commit starts for approval, so the required check stays pending until a
-maintainer reruns the held `CI` run (`gh run rerun <id>`) or approves it. The
-workflow prints that run's id in its summary. The public key is
-`config/plans.pub` (base64 raw key); once it exists, a missing or stale `.sig`
-fails the unit tests. The validator (`lib/stepPlan.ts`) mirrors the extension's
-and the two must change together.
+**Step plans (signed on merge).** The extension's step plans live in
+`config/plans.json`. The extension runs a plan only when its Ed25519 signature
+verifies against the public key it bundles (`config/plans.pub` here, base64 raw
+key), so neither this server nor the network is trusted with plan content.
+
+Nobody signs by hand. To change a plan (a new merchant, host, flow or endpoint),
+edit `config/plans.json` in a pull request and bump `version`; CI validates the
+file. On the merge to `main`, the `Sign plans` workflow validates and signs that
+file with the `PLANS_SIGNING_KEY` secret and publishes `plans.json` and
+`plans.json.sig` together on the bot-owned `signed-plans` branch. The running
+tracker fetches the pair every five minutes (`lib/plansSource.ts`), verifies it
+against `config/plans.pub`, validates it, refuses a version lower than the one
+it serves, and then serves it at `GET /api/extension/plans` (`{plans, sig}`). It
+keeps the last good pair in `/data/plans/` for restarts. A pair that is missing,
+unsigned, tampered with or invalid is logged and never served. So a plan change
+needs no manual signing, no `./update.sh` and no extension release; allow about
+ten minutes after the merge.
+
+`config/plans.json.sig` in the repository is only the copy built into the
+image. It goes stale when plans change, because signing happens after the
+merge; a stale one is never served (the tracker serves its plans unsigned until
+it has fetched a signed pair, and extensions keep their cached plans meanwhile).
+`PLANS_SIGNED_URL=off` turns the fetch off; an `https://` address points it at
+another copy of the two files.
+
+The trust anchor is the merge to `main`, so the signing key must be usable from
+`main` only. The `plans-signing` environment that holds the secret must have
+its deployment branches set to `main` only and no required reviewers. The
+workflow also refuses any other ref, but a branch can edit a workflow file, so
+the environment setting is the real guard. To check it:
+`gh api repos/frindle/resell-tracker/environments/plans-signing --jq '{rules: [.protection_rules[].type], policy: .deployment_branch_policy}'`
+(expect no `required_reviewers` rule and `custom_branch_policies: true`), and
+`gh api repos/frindle/resell-tracker/environments/plans-signing/deployment-branch-policies --jq '[.branch_policies[].name]'`
+(expect only `main`).
+
+What a merged plan can do is bounded by code that only an extension release
+changes: the host denylist, the `/api/extension/<name>` endpoint rule, the
+click and fill deny rules and the caps. The validator (`lib/stepPlan.ts`,
+`lib/plan2.ts`) mirrors the extension's and the two must change together.
 
 **Session-error contract (every site, including `bfmr`).** The corner sync
 panel (`components/SyncStatusIndicator.tsx`) shows a failed command's

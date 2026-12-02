@@ -1,75 +1,118 @@
 name: Sign plans
 
-# Signs config/plans.json with the PLANS_SIGNING_KEY secret and commits config/plans.json.sig
-# to the dispatched branch. Signing is a deliberate act, never automatic on a pull request:
-#   gh workflow run sign-plans.yml -R frindle/resell-tracker --ref <branch>
-# then approve the plans-signing environment (set a required reviewer on it). The deployed image
-# is built on the server from main, so the signature must be in the branch before merge. GitHub
-# holds the pull-request runs the bot's push starts for approval, so the last step names the
-# held CI run for a maintainer to rerun.
+# Plans are signed on merge: nobody signs by hand. The trust anchor is the merge to main.
+#
+# When a push to main changes config/plans.json, this workflow validates main's file, signs it with the
+# PLANS_SIGNING_KEY secret and publishes plans.json and plans.json.sig together, in one commit, on the
+# bot-owned `signed-plans` branch (main's ruleset does not let the bot push to main). The running tracker
+# fetches that pair, verifies it against config/plans.pub and serves it (lib/plansSource.ts), so a plan
+# change needs no deploy and no extension release.
+#
+# It signs main only. The job is skipped for any other ref and a second job fails the run so that it is
+# seen. That check is in this file, and a branch can edit this file, so the real guard is the
+# `plans-signing` environment: its deployment branches must be `main` only, with no required reviewers
+# (README, "Step plans"). Then no pull request and no other branch can reach the key.
+#
+# By hand, on main only (for example after the key is replaced):
+#   gh workflow run sign-plans.yml -R frindle/resell-tracker --ref main
 on:
+  push:
+    branches: [main]
+    paths:
+      - config/plans.json
+      - config/plans.pub
+      - scripts/sign-plans.mjs
+      - .github/workflows/sign-plans.yml
   workflow_dispatch:
 
 permissions:
-  contents: write
-  actions: read
+  contents: read
 
+# One at a time, never cancelled: each run signs main as it is when the run starts.
 concurrency:
-  group: sign-plans-${{ github.head_ref || github.ref_name }}
+  group: sign-plans
   cancel-in-progress: false
 
 jobs:
-  sign:
-    name: Sign plans
-    environment: plans-signing
+  refuse:
+    name: Refuse outside main
+    if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
+      - name: Plans are signed from main only
+        run: |
+          echo "::error::Plans are signed from main only. This run is on $GITHUB_REF."
+          exit 1
+
+  sign:
+    name: Sign plans
+    if: github.ref == 'refs/heads/main'
+    environment: plans-signing
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Refuse any ref but main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Plans are signed from main only. This run is on $GITHUB_REF."
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.head_ref || github.ref_name }}
+          ref: main
 
       - uses: actions/setup-node@v7.1.0
         with:
-          node-version: 22
+          node-version: 26
 
-      - name: Sign
+      # No npm install: the validator needs no packages, so no third-party code runs in the job that holds the key.
+      - name: Validate and sign
         env:
           PLANS_SIGNING_KEY: ${{ secrets.PLANS_SIGNING_KEY }}
-        run: node scripts/sign-plans.mjs
+        run: node --experimental-strip-types scripts/sign-plans.mjs --out "$RUNNER_TEMP/signed"
 
-      - name: Commit and push the signature
-        id: push
-        env:
-          BRANCH: ${{ github.head_ref || github.ref_name }}
+      # The branch holds exactly the two files. A file that did not change is not published again, and a
+      # changed file must carry a higher version than the published one, so an older file is never put back.
+      - name: Publish the signed pair
         run: |
-          if [ -z "$(git status --porcelain config/plans.json.sig)" ]; then
-            echo "pushed=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          set -euo pipefail
+          out="$RUNNER_TEMP/signed"
+          version_of='process.stdout.write(String(JSON.parse(require("fs").readFileSync(0, "utf8")).version))'
+          new_version=$(node -e "$version_of" < "$out/plans.json")
+          plans_blob=$(git hash-object -w "$out/plans.json")
+          sig_blob=$(git hash-object -w "$out/plans.json.sig")
+          main_sha=$(git rev-parse --short HEAD)
+
+          parent=""
+          if git ls-remote --exit-code --heads origin signed-plans >/dev/null; then
+            git fetch --no-tags --depth=1 origin "+refs/heads/signed-plans:refs/remotes/origin/signed-plans"
+            parent=$(git rev-parse refs/remotes/origin/signed-plans)
+            old_plans=$(git rev-parse --verify --quiet "$parent:plans.json" || true)
+            old_sig=$(git rev-parse --verify --quiet "$parent:plans.json.sig" || true)
+            if [ "$plans_blob" = "$old_plans" ] && [ "$sig_blob" = "$old_sig" ]; then
+              echo "Signed plans version $new_version are already published." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [ -n "$old_plans" ] && [ "$plans_blob" != "$old_plans" ]; then
+              old_version=$(git cat-file blob "$old_plans" | node -e "$version_of")
+              if ! [ "$new_version" -gt "$old_version" ]; then
+                echo "::error::config/plans.json changed but its version ($new_version) is not higher than the published version ($old_version). Bump it."
+                exit 1
+              fi
+            fi
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add config/plans.json.sig
-          git commit -m "Sign step plans"
-          git push origin "HEAD:refs/heads/$BRANCH"
-          echo "pushed=true" >> "$GITHUB_OUTPUT"
 
-      # The bot's push starts the pull_request workflows, but GitHub holds them for approval
-      # (action_required). A dispatched CI run passes on the same commit yet does not satisfy the
-      # PR's required "TypeScript" check, so a maintainer reruns the held CI run instead.
-      - name: Point at the held CI run
-        if: steps.push.outputs.pushed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.head_ref || github.ref_name }}
-        run: |
-          sha=$(git rev-parse HEAD)
-          id=""
-          for _ in 1 2 3 4 5 6; do
-            id=$(gh run list --workflow ci.yml --branch "$BRANCH" --commit "$sha" --event pull_request \
-                   --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
-            [ -n "$id" ] && break
-            sleep 10
-          done
-          msg="Signed. CI on the signature commit is held for approval: gh run rerun ${id:-<CI run id>} -R ${{ github.repository }}"
-          echo "::notice::$msg"
-          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          tree=$(printf '100644 blob %s\tplans.json\n100644 blob %s\tplans.json.sig\n' "$plans_blob" "$sig_blob" | git mktree)
+          export GIT_AUTHOR_NAME="github-actions[bot]" GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+          export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+          msg="Signed plans version $new_version (main $main_sha)"
+          if [ -n "$parent" ]; then
+            commit=$(git commit-tree "$tree" -p "$parent" -m "$msg")
+          else
+            commit=$(git commit-tree "$tree" -m "$msg")
+          fi
+          # No force: if the branch moved since the fetch, the push fails and the next run publishes.
+          git push origin "$commit:refs/heads/signed-plans"
+          echo "Published signed plans version $new_version (main $main_sha) on the signed-plans branch." | tee -a "$GITHUB_STEP_SUMMARY"

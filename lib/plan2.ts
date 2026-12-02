@@ -1,16 +1,18 @@
 // Step plans, format 2 ("generic plans"): data the tracker signs and the extension interprets
-// (src/lib/plan2Run.ts). A plan names its own hosts, typed inputs and steps, so a new merchant, flow or
-// page format is an edit to the tracker's config/plans.json, not an extension release. MV3 rules still
-// hold: no eval, no Function, no script strings; selectors and regexes are data compiled in try/catch.
+// (src/lib/plan2Run.ts). A plan names its own hosts, typed inputs, steps and the tracker endpoints it
+// posts to (by name), so a new merchant, flow or page format is an edit to the tracker's config/plans.json,
+// not an extension release. MV3 rules still hold: no eval, no Function, no script strings; selectors and
+// regexes are data compiled in try/catch.
 //
 // MIRROR of the extension's src/lib/plan2.ts (resell-tracker-extension): keep the two files identical.
 // The tracker uses it to refuse a plan the extension would refuse, before it is signed and served.
 //
-// This file: types, bundled caps, the hard-deny rules no plan can override, the typed inputs, template
-// helpers and the pure validator. It imports nothing from stepPlan.ts (stepPlan.ts imports it).
+// This file: types, bundled caps, the hard-deny rules no plan can override (click words, fill rules, the
+// host denylist, the endpoint prefix), the typed inputs, template helpers and the pure validator. It
+// imports nothing from stepPlan.ts (stepPlan.ts imports it).
 
 /** Bumped when a step, condition or rule is added. A plan says what it needs; an older extension marks it unavailable. */
-export const INTERPRETER_VERSION = 3;
+export const INTERPRETER_VERSION = 4;
 
 /** Every step this interpreter runs. Sent to the tracker with each plan fetch. */
 export const STEP_NAMES = [
@@ -38,8 +40,27 @@ export const PLAN2_CAPS = {
 } as const;
 export const DEFAULT_IMAGE_BYTES = 5 * 1024 * 1024;
 
-/** Named tracker endpoints a `post` step may use. `result` is the generic one. A plan never supplies a path. */
-export const PLAN2_ENDPOINTS: Readonly<Record<string, string>> = { result: '/api/extension/plan-result', egift: '/api/extension/egift' };
+// ---- tracker endpoints: named by the plan, the path is fixed here ----
+
+/**
+ * A `post` step gives an endpoint NAME, never a path. The path is always ENDPOINT_PREFIX plus one lowercase
+ * segment, so plan data cannot reach any other part of the tracker, and a new endpoint is a tracker route plus
+ * a plan edit, not an extension release. `result` is the generic result endpoint (plan-result) and the only one
+ * that carries files.
+ */
+export const ENDPOINT_PREFIX = '/api/extension/';
+const ENDPOINT_ALIASES: Readonly<Record<string, string>> = { result: 'plan-result' };
+/** The extension's own control endpoints (pairing, the command queue, the plan and scrape-config fetches) are never a post target. `plan-result` is spelled `result`. */
+export const ENDPOINT_DENY: readonly string[] = ['pair', 'commands', 'plans', 'scrape-config', 'plan-result'];
+const ENDPOINT_NAME_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+/** Names every interpreter since version 1 knows. A plan that posts anywhere else must say `minInterpreter: 4` or higher. */
+export const LEGACY_ENDPOINTS: readonly string[] = ['result', 'egift'];
+export const NAMED_ENDPOINTS_INTERPRETER = 4;
+/** The tracker path for an endpoint name, or null when the name is not acceptable. */
+export function endpointPath(name: unknown): string | null {
+  if (typeof name !== 'string' || name.length > 40 || !ENDPOINT_NAME_RE.test(name) || ENDPOINT_DENY.includes(name)) return null;
+  return `${ENDPOINT_PREFIX}${Object.prototype.hasOwnProperty.call(ENDPOINT_ALIASES, name) ? ENDPOINT_ALIASES[name] : name}`;
+}
 
 // ---- hard deny: bundled, a plan can add words but never remove any ----
 
@@ -91,14 +112,47 @@ const LOCAL_SUFFIX = /\.(local|localhost|internal|lan|home|home\.arpa|corp|intra
 export function publicHost(h: string): boolean {
   return HOST_RE.test(h) && !/^\d+$/.test(h.split('.').pop() ?? '') && !LOCAL_SUFFIX.test(h) && h !== 'localhost';
 }
-/** https, no credentials, no port, a plan host, and never the tracker. */
-export function urlOnHosts(url: unknown, hosts: readonly string[], trackerHost?: string): boolean {
-  if (typeof url !== 'string' || url.length > 4000) return false;
-  try {
-    const u = new URL(url);
-    const h = u.hostname.toLowerCase();
-    return u.protocol === 'https:' && !u.username && !u.password && !u.port && hosts.includes(h) && h !== trackerHost;
-  } catch { return false; }
+
+/**
+ * The host denylist: hosts no plan may name or reach, whatever the signed file says. Hosts are plan data, this
+ * list is code, and only an extension release changes it. It errs on the side of refusing. A suffix covers the
+ * host itself and every subdomain.
+ */
+export const HOST_DENY_SUFFIXES: readonly string[] = [
+  // where the signed plans, the tracker's code and browser extensions come from
+  'github.com', 'githubusercontent.com', 'github.io', 'githubassets.com', 'gitlab.com', 'bitbucket.org',
+  'chromewebstore.google.com', 'chrome.google.com', 'addons.mozilla.org', 'microsoftedge.microsoft.com',
+  // accounts and sign-in
+  'accounts.google.com', 'myaccount.google.com', 'passwords.google.com', 'takeout.google.com', 'admin.google.com',
+  'appleid.apple.com', 'account.apple.com', 'idmsa.apple.com', 'icloud.com',
+  'microsoftonline.com', 'live.com', 'account.microsoft.com',
+  'okta.com', 'auth0.com', 'duosecurity.com', 'onelogin.com', 'authy.com', 'id.me', 'login.gov',
+  // email
+  'gmail.com', 'mail.google.com', 'outlook.com', 'hotmail.com', 'office.com', 'office365.com', 'yahoo.com', 'aol.com',
+  'proton.me', 'protonmail.com', 'fastmail.com', 'tutanota.com', 'tuta.com', 'zoho.com', 'gmx.com', 'mail.com', 'hey.com',
+  // password managers
+  'bitwarden.com', 'bitwarden.eu', '1password.com', '1password.ca', '1password.eu', 'lastpass.com', 'dashlane.com',
+  'keepersecurity.com', 'nordpass.com', 'roboform.com', 'enpass.io',
+  // payments, card issuers, brokers, crypto, tax
+  'paypal.com', 'venmo.com', 'cash.app', 'zellepay.com', 'wise.com', 'stripe.com', 'squareup.com', 'plaid.com',
+  'affirm.com', 'klarna.com', 'afterpay.com',
+  'chase.com', 'wellsfargo.com', 'citi.com', 'capitalone.com', 'americanexpress.com', 'discover.com', 'synchrony.com',
+  'barclaysus.com', 'usaa.com', 'navyfederal.org', 'ally.com', 'sofi.com', 'chime.com',
+  'schwab.com', 'fidelity.com', 'vanguard.com', 'etrade.com', 'robinhood.com',
+  'coinbase.com', 'binance.com', 'kraken.com', 'gemini.com', 'intuit.com',
+];
+/** A label equal to one of these is refused on any domain (sign-in, mail, money and government names). */
+export const HOST_DENY_LABELS: readonly string[] = [
+  'login', 'signin', 'signon', 'sso', 'auth', 'oauth', 'idp', 'accounts', 'mail', 'webmail', 'passwords', 'vault',
+  'wallet', 'pay', 'payments', 'checkout', 'banking', 'gov', 'mil',
+];
+/** A label that contains one of these is refused on any domain. */
+const HOST_DENY_WORDS = /bank|creditunion|paypal/;
+/** True for a host on the denylist. Checked when a plan is validated and again on every URL when it runs. */
+export function hostDenied(h: string): boolean {
+  const host = h.toLowerCase();
+  if (HOST_DENY_SUFFIXES.some(s => host === s || host.endsWith(`.${s}`))) return true;
+  return host.split('.').some(l => HOST_DENY_LABELS.includes(l) || HOST_DENY_WORDS.test(l));
 }
 /** Same-site, by the last two labels (or three under a two-letter country code with a short second level). */
 export function sameSite(a: string, b: string): boolean {
@@ -108,6 +162,19 @@ export function sameSite(a: string, b: string): boolean {
     return p.slice(-n).join('.');
   };
   return site(a) === site(b);
+}
+/** The tracker's own host, or a host on the same site as it. Only known when a plan runs, so it is a run-time rule. */
+export function onTrackerSite(h: string, trackerHost?: string): boolean {
+  return !!trackerHost && (h.toLowerCase() === trackerHost.toLowerCase() || sameSite(h, trackerHost));
+}
+/** https, no credentials, no port, a plan host, not on the denylist, and never the tracker or its site. */
+export function urlOnHosts(url: unknown, hosts: readonly string[], trackerHost?: string): boolean {
+  if (typeof url !== 'string' || url.length > 4000) return false;
+  try {
+    const u = new URL(url);
+    const h = u.hostname.toLowerCase();
+    return u.protocol === 'https:' && !u.username && !u.password && !u.port && hosts.includes(h) && !hostDenied(h) && !onTrackerSite(h, trackerHost);
+  } catch { return false; }
 }
 
 // ---- types ----
@@ -281,7 +348,7 @@ function name(v: unknown, where: string): string {
   return s;
 }
 
-interface Ctx { ids: Set<string>; inputs: Set<string>; vars: Set<string>; hosts: string[]; used: Set<string>; count: number }
+interface Ctx { ids: Set<string>; inputs: Set<string>; vars: Set<string>; hosts: string[]; used: Set<string>; count: number; posts: Set<string> }
 
 /** Template: every {ref} must name an input or a variable an earlier step set. `onlyInputs`: a page read may not feed it. */
 function tpl(v: unknown, where: string, ctx: Ctx, onlyInputs = false, max = MAX_STR): string {
@@ -529,7 +596,8 @@ function step(raw: unknown, ctx: Ctx, depth: { each: number; loop: number }): vo
     case 'post': {
       onlyKeys(raw, ['id', 'do', 'to', 'data', 'files', 'else'], w);
       const to = str(raw.to, `${w}.to`, 48);
-      if (!Object.prototype.hasOwnProperty.call(PLAN2_ENDPOINTS, to)) bad(`${w}.to "${to}" is not a known endpoint`);
+      if (!endpointPath(to)) bad(`${w}.to "${to}" is not an endpoint name`);
+      ctx.posts.add(to);
       if ('data' in raw) jsonTpl(raw.data, `${w}.data`, ctx, 0);
       if ('files' in raw) {
         if (to !== 'result') bad(`${w}.files only go to result`);
@@ -646,7 +714,10 @@ function checkPlan2(raw: unknown): void {
   if (raw.format !== 2) bad('format must be 2');
   if (!Array.isArray(raw.hosts) || !raw.hosts.length || raw.hosts.length > 8) bad('hosts must be 1..8 hostnames');
   const hosts = (raw.hosts as unknown[]).map(h => str(h, 'host', 253).toLowerCase());
-  for (const h of hosts) if (!publicHost(h)) bad(`host "${h}" is not a public hostname`);
+  for (const h of hosts) {
+    if (!publicHost(h)) bad(`host "${h}" is not a public hostname`);
+    if (hostDenied(h)) bad(`host "${h}" is on the bundled denylist`);
+  }
   if (!isObj(raw.inputs) || Object.keys(raw.inputs).length > 12) bad('inputs must be an object of up to 12');
   const inputs = new Set<string>();
   for (const [k, spec] of Object.entries(raw.inputs as Record<string, unknown>)) {
@@ -670,8 +741,11 @@ function checkPlan2(raw: unknown): void {
     for (const k of ['steps', 'runMs', 'tabs'] as const) if (k in l) int(l[k], `limits.${k}`, 1, PLAN2_CAPS[k]);
   }
   if (!Array.isArray(raw.steps) || !raw.steps.length) return bad('steps must be a non-empty list');
-  const ctx: Ctx = { ids: new Set(), inputs, vars: new Set(), hosts, used: new Set(), count: 0 };
+  const ctx: Ctx = { ids: new Set(), inputs, vars: new Set(), hosts, used: new Set(), count: 0, posts: new Set() };
   for (const s of raw.steps as unknown[]) step(s, ctx, { each: 0, loop: 0 });
+  // An older extension knows only the legacy names: with minInterpreter it reports "extension too old", not "invalid".
+  const named = [...ctx.posts].find(e => !LEGACY_ENDPOINTS.includes(e));
+  if (named && !(typeof raw.minInterpreter === 'number' && raw.minInterpreter >= NAMED_ENDPOINTS_INTERPRETER)) bad(`a post to "${named}" needs minInterpreter ${NAMED_ENDPOINTS_INTERPRETER} or higher`);
 }
 
 /** Checks one format-2 plan. Pure: ok, or the first reason it is not acceptable. */

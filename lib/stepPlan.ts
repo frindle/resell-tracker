@@ -1,25 +1,20 @@
 // Step plans for the browser extension: DATA only (docs/step-plans.md in the extension repo).
 // The file is config/plans.json, served with its Ed25519 signature (config/plans.json.sig) by
 // GET /api/extension/plans. This validator is a mirror of the extension's src/lib/stepPlan.ts:
-// the two MUST change together (rules, caps, allowlists, failure codes). An invalid file is
-// logged at load and answered with a 500, like the scrape config.
+// the two MUST change together (rules, caps, deny rules, failure codes). Hosts and endpoint names
+// are plan data (the signed file); the host denylist and the endpoint prefix are code (./plan2.ts).
+// An invalid file is logged at load and answered with a 500, like the scrape config.
 import { createHash } from 'node:crypto';
 import { verifyExtensionSecret } from './extensionAuth.ts';
 import { etagMatches } from './scrapeConfig.ts';
-import { validatePlan2, type Plan2 } from './plan2.ts';
+import { endpointPath, hostDenied, publicHost, validatePlan2, type Plan2 } from './plan2.ts';
 
 export type PlanOpened = 'new-tab' | 'same-tab' | 'kept-in-tab';
 
-// ---- bundled caps and allowlists (a plan can only lower the caps, never widen the lists) ----
+// ---- bundled caps and deny rules (a plan can only lower the caps, never lift a deny rule) ----
 
 export const PLAN_CAPS = { steps: 600, repeat: 100, runMs: 1_200_000, tabs: 4 } as const;
 export type PlanLimits = { steps?: number; repeat?: number; runMs?: number; tabs?: number };
-
-/** Hosts a plan may open and act on: today's host_permissions minus the tracker. */
-export const PLAN_HOST_ALLOWLIST: readonly string[] = ['www.memberedelivery.com'];
-
-/** Named tracker endpoints a `post` step may use. A plan never supplies a path. */
-export const PLAN_ENDPOINTS: Readonly<Record<string, string>> = { egift: '/api/extension/egift' };
 
 /** Command inputs a plan may declare, and the only values `open` and `fill` may take. */
 export const PLAN_INPUTS = ['link', 'email', 'orderId'] as const;
@@ -324,7 +319,7 @@ function step(raw: unknown, ctx: Ctx, nested: boolean, inLoop: boolean): void {
     case 'post': {
       onlyKeys(raw, ['id', 'do', 'to', 'body', 'else'], w);
       const to = str(raw.to, `${w}.to`, 48);
-      if (!Object.prototype.hasOwnProperty.call(PLAN_ENDPOINTS, to)) bad(`${w}.to "${to}" is not a known endpoint`);
+      if (!endpointPath(to)) bad(`${w}.to "${to}" is not an endpoint name`);
       if (!isObj(raw.body) || Object.keys(raw.body).length > 12) bad(`${w}.body must be an object`);
       for (const [k, v] of Object.entries(raw.body as Record<string, unknown>)) {
         if (!ID_RE.test(k)) bad(`${w}.body: bad key "${k}"`);
@@ -379,7 +374,10 @@ function checkPlan(raw: unknown): void {
   onlyKeys(raw, ['hosts', 'inputs', 'limits', 'timing', 'page', 'patterns', 'steps'], 'plan');
   if (!Array.isArray(raw.hosts) || !raw.hosts.length || raw.hosts.length > 8) bad('hosts must be 1..8 hostnames');
   const hosts = (raw.hosts as unknown[]).map(h => str(h, 'host', 253).toLowerCase());
-  for (const h of hosts) if (!PLAN_HOST_ALLOWLIST.includes(h)) bad(`host "${h}" is outside the bundled allowlist`);
+  for (const h of hosts) {
+    if (!publicHost(h)) bad(`host "${h}" is not a public hostname`);
+    if (hostDenied(h)) bad(`host "${h}" is on the bundled denylist`);
+  }
   if (!Array.isArray(raw.inputs) || raw.inputs.some(i => !(PLAN_INPUTS as readonly string[]).includes(i as string))) bad('inputs must be from link, email, orderId');
   const inputs = raw.inputs as string[];
   if ('limits' in raw) {

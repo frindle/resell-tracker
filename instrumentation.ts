@@ -18,6 +18,11 @@ export async function register() {
   // BFMR deal watcher — polls every 2 minutes
   startWatcher();
 
+  // Step plans are signed on merge and published on the signed-plans branch: fetch the pair now and every few
+  // minutes, verify it against config/plans.pub and serve it (lib/plansSource.ts). Runs on both DR sides.
+  const { startPlansRefresh } = await import('./lib/stepPlanLoaded');
+  startPlansRefresh();
+
   // Delivery-deadline Pushover digest — evaluates every 6h, sends at most
   // one digest per user per day.
   const { startDeadlineReminders } = await import('./lib/deadlineReminders');
