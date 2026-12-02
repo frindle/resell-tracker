@@ -1,7 +1,8 @@
-import { prisma } from '@/lib/db';
+import { prisma, getSetting } from '@/lib/db';
+import type { ReleasedLink } from '@/lib/orderCancel';
 import { getBgAccessToken } from '@/lib/bgAuth';
 import { getCommitments, editCommitment, type BGCommitment } from '@/lib/buyinggroup';
-import { bgStateFrom, planBgReduce, type BgOutcome, type BgState } from '@/lib/cancelReducePlan';
+import { bgStateFrom, planBgReduce, bgOutcomeLine, CANCEL_REDUCE_KEY, cancelReduceOn, type BgOutcome, type BgState } from '@/lib/cancelReducePlan';
 
 // The executor for lib/cancelReducePlan.ts's BG plan: reads the commitment's
 // quantity from BG, and when the user's setting is on, lowers it. Never throws.
@@ -88,4 +89,27 @@ export async function reduceBgCommitments(userId: number, released: readonly BgR
   const n = (s: BgOutcome['state']) => out.filter(o => o.state === s).length;
   console.log(`[cancel-reduce] bg reduced=${n('reduced')} would=${n('would')} skipped=${n('skipped')} failed=${n('failed')} user=${userId}`);
   return out;
+}
+
+/** BuyingGroup lines for a cancel note: what the released commitment units did to BG (or would, with the setting off). */
+export async function bgReduceLines(userId: number, released: readonly ReleasedLink[], enabled: boolean, deps?: BgDeps): Promise<string[]> {
+  const bg = released.filter(r => r.group === 'BuyingGroup' && r.commitmentId != null);
+  if (!bg.length) return [];
+  const outcomes = await reduceBgCommitments(userId, bg.map(r => ({ commitmentId: r.commitmentId!, name: r.name, quantity: r.quantity })), enabled, new Date(), deps);
+  return outcomes.map(bgOutcomeLine);
+}
+
+/**
+ * For any cancel path: reads the user's "reduce on cancel" setting and lowers BG by the released
+ * commitment units when it is on. Returns the outcome lines. Never throws.
+ */
+export async function reduceAfterCancel(userId: number, released: readonly ReleasedLink[], deps?: BgDeps): Promise<string[]> {
+  try {
+    if (!released.some(r => r.group === 'BuyingGroup' && r.commitmentId != null)) return [];
+    const enabled = cancelReduceOn((await getSetting(userId, CANCEL_REDUCE_KEY))?.value);
+    return await bgReduceLines(userId, released, enabled, deps);
+  } catch (e) {
+    console.error(`[cancel-reduce] failed for user ${userId}:`, String(e).slice(0, 160));
+    return [];
+  }
 }
