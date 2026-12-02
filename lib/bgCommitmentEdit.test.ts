@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { editCommitmentBody, bgEditError, pickCommitmentToEdit, countProblem } from './bgCommitmentEdit.ts';
+import { editCommitmentBody, editCommitmentForm, bgEditError, pickCommitmentToEdit, countProblem } from './bgCommitmentEdit.ts';
 
 const rec = (over: Record<string, unknown> = {}) => ({
   key: 'key-a', status: 'ACTIVE', editable: true, fulfilled: 0, count: 3,
@@ -45,4 +45,10 @@ test('count rules match BG\'s form: whole, not below fulfilled, editable and ope
   assert.match(countProblem(rec(), 1.5) ?? '', /whole number/);
   assert.match(countProblem(rec({ editable: false }), 1) ?? '', /not editable/);
   assert.match(countProblem(rec({ status: 'VOIDED' }), 1) ?? '', /VOIDED/);
+});
+
+test('the edit goes to BG as form fields, not JSON', () => {
+  const f = editCommitmentForm('key-a', 0);
+  assert.ok(f instanceof FormData);
+  assert.deepEqual([...f.entries()], [['commitment_id', 'key-a'], ['count', '0']]);
 });

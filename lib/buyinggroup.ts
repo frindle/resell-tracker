@@ -4,7 +4,7 @@ import { bgPageAll, bgListForm } from '@/lib/bgPaging';
 import type { BGActivity } from '@/lib/bgPaymentLedger';
 import { parseCommitmentsResponse } from '@/lib/bgCommitmentsResponse';
 import { BgAuthError, bgAuthReason, parseBgTokens, type BgTokenSet } from '@/lib/bgAuthTokens';
-import { editCommitmentBody, bgEditError, pickCommitmentToEdit, countProblem } from '@/lib/bgCommitmentEdit';
+import { editCommitmentForm, bgEditError, pickCommitmentToEdit, countProblem } from '@/lib/bgCommitmentEdit';
 
 const BASE = 'https://api.prod.buyinggroup.com/v1';
 
@@ -406,7 +406,7 @@ export async function editCommitment(token: string, dealKey: string, itemKey: st
   }
   const res = await bgFetch('/commitment/edit_commitment', token, {
     method: 'POST',
-    body: JSON.stringify(editCommitmentBody(key, quantity)),
+    body: editCommitmentForm(key, quantity),
   });
   const err = bgEditError(res);
   if (err) throw new Error(err);

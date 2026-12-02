@@ -20,6 +20,17 @@ export function editCommitmentBody(commitmentKey: string, count: number): { comm
   return { commitment_id: commitmentKey, count };
 }
 
+/**
+ * The same fields as a multipart form, which is how BG reads them: a JSON body gets
+ * {status: "FAIL", message: "NOT_ENOUGH_INFO", payload: {POST: ["commitment_id"]}} even with commitment_id set,
+ * because BG looks in the POST form fields (as for get_commitments, get_deals and the rest).
+ */
+export function editCommitmentForm(commitmentKey: string, count: number): FormData {
+  const f = new FormData();
+  for (const [k, v] of Object.entries(editCommitmentBody(commitmentKey, count))) f.append(k, String(v));
+  return f;
+}
+
 /** null when BG accepted the edit; otherwise a short error line (BG's status, message, missing fields). */
 export function bgEditError(res: unknown): string | null {
   const r = (res && typeof res === 'object' ? res : {}) as { status?: unknown; message?: unknown; payload?: unknown };
