@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { prisma } from '@/lib/db';
 import { sha256 } from '@/lib/walmartLabelPdf';
 import { getTicketChat, saveTicketMessage } from '@/lib/buyinggroup';
+import { recordGroupAction } from '@/lib/groupActionLog';
+import { groupActionOutcome } from '@/lib/groupActionLabels';
 import {
   labelSubmitMode, planLabel, pdfProblem, labelRef, chatHasRef, buildLabelForm, isLabelSourceKey,
   type LabelCandidate, type SkipReason,
@@ -66,7 +68,19 @@ export async function submitBgTicketLabels(userId: number, token: string, modeRa
       if (mode === 'shadow') { bump('wouldPost'); continue; }
       if (posts >= MAX_POSTS_PER_RUN) { bump('deferred'); continue; }
       posts++;
-      await saveTicketMessage(token, buildLabelForm(ticket, c.orderId, ref, buf));
+      try {
+        await saveTicketMessage(token, buildLabelForm(ticket, c.orderId, ref, buf));
+      } catch (e) {
+        await recordGroupAction({
+          userId, group: 'BG', action: 'upload_label', orderId: c.orderId, source: 'auto', ...groupActionOutcome(e),
+          summary: 'return label upload to the ticket failed', detail: { ticket, ref },
+        });
+        throw e;
+      }
+      await recordGroupAction({
+        userId, group: 'BG', action: 'upload_label', orderId: c.orderId, source: 'auto', result: 'ok',
+        summary: 'return label uploaded to the ticket', detail: { ticket, ref },
+      });
       bump((await chatHas(token, ticket, ref)) ? 'posted' : 'unconfirmed');
     } catch {
       bump('failed');

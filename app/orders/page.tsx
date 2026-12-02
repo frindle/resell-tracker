@@ -16,6 +16,7 @@ import { linkSubmissionState } from '@/lib/bfmrLinkSubmission';
 import { BFMR_STATUS_RANK, BFMR_TERMINAL_STATUSES } from '@/lib/bfmr';
 import { bfmrStatusPart, bfmrTrackerOutcome } from '@/lib/syncGroups';
 import { ratesOn, type RateEntry } from '@/lib/cardRates';
+import { keptShare } from '@/lib/analytics';
 import { AMAZON_BUTTON_COMMAND, AMAZON_BUTTON_HINT } from '@/lib/amazonSync';
 import { merchantUrl } from '@/lib/merchantUrl';
 import PendingLookupBadge from '@/components/PendingLookupBadge';
@@ -103,7 +104,8 @@ function estimatedMiles(o: Order): number | null {
     rate = baseRate ?? undefined;
   }
   if (!rate) return null;
-  return Math.floor((o.cost + o.shippingCost + o.insuranceCost) * rate);
+  // A refund takes its points back: miles only on the spend that stayed spent (0 when fully refunded).
+  return Math.floor((o.cost + o.shippingCost + o.insuranceCost) * rate * keptShare(o));
 }
 
 // "Tracking not uploaded": the order HAS local tracking but it has not been

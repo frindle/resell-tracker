@@ -84,3 +84,47 @@ test('a new synced row on an order whose cost already includes another return is
   assert.equal(after.returnedCost, 190);
   assert.equal(after.salePrice, 100);
 });
+
+const accepted = (over: Partial<Task> = {}) => task({ status: 'ACCEPTED_WITHOUT_DISCOUNT', ...over });
+
+test('an accepted task closes one retailer-email return still at requested, once, for one unit only',async () => {
+  const orderId = await setup({}, 'SKU-ACC1');
+  const link = await prisma.orderCommitmentLink.findFirstOrThrow({ where: { orderId } });
+  const mk = (key: string) => prisma.orderReturn.create({
+    data: { orderId, commitmentLinkId: link.id, itemName: 'Test Kettle', quantity: 1, status: 'requested', source: 'amazon_email', notes: 'Expected refund $10.00', externalKey: key },
+  });
+  const first = await mk(`amz:test:${orderId}a`);
+  const second = await mk(`amz:test:${orderId}b`);
+  const t = accepted({ sku: 'SKU-ACC1' });
+  assert.equal(await applyTask(userId, t), 'accepted');
+  const a = await prisma.orderReturn.findUniqueOrThrow({ where: { id: first.id } });
+  assert.equal(a.status, 'cancelled');
+  assert.equal(a.notes, 'Expected refund $10.00\nBG accepted the unit (accepted without discount); return not needed.');
+  assert.equal((await prisma.orderReturn.findUniqueOrThrow({ where: { id: second.id } })).status, 'requested'); // one unit only
+  await applyTask(userId, t);
+  assert.equal((await prisma.orderReturn.findUniqueOrThrow({ where: { id: first.id } })).notes, a.notes); // nothing twice
+  assert.equal((await prisma.orderReturn.findUniqueOrThrow({ where: { id: second.id } })).status, 'requested');
+});
+
+test('an accepted task leaves a locked order, an in-transit return and a return on another line of a multi-line order', async () => {
+  const locked = await setup({ locked: true }, 'SKU-ACC2');
+  const lockedLink = await prisma.orderCommitmentLink.findFirstOrThrow({ where: { orderId: locked } });
+  const row = await prisma.orderReturn.create({ data: { orderId: locked, commitmentLinkId: lockedLink.id, itemName: 'Test Kettle', quantity: 1, status: 'requested' } });
+  await applyTask(userId, accepted({ sku: 'SKU-ACC2' }));
+  assert.equal((await prisma.orderReturn.findUniqueOrThrow({ where: { id: row.id } })).status, 'requested');
+
+  const moving = await setup({}, 'SKU-ACC3');
+  const movingLink = await prisma.orderCommitmentLink.findFirstOrThrow({ where: { orderId: moving } });
+  const sent = await prisma.orderReturn.create({ data: { orderId: moving, commitmentLinkId: movingLink.id, itemName: 'Test Kettle', quantity: 1, status: 'in_transit' } });
+  await applyTask(userId, accepted({ sku: 'SKU-ACC3' }));
+  assert.equal((await prisma.orderReturn.findUniqueOrThrow({ where: { id: sent.id } })).status, 'in_transit');
+
+  const multi = await setup({}, 'SKU-ACC4');
+  const other = await prisma.buyingGroupCommitment.create({
+    data: { userId, commitmentId: `CM-X${++seq}`, dealId: `DL-X${seq}`, dealTitle: 'Other', count: 1, fulfilled: 0, price: 10, commission: 0, total: 10, status: 'ACTIVE', itemId: 'SKU-OTHER' },
+  });
+  const otherLink = await prisma.orderCommitmentLink.create({ data: { orderId: multi, commitmentId: other.id, quantity: 1 } });
+  const stray = await prisma.orderReturn.create({ data: { orderId: multi, commitmentLinkId: otherLink.id, itemName: 'Other', quantity: 1, status: 'requested', source: 'amazon_email' } });
+  await applyTask(userId, accepted({ sku: 'SKU-ACC4' }));
+  assert.equal((await prisma.orderReturn.findUniqueOrThrow({ where: { id: stray.id } })).status, 'requested');
+});

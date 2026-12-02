@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/db';
-import { type LineKeyed, lineKeyOf, clampReturnsToLines } from './returnClamp';
-export { lineKeyOf, clampReturnsToLines };
+import { type LineKeyed, lineKeyOf, clampReturnsToLines, soleLinkLine } from './returnClamp';
+export { lineKeyOf, clampReturnsToLines, soleLinkLine };
 
 // Partial returns, quantity-aware.
 //
@@ -48,7 +48,7 @@ export function returnedCostFor(
   perUnitCost: number,
 ): number {
   const total = returns.reduce((sum, r) => {
-    if (r.status === 'rejected') return sum;
+    if (r.status === 'rejected' || r.status === 'cancelled') return sum; // cancelled: the return never happened
     if (r.refundAmount != null) return sum + r.refundAmount;
     return sum + perUnitCost * r.quantity;
   }, 0);
@@ -91,7 +91,7 @@ export async function getReturnableLines(orderId: number): Promise<ReturnableLin
       orderBy: { id: 'asc' },
     }),
     prisma.orderReturn.findMany({
-      where: { orderId },
+      where: { orderId, status: { not: 'cancelled' } },
       select: { bfmrLinkId: true, commitmentLinkId: true, quantity: true },
     }),
     prisma.order.findUnique({
@@ -147,7 +147,7 @@ export async function getReturnableLines(orderId: number): Promise<ReturnableLin
 export async function returnedUnitsByLine(orderId: number): Promise<Map<string, number>> {
   const [returns, order] = await Promise.all([
     prisma.orderReturn.findMany({
-      where: { orderId },
+      where: { orderId, status: { not: 'cancelled' } },
       select: {
         bfmrLinkId: true, commitmentLinkId: true, quantity: true, source: true,
         status: true, refundAmount: true, returnTracking: true, notes: true, receivedAt: true, refundedAt: true,
@@ -187,7 +187,7 @@ export async function recalcReturnedCost(orderId: number): Promise<number> {
       where: { id: orderId },
       select: { cost: true, shippingCost: true, insuranceCost: true, locked: true },
     }),
-    prisma.orderReturn.findMany({ where: { orderId }, orderBy: { id: 'asc' } }),
+    prisma.orderReturn.findMany({ where: { orderId, status: { not: 'cancelled' } }, orderBy: { id: 'asc' } }),
     getReturnableLines(orderId),
   ]);
   if (!order) return 0;
@@ -213,7 +213,15 @@ export async function recalcReturnedCost(orderId: number): Promise<number> {
  * Full recompute after any change to an order's returns: cost basis, then the
  * group sale price (which nets out returned units per link).
  */
+/** Order-level returns (an Amazon return email names only the order) move onto the order's one link line. */
+async function placeOrderLevelReturns(orderId: number) {
+  const target = soleLinkLine(await getReturnableLines(orderId));
+  if (!target) return;
+  await prisma.orderReturn.updateMany({ where: { orderId, bfmrLinkId: null, commitmentLinkId: null }, data: target });
+}
+
 export async function recalcAfterReturnChange(orderId: number) {
+  await placeOrderLevelReturns(orderId);
   const returnedCost = await recalcReturnedCost(orderId);
   // Costco takes its Executive reward back on returned units. Lazy for the same reason as below.
   await (await import('@/lib/memberRewardSync')).syncMemberReward(orderId);
@@ -237,7 +245,7 @@ export async function recalcAfterReturnChange(orderId: number) {
   // for exactly this reason; zero it instead, since returnedCost now carries
   // the money. Deleting the return does not restore the old figure.
   if (bfmrCount === 0 && commitCount === 0) {
-    const returns = await prisma.orderReturn.findMany({ where: { orderId }, select: { quantity: true } });
+    const returns = await prisma.orderReturn.findMany({ where: { orderId }, select: { quantity: true, status: true } });
     if (isFullyReturned(returns, [])) {
       await prisma.order.updateMany({ where: { id: orderId, locked: false, salePrice: { not: 0 } }, data: { salePrice: 0 } });
     }

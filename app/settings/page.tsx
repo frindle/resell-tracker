@@ -11,6 +11,7 @@ import { costcoAutoSyncLine } from '@/lib/syncStatus';
 import { EGIFT_DEFAULT_EMAIL_KEY, EGIFT_DEFAULT_EMAIL_MASKED_KEY } from '@/lib/egiftEmail';
 import { COSTCO_REWARD_DEFAULT_RATE, COSTCO_REWARD_RATE_KEY, parseRewardRate } from '@/lib/costcoReward';
 import { CANCEL_REDUCE_KEY, cancelReduceOn } from '@/lib/cancelReducePlan';
+import { AUTO_RELEASE_KEY, EDIT_WINDOW_KEY, DEFAULT_WINDOW_HOURS, autoReleaseOn, parseWindowHours } from '@/lib/bgAutoRelease';
 
 type ConnState = 'idle' | 'testing' | 'ok' | 'fail';
 type User = { id: number; name: string; _count: { orders: number } };
@@ -60,6 +61,10 @@ export default function SettingsPage() {
   const [bgPasteMsg, setBgPasteMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [cancelReduce, setCancelReduce] = useState(false);
   const [cancelReduceState, setCancelReduceState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [autoRelease, setAutoRelease] = useState(true);
+  const [autoReleaseState, setAutoReleaseState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [editWindow, setEditWindow] = useState(String(DEFAULT_WINDOW_HOURS));
+  const [editWindowState, setEditWindowState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
 
   // BigSky
   const [bigskyCookie, setBigskyCookie] = useState('');
@@ -255,6 +260,8 @@ export default function SettingsPage() {
         if (s.cc_password) setCcPassword(s.cc_password);
         if (s.cc_send_images === 'true') setCcSendImages(true);
         setCancelReduce(cancelReduceOn(s[CANCEL_REDUCE_KEY]));
+        setAutoRelease(autoReleaseOn(s[AUTO_RELEASE_KEY]));
+        setEditWindow(String(parseWindowHours(s[EDIT_WINDOW_KEY])));
         loadBackfill();
         if (s.pushover_user_key) setPushoverUserKey(s.pushover_user_key);
         if (s.pushover_app_token) setPushoverAppToken(s.pushover_app_token);
@@ -464,6 +471,44 @@ export default function SettingsPage() {
     } catch {
       setCancelReduce(prev);
       setCancelReduceState('error');
+    }
+  }
+
+  async function toggleAutoRelease(on: boolean) {
+    const prev = autoRelease;
+    setAutoRelease(on);
+    setAutoReleaseState('saving');
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [AUTO_RELEASE_KEY]: on ? 'true' : 'false' }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      setAutoReleaseState('saved');
+      setTimeout(() => setAutoReleaseState(st => (st === 'saved' ? 'idle' : st)), 2000);
+    } catch {
+      setAutoRelease(prev);
+      setAutoReleaseState('error');
+    }
+  }
+
+  // Saved when the field loses focus; an invalid value falls back to the default.
+  async function saveEditWindow() {
+    const hours = parseWindowHours(editWindow);
+    setEditWindow(String(hours));
+    setEditWindowState('saving');
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [EDIT_WINDOW_KEY]: String(hours) }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      setEditWindowState('saved');
+      setTimeout(() => setEditWindowState(st => (st === 'saved' ? 'idle' : st)), 2000);
+    } catch {
+      setEditWindowState('error');
     }
   }
 
@@ -883,6 +928,21 @@ export default function SettingsPage() {
           {cancelReduceState === 'saved' && <span className="text-xs text-emerald-400">Saved</span>}
           {cancelReduceState === 'error' && <span className="text-xs text-red-400">Not saved, try again</span>}
         </label>
+
+        <label className="flex items-center gap-2 text-sm text-gray-300">
+          <input type="checkbox" checked={autoRelease} disabled={autoReleaseState === 'saving'} onChange={e => toggleAutoRelease(e.target.checked)} />
+          Release unlinked BG commitment units before the edit window closes
+          {autoReleaseState === 'saved' && <span className="text-xs text-emerald-400">Saved</span>}
+          {autoReleaseState === 'error' && <span className="text-xs text-red-400">Not saved, try again</span>}
+        </label>
+
+        <div>
+          <label className="label">BG edit window (hours after the commitment is set)</label>
+          <input type="number" min={1} max={720} step={1} className="input" value={editWindow}
+            onChange={e => setEditWindow(e.target.value)} onBlur={saveEditWindow} />
+          {editWindowState === 'saved' && <span className="text-xs text-emerald-400">Saved</span>}
+          {editWindowState === 'error' && <span className="text-xs text-red-400">Not saved, try again</span>}
+        </div>
 
         <div className="flex items-center gap-3">
           <button onClick={saveBg} className="bg-blue-600 hover:bg-blue-500 text-white text-sm px-4 py-2 rounded-md transition-colors">

@@ -11,6 +11,8 @@ import { BFMR_STATUS_RANK, BFMR_TERMINAL_STATUSES } from '@/lib/bfmr';
 import { recalcBfmrSalePrice } from '@/lib/bfmrSalePrice';
 import { logApiError } from '@/lib/apiErrorLog';
 import { createKeyedGuard } from '@/lib/singleFlight';
+import { recordGroupAction } from '@/lib/groupActionLog';
+import { groupActionOutcome, countSummary } from '@/lib/groupActionLabels';
 
 // Per-reservation tracking submit. Two callers share this one implementation:
 //   * 'manual': POST /api/bfmr/submit-reservation-tracking (the order-detail
@@ -178,6 +180,23 @@ async function submitReservationTrackingOnce(
       reserveId: reservation.reserveId, purchaseId: reservation.purchaseId, bfmrOrderId: reservation.bfmrOrderId,
     };
     let linkActions: Awaited<ReturnType<typeof applySubmittedTrackingToLinks>> = [];
+
+    // One group_action row per order linked to this reservation (one row with no order when none is linked yet).
+    const recordSubmit = async (result: 'ok' | 'error' | 'skipped', summary: string, error?: unknown) => {
+      let orderIds: (number | null)[] = [null];
+      try {
+        const linked = await prisma.orderBfmrLink.findMany({ where: { reservationId }, select: { orderId: true } });
+        if (linked.length) orderIds = [...new Set(linked.map(l => l.orderId))];
+      } catch { /* the row is still worth writing without an order id */ }
+      const status = error === undefined ? null : groupActionOutcome(error).status ?? null;
+      for (const orderId of orderIds) {
+        await recordGroupAction({
+          userId, group: 'BFMR', action: 'submit_tracking', orderId, reservationId, source,
+          result, status, summary,
+          detail: { trackingNumbers: rows.map(r => r.trackingNumber), quantities: rows.map(r => r.qty), transport: restOn ? 'rest' : 'web' },
+        });
+      }
+    };
 
     try {
       // ACCEPT → RECORD → (detached) RECONCILE. The response returns the
@@ -354,8 +373,14 @@ async function submitReservationTrackingOnce(
         },
       });
 
+      await recordSubmit('ok', `${countSummary(rows.length, 'tracking number')}, qty ${totalQty}`);
       return { status: 200, body: { submitted: rows.length, totalQty, remainingQty: remainingQty - totalQty, linkActions } };
     } catch (e) {
+      if (BfmrNotSubmittedError.is(e) || RestNotSubmittedError.is(e)) {
+        await recordSubmit('skipped', 'not sent: failed before the request');
+      } else {
+        await recordSubmit('error', RestPartialAcceptError.is(e) ? 'partly accepted' : 'tracking submit failed', e);
+      }
       // A failure before the POST /my-tracker call was ever made (session,
       // tracker-row fetch, or the my_tracker_id match) means BFMR was never
       // asked to record this tracking number — safe to retry, so report it

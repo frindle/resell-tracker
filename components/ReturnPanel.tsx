@@ -13,6 +13,7 @@ const ITEM_STATUS_STYLES: Record<ItemReturnStatus, string> = {
   received: 'bg-blue-900/50 text-blue-300',
   refunded: 'bg-green-900/50 text-green-300',
   rejected: 'bg-red-900/50 text-red-300',
+  cancelled: 'bg-gray-800 text-gray-400',
 };
 
 type Line = {
