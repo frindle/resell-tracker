@@ -5,7 +5,7 @@ import { cloudflareCreds, INBOX_MODE_KEY } from '@/lib/emailCreds';
 import { extractLabelPdf } from '@/lib/walmartLabelPdf';
 import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessages, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
 import { mergeEmailImportRows } from '@/lib/emailParse';
-import { planAutoImport, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, type HeldEmail, type ShippedNoTracking, type UserBatch, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail } from '@/lib/emailAutoImportPlan';
+import { planAutoImport, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail } from '@/lib/emailAutoImportPlan';
 import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
 import { cancelOrder, releaseCancelledOrder } from '@/lib/orderCancel';
 import { planBfmrCancel, type BfmrLine, type BfmrCancelPlan } from '@/lib/bfmrCancelPlan';
@@ -34,7 +34,7 @@ import { repriceCommitmentOrders, previewCommitmentReprice, notifyPriceChange, w
 import { loopbackPost } from '@/lib/autoSync';
 import { applyWalmartReturnLabels } from '@/lib/walmartReturnLabelDb';
 import { queueAmazonReturnLabelFetches } from '@/lib/amazonReturnLabelDb';
-import { applyAmazonReturnEvents, deleteUndeliverableReturns } from '@/lib/amazonReturnEventDb';
+import { applyAmazonReturnEvents, deleteUndeliverableReturns, defaultDeps as returnDeps } from '@/lib/amazonReturnEventDb';
 import { ingestEgiftEmails, sweepEgiftScrapes } from '@/lib/egiftIngestDb';
 import { recordRemittanceEmails } from '@/lib/remittanceRun';
 import { backfillEgiftFromArchive, egiftBackfillLine, EGIFT_BACKFILL_KEY } from '@/lib/egiftBackfill';
@@ -359,6 +359,50 @@ async function dropUndeliverableReturns(orderId: number, orderNumber: string | n
   if (n) console.log(`[email-auto-cancel] removed ${n} return row(s) read from an undeliverable refund`);
 }
 
+/**
+ * Walmart refund emails about a return: an open return on the order is marked refunded, or a refunded one is made.
+ * Safe on every poll (planReturnRefund). Returns the ids of emails acted on; the rest stay in the inbox.
+ */
+async function applyRefunds(refunds: RefundEmail[], held: HeldEmail[]): Promise<string[]> {
+  const done: string[] = [];
+  for (const r of refunds) {
+    let action: RefundAction = 'held';
+    let orderId: number | undefined;
+    try {
+      const rows = await prisma.order.findMany({
+        where: { userId: r.userId, platform: 'Walmart', orderNumber: { not: null } },
+        select: { id: true, orderNumber: true, cancelled: true, itemDescription: true },
+      });
+      const o = rows.filter(x => digitsOf(x.orderNumber) === r.order).sort((a, b) => Number(a.cancelled) - Number(b.cancelled))[0];
+      orderId = o?.id;
+      if (o) {
+        const plan = planReturnRefund(r, await returnDeps.returnsOf(o.id));
+        const at = r.date ? new Date(r.date) : new Date();
+        if (plan.kind === 'noop') {
+          done.push(r.id);
+        } else if (plan.kind === 'mark') {
+          await returnDeps.update(plan.id, { status: 'refunded', refundAmount: r.amount, refundedAt: at, notes: plan.notes });
+          await returnDeps.changed(o.id);
+          action = 'return_refunded';
+          done.push(r.id);
+        } else if (plan.kind === 'create') {
+          await returnDeps.create(o.id, refundKey(r.messageId), r.item || (isUselessDescription(o.itemDescription) ? 'Walmart order' : String(o.itemDescription)), { status: 'refunded', refundAmount: r.amount, refundedAt: at, quantity: 1, source: 'email' });
+          await returnDeps.changed(o.id);
+          action = 'return_created';
+          done.push(r.id);
+        }
+      }
+    } catch (e) {
+      // Left in the inbox; the next run tries again.
+      console.error(`[email-refund] failed for user ${r.userId}:`, String(e).slice(0, 160));
+      action = 'held';
+    }
+    if (action === 'held' && !done.includes(r.id)) held.push({ id: r.id, userId: r.userId, platform: r.platform, kind: 'refund', reason: 'needs-review', refund: 'return' });
+    console.log(refundLine('return', action, orderId, r.userId));
+  }
+  return done;
+}
+
 async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<{ done: string[]; filled: CancelEmail[] }> {
   const done: string[] = [];
   const filled: CancelEmail[] = [];
@@ -384,6 +428,13 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
       const c: CancelEmail = email.undeliverable && !email.whole && undeliverableIsWholeOrder(email.item, o?.itemDescription) ? { ...email, whole: true } : email;
       const action = cancelAction(c, o);
       console.log(`[email-auto-cancel] platform=${c.platform} action=${action} user=${uid}`);
+      // A Walmart refund read as a cancel: a second cancel-type refund on an order already cancelled is not acted on again.
+      if (c.refund && action === 'already-cancelled') {
+        held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'refund', reason: 'needs-review', refund: 'not_delivered_or_cancelled' });
+        console.log(refundLine('not_delivered_or_cancelled', 'held', o?.id, uid));
+        continue;
+      }
+      let refundAction: RefundAction = 'held';
       try {
         // A cancelled order never got its item from an order email: take it from this one. A real description is never replaced.
         // Only for a cancel this run acts on, and never on a locked order.
@@ -399,6 +450,7 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
           notes.push({ platform: c.platform, orderId: o.id, wasCost: o.cost, released, bfmr, groupLines: await bgReduceLines(uid, released, reduceOn, undefined, { orderId: o.id, source: 'auto' }), ...(c.undeliverable ? { undeliverable: true } : {}) });
           done.push(c.id);
           filled.push(c);
+          refundAction = 'cancelled';
         } else if (action === 'already-cancelled' && o) {
           const released = await releaseCancelledOrder(o.id);
           // An order the first undeliverable email already cancelled: the refund email's return row (if an older read made one) goes too.
@@ -414,13 +466,16 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
           const res = await applyPartialCancel(o, c, uid, reduceOn);
           if (res && res !== 'already') notes.push(res);
           held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: res ? 'partial-cancel-applied' : 'partial-cancel' });
+          if (res) refundAction = 'partial';
         } else {
           held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: action === 'cancel' || action === 'already-cancelled' ? 'no-matching-order' : action });
         }
       } catch (e) {
         // Left in the inbox; the next run tries again.
         console.error(`[email-auto-cancel] failed for user ${uid}:`, String(e).slice(0, 160));
+        refundAction = 'held';
       }
+      if (c.refund) console.log(refundLine('not_delivered_or_cancelled', refundAction, o?.id, uid));
     }
     if (notes.length) await notify([uid], cancelNoteText(notes));
   }
@@ -815,6 +870,12 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       });
       done.push(...res.done);
       filledCancels = res.filled;
+    }
+    if (plan.refunds.length) {
+      done.push(...await applyRefunds(plan.refunds, plan.held).catch(e => {
+        console.error('[email-refund] run failed:', String(e).slice(0, 160));
+        return [] as string[];
+      }));
     }
     if (plan.payments.length) {
       done.push(...await applyPayments(prisma as unknown as PayPalDb, plan.payments, plan.held, Date.now(), { log: console.log, error: console.error }, uid => scheduleBooksReconcile(uid)).catch(e => {

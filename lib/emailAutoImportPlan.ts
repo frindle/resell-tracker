@@ -1,4 +1,5 @@
-import { routeEmail, type EmailKind, type EmailRowInput, type RouteRule } from './emailParse.ts';
+import { createHash } from 'node:crypto';
+import { routeEmail, type EmailKind, type EmailRowInput, type RefundReason, type RouteRule } from './emailParse.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 import { matchShippingRule } from './shippingRuleMatch.ts';
 import type { BgReceiptEmail } from './bgReceiptEmail.ts';
@@ -31,7 +32,7 @@ export type HoldReason =
   | 'waiting-for-order' // shipping/delivery note whose order is not in the tracker yet
   | 'no-matching-order'; // still no order for it after WAIT_FOR_ORDER_MS
 
-export type HeldEmail = { id: string; userId: number | null; platform: string; kind: EmailKind; reason: HoldReason };
+export type HeldEmail = { id: string; userId: number | null; platform: string; kind: EmailKind; reason: HoldReason; /** A refund email held: its class, for the [email-refund] log line. */ refund?: RefundReason };
 
 export type UserBatch = { inputs: EmailRowInput[]; ids: string[]; noTotal: number };
 
@@ -39,7 +40,10 @@ export type UserBatch = { inputs: EmailRowInput[]; ids: string[]; noTotal: numbe
 export type ShippedNoTracking = { id: string; userId: number; platform: string; order: string };
 
 /** A cancellation email for an order the user has (or that this run imports). */
-export type CancelEmail = { id: string; userId: number; platform: string; order: string; amount: number; whole: boolean; /** Item name(s) the email gives, to fill an order that has none. */ item?: string; /** The email's date, for the order note a partial cancel leaves. */ date?: string; /** Amazon could not deliver the package: the item never arrived. */ undeliverable?: boolean };
+export type CancelEmail = { id: string; userId: number; platform: string; order: string; amount: number; whole: boolean; /** Item name(s) the email gives, to fill an order that has none. */ item?: string; /** The email's date, for the order note a partial cancel leaves. */ date?: string; /** Amazon could not deliver the package: the item never arrived. */ undeliverable?: boolean; /** A Walmart refund email read as a cancel: logged as [email-refund], and an order already cancelled is held, not released again. */ refund?: boolean };
+
+/** A Walmart refund email for a return the user's order has (or that this run creates). `date` is the email's, '' when undated. */
+export type RefundEmail = { id: string; messageId: string; userId: number; platform: string; order: string; amount: number; date: string; item?: string };
 
 /** An Amazon ORDER or SHIPPED email that was imported: the order it names and a safe link to its page, if the email had one. */
 export type AmazonVisitHint = { userId: number; order: string; kind: 'ordered' | 'shipped'; link?: string };
@@ -67,6 +71,8 @@ export type NoiseEmail = { id: string; purge: boolean };
 
 export type AutoImportPlan = {
   users: Map<number, UserBatch>; held: HeldEmail[]; shippedNoTracking: ShippedNoTracking[]; cancels: CancelEmail[];
+  /** Walmart refund emails about a return: recorded on the order's returns (lib/emailAutoImport.ts applyRefunds). */
+  refunds: RefundEmail[];
   /** Amazon order and shipping emails, for the targeted visit queue (lib/amazonVisitQueue.ts). */
   amazonVisits: AmazonVisitHint[];
   /** BuyingGroup receipt emails: they trigger the receipt sync, they are never imported. */
@@ -123,6 +129,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
   const held: HeldEmail[] = [];
   const shippedNoTracking: ShippedNoTracking[] = [];
   const cancels: CancelEmail[] = [];
+  const refunds: RefundEmail[] = [];
   const amazonVisits: AmazonVisitHint[] = [];
   const receipts: BgReceiptEmail[] = [];
   const payments: PaymentEmail[] = [];
@@ -174,6 +181,19 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     // A PayPal receipt is not an order: it is linked to one afterwards (paypalMatch).
     if (email.kind === 'payment' && email.payment) {
       payments.push({ id, userId: owner, receipt: email.payment, date: email.date });
+      continue;
+    }
+    // A Walmart refund is acted on when its class and order are clear; otherwise it is held for a person (and triage).
+    if (email.kind === 'refund' && email.platform === 'Walmart' && email.refund) {
+      const num = digitsOf(email.orderNumber);
+      const r = email.refund;
+      if (r.reason === 'unknown' || !num || !ctx.knownOrders(owner).has(num)) {
+        held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'needs-review', refund: r.reason });
+      } else if (r.reason === 'not_delivered_or_cancelled') {
+        cancels.push({ id, userId: owner, platform: email.platform, order: num, amount: r.amount, whole: r.whole, item: email.itemDescription, ...(email.undated ? {} : { date: email.date }), refund: true });
+      } else {
+        refunds.push({ id, messageId: email.messageId, userId: owner, platform: email.platform, order: num, amount: r.amount, date: email.undated ? '' : email.date, ...(email.itemDescription ? { item: email.itemDescription } : {}) });
+      }
       continue;
     }
     if (!IMPORT_KINDS.has(email.kind) && email.kind !== 'delayed') {
@@ -260,7 +280,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     users.set(userId, batch);
   }
 
-  return { users, held, shippedNoTracking, cancels, amazonVisits, receipts, delays, expected, expiries, priceChanges, noise, payments, remittances };
+  return { users, held, shippedNoTracking, cancels, refunds, amazonVisits, receipts, delays, expected, expiries, priceChanges, noise, payments, remittances };
 }
 
 export type CancelTarget = { id: number; cost: number; cancelled: boolean; locked: boolean };
@@ -409,4 +429,45 @@ export function trackingNudgeText(list: readonly Pick<ShippedNoTracking, 'platfo
       : `${orders} shipped, but the email had no tracking number. Check the order page.`);
   }
   return lines.join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// Walmart refund emails
+// ---------------------------------------------------------------------------
+
+export type RefundAction = 'cancelled' | 'partial' | 'return_refunded' | 'return_created' | 'held';
+
+/** One log line per refund email: enums and ids only, never the order number, items or amount. */
+export function refundLine(reason: RefundReason, action: RefundAction, orderId: number | null | undefined, userId: number | null): string {
+  return `[email-refund] platform=Walmart reason=${reason} action=${action} order=${orderId ?? '-'} user=${userId ?? 'none'}`;
+}
+
+/** The externalKey of the return row an email makes (or the marker kept in a marked row's notes): the same email never acts twice. */
+export const refundKey = (messageId: string): string => `email-refund:${createHash('sha256').update(messageId).digest('hex').slice(0, 16)}`;
+
+export type RefundableReturn = { id: number; status: string; refundAmount: number | null; externalKey: string | null; notes: string | null };
+
+export type ReturnRefundPlan =
+  | { kind: 'noop' }                                             // this email already acted
+  | { kind: 'mark'; id: number; notes: string }                  // an open return becomes refunded
+  | { kind: 'create' }                                           // no open return: a refunded one is made
+  | { kind: 'hold' };                                            // can't tell which return, or no amount
+
+const OPEN_RETURN = new Set(['requested', 'in_transit', 'received']);
+
+/**
+ * What a Walmart return-refund email does to its order's returns. One open return is marked refunded; none opens a
+ * refunded row; two or more open need the amount to match exactly one's recorded refund, else a person decides.
+ */
+export function planReturnRefund(r: Pick<RefundEmail, 'messageId' | 'amount'>, returns: readonly RefundableReturn[]): ReturnRefundPlan {
+  const key = refundKey(r.messageId);
+  if (returns.some(x => x.externalKey === key || x.notes?.includes(key))) return { kind: 'noop' };
+  if (!(r.amount > 0)) return { kind: 'hold' };
+  const open = returns.filter(x => OPEN_RETURN.has(x.status));
+  const pick = open.length === 1 ? open[0]
+    : open.length > 1 ? (() => { const m = open.filter(x => x.refundAmount != null && Math.abs(x.refundAmount - r.amount) < 0.005); return m.length === 1 ? m[0] : null; })()
+    : undefined;
+  if (pick === null) return { kind: 'hold' };
+  if (!pick) return { kind: 'create' };
+  return { kind: 'mark', id: pick.id, notes: [pick.notes, key].filter(Boolean).join('\n') };
 }

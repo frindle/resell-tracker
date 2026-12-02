@@ -20,6 +20,8 @@ import type { ParsedEmailOrder } from './emailMessage.ts';
  *   returnLabel      -> applyWalmartReturnLabels
  *   amazonReturn     -> queueAmazonReturnLabelFetches
  *   amazonReturnEvent-> applyAmazonReturnEvents
+ *   refund           -> a Walmart refund the plan acts on (cancel or return refund) when its reason is not 'unknown';
+ *                       an 'unknown' reason is held, so triage still judges it
  * Not payloads for a kind 'other' or 'refund' row, because the plan holds it as "needs-review" before any of them is read:
  * tracking, expected, cancel, delay, extraOrders, orderLink, merchandiseSubtotal, itemDescription, cost, and
  * `payment` (only read with kind 'payment'). If the plan ever reads one of these for 'other' or 'refund', add it here.
@@ -27,7 +29,8 @@ import type { ParsedEmailOrder } from './emailMessage.ts';
 export function dataUnused(row: ParsedEmailOrder): boolean {
   if (row.kind !== 'other' && row.kind !== 'refund') return false;
   return !(row.noise || row.bgReceipt || row.bgExpiry || row.bgPriceChange || row.remittance
-    || row.egiftDelivery || row.returnLabel || row.amazonReturn || row.amazonReturnEvent);
+    || row.egiftDelivery || row.returnLabel || row.amazonReturn || row.amazonReturnEvent
+    || (row.refund != null && row.refund.reason !== 'unknown'));
 }
 
 type CacheEntries = Iterable<readonly [string, ParsedEmailOrder | null]>;
