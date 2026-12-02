@@ -5,13 +5,8 @@ import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { fetchScanItems, fetchNotCheckedInTracking } from '@/lib/bigsky';
 import type { BigSkyScanItem } from '@/lib/bigsky';
 import { NextRequest } from 'next/server';
-import { normalizeTracking as normalize, trackingMatches, splitGroupValue, groupPaymentDate, ordersForTracking, addPackageToOrder, type OrderScanTotal } from '@/lib/bigskyGroupSplit';
-
-function setHasSuffix(set: Set<string>, n: string): boolean {
-  if (set.has(n)) return true;
-  for (const s of set) if (trackingMatches(s, n)) return true;
-  return false;
-}
+import { normalizeTracking as normalize, splitGroupValue, groupPaymentDate, ordersForTracking, addPackageToOrder, type OrderScanTotal } from '@/lib/bigskyGroupSplit';
+import { trackingFlagChange } from '@/lib/bigskyTrackingFlag';
 
 interface SyncGroup {
   trackingNumber: string;
@@ -53,6 +48,8 @@ export async function POST(req: NextRequest) {
   const body = await req.json() as { groups?: SyncGroup[]; notCheckedInTracking?: string[]; fetch?: boolean };
   let groups: SyncGroup[] = Array.isArray(body.groups) ? body.groups : [];
   let notCheckedInRaw: string[] = Array.isArray(body.notCheckedInTracking) ? body.notCheckedInTracking : [];
+  // Without BigSky's not-checked-in list (not sent, or its read failed) sent packages would look missing.
+  let notCheckedInOk = Array.isArray(body.notCheckedInTracking);
 
   if (body.fetch === true && groups.length === 0) {
     const cookieRow = await getSetting(uid, 'bigsky_cookie');
@@ -60,8 +57,9 @@ export async function POST(req: NextRequest) {
     if (cookie) {
       const scanItems = await fetchScanItems(cookie, uid);
       groups = groupScanItems(scanItems);
-      const nci = await fetchNotCheckedInTracking(cookie, uid).catch(() => []);
-      notCheckedInRaw = nci.map(r => r.tracking);
+      const nci = await fetchNotCheckedInTracking(cookie, uid).catch(() => null);
+      notCheckedInOk = nci !== null;
+      notCheckedInRaw = (nci ?? []).map(r => r.tracking);
     }
   }
 
@@ -152,44 +150,27 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Every number BigSky lists: scanned, or sent and waiting to be checked in. An order is marked sent only when BigSky
+  // has all of its numbers, and a BigSky order marked sent goes back to the sweep when any of them is missing (a second
+  // package added after the first was sent). See lib/bigskyTrackingFlag.ts.
+  const knownByBigSky = new Set<string>([...notCheckedIn].filter(Boolean));
+  for (const g of groups) {
+    const n = normalize(g.trackingNumber);
+    if (n) knownByBigSky.add(n);
+  }
+  const canClear = !!bigSkyBuyer && notCheckedInOk && knownByBigSky.size > 0;
   let confirmed = 0;
+  let missing = 0;
   for (const o of existing) {
-    if (o.trackingSubmittedToBg || !o.trackingNumbers) continue;
-    const nums = o.trackingNumbers.split(',').map(s => normalize(s.trim())).filter(Boolean);
-    if (!nums.some(n => setHasSuffix(notCheckedIn, n))) continue;
+    const change = trackingFlagChange({ ...o, bigSky: !!bigSkyBuyer && o.buyerId === bigSkyBuyer.id }, knownByBigSky, canClear);
+    if (!change) continue;
     const result = await prisma.order.updateMany({
       where: { id: o.id, locked: false },
-      data: { trackingSubmittedToBg: true },
+      data: { trackingSubmittedToBg: change === 'confirm' },
     });
-    if (result.count) confirmed++;
-  }
-
-  // Flag BigSky-buyer orders whose tracking isn't in BigSky's system at all
-  // (not scanned, not in not-checked-in queue = never submitted or submission lost)
-  let missing = 0;
-  if (bigSkyBuyer && (groups.length > 0 || notCheckedIn.size > 0)) {
-    const knownByBigSky = new Set<string>();
-    for (const g of groups) knownByBigSky.add(normalize(g.trackingNumber));
-    for (const n of notCheckedIn) knownByBigSky.add(n);
-
-    const bsOrders = existing.filter(o =>
-      o.buyerId === bigSkyBuyer.id &&
-      o.trackingNumbers &&
-      !o.salePriceSynced &&
-      o.trackingSubmittedToBg
-    );
-    for (const o of bsOrders) {
-      const nums = o.trackingNumbers!.split(',').map(s => normalize(s.trim())).filter(Boolean);
-      const allMissing = nums.length > 0 && nums.every(n => !setHasSuffix(knownByBigSky, n));
-      if (allMissing) {
-        // Clear the flag so auto-submit retries
-        await prisma.order.updateMany({
-          where: { id: o.id, locked: false },
-          data: { trackingSubmittedToBg: false },
-        });
-        missing++;
-      }
-    }
+    if (!result.count) continue;
+    if (change === 'confirm') confirmed++;
+    else missing++;
   }
 
   return Response.json({ updated, confirmed, missing, total: groups.length });
