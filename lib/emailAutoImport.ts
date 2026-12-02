@@ -10,6 +10,8 @@ import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
 import { cancelOrder, releaseCancelledOrder } from '@/lib/orderCancel';
 import { planBfmrCancel, type BfmrLine, type BfmrCancelPlan } from '@/lib/bfmrCancelPlan';
 import { getBfmrRestCreds, cancelReservationsRest } from '@/lib/bfmrDeals';
+import { recordGroupAction } from '@/lib/groupActionLog';
+import { groupActionOutcome, countSummary } from '@/lib/groupActionLabels';
 import { MERCHANTS_KEY, parseLearnedMerchants } from '@/lib/merchants';
 import { queueEmailVisits } from '@/lib/amazonVisitQueue';
 import { trackingUserId } from '@/lib/amazonTracking';
@@ -252,6 +254,12 @@ async function cancelOnBfmr(orderId: number, userId: number, plan: BfmrCancelPla
       } else {
         const refused = new Set(await cancelReservationsRest(creds, plan.cancel));
         const ok = plan.cancel.filter(r => !refused.has(r));
+        await recordGroupAction({
+          userId, group: 'BFMR', action: 'cancel_reservation', orderId, source: 'auto',
+          result: ok.length === plan.cancel.length ? 'ok' : 'error',
+          summary: `${ok.length} of ${countSummary(plan.cancel.length, 'reservation')} cancelled`,
+          detail: { reserveIds: plan.cancel, refused: plan.cancel.filter(r => refused.has(r)) },
+        });
         left.push(...plan.cancel.filter(r => refused.has(r)).map(() => 'BFMR refused the cancel (already purchased or closed there)'));
         if (ok.length) {
           await prisma.bfmrReservation.updateMany({ where: { userId, reserveId: { in: ok } }, data: { status: 'cancelled' } });
@@ -262,6 +270,10 @@ async function cancelOnBfmr(orderId: number, userId: number, plan: BfmrCancelPla
       }
     } catch (e) {
       left.push(...plan.cancel.map(() => 'the BFMR call failed'));
+      await recordGroupAction({
+        userId, group: 'BFMR', action: 'cancel_reservation', orderId, source: 'auto', ...groupActionOutcome(e),
+        summary: `${countSummary(plan.cancel.length, 'reservation')} cancel failed`, detail: { reserveIds: plan.cancel },
+      });
       console.error(`[email-auto-cancel] bfmr cancel failed for user ${userId}:`, String(e).slice(0, 160));
     }
   }
@@ -323,7 +335,7 @@ async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, 
 
   const groupLines: string[] = [];
   if (line.group === 'BuyingGroup') {
-    groupLines.push(...await bgReduceLines(uid, [{ group: 'BuyingGroup', name: line.name, quantity: units, commitmentId: line.targetId }], enabled));
+    groupLines.push(...await bgReduceLines(uid, [{ group: 'BuyingGroup', name: line.name, quantity: units, commitmentId: line.targetId }], enabled, undefined, { orderId: o.id, source: 'auto' }));
   } else if (line.group === 'BFMR' && bfmrPlan) {
     if (bfmrPlan.cancel.length && !enabled) {
       groupLines.push('BFMR: would cancel the reservation (setting off)');
@@ -371,12 +383,12 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
           const bfmrPlan = planBfmrCancel(o, await bfmrLinesFor(o.id, uid));
           const { released } = await cancelOrder(o.id, uid, { total: c.amount });
           const bfmr = released.some(r => r.group === 'BFMR') ? await cancelOnBfmr(o.id, uid, bfmrPlan) : undefined;
-          notes.push({ platform: c.platform, orderId: o.id, wasCost: o.cost, released, bfmr, groupLines: await bgReduceLines(uid, released, reduceOn) });
+          notes.push({ platform: c.platform, orderId: o.id, wasCost: o.cost, released, bfmr, groupLines: await bgReduceLines(uid, released, reduceOn, undefined, { orderId: o.id, source: 'auto' }) });
           done.push(c.id);
           filled.push(c);
         } else if (action === 'already-cancelled' && o) {
           const released = await releaseCancelledOrder(o.id);
-          if (released.length) notes.push({ platform: c.platform, orderId: o.id, wasCost: null, released, groupLines: await bgReduceLines(uid, released, reduceOn) });
+          if (released.length) notes.push({ platform: c.platform, orderId: o.id, wasCost: null, released, groupLines: await bgReduceLines(uid, released, reduceOn, undefined, { orderId: o.id, source: 'auto' }) });
           // Keep the real total visible on an order cancelled before it was recorded.
           // Only when the cancel is the whole order: a partial amount is not its total.
           if (cancelWritesTotal(c, o) && !hasCancelledTotal(o.notes)) await prisma.order.update({ where: { id: o.id }, data: { notes: withCancelledTotal(o.notes, c.amount) } });

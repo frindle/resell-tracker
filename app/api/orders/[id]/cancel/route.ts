@@ -15,7 +15,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
 
     const { order, released } = await cancelOrder(orderId, userId ?? null);
     // The cancel is done; a BG problem must never fail it (the helper never throws, this is belt and braces).
-    if (userId != null) await reduceAfterCancel(userId, released).catch(() => []);
+    if (userId != null) await reduceAfterCancel(userId, released, undefined, { orderId, source: 'manual' }).catch(() => []);
     return Response.json(order);
   } catch (e) {
     reportRouteFailure('app/api/orders/[id]/cancel/route.ts', e);

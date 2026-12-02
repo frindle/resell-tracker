@@ -5,6 +5,8 @@ import { getBgAccessToken } from '@/lib/bgAuth';
 import { submitTracking as bgSubmitTracking } from '@/lib/buyinggroup';
 import { submitTracking as bsSubmitTracking } from '@/lib/bigsky';
 import { normalizeTrackingForSubmit } from '@/lib/trackingUrl';
+import { recordGroupAction } from '@/lib/groupActionLog';
+import { groupActionOutcome, countSummary } from '@/lib/groupActionLabels';
 import { NextRequest } from 'next/server';
 
 export async function POST(req: NextRequest) {
@@ -27,6 +29,21 @@ export async function POST(req: NextRequest) {
   const bgOrderIds: number[] = [];
   const bsTrackings: string[] = [];
   const bsOrderIds: number[] = [];
+  const bgPerOrder = new Map<number, string[]>();
+  const bsPerOrder = new Map<number, string[]>();
+
+  // One group_action row per order covered by a batched submit (error undefined = the call returned).
+  const record = async (group: 'BG' | 'BigSky', perOrder: Map<number, string[]>, error?: unknown) => {
+    const outcome = groupActionOutcome(error);
+    for (const [orderId, trackings] of perOrder) {
+      await recordGroupAction({
+        userId: uid, group, action: 'submit_tracking', orderId, source: 'manual',
+        result: outcome.result, status: outcome.status ?? null,
+        summary: countSummary(trackings.length, 'tracking number'),
+        detail: { trackingNumbers: trackings },
+      });
+    }
+  };
 
   for (const order of orders) {
     if (!order.trackingNumbers) continue;
@@ -37,9 +54,11 @@ export async function POST(req: NextRequest) {
     if (buyerName.includes('buyinggroup') || buyerName.includes('buying group')) {
       bgTrackings.push(...trackings);
       bgOrderIds.push(order.id);
+      bgPerOrder.set(order.id, trackings);
     } else if (buyerName.includes('bigsky') || buyerName.includes('big sky')) {
       bsTrackings.push(...trackings);
       bsOrderIds.push(order.id);
+      bsPerOrder.set(order.id, trackings);
     }
   }
 
@@ -53,7 +72,9 @@ export async function POST(req: NextRequest) {
       results.buyinggroup = await bgSubmitTracking(token, bgTrackings);
       results.buyinggroup_count = bgTrackings.length;
       submittedIds.push(...bgOrderIds);
+      await record('BG', bgPerOrder);
     } catch (e) {
+      await record('BG', bgPerOrder, e);
       errors.buyinggroup = String(e);
     }
   }
@@ -65,7 +86,9 @@ export async function POST(req: NextRequest) {
       results.bigsky = await bsSubmitTracking(cookieSetting.value, bsTrackings, uid);
       results.bigsky_count = bsTrackings.length;
       submittedIds.push(...bsOrderIds);
+      await record('BigSky', bsPerOrder);
     } catch (e) {
+      await record('BigSky', bsPerOrder, e);
       errors.bigsky = String(e);
     }
   }

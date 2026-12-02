@@ -4,6 +4,23 @@ import { submitTracking as bgSubmitTracking } from '@/lib/buyinggroup';
 import { submitTracking as bsSubmitTracking } from '@/lib/bigsky';
 import { logApiError } from '@/lib/apiErrorLog';
 import { autoSubmitChannel } from '@/lib/autoSubmitChannel';
+import { recordGroupAction } from '@/lib/groupActionLog';
+import { groupActionOutcome, countSummary } from '@/lib/groupActionLabels';
+
+// One group_action row per order covered by a batched tracking submit (error undefined = the call returned).
+async function recordTrackingActions(
+  userId: number | null, group: 'BG' | 'BigSky', perOrder: Map<number, string[]>, error?: unknown,
+): Promise<void> {
+  const outcome = groupActionOutcome(error);
+  for (const [orderId, trackings] of perOrder) {
+    await recordGroupAction({
+      userId, group, action: 'submit_tracking', orderId, source: 'auto',
+      result: outcome.result, status: outcome.status ?? null,
+      summary: countSummary(trackings.length, 'tracking number'),
+      detail: { trackingNumbers: trackings },
+    });
+  }
+}
 
 // Fires the same BG/BigSky tracking-submission flow used by /api/import,
 // but for an arbitrary set of order IDs. Used by:
@@ -30,6 +47,8 @@ export async function autoSubmitTrackingForOrders(
     const bsTrackings: string[] = [];
     const bgOrderIds: number[] = [];
     const bsOrderIds: number[] = [];
+    const bgPerOrder = new Map<number, string[]>();
+    const bsPerOrder = new Map<number, string[]>();
 
     for (const order of ordersWithBuyers) {
       if (!order.trackingNumbers) continue;
@@ -38,10 +57,12 @@ export async function autoSubmitTrackingForOrders(
       if (channel === 'BG') {
         bgTrackings.push(...trackings);
         bgOrderIds.push(order.id);
+        bgPerOrder.set(order.id, trackings);
         console.log(`[bg-submit/${label}] BG: order ${order.id} #${order.orderNumber} → ${trackings.join(', ')}`);
       } else if (channel === 'BigSky') {
         bsTrackings.push(...trackings);
         bsOrderIds.push(order.id);
+        bsPerOrder.set(order.id, trackings);
         console.log(`[bg-submit/${label}] BS: order ${order.id} #${order.orderNumber} → ${trackings.length} tracking(s)`);
       } else {
         const isBfmr = /bfmr|buy ?for ?me ?retail/i.test(order.buyer?.name ?? '');
@@ -59,7 +80,9 @@ export async function autoSubmitTrackingForOrders(
         await bgSubmitTracking(token, bgTrackings);
         console.log(`[bg-submit/${label}] BG submit OK for orders ${bgOrderIds.join(',')}`);
         submittedIds.push(...bgOrderIds);
+        await recordTrackingActions(userId, 'BG', bgPerOrder);
       } catch (e) {
+        await recordTrackingActions(userId, 'BG', bgPerOrder, e);
         console.error(`[bg-submit/${label}] BG submit FAILED: ${String(e).slice(0, 400)}`);
         void logApiError({
           userId, group: 'BG', endpoint: 'submitTracking', method: 'POST',
@@ -76,10 +99,18 @@ export async function autoSubmitTrackingForOrders(
           await bsSubmitTracking(cookieSetting.value, bsTrackings, userId);
           console.log(`[bg-submit/${label}] BS submit OK for orders ${bsOrderIds.join(',')}`);
           submittedIds.push(...bsOrderIds);
+          await recordTrackingActions(userId, 'BigSky', bsPerOrder);
         } else {
           console.warn(`[bg-submit/${label}] BS submit skipped: no bigsky_cookie configured`);
+          for (const [orderId, trackings] of bsPerOrder) {
+            await recordGroupAction({
+              userId, group: 'BigSky', action: 'submit_tracking', orderId, source: 'auto', result: 'skipped',
+              summary: 'no session configured', detail: { trackingNumbers: trackings },
+            });
+          }
         }
       } catch (e) {
+        await recordTrackingActions(userId, 'BigSky', bsPerOrder, e);
         console.error(`[bg-submit/${label}] BS submit FAILED: ${String(e).slice(0, 400)}`);
         void logApiError({
           userId, group: 'BigSky', endpoint: 'submitTracking', method: 'POST',
