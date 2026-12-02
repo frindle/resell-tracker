@@ -59,8 +59,11 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     if (url.pathname === '/v1/commitment/edit_commitment') {
       rec('bg', true);
       if (bg.failEdit) return json({ error: 'nope' }, 500);
-      const b = body as { deal_key: string; item_key: string; quantity: number };
-      for (const r of bgRecs.values()) if ((r.deal as { key: string }).key === b.deal_key) r.count = b.quantity;
+      // BG's web app body: the commitment's record key and the new count.
+      const b = body as { commitment_id: string; count: number };
+      const hit = [...bgRecs.values()].find(r => r.key === b.commitment_id);
+      if (!hit) return json({ status: 'FAIL', message: 'NOT_ENOUGH_INFO', payload: { POST: ['commitment_id'] } });
+      hit.count = b.count;
       return json({ status: 'SUCCESS' });
     }
     rec('bg', true);
@@ -199,7 +202,7 @@ for (const on of MODES) {
     assert.match(r.push, /Released BuyingGroup: 2× Acme Kettle/);
     if (on) {
       assert.match(r.push, /BG: reduced Acme Kettle 5 → 3/);
-      assert.deepEqual(bgEdits(r.requests).map(x => [x.method, x.path, x.body]), [['POST', '/v1/commitment/edit_commitment', { deal_key: c.rec.deal && (c.rec.deal as { key: string }).key, item_key: (c.rec.item as { key: string }).key, quantity: 3 }]]);
+      assert.deepEqual(bgEdits(r.requests).map(x => [x.method, x.path, x.body]), [['POST', '/v1/commitment/edit_commitment', { commitment_id: c.rec.key, count: 3 }]]);
       assert.equal(await count(c.row.id), 3);
       assert.equal((await prisma.buyingGroupCommitment.findUniqueOrThrow({ where: { id: c.row.id } })).total, 30);
     } else {
@@ -230,7 +233,7 @@ for (const on of MODES) {
         assert.equal(await count(c.row.id), total);
       } else if (on) {
         assert.match(r.push, new RegExp(`BG: reduced Acme Kettle ${total} → ${want}`));
-        assert.deepEqual(bgEdits(r.requests).map(x => (x.body as { quantity: number }).quantity), [want]);
+        assert.deepEqual(bgEdits(r.requests).map(x => (x.body as { count: number }).count), [want]);
         assert.equal(await count(c.row.id), want);
       } else {
         assert.match(r.push, new RegExp(`BG: would reduce Acme Kettle ${total} → ${want} \\(setting off\\)`));
@@ -263,7 +266,7 @@ for (const on of MODES) {
       const to = Math.max(6 - qty, 4 - qty);
       if (on) {
         assert.match(r.push, new RegExp(`BG: reduced Acme Kettle 6 → ${to}`));
-        assert.deepEqual(bgEdits(r.requests).map(x => (x.body as { quantity: number }).quantity), [to]);
+        assert.deepEqual(bgEdits(r.requests).map(x => (x.body as { count: number }).count), [to]);
         assert.equal(await count(c.row.id), to);
       } else {
         assert.match(r.push, new RegExp(`BG: would reduce Acme Kettle 6 → ${to} \\(setting off\\)`));
