@@ -1,7 +1,7 @@
 // Card payments with no card-side row: suggestion, auto-accept rule, refusals, postings. Made-up data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { suggestCardPayments, cardPaymentAuto, cardPaymentRefusal, normDesc, type CpAccount, type CpCardRow, type CpLearned, type CpRow } from './cardPayments.ts';
+import { suggestCardPayments, cardSideOfPayments, cardAccountIdOf, cardPaymentAuto, cardPaymentRefusal, normDesc, type CpAccount, type CpCardRow, type CpLearned, type CpRow } from './cardPayments.ts';
 import { desiredBankEntries, type BankAcctForBooks } from '../bankPostings.ts';
 import { linkBody, acceptOptions } from './acceptOptions.ts';
 
@@ -64,6 +64,38 @@ test('an open credit of the same amount within the window on the card: a normal 
   assert.equal(run([pay(10, '2027-02-10', 'To ZEPHYR CARD')], { cardRows: far }).size, 1);
   const linked = cardRows('2027-03-01', [{ accountId: 2, postedDate: '2027-02-13', amountCents: 50000, open: false }]);
   assert.equal(run([pay(10, '2027-02-10', 'To ZEPHYR CARD')], { cardRows: linked }).size, 1);
+});
+
+test('a pending credit of the same amount on the card blocks the suggestion (it is open: the posted row will pair)', () => {
+  // the loader counts a pending, unlinked card row as open
+  const pending = cardRows('2027-03-01', [{ accountId: 2, postedDate: '2027-02-12', amountCents: 50000, open: true }]);
+  assert.equal(run([pay(10, '2027-02-10', 'To ZEPHYR CARD PAYMENT')], { cardRows: pending }).size, 0);
+  assert.equal(run([pay(10, '2027-02-10', 'ONLINE PMT ACME')], { cardRows: pending, learned: [{ description: 'online pmt acme', cardAccountId: 2 }] }).size, 0);
+});
+
+test('a late credit matching a debit already linked as a card payment is flagged as its card side', () => {
+  const linked = [{ id: 10, cardAccountId: 2, postedDate: '2027-02-10', amountCents: 50000 }];
+  const credit = (id: number, postedDate: string, amountCents = 50000, accountId = 2): CpRow => ({ id, accountId, postedDate, amountCents, description: 'PAYMENT THANK YOU' });
+  assert.deepEqual([...cardSideOfPayments([credit(20, '2027-02-13')], linked)], [[20, 10]]);
+  assert.equal(cardSideOfPayments([credit(20, '2027-02-20')], linked).size, 0); // outside the window
+  assert.equal(cardSideOfPayments([credit(20, '2027-02-13', 40000)], linked).size, 0); // other amount
+  assert.equal(cardSideOfPayments([credit(20, '2027-02-13', 50000, 3)], linked).size, 0); // other card
+  assert.equal(cardSideOfPayments([credit(20, '2027-02-13', -50000)], linked).size, 0); // a debit
+  // one debit is claimed once
+  assert.deepEqual([...cardSideOfPayments([credit(20, '2027-02-12'), credit(21, '2027-02-13')], linked)], [[20, 10]]);
+});
+
+test('a card id must be a positive whole number', () => {
+  assert.equal(cardAccountIdOf(12), 12);
+  for (const bad of [undefined, null, 0, -3, 1.5, NaN, '5', {}, [2]]) assert.equal(cardAccountIdOf(bad), null);
+});
+
+test('name-word fallback needs a payment word: a store named like the card is not a payment', () => {
+  assert.equal(run([pay(10, '2027-02-10', 'ZEPHYR STORE PURCHASE 4455')]).size, 0);
+  assert.equal(run([pay(10, '2027-02-10', 'ZEPHYR #123 SEATTLE WA')]).size, 0);
+  assert.equal(run([pay(10, '2027-02-10', 'ZEPHYR CARD PAYMENT 4455')]).get(10)?.suggestion.accountId, 2);
+  assert.equal(run([pay(10, '2027-02-10', 'ZEPHYR AUTOPAY')]).get(10)?.suggestion.accountId, 2);
+  assert.equal(run([pay(10, '2027-02-10', 'To ZEPHYR CARD')]).size, 0); // no payment word
 });
 
 test('credits and rows on a card account are never card payments', () => {

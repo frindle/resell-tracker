@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { withBooks } from '@/lib/books/api';
 import { applyMatchAction, HttpError, type MatchAction } from '@/lib/books/bank/service';
 import { markRowPurchase } from '@/lib/darkbloomPurchaseService';
+import { cardAccountIdOf } from '@/lib/books/bank/cardPayments';
 import { isBloomCategory } from '@/lib/darkbloomPurchase';
 
 /**
@@ -27,6 +28,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       }
     }
     if (!['accept', 'link', 'ignore', 'personal', 'transfer', 'card_payment', 'cost', 'reset', 'deposit', 'darkbloom', 'darkbloom_topup', 'darkbloom_cost', 'interest', 'shortfall', 'split'].includes(body.action)) return Response.json({ error: 'action must be accept, link, ignore, personal, transfer, card_payment, cost, split, reset, deposit, darkbloom, a Darkbloom top-up or cost, interest or shortfall' }, { status: 400 });
+    if (body.action === 'card_payment' && cardAccountIdOf(body.cardAccountId) == null) return Response.json({ error: 'cardAccountId: a card account id (a whole number above 0)' }, { status: 400 });
     const ints = (v: unknown) => (Array.isArray(v) && v.every(x => Number.isInteger(x)) ? (v as number[]) : undefined);
     const act = {
       action: body.action,
@@ -36,7 +38,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(['fee', 'returns', 'more'].includes(body.choice) ? { choice: body.choice } : {}),
       ...(ints(body.txnIds) ? { txnIds: ints(body.txnIds) } : {}),
       ...(Number.isInteger(body.returnId) ? { returnId: body.returnId } : {}),
-      ...(Number.isInteger(body.cardAccountId) ? { cardAccountId: body.cardAccountId } : {}),
+      ...(body.cardAccountId !== undefined ? { cardAccountId: body.cardAccountId } : {}),
       ...(Number.isInteger(body.partnerId) ? { partnerId: body.partnerId } : {}),
       ...(body.duplicate === true ? { duplicate: true } : {}),
       ...(typeof body.category === 'string' ? { category: body.category } : {}),

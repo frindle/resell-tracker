@@ -1,6 +1,6 @@
 // DB glue for cardPayments.ts: loads what the pure suggester needs.
 import { prisma } from '../../db';
-import { suggestCardPayments, type CpRow, type CardPaymentPick, type CpLearned } from './cardPayments.ts';
+import { suggestCardPayments, cardSideOfPayments, type CpRow, type CardPaymentPick, type CpLearned, type CpLinked } from './cardPayments.ts';
 
 export async function loadCardPaymentPicks(userId: number, candidates: CpRow[]): Promise<Map<number, CardPaymentPick>> {
   if (!candidates.length) return new Map();
@@ -26,7 +26,19 @@ export async function loadCardPaymentPicks(userId: number, candidates: CpRow[]):
   return suggestCardPayments({
     rows: candidates,
     accounts: accts.map(a => ({ id: a.id, creditCardId: a.creditCardId, names: [a.name, a.creditCardId != null ? cardName.get(a.creditCardId) ?? '' : ''] })),
-    cardRows: cardRows.map(r => ({ accountId: r.bankAccountId, postedDate: r.postedDate, amountCents: r.amountCents, open: !r.pending && (r.matchStatus === 'unmatched' || r.matchStatus === 'suggested') })),
+    cardRows: cardRows.map(r => ({ accountId: r.bankAccountId, postedDate: r.postedDate, amountCents: r.amountCents, open: (r.matchStatus === 'unmatched' || r.matchStatus === 'suggested') })),
     learned,
   });
+}
+
+/** Open credits on a card account that look like the card side of a debit already linked as a card payment: credit id -> that debit's id. */
+export async function loadCardSideFlags(userId: number, credits: CpRow[]): Promise<Map<number, number>> {
+  if (!credits.length) return new Map();
+  const links = await prisma.bankMatch.findMany({ where: { userId, kind: 'card_payment' }, select: { txnId: true, refId: true } });
+  if (!links.length) return new Map();
+  const debits = await prisma.bankTransaction.findMany({ where: { userId, id: { in: links.map(l => l.txnId) } }, select: { id: true, postedDate: true, amountCents: true } });
+  const byId = new Map(debits.map(d => [d.id, d]));
+  const linked: CpLinked[] = [];
+  for (const l of links) { const d = byId.get(l.txnId); if (d && d.amountCents < 0) linked.push({ id: d.id, cardAccountId: l.refId, postedDate: d.postedDate, amountCents: -d.amountCents }); }
+  return cardSideOfPayments(credits, linked);
 }

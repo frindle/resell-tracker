@@ -10,6 +10,36 @@ export type CpAccount = { id: number; creditCardId: number | null; names: string
 export type CpCardRow = { accountId: number; postedDate: string; amountCents: number; open: boolean };
 /** An earlier by-hand (or rule) transfer: this debit description was paid to this card account. */
 export type CpLearned = { description: string; cardAccountId: number };
+/** A debit already linked as a card payment to a card account (amount in whole cents above 0). */
+export type CpLinked = { id: number; cardAccountId: number; postedDate: string; amountCents: number };
+
+/** A card account id from a request: a positive whole number, else null. */
+export const cardAccountIdOf = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : null);
+
+/** Words in a debit description that say it is a payment (a store purchase from a card-named shop has none). */
+const PAY_WORDS = new Set(['payment', 'payments', 'pymt', 'pmt', 'pay', 'autopay', 'epay', 'ach']);
+const saysPayment = (toks: Set<string>) => [...toks].some(w => PAY_WORDS.has(w));
+
+/**
+ * Credits on a card account that look like the card side of a debit already linked as a card payment to that card
+ * (same amount, within TRANSFER_DAYS). credit id -> that debit's id. Each debit is claimed by its closest credit once.
+ * A flag only: nothing is linked.
+ */
+export function cardSideOfPayments(credits: CpRow[], linked: CpLinked[]): Map<number, number> {
+  const out = new Map<number, number>();
+  const used = new Set<number>();
+  for (const c of credits) {
+    if (c.amountCents <= 0) continue;
+    let best: CpLinked | null = null, bestDays = Infinity;
+    for (const l of linked) {
+      if (used.has(l.id) || l.cardAccountId !== c.accountId || l.amountCents !== c.amountCents) continue;
+      const d = Math.abs(dayDiff(l.postedDate, c.postedDate));
+      if (d <= TRANSFER_DAYS && d < bestDays) { best = l; bestDays = d; }
+    }
+    if (best) { out.set(c.id, best.id); used.add(best.id); }
+  }
+  return out;
+}
 
 /** lowercase, digits removed, non-letter runs to one space, trimmed */
 export const normDesc = (s: string) => s.toLowerCase().replace(/[0-9]/g, '').replace(/[^a-z]+/g, ' ').trim();
@@ -40,8 +70,8 @@ export type CardPaymentPick = { suggestion: CardPaymentSuggestion; learned: bool
  * For each row (open, posted debits; the caller leaves out rows another rule claimed): the card it paid, found
  *  a. learned: an earlier transfer by hand or rule from a debit with this same description (any non-card account) to a
  *     credit on card account C, exactly one such C; or
- *  b. by a word of the description naming exactly one card account (suggest only).
- * Nothing when C has an open credit of the same amount within TRANSFER_DAYS (that is a normal transfer).
+ *  b. by a word of the description naming exactly one card account, with a payment word too (suggest only).
+ * Nothing when C has an open credit (pending included: its posted row will pair as a transfer) of the same amount within TRANSFER_DAYS (that is a normal transfer).
  * `before`: the payment is dated more than TRANSFER_DAYS before C's first imported row, so its card side cannot be there.
  */
 export function suggestCardPayments(input: { rows: CpRow[]; accounts: CpAccount[]; cardRows: CpCardRow[]; learned: CpLearned[] }): Map<number, CardPaymentPick> {
@@ -68,7 +98,7 @@ export function suggestCardPayments(input: { rows: CpRow[]; accounts: CpAccount[
     else {
       const toks = new Set(key.split(' '));
       const hit = cards.filter(c => [...words.get(c.id)!].some(w => toks.has(w)));
-      if (hit.length === 1) card = hit[0].id;
+      if (hit.length === 1 && saysPayment(toks)) card = hit[0].id; // a shop named like the card is not a payment
     }
     if (card == null) continue;
     const abs = Math.abs(t.amountCents);

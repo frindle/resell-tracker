@@ -2,7 +2,7 @@
 // Pure, so the table row and the review card share one list (and the keyboard can pick the nth option).
 
 export type Suggestion =
-  | { kind: 'transfer'; txnId: number } | { kind: 'card_payment'; accountId: number; before: boolean } | { kind: 'order'; orderIds: number[]; late?: boolean } | { kind: 'darkbloom_cost'; orderIds: number[]; exact: boolean } | { kind: 'personal_order'; orderIds: number[]; numbers: (string | null)[]; exact: boolean }
+  | { kind: 'transfer'; txnId: number } | { kind: 'card_payment'; accountId: number; before: boolean } | { kind: 'card_side'; paymentTxnId: number } | { kind: 'order'; orderIds: number[]; late?: boolean } | { kind: 'darkbloom_cost'; orderIds: number[]; exact: boolean } | { kind: 'personal_order'; orderIds: number[]; numbers: (string | null)[]; exact: boolean }
   | { kind: 'split'; orderId: number; subsets: number[][]; amounts: Record<string, number> }
   | { kind: 'receipt_split'; orderId: number; orderCents: number; personalCents: number; certain: boolean; from: 'total' | 'warehouse' }
   | { kind: 'refund'; returns: { returnId: number; orderId: number; partial?: boolean }[] }
