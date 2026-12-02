@@ -4,12 +4,13 @@ import { fetchCloudflareRawChecked, listCloudflareMessages, type CloudflareCreds
 import { htmlToText, plainTextWithMarkup } from '@/lib/emailParse';
 import { autoBackfill, autoHandle, autoIsOn, rememberRecognizedDomains, AUTO_KEY, TRIAGE_KEY } from '@/lib/inboxTriageAuto';
 import { promptJobsEnv, submitPromptJob, getPromptJob } from '@/lib/promptJobs';
-import { TRIAGE_SYSTEM, cutChars, dataUnused, findIgnoreRule, parseTriageResult, recognizedIds, redactForTriage, safeIngestKind, senderDomain, submitStep, triageCandidates, triageGroup, triageRef } from '@/lib/inboxTriage';
+import { TRIAGE_SYSTEM, cutChars, dataUnused, findIgnoreRule, guardRefund, parseTriageResult, recognizedIds, redactForTriage, safeIngestKind, senderDomain, submitStep, triageCandidates, triageGroup, triageRef } from '@/lib/inboxTriage';
 import { escalationEnv, reportTriageNeedsParser, type TriageMail } from '@/lib/escalation';
 import { groupOf } from '@/lib/emailMessage';
 
 // Judges each message once, redacted, with the home lab's local model (lib/promptJobs.ts): mail the app did not
-// recognize, and mail it matched but reads nothing from (dataUnused). The answer is stored for a person to act
+// recognize, and mail it matched but reads nothing from (dataUnused, which includes refunds the import only holds).
+// A refund is never dismissed on the model's word (guardRefund). The answer is stored for a person to act
 // on (/import?tab=triage) and, unless inbox_triage_auto is off, most are decided here (lib/inboxTriageAuto.ts).
 // Off unless the global setting inbox_triage is "on" and the queue is configured. Ignore rules apply here only:
 // the importer never reads them. It never deletes, moves or imports mail (an ignored mail ages out of the inbox
@@ -38,7 +39,7 @@ export async function redactTerms(): Promise<string[]> {
 }
 
 // Parse and redact one fetched message. Throws when it cannot be read.
-export async function prepare(raw: Buffer, id: string, terms: readonly string[], matchedPlatform?: string): Promise<Prepared> {
+export async function prepare(raw: Buffer, id: string, terms: readonly string[], matched?: { platform: string; kind: string }): Promise<Prepared> {
   const parsed = await simpleParser(raw);
   const subject = parsed.subject ?? '';
   // The address, not the display text: "service@paypal.com" <x@evil.example> is evil.example.
@@ -48,7 +49,7 @@ export async function prepare(raw: Buffer, id: string, terms: readonly string[],
   const text = plainTextWithMarkup(parsed.text ?? '') || (html ? htmlToText(html) : '');
   return {
     base: { fromDomain: domain, subject: cutChars(subject, 200), receivedAt }, domain, subject,
-    req: { app: 'resell', ref: triageRef(id), system: TRIAGE_SYSTEM, text: redactForTriage({ fromDomain: domain, subject, text, matchedPlatform }, terms), json: true, max_tokens: 600 },
+    req: { app: 'resell', ref: triageRef(id), system: TRIAGE_SYSTEM, text: redactForTriage({ fromDomain: domain, subject, text, matchedPlatform: matched?.platform, matchedKind: matched?.kind }, terms), json: true, max_tokens: 600 },
   };
 }
 
@@ -100,7 +101,7 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
   }
 
   // Submit: rows a person asked to retry first, then messages not seen before. Each message counts once against the cap, success or not.
-  // Candidates: mail the importer did not recognize (null) and mail it matched but reads nothing from (dataUnused).
+  // Candidates: mail the importer did not recognize (null) and mail it matched but reads nothing from (dataUnused, refunds included).
   const unknown = on ? triageCandidates(cache) : [];
   const retry = on ? await prisma.inboxTriage.findMany({ where: { status: 'retry', decision: null }, orderBy: { createdAt: 'asc' }, take: opts.maxSubmit, select: { messageId: true } }) : [];
   const seen = new Set(unknown.length ? (await prisma.inboxTriage.findMany({ where: { messageId: { in: unknown } }, select: { messageId: true } })).map(r => r.messageId) : []);
@@ -135,7 +136,7 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
       let prepared: Prepared;
       try {
         const cached = cache.get(id);
-        prepared = await prepare(raw, id, terms ?? [], cached && dataUnused(cached) ? cached.platform : undefined);
+        prepared = await prepare(raw, id, terms ?? [], cached && dataUnused(cached) ? { platform: cached.platform, kind: cached.kind } : undefined);
       } catch (e) {
         console.error(`[inbox-triage] ${triageRef(id)} unreadable:`, String(e).slice(0, 160));
         await recordFailed(id, 'unreadable');
@@ -218,8 +219,10 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
         break;
       }
       if (job.status === 'done') {
-        const r = parseTriageResult(job.result);
-        if (!r) { await fail('bad answer'); continue; }
+        const parsed = parseTriageResult(job.result);
+        if (!parsed) { await fail('bad answer'); continue; }
+        // The cache still holds the message while it is in the inbox; a refund is kept for review, never dismissed.
+        const r = guardRefund(parsed, cache.get(row.messageId)?.kind);
         const done = await prisma.inboxTriage.update({
           where: { id: row.id },
           data: {
