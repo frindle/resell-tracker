@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { type DateWindow, DATE_WINDOWS, windowStartDate } from '@/lib/dateWindow';
 import { localDateStr } from '@/lib/overdue';
 import { formatOrderDate, formatOrderDateIso } from '@/lib/formatOrderDate';
+import { bgTaskBadge } from '@/lib/bgTaskBadge';
 import { OPEN_RETURN_STATUSES, RETURN_STAGE_LABELS, hasOpenReturns, returnStage, leastAdvancedOpenStage } from '@/lib/returnStatus';
 import { isLabelSourceKey } from '@/lib/bgTicketLabel';
 import { paymentStatus } from '@/lib/paymentStatus';
@@ -73,6 +74,7 @@ type Order = {
   cancelled: boolean;
   bfmrRejectedItems: string | null;
   returns: { status: string; quantity: number; returnTracking?: string | null }[];
+  bgTasks?: { status: string; effect: string | null; damaged: boolean; discount: number | null }[]; // BG accepted/damaged tasks (orders API)
   attachments?: { sourceKey: string | null }[]; // only the return-label PDFs (orders API)
   noRushBonusPercent: number | null;
   delayedShipping: boolean;
@@ -326,6 +328,15 @@ function StatusBadges({ o }: { o: Order }) {
           </span>
         );
         return null;
+      })()}
+      {(() => {
+        const bg = bgTaskBadge(o.bgTasks ?? []);
+        if (!bg) return null;
+        return (
+          <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-sky-900/40 text-sky-300" title={bg.title}>
+            {bg.text}
+          </span>
+        );
       })()}
     </div>
   );
