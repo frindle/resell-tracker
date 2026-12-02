@@ -7,7 +7,7 @@ import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessage
 import { mergeEmailImportRows } from '@/lib/emailParse';
 import { planAutoImport, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, type HeldEmail, type ShippedNoTracking, type UserBatch, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail } from '@/lib/emailAutoImportPlan';
 import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
-import { cancelOrder, releaseCancelledOrder, type ReleasedLink } from '@/lib/orderCancel';
+import { cancelOrder, releaseCancelledOrder } from '@/lib/orderCancel';
 import { planBfmrCancel, type BfmrLine, type BfmrCancelPlan } from '@/lib/bfmrCancelPlan';
 import { getBfmrRestCreds, cancelReservationsRest } from '@/lib/bfmrDeals';
 import { MERCHANTS_KEY, parseLearnedMerchants } from '@/lib/merchants';
@@ -15,8 +15,8 @@ import { queueEmailVisits } from '@/lib/amazonVisitQueue';
 import { trackingUserId } from '@/lib/amazonTracking';
 import { planGapFill, gapFillLine, isUselessDescription, type GapOrder } from '@/lib/gapFill';
 import { withDelayNote, withCancelledTotal, hasCancelledTotal, addLine } from '@/lib/orderNotes';
-import { CANCEL_REDUCE_KEY, cancelReduceOn, bgOutcomeLine, cancelledItem, planPartialCancel, planBfmrPartial, partialNoteLine, type PartialLine } from '@/lib/cancelReducePlan';
-import { reduceBgCommitments } from '@/lib/cancelReduceRun';
+import { CANCEL_REDUCE_KEY, cancelReduceOn, cancelledItem, planPartialCancel, planBfmrPartial, partialNoteLine, type PartialLine } from '@/lib/cancelReducePlan';
+import { bgReduceLines } from '@/lib/cancelReduceRun';
 import { planCommitmentExpiry, EXPIRED, type CommitmentRow } from '@/lib/commitmentExpiry';
 import { backfillTargets, fillsFromArchive, backfillLine, runBackfillOnce, digits as backfillDigits } from '@/lib/cancelledBackfill';
 import { kickSidecarPoll } from '@/lib/sidecarKick';
@@ -267,14 +267,6 @@ async function cancelOnBfmr(orderId: number, userId: number, plan: BfmrCancelPla
   }
   console.log(`[email-auto-cancel] bfmr cancelled=${cancelled} left=${left.length} user=${userId}`);
   return { cancelled, left };
-}
-
-/** BuyingGroup lines for a cancel note: what the released commitment units did to BG (or would, with the setting off). */
-async function bgReduceLines(uid: number, released: readonly ReleasedLink[], enabled: boolean): Promise<string[]> {
-  const bg = released.filter(r => r.group === 'BuyingGroup' && r.commitmentId != null);
-  if (!bg.length) return [];
-  const outcomes = await reduceBgCommitments(uid, bg.map(r => ({ commitmentId: r.commitmentId!, name: r.name, quantity: r.quantity })), enabled);
-  return outcomes.map(bgOutcomeLine);
 }
 
 type PartialOrder = { id: number; orderNumber: string | null; cost: number; notes: string | null };

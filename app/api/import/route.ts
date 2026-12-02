@@ -16,6 +16,8 @@ import { ratesOn, type CardWithRates } from '@/lib/cardRates';
 import { resolveOrderSyncFields, parseUserEditedFields } from '@/lib/orderFieldSync';
 import { isPlaceholderDescription, isReplaceableDescription } from '@/lib/gapFill';
 import { cancelledOrderMoney } from '@/lib/orderNotes';
+import { releaseCancelledOrder, type ReleasedLink } from '@/lib/orderCancel';
+import { reduceAfterCancel } from '@/lib/cancelReduceRun';
 import { NextRequest } from 'next/server';
 import { serializeOrderImports } from '@/lib/orderCreateOnce';
 import { matchShippingRule } from '@/lib/shippingRuleMatch';
@@ -187,6 +189,7 @@ async function importOrders(req: NextRequest) {
       memberReward: true,
       cashbackAmount: true,
       cancelled: true,
+      locked: true,
       notes: true,
       orderedAt: true,
       orderDate: true,
@@ -475,6 +478,21 @@ async function importOrders(req: NextRequest) {
       })
     ),
   ]);
+
+  // Unlocked orders this import just flipped to cancelled: release their group links like a cancel email
+  // does, then lower BG once for the whole import, after the writes.
+  if (userId != null) {
+    const released: ReleasedLink[] = [];
+    for (const { id, existing, row } of toUpdate) {
+      if (row.cancelled !== true || existing.cancelled === true || existing.locked) continue;
+      try {
+        released.push(...await releaseCancelledOrder(id));
+      } catch (e) {
+        console.error('[import] releasing cancelled order links failed:', String(e).slice(0, 160));
+      }
+    }
+    if (released.length) await reduceAfterCancel(userId, released).catch(() => []);
+  }
 
   // New blocked Amazon imports often carry only an email summary ("Electronics (1 items)"): ask for the real items. Details only; the rows stay blocked.
   if (userId != null && created.some(o => o.blockedAddressPattern != null && o.platform === 'Amazon')) {

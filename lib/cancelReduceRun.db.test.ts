@@ -120,3 +120,21 @@ test('a BG error is reported as failed and never thrown; the local row is kept',
   assert.equal(out[0].state, 'failed');
   assert.equal((await prisma.buyingGroupCommitment.findUniqueOrThrow({ where: { id: c.id } })).count, 5);
 });
+
+test('reduceAfterCancel reads the setting itself: off plans only, on lowers BG', async () => {
+  const { reduceAfterCancel } = await import('./cancelReduceRun.ts');
+  const { CANCEL_REDUCE_KEY } = await import('./cancelReducePlan.ts');
+  const { c, rel } = await setup(5, 2, []);
+  const released = rel.map(r => ({ group: 'BuyingGroup' as const, ...r }));
+  const bg = fakeBg();
+  bg.bind(c.commitmentId, 5);
+  const off = await reduceAfterCancel(userId, released, bg.deps);
+  assert.equal(off.length, 1);
+  assert.equal(bg.edits.length, 0);
+  await prisma.setting.create({ data: { userId, key: CANCEL_REDUCE_KEY, value: 'true' } });
+  const on = await reduceAfterCancel(userId, released, bg.deps);
+  assert.equal(on.length, 1);
+  assert.deepEqual(bg.edits, [{ dealKey: 'dk', itemKey: 'ik', quantity: 3 }]);
+  assert.deepEqual(await reduceAfterCancel(userId, [{ group: 'BigSky', name: 'x', quantity: 1 }], bg.deps), []);
+  await prisma.setting.deleteMany({ where: { userId, key: CANCEL_REDUCE_KEY } });
+});
