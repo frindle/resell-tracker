@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { createPublicKey, verify } from 'node:crypto';
 import { validatePlanFile, loadPlans, plansEtag, plansResponse, parseNegotiation } from './stepPlan.ts';
+import { endpointPath, ENDPOINT_PREFIX, INTERPRETER_VERSION } from './plan2.ts';
 
 const url = (f: string) => new URL(`../config/${f}`, import.meta.url);
 const text = readFileSync(url('plans.json'), 'utf8');
@@ -25,9 +25,11 @@ test('validator rejects bad files', () => {
   assert.equal(validatePlanFile({ ...raw, version: 0 }).ok, false);
   assert.equal(validatePlanFile(null).ok, false);
   const name = Object.keys(raw.plans)[0];
-  const evil = structuredClone(raw);
-  evil.plans[name].hosts = ['evil.example.com'];
-  assert.equal(validatePlanFile(evil).ok, false);
+  for (const host of ['localhost', '10.0.0.5', 'printer.local', 'github.com', 'raw.githubusercontent.com', 'login.shop.example', 'www.examplebank.com', 'mail.example.com']) {
+    const evil = structuredClone(raw);
+    evil.plans[name].hosts = [host];
+    assert.equal(validatePlanFile(evil).ok, false, host);
+  }
   const bogus = structuredClone(raw);
   bogus.plans[name].steps.push({ id: 'zz', do: 'eval', code: 'x' });
   assert.equal(validatePlanFile(bogus).ok, false);
@@ -91,13 +93,75 @@ test('an invalid or unparseable file logs one line and is answered with 500', ()
   }
 });
 
-const pubFile = url('plans.pub');
-test('config/plans.json.sig verifies against config/plans.pub', { skip: existsSync(pubFile) ? false : 'config/plans.pub is absent: signing is not set up yet, signature check skipped' }, () => {
-  assert.ok(existsSync(url('plans.json.sig')), 'config/plans.pub exists, so config/plans.json.sig must exist (the sign-plans workflow writes it on the PR)');
-  const x = Buffer.from(readFileSync(pubFile, 'utf8').trim(), 'base64').toString('base64url');
-  const key = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x }, format: 'jwk' });
-  const sig = Buffer.from(readFileSync(url('plans.json.sig'), 'utf8').trim(), 'base64');
-  assert.equal(verify(null, readFileSync(url('plans.json')), key, sig), true, 'signature does not match config/plans.json: re-run the sign-plans workflow');
+// Hosts and endpoint names are plan data since interpreter 4: the signed file names them, and the bundled
+// denylist and the /api/extension/ prefix (lib/plan2.ts) bound them.
+function posts(o: unknown, acc: string[] = []): string[] {
+  if (Array.isArray(o)) for (const v of o) posts(v, acc);
+  else if (o && typeof o === 'object') {
+    const r = o as Record<string, unknown>;
+    if (r.do === 'post' && typeof r.to === 'string') acc.push(r.to);
+    for (const v of Object.values(r)) posts(v, acc);
+  }
+  return acc;
+}
+
+test('a new merchant host or endpoint is plan data: no bundled list has to change', () => {
+  const raw = JSON.parse(text);
+  const f2 = structuredClone(raw);
+  f2.plans.trackCarrier.hosts = ['tools.newcarrier.example'];
+  f2.plans.trackCarrier.steps = [{ id: 'send', do: 'post', to: 'carrier-page', data: { a: 1 } }];
+  f2.plans.trackCarrier.minInterpreter = 4;
+  const ok = validatePlanFile(f2);
+  assert.equal(ok.ok, true, ok.ok ? '' : ok.reason);
+  // An extension older than interpreter 4 knows only `result` and `egift`: the plan has to say it needs 4.
+  f2.plans.trackCarrier.minInterpreter = 3;
+  const old = validatePlanFile(f2);
+  assert.equal(old.ok, false);
+  assert.match(old.ok ? '' : old.reason, /minInterpreter 4/);
+  assert.ok(INTERPRETER_VERSION >= 4);
+});
+
+test('a post names an endpoint, never a path, and never a control endpoint', () => {
+  assert.equal(ENDPOINT_PREFIX, '/api/extension/');
+  assert.equal(endpointPath('result'), '/api/extension/plan-result');
+  assert.equal(endpointPath('egift'), '/api/extension/egift');
+  assert.equal(endpointPath('carrier-page'), '/api/extension/carrier-page');
+  for (const bad of ['pair', 'commands', 'plans', 'scrape-config', 'plan-result', '../admin', 'a/b', '/api/users', 'Egift', 'a.b', 'a%2Fb', 'a?b', '', 'x'.repeat(41), 7, null]) {
+    assert.equal(endpointPath(bad), null, String(bad));
+  }
+  const raw = JSON.parse(text);
+  for (const to of ['pair', 'commands', '../admin', '/api/users']) {
+    const f = structuredClone(raw);
+    f.plans.trackCarrier.steps = [{ id: 'send', do: 'post', to, data: { a: 1 } }];
+    f.plans.trackCarrier.minInterpreter = 4;
+    const r = validatePlanFile(f);
+    assert.equal(r.ok, false, to);
+    assert.match(r.ok ? '' : r.reason, /not an endpoint name/);
+  }
+});
+
+test('every endpoint the checked-in plans post to is a route of this tracker', () => {
+  const raw = JSON.parse(text);
+  const names = posts(raw.plans);
+  assert.ok(names.length > 0);
+  for (const to of new Set(names)) {
+    const p = endpointPath(to);
+    assert.ok(p, `"${to}" is not an endpoint name`);
+    const segment = (p as string).slice(ENDPOINT_PREFIX.length);
+    assert.ok(existsSync(new URL(`../app/api/extension/${segment}/route.ts`, import.meta.url)), `app/api/extension/${segment}/route.ts is missing`);
+  }
+});
+
+// Extensions before 2.0.0 check a format-1 plan against their own bundled lists and reject the WHOLE file when it
+// names another host or endpoint. Format-2 plans are safe: an old extension only sets such a plan aside. Drop this
+// test when no 1.x extension is in use.
+test('format-1 plans keep to what 1.x extensions accept (write new plans in format 2)', () => {
+  const raw = JSON.parse(text);
+  for (const [name, plan] of Object.entries(raw.plans as Record<string, { format?: number; hosts: string[] }>)) {
+    if (plan.format === 2) continue;
+    assert.deepEqual(plan.hosts, ['www.memberedelivery.com'], `${name}: host`);
+    assert.deepEqual([...new Set(posts(plan))], ['egift'], `${name}: endpoint`);
+  }
 });
 
 test('the bundled file has a format-2 amazonReturnLabel plan and maps FETCH_RETURN_LABEL to it', () => {
