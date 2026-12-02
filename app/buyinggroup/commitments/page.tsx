@@ -14,8 +14,12 @@ type Commitment = {
   overCommit: boolean;
   remaining: number;
   isShort: boolean;
+  units: { committed: number; linked: number; unshipped: number; inTransit: number; delivered: number; short: number };
   unshipped: number;
   unshippedUrgent: boolean;
+  walmartUrl: string;
+  walmartSource: 'product' | 'upc' | 'model' | 'title';
+  payment: { state: 'paid' | 'below_tier' | 'unpaid'; tier: string; deliveredOn: string; disputeOn: string; disputeDue: boolean; issue: boolean; owed: number } | null;
   expiryDay: string | null;
   price: number;
   commission: number;
@@ -23,7 +27,6 @@ type Commitment = {
   status: string;
   tier: { label: string; unit: number; deliverBy: string; extra: number } | null;
   tierShort: { label: string; unit: number; short: number } | null;
-  payoutLate: { label: string; since: string | null } | null;
   carrierLine: string | null;
   lastSyncedAt: string;
   orderLinks: Array<{
@@ -118,10 +121,13 @@ export default function CommitmentsPage() {
     return true;
   });
 
+  // Every commitment, not just the filtered ones: delivered in time but unpaid or paid below the tier it earned.
+  const issues = commitments.filter(c => c.payment?.issue);
+
   const totals = {
     count: filtered.length,
-    shortCount: filtered.filter(c => c.isShort).length,
-    shortUnits: filtered.reduce((s, c) => s + (c.isShort ? c.remaining : 0), 0),
+    shortCount: filtered.filter(c => c.units.short > 0).length,
+    shortUnits: filtered.reduce((s, c) => s + c.units.short, 0),
     unshipped: filtered.reduce((s, c) => s + c.unshipped, 0),
     unshippedUrgent: filtered.some(c => c.unshippedUrgent),
     totalCommittedValue: filtered.reduce((s, c) => s + c.total, 0),
@@ -134,8 +140,8 @@ export default function CommitmentsPage() {
           <h1 className="text-2xl font-semibold text-white">BuyingGroup Commitments</h1>
           <p className="text-sm text-gray-400 mt-1">
             {totals.count} {filter} commitments
-            {totals.shortCount > 0 && <span className="text-amber-400 ml-2">· {totals.shortCount} short ({totals.shortUnits} unit{totals.shortUnits === 1 ? '' : 's'})</span>}
-            {totals.unshipped > 0 && <span className={`ml-2 ${totals.unshippedUrgent ? 'text-amber-400' : ''}`}>· {totals.unshipped} unit{totals.unshipped === 1 ? '' : 's'} linked but not shipped</span>}
+            {totals.shortCount > 0 && <span className="text-amber-400 ml-2">· {totals.shortCount} commitment{totals.shortCount === 1 ? '' : 's'} short · {totals.shortUnits} unit{totals.shortUnits === 1 ? '' : 's'} short</span>}
+            {totals.unshipped > 0 && <span className={`ml-2 ${totals.unshippedUrgent ? 'text-amber-400' : ''}`}>· {totals.unshipped} unit{totals.unshipped === 1 ? '' : 's'} not shipped</span>}
             <span className="ml-2">· {fmtCurrency(totals.totalCommittedValue)} committed</span>
           </p>
         </div>
@@ -163,6 +169,20 @@ export default function CommitmentsPage() {
 
       {syncError && <div className="mb-4 p-3 bg-red-900/30 border border-red-700 rounded-md text-sm text-red-300">{syncError}</div>}
       {syncResult && <div className="mb-4 p-3 bg-green-900/30 border border-green-700 rounded-md text-sm text-green-300">{syncResult}</div>}
+
+      {issues.length > 0 && (
+        <div className="mb-4 p-3 bg-red-900/20 border border-red-800 rounded-md text-sm">
+          <div className="text-red-300 font-medium mb-1">Payment issues: {fmtCurrency(issues.reduce((s, c) => s + (c.payment?.owed ?? 0), 0))} owed across {issues.length}</div>
+          <ul className="space-y-0.5 text-xs text-red-200">
+            {issues.map(c => (
+              <li key={c.id}>
+                {c.dealTitle.slice(0, 60)} ({c.commitmentId}): {c.payment!.state === 'unpaid' ? 'not paid' : `paid below ${c.payment!.tier}`}, {fmtCurrency(c.payment!.owed)} owed,
+                {' '}{c.payment!.disputeDue ? 'open a dispute now' : `open a dispute on ${c.payment!.disputeOn}`}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {loading ? (
         <div className="text-gray-500 text-sm">Loading…</div>
@@ -228,6 +248,17 @@ export default function CommitmentsPage() {
                       <span className="text-amber-400 font-medium">⚠ Short {c.remaining}</span>
                     )}
                   </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-gray-300">
+                    <span>Committed {c.units.committed}</span>
+                    <span>Linked {c.units.linked}</span>
+                    <span className={c.units.unshipped > 0 ? 'text-amber-400 font-medium' : ''}>Not shipped {c.units.unshipped}</span>
+                    <span>In transit {c.units.inTransit}</span>
+                    <span>Delivered {c.units.delivered}</span>
+                    <span className={c.units.short > 0 ? 'text-amber-400 font-medium' : ''}>Short {c.units.short}</span>
+                    <a href={c.walmartUrl} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline">
+                      {c.walmartSource === 'product' ? 'Walmart page' : 'Search Walmart'}
+                    </a>
+                  </div>
                   {c.tier && (
                     <div className="mt-1 text-xs text-emerald-400">
                       {c.tier.label}: {fmtCurrency(c.tier.unit)} ea if BuyingGroup has it by {fmtBgDeadline(c.tier.deliverBy)}
@@ -239,10 +270,14 @@ export default function CommitmentsPage() {
                       ⚠ Fulfilled inside the {c.tierShort.label} deadline but paid {fmtCurrency(c.price + c.commission)} ea, not {fmtCurrency(c.tierShort.unit)}: short {fmtCurrency(c.tierShort.short)}
                     </div>
                   )}
-                  {c.payoutLate && (
+                  {c.payment && c.payment.state !== 'paid' && (
                     <div className="mt-1 text-xs text-red-400 font-medium">
-                      ⚠ Delivered{c.payoutLate.since ? ` ${c.payoutLate.since}` : ''} inside the {c.payoutLate.label} deadline but BuyingGroup has not paid it yet
+                      ⚠ Delivered {c.payment.deliveredOn} inside the {c.payment.tier} deadline, {c.payment.state === 'unpaid' ? 'not paid yet' : 'paid below the tier'}
+                      : {c.payment.disputeDue ? 'open a dispute now' : `open a dispute on ${c.payment.disputeOn}`} ({fmtCurrency(c.payment.owed)} owed)
                     </div>
+                  )}
+                  {c.payment && c.payment.state === 'paid' && (
+                    <div className="mt-1 text-xs text-emerald-400">Delivered {c.payment.deliveredOn} inside the {c.payment.tier} deadline: paid in full</div>
                   )}
                   {c.overCommit && (
                     <div className="mt-1 text-xs text-amber-300 font-medium">
