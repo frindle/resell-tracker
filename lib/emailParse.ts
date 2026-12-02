@@ -594,13 +594,15 @@ export type CancelInfo = {
   amount: number;
   /** The email says the whole order was cancelled (and nothing about only some items). */
   whole: boolean;
+  /** Amazon could not deliver the package (the "Undeliverable:" email, or the refund that says the carrier is returning it). */
+  undeliverable?: boolean;
 };
 
 const WHOLE_CANCEL_RE = /\b(?:your|the|this) (?:entire |whole )?order (?:has been|was|is|has) (?:been )?cancel+ed\b|\bcancel+ed your (?:entire |whole )?order\b|\border cancel+ation confirmed\b/i;
 const PARTIAL_CANCEL_RE = /\bsome (?:of (?:your|the) )?items?\b|\bone or more items?\b|\bpartial(?:ly)?\b|\bremaining items?\b|\bstill (?:be )?(?:ship|arriv)/i;
 const RELEASED_RE = /(?:hold\s+released|released\s+the\s+(?:temporary\s+)?hold|refund(?:ed)?(?:\s+total|\s+amount)?|won.t\s+be\s+charged|not\s+been\s+charged|credit(?:ed)?)[^$]{0,200}?\$\s*([\d,]+\.\d{2})/i;
 
-export function cancelDetails(subject: string, body: string): CancelInfo {
+export function cancelDetails(subject: string, body: string, undeliverable = false): CancelInfo {
   const t = `${subject}\n${body}`;
   const whole = WHOLE_CANCEL_RE.test(t) && !PARTIAL_CANCEL_RE.test(t);
   const released = body.match(RELEASED_RE);
@@ -610,7 +612,28 @@ export function cancelDetails(subject: string, body: string): CancelInfo {
     const figures = [...new Set([...body.matchAll(/\$\s*([\d,]+\.\d{2})/g)].map(m => money(m[1])))];
     if (figures.length === 1) amount = figures[0];
   }
-  return { amount, whole };
+  return { amount, whole, ...(undeliverable ? { undeliverable: true } : {}) };
+}
+
+// The refund Amazon sends when the carrier brings a package back: not a customer return.
+const UNDELIVERABLE_REFUND_RE = /\bbeing returned to us by the carrier\b|\bcouldn(?:'|’)?t be delivered\b|\bcould not be delivered\b/i;
+
+/**
+ * An Amazon email saying a package could not be delivered: subject "Undeliverable: ...", or a refund email whose
+ * body says the carrier is returning the package. The item never arrived, so it is a cancel, not a return.
+ */
+export function isAmazonUndeliverable(subject: string, body: string): boolean {
+  if (/^\s*undeliverable\s*:/i.test(stripFwdPrefix(subject))) return true;
+  return emailKind(subject) === 'refund' && UNDELIVERABLE_REFUND_RE.test(String(body ?? '').replace(/\s+/g, ' '));
+}
+
+/** The item in "Undeliverable: <item>..." / "Refund issued for <item>..." when the title is not quoted. */
+export function itemFromUndeliverableSubject(subject: string): string {
+  const s = stripFwdPrefix(subject).replace(/\s+/g, ' ').trim().slice(0, 300);
+  const m = s.match(/^(?:undeliverable\s*:|refund issued for)\s*(.+)$/i);
+  if (!m) return '';
+  const name = m[1].replace(/^["“]|["”]$/g, '').replace(/\s*(?:\.{3}|…)\s*$/, '').trim();
+  return name.length >= 3 ? name : '';
 }
 
 // ---------------------------------------------------------------------------
@@ -665,8 +688,9 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
   // A PayPal receipt names its merchant in the subject, so it must not be read
   // as that merchant's own order mail (platform, order number, cost).
   const payment = isPayPalSender(from) ? parsePayPalReceipt(subject, body) : null;
-  const kind: EmailKind = payment ? 'payment' : emailKind(subject);
   const platform = payment ? 'Unknown' : detectPlatform(from, subject);
+  const undeliverable = platform === 'Amazon' && isAmazonUndeliverable(subject, body);
+  const kind: EmailKind = payment ? 'payment' : undeliverable ? 'cancelled' : emailKind(subject);
 
   const recipients: string[] = [];
   const add = (list: string[]) => { for (const a of list) if (!recipients.includes(a)) recipients.push(a); };
@@ -701,7 +725,7 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
     from,
     date: fwd?.date ?? '',
     orderNumber,
-    itemDescription: itemFromSubject(subject) || itemFromBody(platform, body) || parts[0]?.itemDescription || '',
+    itemDescription: itemFromSubject(subject) || (undeliverable ? itemFromUndeliverableSubject(subject) : '') || itemFromBody(platform, body) || parts[0]?.itemDescription || '',
     cost: payment ? payment.amount : extractCost(body, kind),
     shippingAddress: payment ? '' : extractShippingAddress(body),
     // Every email is read for tracking, whatever its subject says (Lenovo's
@@ -714,7 +738,7 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
     ...(fwd && emailAddresses(fwd.to).length ? { forwardedTo: emailAddresses(fwd.to) } : {}),
     senders: emailAddresses(from),
     body,
-    ...(kind === 'cancelled' ? { cancel: cancelDetails(subject, body) } : {}),
+    ...(kind === 'cancelled' ? { cancel: cancelDetails(subject, body, undeliverable) } : {}),
     ...(kind === 'delayed' ? { delay: delayDetails(body) } : {}),
     ...(parts.length ? { extraOrders: parts.slice(1) } : {}),
     ...(payment ? { payment } : {}),

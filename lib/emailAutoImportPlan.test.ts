@@ -341,3 +341,16 @@ test('an email with no Date reaches the cancel plan without one (its read time i
   const plan = planAutoImport([email({ uid: 'm:c', subject: 'Canceled: Widget', kind: 'cancelled', undated: true, cancel: { amount: 5, whole: false }, itemDescription: 'Widget' })], ctx({ knownOrders: () => new Set(['11122233344445556']) }));
   assert.equal(plan.cancels[0]?.date, undefined);
 });
+
+test('an undeliverable Amazon cancel is a cancel (not held for review) and carries its marker; the note says undeliverable', () => {
+  const known = ctx({ knownOrders: () => new Set(['11122233344445556']) });
+  const und = email({ uid: 'm:u', kind: 'cancelled', subject: 'Undeliverable: "Widget"', cancel: { amount: 0, whole: false, undeliverable: true } });
+  const refund = email({ uid: 'm:r', kind: 'cancelled', subject: 'Refund issued for Widget', cancel: { amount: 20.58, whole: false, undeliverable: true } });
+  const plan = planAutoImport([und, refund], known);
+  assert.deepEqual(plan.held, []);
+  assert.deepEqual(plan.cancels.map(c => [c.id, c.amount, c.undeliverable, c.item]), [['m:u', 0, true, 'Widget'], ['m:r', 20.58, true, 'Widget']]);
+  // A refund-sized amount covers a single-item order's cost.
+  assert.equal(cancelAction(plan.cancels[1], { id: 7, cost: 20.58, cancelled: false, locked: false }), 'cancel');
+  const text = cancelNoteText([{ platform: 'Amazon', orderId: 7, wasCost: 20.58, released: [], undeliverable: true }]);
+  assert.equal(text, 'Amazon package undeliverable, cancelled order #7 (was $20.58): marked cancelled.');
+});

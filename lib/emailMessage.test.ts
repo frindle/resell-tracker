@@ -303,3 +303,38 @@ test('a BuyingGroup price-change notice (HTML in its text part) comes back as a 
   // Without bgReceipts the caller didn't ask for BuyingGroup notices: it stays in the inbox.
   assert.equal(await parseRawOrderEmail(raw, 'k-bgprice2', { shared: true }), null);
 });
+
+// --- Amazon undeliverable packages are cancels, not returns (synthetic) ---
+
+const amazonMail = (subject: string, text: string) => [
+  'From: Amazon <auto-confirm@amazon.com>', 'To: sam@orders.example.test', `Subject: ${subject}`,
+  'Date: Sun, 15 Nov 2026 14:02:15 -0800', 'Message-ID: <amz-1@amazon.example.test>', 'MIME-Version: 1.0',
+  'Content-Type: text/plain; charset=utf-8', '', text, '',
+].join('\r\n');
+
+test('an undeliverable-package refund carries a cancel and no return event', async () => {
+  const r = await parseRawOrderEmail(amazonMail('Refund issued for Example Widget Pro...',
+    "We're sorry to inform you that your package is being returned to us by the carrier and couldn't be delivered. We've issued your refund.\nOrder # 111-0000000-0000000\nRefund total: $20.58"), 'u1');
+  assert.ok(r);
+  assert.equal(r.kind, 'cancelled');
+  assert.equal(r.amazonReturnEvent, undefined);
+  assert.equal(r.cancel?.undeliverable, true);
+  assert.equal(r.cancel?.amount, 20.58);
+  assert.equal(r.orderNumber, '111-0000000-0000000');
+
+  const und = await parseRawOrderEmail(amazonMail('Undeliverable: "Example Widget Pro..."', 'Your package cannot be delivered\nUndeliverable\nOrder # 111-0000000-0000000'), 'u2');
+  assert.equal(und?.kind, 'cancelled');
+  assert.equal(und?.itemDescription, 'Example Widget Pro');
+  assert.equal(und?.amazonReturnEvent, undefined);
+});
+
+test('a normal Amazon return refund (with an RMA link) still yields a refunded return event', async () => {
+  const link = 'https://www.amazon.com/spr/returns/prep?rmaId=QxTestAbcRRMA&orderId=111-0000000-0000000';
+  for (const subject of ['Refund issued for your return of Example Widget', 'Advance refund issued for Example Widget']) {
+    const r = await parseRawOrderEmail(amazonMail(subject, `Your refund was issued for the item you returned. View (${link}) Order # 111-0000000-0000000 Refund total: $20.58`), 'n1');
+    assert.equal(r?.kind, 'refund');
+    assert.equal(r?.amazonReturnEvent?.kind, 'refunded');
+    assert.equal(r?.amazonReturnEvent?.rmaId, 'QxTestAbcRRMA');
+    assert.equal(r?.cancel, undefined);
+  }
+});

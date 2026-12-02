@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planBgReduce, bgStateFrom, bgOutcomeLine, cancelledItem, planPartialCancel, planBfmrPartial, partialNoteLine, sameItem, cancelReduceOn, type BgState, type PartialLine } from './cancelReducePlan.ts';
+import { planBgReduce, bgStateFrom, bgOutcomeLine, cancelledItem, planPartialCancel, planBfmrPartial, partialNoteLine, undeliverableNoteLine, undeliverableNoted, undeliverableIsWholeOrder, sameItem, cancelReduceOn, type BgState, type PartialLine } from './cancelReducePlan.ts';
 import type { BfmrLine } from './bfmrCancelPlan.ts';
 
 const NOW = new Date('2026-11-20T12:00:00Z');
@@ -116,4 +116,18 @@ test('partial BFMR: part of a reservation, shared, or off-price stays open with 
 test('partial note line is dated and says the cost is unchanged', () => {
   assert.equal(partialNoteLine('2026-11-19', 2, 'Acme Kettle', 59.5), 'Partial cancel 2026-11-19: 2× Acme Kettle, $59.50 cancelled. Order cost not changed: fix it');
   assert.equal(partialNoteLine('2026-11-19', 1, 'Acme Kettle', 0), 'Partial cancel 2026-11-19: 1× Acme Kettle. Order cost not changed: fix it');
+});
+
+test('undeliverable partial cancels: one note for both emails, whole order only for a lone matching item', () => {
+  const note = undeliverableNoteLine('2026-11-19', 1, 'Acme Kettle');
+  assert.equal(note, 'Partial cancel 2026-11-19: 1× Acme Kettle undeliverable. Order cost not changed: fix it');
+  assert.equal(undeliverableNoted(`Other\n${note}`, 1, 'Acme Kettle'), true);
+  assert.equal(undeliverableNoted(note.replace('2026-11-19', '2026-11-21'), 1, 'Acme Kettle'), true, 'day is ignored');
+  assert.equal(undeliverableNoted(note, 2, 'Acme Kettle'), false);
+  assert.equal(undeliverableNoted(partialNoteLine('2026-11-19', 1, 'Acme Kettle', 0), 1, 'Acme Kettle'), false);
+  assert.equal(undeliverableIsWholeOrder('Acme Kettle Pro', 'Acme Kettle Pro 1.7L'), true);
+  assert.equal(undeliverableIsWholeOrder('Acme Kettle Pro', 'Acme Kettle Pro 1.7L (+1 more)'), false);
+  assert.equal(undeliverableIsWholeOrder('Acme Kettle Pro', 'Other Toaster Deluxe'), false);
+  assert.equal(undeliverableIsWholeOrder('Acme Kettle Pro', null), false);
+  assert.equal(undeliverableIsWholeOrder(undefined, 'Acme Kettle Pro'), false);
 });
