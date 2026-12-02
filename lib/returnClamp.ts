@@ -35,3 +35,19 @@ export function clampReturnsToLines<T extends LineKeyed & { quantity: number }>(
   }).filter(r => r.quantity > 0);
 }
 
+
+/**
+ * The link line an order-level return belongs to, when there is no doubt about it.
+ *
+ * Amazon's return emails name the order, not a line, so they create rows with
+ * both link ids null. On an order with links there is no "order" line for such a
+ * row to land on, and clampReturnsToLines drops it: the refund wrote off nothing,
+ * the sale price kept the unit and the order kept its miles. With exactly one
+ * link line the return can only be that line's; with several it stays unplaced.
+ */
+export function soleLinkLine(lines: readonly LineKeyed[]): LineKeyed | null {
+  if (lines.length !== 1) return null;
+  const { bfmrLinkId, commitmentLinkId } = lines[0];
+  if (bfmrLinkId == null && commitmentLinkId == null) return null;
+  return { bfmrLinkId, commitmentLinkId };
+}

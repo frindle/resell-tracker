@@ -16,7 +16,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { calcStats, calcMiles, centsPerPoint, type OrderForStats } from './analytics.ts';
+import { calcStats, calcMiles, keptShare, centsPerPoint, type OrderForStats } from './analytics.ts';
 
 const AMEX = {
   milesProgram: 'Amex MR',
@@ -211,4 +211,24 @@ test('Costco cash is tallied beside points and never reaches profit, cashback or
   assert.equal(withReward.cashback, plain.cashback);
   assert.equal(withReward.pointCost, plain.pointCost);
   assert.equal(withReward.miles, plain.miles);
+});
+
+test('a fully refunded order earns no miles', () => {
+  const o = order({ cost: 179, salePrice: 179, returnedCost: 179 });
+  assert.equal(keptShare(o), 0);
+  assert.equal(calcMiles(o), 0);
+  assert.equal(calcStats([o]).miles, 0);
+});
+
+test('a partial refund keeps miles on the units that stayed bought', () => {
+  // 3 units at $300, one refunded: 2 x 600 points kept out of 1,800.
+  assert.equal(calcMiles(order({ cost: 900, returnedCost: 300 })), 1200);
+  // Shipping and insurance sit in the returned basis too, so the share includes them.
+  assert.equal(calcMiles(order({ cost: 90, shippingCost: 5, insuranceCost: 5, returnedCost: 50 })), 95);
+});
+
+test('no returns leaves miles exactly as before', () => {
+  assert.equal(keptShare(order({ cost: 100 })), 1);
+  assert.equal(calcMiles(order({ cost: 100, shippingCost: 9.99 })), 219);
+  assert.equal(keptShare({ cost: 0, shippingCost: 0, returnedCost: 5 }), 1);
 });
