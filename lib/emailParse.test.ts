@@ -778,3 +778,28 @@ test('Costco email: merchandise subtotal after discounts, before tax and shippin
   const { rows } = mergeEmailImportRows([{ ...base, kind: 'ordered', merchandiseSubtotal: 420 }, { ...base, kind: 'shipped', cost: 0 }]);
   assert.equal(rows[0].merchandiseSubtotal, 420);
 });
+
+test('Amazon undeliverable: the Undeliverable email and the carrier-return refund are cancels', () => {
+  const from = 'Amazon <auto-confirm@amazon.com>';
+  const und = parseOrderEmail({ subject: 'Undeliverable: "Example Widget Pro 15-inch..."', from, text: 'Your package cannot be delivered\nUndeliverable\nOrder # 111-0000000-0000000\n' });
+  assert.equal(und.platform, 'Amazon');
+  assert.equal(und.kind, 'cancelled');
+  assert.equal(und.orderNumber, '111-0000000-0000000');
+  assert.equal(und.itemDescription, 'Example Widget Pro 15-inch');
+  assert.deepEqual(und.cancel, { amount: 0, whole: false, undeliverable: true });
+
+  const refund = parseOrderEmail({
+    subject: 'Refund issued for Example Widget Pro 15-inch...', from,
+    text: "We're sorry to inform you that your package is being returned to us by the carrier and couldn't be delivered. We've issued your refund.\nOrder # 111-0000000-0000000\nRefund total: $20.58\n",
+  });
+  assert.equal(refund.kind, 'cancelled');
+  assert.equal(refund.itemDescription, 'Example Widget Pro 15-inch');
+  assert.deepEqual(refund.cancel, { amount: 20.58, whole: false, undeliverable: true });
+
+  // A refund that is not about a carrier return stays a refund; so does another sender's bounce.
+  const normal = parseOrderEmail({ subject: 'Refund issued for your return of Example Widget', from, text: 'We have issued your refund for the item you returned. Order # 111-0000000-0000000' });
+  assert.equal(normal.kind, 'refund');
+  assert.equal(normal.cancel, undefined);
+  const other = parseOrderEmail({ subject: 'Undeliverable: "Example Widget"', from: 'postmaster@mail.example.test', text: 'Delivery has failed' });
+  assert.notEqual(other.kind, 'cancelled');
+});

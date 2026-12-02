@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { shapeOfLine, shapeOfText, fingerprint, UnparsedTally, postEscalation, reportUnparsed, type EscalationReport } from './escalation.ts';
+import { shapeOfLine, shapeOfText, fingerprint, UnparsedTally, postEscalation, reportUnparsed, reportTriageNeedsParser, TRIAGE_SIGNAL, FIXTURE_LEGEND, type EscalationReport, type TriageMail } from './escalation.ts';
 import { parseRawOrderEmail, groupOf, type UnparsedGroupMail } from './emailMessage.ts';
 
 // Synthetic people, addresses, ids and amounts throughout.
@@ -193,4 +193,65 @@ test('mail a group parser does read, and callers that did not ask for group noti
   assert.ok(r?.bgPriceChange);
   assert.equal(await parseRawOrderEmail(groupMail(UNKNOWN_SUBJECT, UNKNOWN_BODY), 'k-action2', { shared: true, onUnparsed }), null);
   assert.equal(seen.length, 0);
+});
+
+const SHAPE = 'action required tracking needed for commitment <n>';
+const triageMail = (rowId: number, messageId: string, over: Partial<TriageMail> = {}): TriageMail => (
+  { rowId, messageId, group: 'amazon', subject: SUBJECT, body: BODY, day: '2026-11-28', kind: 'receipt', ...over });
+
+test('a needs_parser report has the triage signal and group, and only shapes', async () => {
+  const bodies: string[] = [];
+  const f = (async (_url: string | URL | Request, init?: RequestInit) => { bodies.push(String(init!.body)); return new Response('{}', { status: 202 }); }) as typeof fetch;
+  // The same kind of mail twice (other commitment id): one report counting both messages.
+  const second = triageMail(2, 'm2', { subject: 'Action Required: Tracking needed for commitment CM-2000000002' });
+  const { lines, doneRowIds } = await reportTriageNeedsParser([triageMail(1, 'm1'), second], 'order-email', ENV, f);
+  assert.deepEqual(doneRowIds, [1, 2]);
+  assert.deepEqual(lines, ['[escalation] component=order-email signal=triage-needs-parser group=amazon count=2 result=ok status=202']);
+  assert.equal(bodies.length, 1);
+  const r = JSON.parse(bodies[0]) as EscalationReport;
+  assert.equal(r.signal, TRIAGE_SIGNAL);
+  assert.equal(r.component, 'order-email');
+  assert.equal(r.error_class, 'parse');
+  assert.equal(r.count, 2);
+  assert.equal(r.fingerprint, fingerprint([TRIAGE_SIGNAL, 'amazon', SHAPE]));
+  assert.deepEqual(r.fields, { sender_group: 'amazon', subject_shape: SHAPE, asks_for_action: 'yes', ingest_kind: 'receipt' });
+  assert.match(r.fixture!.name, /^triage-amazon-[0-9a-f]{8}\.txt$/);
+  assert.ok(r.fixture!.text.startsWith(`${FIXTURE_LEGEND}\nSender group: amazon\n`));
+  // No digit and no address in anything that describes the mail.
+  const shown = JSON.stringify([r.fields, r.fixture!.text]);
+  assert.ok(!/\d/.test(shown), 'no digits');
+  assert.ok(!/[@$]/.test(shown), 'no addresses or amounts');
+  for (const leak of ['Sam', 'CM-', 'Widget', 'Portland', 'abcDEF123', 'm1', 'm2']) assert.ok(!bodies[0].includes(leak), `report leaked ${leak}`);
+});
+
+test('a needs_parser report from a stored subject alone has an empty body shape and no ingest_kind when the answer is not a word', async () => {
+  let body = '';
+  const f = (async (_url: string | URL | Request, init?: RequestInit) => { body = String(init!.body); return new Response('{}', { status: 202 }); }) as typeof fetch;
+  await reportTriageNeedsParser([triageMail(1, 'm1', { body: '', kind: undefined, group: 'Not a plain name!' })], 'order-email', ENV, f);
+  const r = JSON.parse(body) as EscalationReport;
+  assert.equal(r.fields.sender_group, 'other');
+  assert.ok(!('ingest_kind' in r.fields));
+  assert.ok(r.fixture!.text.endsWith(`Subject: ${SHAPE}\n\n\n`));
+});
+
+test('only rows whose report the queue took or refused are done; an outage leaves them for the next run', async () => {
+  const items = [triageMail(1, 'm1'), triageMail(2, 'm2', { subject: 'Payout notice' }), triageMail(3, 'm3')];
+  const reply = (...statuses: number[]) => {
+    let n = 0;
+    return (async () => new Response('{}', { status: statuses[Math.min(n++, statuses.length - 1)] })) as typeof fetch;
+  };
+  // First report accepted, second hits an outage: rows 1 and 3 share the first report.
+  assert.deepEqual((await reportTriageNeedsParser(items, 'order-email', ENV, reply(202, 503))).doneRowIds, [1, 3]);
+  // A refusal counts as reported, so it is not sent again.
+  assert.deepEqual((await reportTriageNeedsParser(items, 'order-email', ENV, reply(422))).doneRowIds, [1, 2, 3]);
+  assert.deepEqual((await reportTriageNeedsParser(items, 'order-email', ENV, reply(503))).doneRowIds, []);
+  // No answer at all.
+  assert.deepEqual((await reportTriageNeedsParser(items, 'order-email', ENV, (async () => { throw new Error('down'); }) as typeof fetch)).doneRowIds, []);
+});
+
+test('with the escalation env unset nothing is sent and no row is done', async () => {
+  let calls = 0;
+  const f = (async () => { calls++; return new Response('{}'); }) as typeof fetch;
+  assert.deepEqual(await reportTriageNeedsParser([triageMail(1, 'm1')], 'order-email', {}, f), { lines: [], doneRowIds: [] });
+  assert.equal(calls, 0);
 });
