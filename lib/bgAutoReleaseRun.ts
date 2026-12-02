@@ -95,7 +95,7 @@ async function runForUser(userId: number, now: Date): Promise<void> {
       const dealKey = typeof cur.deal?.key === 'string' ? cur.deal.key : '';
       const itemKey = typeof cur.item?.key === 'string' ? cur.item.key : '';
       if (again.kind !== 'release' || !dealKey || !itemKey) { skipped++; console.log(`[bg-auto-release] user ${userId}: skipped commitment ${row.id} (${again.kind === 'skip' ? again.reason : 'nothing to release'})`); continue; }
-      await editCommitment(await getBgAccessToken(userId), dealKey, itemKey, again.to);
+      await editCommitment(await getBgAccessToken(userId), dealKey, itemKey, again.to, typeof cur.key === 'string' && cur.key ? cur.key : undefined);
       await prisma.buyingGroupCommitment.update({
         where: { id: row.id },
         data: { count: again.to, total: Math.round(row.price * again.to * 100) / 100, autoReleasedAt: now },

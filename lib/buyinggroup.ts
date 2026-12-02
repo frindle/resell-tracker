@@ -4,6 +4,7 @@ import { bgPageAll, bgListForm } from '@/lib/bgPaging';
 import type { BGActivity } from '@/lib/bgPaymentLedger';
 import { parseCommitmentsResponse } from '@/lib/bgCommitmentsResponse';
 import { BgAuthError, bgAuthReason, parseBgTokens, type BgTokenSet } from '@/lib/bgAuthTokens';
+import { editCommitmentBody, bgEditError, pickCommitmentToEdit, countProblem } from '@/lib/bgCommitmentEdit';
 
 const BASE = 'https://api.prod.buyinggroup.com/v1';
 
@@ -379,11 +380,35 @@ export async function saveCommitment(token: string, dealKey: string, itemKey: st
   });
 }
 
-export async function editCommitment(token: string, dealKey: string, itemKey: string, quantity: number): Promise<unknown> {
-  return bgFetch('/commitment/edit_commitment', token, {
+/**
+ * Sets a commitment's count on BG (0 voids an unfulfilled one). BG names the commitment by its record
+ * `key`; pass it when the caller holds BG's live record, otherwise the one open commitment for the deal
+ * item is looked up. Throws when BG refuses (it answers HTTP 200 with status FAIL), so a refusal is never
+ * taken for an edit. See lib/bgCommitmentEdit.ts.
+ */
+export async function editCommitment(token: string, dealKey: string, itemKey: string, quantity: number, commitmentKey?: string): Promise<unknown> {
+  let key = commitmentKey;
+  if (!key) {
+    const byId = new Map<string, BGCommitment>();
+    for (let page = 1; page <= 50; page++) {
+      const { commitments, count } = await getCommitments(token, page, 100);
+      const fresh = commitments.filter(c => !byId.has(c.commitment_id));
+      for (const c of fresh) byId.set(c.commitment_id, c);
+      if (!fresh.length || (count != null && byId.size >= count)) break;
+    }
+    const pick = pickCommitmentToEdit([...byId.values()], dealKey, itemKey);
+    if ('error' in pick) throw new Error(`BuyingGroup edit_commitment: ${pick.error}`);
+    const problem = countProblem(pick.rec, quantity);
+    if (problem) throw new Error(`BuyingGroup edit_commitment: ${problem}`);
+    key = pick.rec.key;
+  }
+  const res = await bgFetch('/commitment/edit_commitment', token, {
     method: 'POST',
-    body: JSON.stringify({ deal_key: dealKey, item_key: itemKey, quantity }),
+    body: JSON.stringify(editCommitmentBody(key, quantity)),
   });
+  const err = bgEditError(res);
+  if (err) throw new Error(err);
+  return res;
 }
 
 export async function getCommitments(token: string, page = 1, pageSize = 100): Promise<{ commitments: BGCommitment[]; count: number | null }> {
