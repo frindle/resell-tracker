@@ -35,7 +35,7 @@ export type SwapInput = {
 export type Swap = { xId: number; tId: number; aId: number; bId: number };
 
 /**
- * X (the row holding A) was an amount-only pick: posted, one link, a full-amount charge to A, and its description names no
+ * X (the row holding A) was an amount-only pick made automatically (never by a person): posted, one link, a full-amount charge to A, and its description names no
  * order. T names A and has X's amount. B is the one open order that fits X by amount, card and charge window. Then X belongs
  * to B and T to A.
  */
@@ -46,6 +46,7 @@ export function namedSwap(i: SwapInput): Swap | null {
   const abs = -x.amountCents;
   if (x.pending || x.amountCents >= 0 || noRule.has(x.id) || x.id === t.id) return null;
   if (links.length !== 1 || links[0].kind !== 'order_charge' || links[0].refId !== sg.orderId || links[0].amountCents !== abs) return null;
+  if (!links[0].matchedBy?.startsWith('auto:')) return null; // a link a person (or a rule) made is never moved
   if (-t.amountCents !== abs) return null;
   if (orders.some(o => orderNumberHit(o.orderNumber, x.description))) return null; // X names an order: its pick was not blind
   const fits = orders.filter(o => !o.cancelled && o.id !== sg.orderId && (o.linkedCents ?? 0) === 0 && !orderCovered(o) && expectedChargeCents(o).min === abs
@@ -139,17 +140,19 @@ export type PrecedentPlan = { auto: number[]; suggest: Map<number, number> };
  */
 export function precedentPlan(open: MatchTxn[], history: PrecedentRow[], platforms: string[]): PrecedentPlan {
   const plan: PrecedentPlan = { auto: [], suggest: new Map() };
-  const prec = new Map<string, number[]>(), bad = new Set<string>();
+  const prec = new Map<string, { id: number; amountCents: number }[]>(), bad = new Set<string>();
   for (const h of history) {
     const k = keyOf(h.accountId, h.amountCents, h.description);
     const plainPersonal = (l: LinkLite) => l.kind === 'personal' && l.refId === 0;
     if (h.matchStatus === 'ignored' || h.links.some(l => !plainPersonal(l))) bad.add(k);
-    else if (h.links.length === 1 && h.links[0].matchedBy === 'user') (prec.get(k) ?? prec.set(k, []).get(k)!).push(h.id);
+    else if (h.links.length === 1 && h.links[0].matchedBy === 'user') (prec.get(k) ?? prec.set(k, []).get(k)!).push({ id: h.id, amountCents: h.amountCents });
   }
   for (const t of open) {
     if (t.amountCents === 0 || /\d{8,}/.test(t.description) || (normDesc(t.description).match(/[a-z]/g) ?? []).length < 3) continue;
     if (platforms.some(p => retailerHit(p, t.description))) continue;
-    const k = keyOf(t.accountId, t.amountCents, t.description), ids = prec.get(k) ?? [];
+    // Same text but another amount is another purchase: a precedent counts only within 10% of the row's amount or $5, whichever is more.
+    const k = keyOf(t.accountId, t.amountCents, t.description), tol = Math.max(500, Math.round(Math.abs(t.amountCents) * 0.1));
+    const ids = (prec.get(k) ?? []).filter(p => Math.abs(p.amountCents - t.amountCents) <= tol).map(p => p.id);
     if (bad.has(k) || ids.length === 0) continue;
     if (ids.length >= 2) plan.auto.push(t.id);
     else plan.suggest.set(t.id, ids[0]);
