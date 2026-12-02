@@ -196,7 +196,7 @@ async function checkTierPayouts(uid: number, now: Date): Promise<number> {
     }
     if (!r.payoutLateAt) {
       const units = Math.min(r.orderLinks.reduce((n, x) => n + x.quantity, 0), r.count);
-      const check = paymentCheck({ tiers, commission: r.commission, units, carrierDeliveredAt: carrier, fulfilledAt: r.fulfilledAt, paidAts: r.orderLinks.map(x => x.order.bgPaidAt), now });
+      const check = paymentCheck({ tiers, commission: r.commission, units, carrierDeliveredAt: carrier, fulfilledAt: r.fulfilledAt, links: r.orderLinks.map(x => ({ quantity: x.quantity, paidAt: x.order.bgPaidAt })), now });
       if (check?.disputeDue) late.push({ r, check });
     }
   }

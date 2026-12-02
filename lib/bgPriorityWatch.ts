@@ -52,7 +52,7 @@ export type PaymentCheck = {
   disputeDue: boolean;
   /** A real problem now: unpaid past the expected day, or paid below the tier once BG had a day to fix it. */
   issue: boolean;
-  /** Dollars owed: the tier difference x units when paid low, the whole unit payout x units when unpaid. */
+  /** Dollars owed: the whole unit payout x the unpaid units when unpaid, else the tier difference x units when paid low. */
   owed: number;
 };
 
@@ -68,13 +68,13 @@ export function paymentCheck(input: {
   units: number;
   carrierDeliveredAt: Date | null;
   fulfilledAt: Date | null;
-  /** bgPaidAt of every linked order. */
-  paidAts: readonly (Date | null)[];
+  /** Every linked order: its units on this commitment and its bgPaidAt. */
+  links: readonly { quantity: number; paidAt: Date | null }[];
   now: Date;
 }): PaymentCheck | null {
-  const { tiers, commission, units, carrierDeliveredAt, fulfilledAt, paidAts, now } = input;
+  const { tiers, commission, units, carrierDeliveredAt, fulfilledAt, links, now } = input;
   const deliveredAt = carrierDeliveredAt ?? fulfilledAt;
-  if (!deliveredAt || !paidAts.length) return null;
+  if (!deliveredAt || !links.length) return null;
   const tier = tierEarnedBy(tiers, carrierDeliveredAt, fulfilledAt);
   if (!tier || tier.isBase) return null;
   const expectedBy = new Date(deliveredAt.getTime() + EXPECTED_PAYOUT_DAYS * DAY_MS);
@@ -83,9 +83,11 @@ export function paymentCheck(input: {
   const graceOver = !!fulfilledAt && fulfilledAt.getTime() <= now.getTime() - TIER_GRACE_MS;
   let state: PaymentState = 'paid';
   let owed = 0;
-  if (!paidAts.every(p => p != null)) {
+  // Only the units on unpaid orders are owed in full; paid orders on the same commitment are not.
+  const unpaidUnits = Math.min(units, links.reduce((n, l) => n + (l.paidAt == null ? l.quantity : 0), 0));
+  if (links.some(l => l.paidAt == null)) {
     state = 'unpaid';
-    owed = round2((tier.price + tier.commission) * units);
+    owed = round2((tier.price + tier.commission) * unpaidUnits);
   } else if (low) {
     state = 'below_tier';
     owed = round2((low.commission - commission) * units);

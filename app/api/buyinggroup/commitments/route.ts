@@ -68,7 +68,7 @@ export async function GET() {
     // Delivered in time, was it paid, and at the tier it earned? Also covers every past commitment (the "Payment issues" list).
     const pay = paymentCheck({
       tiers, commission: c.commission, units: Math.min(assigned, c.count), carrierDeliveredAt: carrierDelivered, fulfilledAt: c.fulfilledAt,
-      paidAts: c.orderLinks.map(l => l.order.bgPaidAt), now,
+      links: c.orderLinks.map(l => ({ quantity: l.quantity, paidAt: l.order.bgPaidAt })), now,
     });
     // The soonest date something can still be done about a short or unshipped commitment: a tier deadline or the expiry day.
     const needsAction = isShort || unshipped > 0;

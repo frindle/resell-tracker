@@ -39,7 +39,7 @@ const DAY = 86400000;
 const delivered = at('2026-12-03T12:00:00Z');
 const fulfilled = at('2026-12-04T12:00:00Z');
 const check = (over: Partial<Parameters<typeof paymentCheck>[0]> & { days: number }) =>
-  paymentCheck({ tiers: TIERS, commission: 11, units: 4, carrierDeliveredAt: delivered, fulfilledAt: fulfilled, paidAts: [null], now: new Date(delivered.getTime() + over.days * DAY), ...over });
+  paymentCheck({ tiers: TIERS, commission: 11, units: 4, carrierDeliveredAt: delivered, fulfilledAt: fulfilled, links: [{ quantity: 4, paidAt: null }], now: new Date(delivered.getTime() + over.days * DAY), ...over });
 
 test('dispute date is delivery + expected payout + margin', () => {
   const c = check({ days: 0 })!;
@@ -55,27 +55,31 @@ test('unpaid: not an issue before the expected day, an issue after it, dispute d
   assert.equal(late.owed, 444); // (100 + 11) x 4
   assert.match(disputeText('Item', 'CM-1', late), /delivered 2026-12-03.*Priority.*not paid it.*dispute: \$444\.00/);
 });
+test('partly paid: only the units on unpaid orders are owed', () => {
+  const c = check({ days: EXPECTED_PAYOUT_DAYS + DISPUTE_MARGIN_DAYS, links: [{ quantity: 3, paidAt: at('2026-12-10T00:00:00Z') }, { quantity: 1, paidAt: null }] })!;
+  assert.deepEqual([c.state, c.disputeDue, c.owed], ['unpaid', true, 111]); // (100 + 11) x 1
+});
 test('paid in full: no issue, no owed', () => {
-  const c = check({ days: 30, paidAts: [at('2026-12-10T00:00:00Z')] })!;
+  const c = check({ days: 30, links: [{ quantity: 4, paidAt: at('2026-12-10T00:00:00Z') }] })!;
   assert.deepEqual([c.state, c.issue, c.disputeDue, c.owed], ['paid', false, false, 0]);
 });
 test('paid below the tier: owed is the tier difference x units, once BG had a day to fix it', () => {
-  const paidAts = [at('2026-12-10T00:00:00Z')];
-  const c = check({ days: 30, commission: 2, paidAts })!;
+  const links = [{ quantity: 4, paidAt: at('2026-12-10T00:00:00Z') }];
+  const c = check({ days: 30, commission: 2, links })!;
   assert.deepEqual([c.state, c.issue, c.disputeDue, c.owed], ['below_tier', true, true, 36]); // (11 - 2) x 4
   // BG marked it fulfilled less than 24 h ago: not yet an issue.
-  const fresh = check({ days: 0, commission: 2, paidAts, now: new Date(fulfilled.getTime() + 3600000) })!;
+  const fresh = check({ days: 0, commission: 2, links, now: new Date(fulfilled.getTime() + 3600000) })!;
   assert.equal(fresh.issue, false);
 });
 test('late delivery (Base), base-only deal, unknown delivery, or no linked orders: nothing to check', () => {
   assert.equal(check({ days: 30, carrierDeliveredAt: at('2026-12-10T12:00:00Z'), fulfilledAt: at('2026-12-11T00:00:00Z') }), null);
   assert.equal(check({ days: 30, tiers: BASE_ONLY }), null);
   assert.equal(check({ days: 30, carrierDeliveredAt: null, fulfilledAt: null }), null);
-  assert.equal(check({ days: 30, paidAts: [] }), null);
+  assert.equal(check({ days: 30, links: [] }), null);
 });
 test('no carrier date falls back to fulfilledAt; carrier date beats a late scan', () => {
   assert.equal(check({ days: 30, carrierDeliveredAt: null })!.deliveredAt.getTime(), fulfilled.getTime());
-  const c = check({ days: 30, carrierDeliveredAt: at('2026-12-04T22:00:00Z'), fulfilledAt: at('2026-12-07T00:00:00Z'), commission: 2, paidAts: [at('2026-12-12T00:00:00Z')] })!;
+  const c = check({ days: 30, carrierDeliveredAt: at('2026-12-04T22:00:00Z'), fulfilledAt: at('2026-12-07T00:00:00Z'), commission: 2, links: [{ quantity: 4, paidAt: at('2026-12-12T00:00:00Z') }] })!;
   assert.deepEqual([c.state, c.tier.label], ['below_tier', 'Priority']);
 });
 
