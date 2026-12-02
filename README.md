@@ -180,14 +180,26 @@ it has fetched a signed pair, and extensions keep their cached plans meanwhile).
 another copy of the two files.
 
 The trust anchor is the merge to `main`, so the signing key must be usable from
-`main` only. The `plans-signing` environment that holds the secret must have
-its deployment branches set to `main` only and no required reviewers. The
-workflow also refuses any other ref, but a branch can edit a workflow file, so
-the environment setting is the real guard. To check it:
-`gh api repos/frindle/resell-tracker/environments/plans-signing --jq '{rules: [.protection_rules[].type], policy: .deployment_branch_policy}'`
-(expect no `required_reviewers` rule and `custom_branch_policies: true`), and
-`gh api repos/frindle/resell-tracker/environments/plans-signing/deployment-branch-policies --jq '[.branch_policies[].name]'`
-(expect only `main`).
+`main` only. Two settings make that true, and both are needed:
+
+- `PLANS_SIGNING_KEY` is a secret of the `plans-signing` environment, not a
+  repository secret (a workflow on any branch can read a repository secret).
+- The `plans-signing` environment has its deployment branches set to `main`
+  only, and no required reviewers.
+
+The workflow also refuses any other ref, but a branch can edit a workflow file,
+so these settings are the real guard. To check them:
+
+```sh
+gh api repos/frindle/resell-tracker/environments/plans-signing --jq '{rules: [.protection_rules[].type], policy: .deployment_branch_policy}'
+# expect: no "required_reviewers" rule, and custom_branch_policies true
+gh api repos/frindle/resell-tracker/environments/plans-signing/deployment-branch-policies --jq '[.branch_policies[].name]'
+# expect: ["main"]
+gh api repos/frindle/resell-tracker/environments/plans-signing/secrets --jq '[.secrets[].name]'
+# expect: ["PLANS_SIGNING_KEY"]
+gh api repos/frindle/resell-tracker/actions/secrets --jq '[.secrets[].name]'
+# expect: no PLANS_SIGNING_KEY
+```
 
 What a merged plan can do is bounded by code that only an extension release
 changes: the host denylist, the `/api/extension/<name>` endpoint rule, the

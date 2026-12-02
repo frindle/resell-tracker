@@ -9,9 +9,10 @@ name: Sign plans
 # change needs no deploy and no extension release.
 #
 # It signs main only. The job is skipped for any other ref and a second job fails the run so that it is
-# seen. That check is in this file, and a branch can edit this file, so the real guard is the
-# `plans-signing` environment: its deployment branches must be `main` only, with no required reviewers
-# (README, "Step plans"). Then no pull request and no other branch can reach the key.
+# seen. That check is in this file, and a branch can edit this file, so the real guard is in the
+# repository settings (README, "Step plans"): PLANS_SIGNING_KEY must be a secret of the `plans-signing`
+# environment, not a repository secret, and that environment's deployment branches must be `main` only,
+# with no required reviewers. Then no pull request and no other branch can reach the key.
 #
 # By hand, on main only (for example after the key is replaced):
 #   gh workflow run sign-plans.yml -R frindle/resell-tracker --ref main
