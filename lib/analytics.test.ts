@@ -123,25 +123,25 @@ test('an MGCP order contributes no point cost, but its P&L and points are real',
 });
 
 // --- returns --------------------------------------------------------------
-test('a returned order costs almost nothing but keeps the points it was shown earning', () => {
+test('a fully returned order costs nothing and earns no points', () => {
   // $500 order, fully returned: returnedCost cancels the cost and salePrice
-  // already excludes the returned unit. The points stay at the estimated
-  // earn, because that is the same figure rendered beside the cost per point.
+  // already excludes the returned unit. The card issuer claws the points back
+  // with the refund, so none are counted and there is no cost per point.
   const returned = order({ cost: 500, returnedCost: 500, salePrice: null });
-  assert.equal(calcMiles(returned), 1000);
+  assert.equal(calcMiles(returned), 0);
 
   const s = calcStats([returned]);
   assert.equal(s.cost, 0);
-  assert.equal(s.miles, 1000);
+  assert.equal(s.miles, 0);
   assert.equal(s.pointCost, 0);
-  assert.equal(centsPerPoint(s.pointCost, s.miles), 0);
+  assert.equal(centsPerPoint(s.pointCost, s.miles), null);
 });
 
 test('a partial return moves cost and revenue together', () => {
   const s = calcStats([order({ cost: 500, returnedCost: 200, salePrice: 310 })]);
   assert.equal(s.cost, 300);
   assert.equal(s.profit, 10);
-  assert.equal(s.miles, 1000);              // earn is on the original spend
+  assert.equal(s.miles, 600);               // earn is on the 60% of spend kept
   assert.equal(s.pointCost, -10);
 });
 
