@@ -335,8 +335,12 @@ function StatusBadges({ o }: { o: Order }) {
         const bg = bgTaskBadge(o.bgTasks ?? []);
         if (!bg) return null;
         return (
-          <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-sky-900/40 text-sky-300" title={bg.title}>
-            {bg.text}
+          // One line on the cards; at md+ (the table, Status column 110px) the parts stack so the badge stays inside its cell
+          // instead of spilling over Group and Cost.
+          <span className={`inline-flex flex-wrap md:flex-col items-center justify-center max-w-full px-2 py-0.5 rounded text-xs font-medium leading-tight text-center ${bg.issue ? 'bg-amber-900/40 text-amber-300' : 'bg-sky-900/40 text-sky-300'}`} title={bg.title}>
+            {bg.parts.map((part, i) => (
+              <span key={i} className="break-words">{i > 0 && <span className="md:hidden">&nbsp;·&nbsp;</span>}{part}</span>
+            ))}
           </span>
         );
       })()}
