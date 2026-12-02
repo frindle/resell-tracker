@@ -50,6 +50,7 @@ model InboxTriage {
   decidedAt      DateTime?
   decidedBy      String?   // 'auto' or 'manual'; null while undecided
   escalatedAt    DateTime? // when a needs_parser row was reported to the escalation queue (lib/inboxTriageRun.ts); null until then
+  answeredBy     String?   // 'local' or 'sonnet' (the queue escalated to the paid fallback); null before this was recorded
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 

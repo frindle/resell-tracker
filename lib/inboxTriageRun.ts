@@ -3,7 +3,7 @@ import { prisma, getSetting } from '@/lib/db';
 import { fetchCloudflareRawChecked, listCloudflareMessages, type CloudflareCreds, type ParsedCache } from '@/lib/emailCloudflare';
 import { htmlToText, plainTextWithMarkup } from '@/lib/emailParse';
 import { autoBackfill, autoHandle, autoIsOn, rememberRecognizedDomains, AUTO_KEY, TRIAGE_KEY } from '@/lib/inboxTriageAuto';
-import { promptJobsEnv, submitPromptJob, getPromptJob } from '@/lib/promptJobs';
+import { promptJobsEnv, submitPromptJob, getPromptJob, answeredBy } from '@/lib/promptJobs';
 import { TRIAGE_SYSTEM, cutChars, dataUnused, findIgnoreRule, guardRefund, parseTriageResult, recognizedIds, redactForTriage, safeIngestKind, senderDomain, submitStep, triageCandidates, triageGroup, triageRef } from '@/lib/inboxTriage';
 import { escalationEnv, reportTriageNeedsParser, type TriageMail } from '@/lib/escalation';
 import { groupOf } from '@/lib/emailMessage';
@@ -49,7 +49,9 @@ export async function prepare(raw: Buffer, id: string, terms: readonly string[],
   const text = plainTextWithMarkup(parsed.text ?? '') || (html ? htmlToText(html) : '');
   return {
     base: { fromDomain: domain, subject: cutChars(subject, 200), receivedAt }, domain, subject,
-    req: { app: 'resell', ref: triageRef(id), system: TRIAGE_SYSTEM, text: redactForTriage({ fromDomain: domain, subject, text, matchedPlatform: matched?.platform, matchedKind: matched?.kind }, terms), json: true, max_tokens: 600 },
+    req: { app: 'resell', ref: triageRef(id), system: TRIAGE_SYSTEM, text: redactForTriage({ fromDomain: domain, subject, text, matchedPlatform: matched?.platform, matchedKind: matched?.kind }, terms), json: true, max_tokens: 600,
+      // Local model first; the queue calls Sonnet only when the local answer failed, lacks a key, or says "review".
+      fallback: 'sonnet', required: ['category', 'recommend', 'reason'], escalate_if: { key: 'recommend', in: ['review'] } },
   };
 }
 
@@ -226,7 +228,7 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
         const done = await prisma.inboxTriage.update({
           where: { id: row.id },
           data: {
-            status: 'done', error: null, category: r.category, recommend: r.recommend, reason: r.reason, ingestKind: r.ingestKind,
+            status: 'done', error: null, category: r.category, recommend: r.recommend, reason: r.reason, ingestKind: r.ingestKind, answeredBy: answeredBy(job),
             fields: JSON.stringify(r.fields), ruleFromDomain: r.ignoreRule?.fromDomain ?? null, ruleSubject: r.ignoreRule?.subjectContains ?? null,
           },
         });

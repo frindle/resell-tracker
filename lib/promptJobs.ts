@@ -5,9 +5,28 @@
 export type PromptJobsEnv = { url: string; token: string };
 type FetchFn = typeof fetch;
 
-export type PromptJobRequest = { app: string; ref: string; system: string; text: string; json: true; max_tokens?: number };
+// fallback/required/escalate_if: the queue runs the local model first and calls the paid fallback only when the local answer
+// failed, lacks a required key, or matches escalate_if. The app never holds an Anthropic key; an old queue ignores these fields.
+export type PromptJobRequest = {
+  app: string; ref: string; system: string; text: string; json: true; max_tokens?: number;
+  fallback?: 'sonnet';
+  required?: string[];
+  escalate_if?: { key: string; in: string[] };
+};
 export type PromptJobStatus = 'pending' | 'running' | 'done' | 'failed';
-export type PromptJob = { id: string; status: PromptJobStatus; lane: string | null; model: string | null; result: unknown; error: string | null };
+export type PromptJob = { id: string; status: PromptJobStatus; lane: string | null; model: string | null; result: unknown; error: string | null; escalated: boolean; escalation: string | null };
+
+/** Who answered a done job: the paid fallback when the queue escalated it, else a local model. Never the model string (it can name a host). */
+export function answeredBy(job: Pick<PromptJob, 'escalated'>): 'sonnet' | 'local' {
+  return job.escalated ? 'sonnet' : 'local';
+}
+
+let loggedNotAllowed = false;
+
+function withoutFallback(req: PromptJobRequest): PromptJobRequest {
+  const { fallback: _f, required: _r, escalate_if: _e, ...rest } = req;
+  return rest;
+}
 
 /** Null unless both the queue URL and the prompt token are set. */
 export function promptJobsEnv(): PromptJobsEnv | null {
@@ -26,12 +45,26 @@ function failed(what: string, status: number): Error {
 
 /** Queues a prompt. The same app + ref while its job is still live returns that job's id. */
 export async function submitPromptJob(env: PromptJobsEnv, req: PromptJobRequest, fetchFn: FetchFn = fetch): Promise<{ id: string; status: string }> {
-  const res = await fetchFn(endpoint(env, '/api/prompt-jobs'), {
+  const post = (r: PromptJobRequest) => fetchFn(endpoint(env, '/api/prompt-jobs'), {
     method: 'POST',
     headers: { Authorization: `Bearer ${env.token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(req),
+    body: JSON.stringify(r),
     signal: AbortSignal.timeout(15_000),
   });
+  let res = await post(req);
+  // The app is not allow-listed for the paid fallback: send the same job once without the fallback fields so it still runs locally.
+  if (res.status === 403 && (req.fallback || req.required || req.escalate_if)) {
+    const text = await res.text().catch(() => '');
+    if (text.includes('paid_not_allowed')) {
+      if (!loggedNotAllowed) {
+        loggedNotAllowed = true;
+        console.warn('[prompt-jobs] paid fallback not allowed for this app; submitting without it');
+      }
+      res = await post(withoutFallback(req));
+    } else {
+      throw failed('submit', 403);
+    }
+  }
   if (!res.ok) throw failed('submit', res.status);
   const body = (await res.json()) as { id?: unknown; status?: unknown };
   if (typeof body.id !== 'string' || !body.id) throw new Error('Prompt job submit failed: no id');
@@ -53,5 +86,7 @@ export async function getPromptJob(env: PromptJobsEnv, id: string, fetchFn: Fetc
     model: typeof b.model === 'string' ? b.model : null,
     result: b.result ?? null,
     error: typeof b.error === 'string' ? b.error : null,
+    escalated: b.escalated === true,
+    escalation: typeof b.escalation === 'string' ? b.escalation : null,
   };
 }
