@@ -3,6 +3,11 @@ import type { ReleasedLink } from '@/lib/orderCancel';
 import { getBgAccessToken } from '@/lib/bgAuth';
 import { getCommitments, editCommitment, type BGCommitment } from '@/lib/buyinggroup';
 import { bgStateFrom, planBgReduce, bgOutcomeLine, CANCEL_REDUCE_KEY, cancelReduceOn, type BgOutcome, type BgState } from '@/lib/cancelReducePlan';
+import { recordGroupAction } from '@/lib/groupActionLog';
+import { groupActionOutcome, qtySummary } from '@/lib/groupActionLabels';
+
+/** The order whose cancel released the units, and who started it, for the order's group activity log. */
+export type GroupActionCtx = { orderId: number; source: 'auto' | 'manual' };
 
 // The executor for lib/cancelReducePlan.ts's BG plan: reads the commitment's
 // quantity from BG, and when the user's setting is on, lowers it. Never throws.
@@ -52,9 +57,19 @@ function syncedState(raw: string | null, count: number): BgState | null {
  * calls BG only when `enabled` and the quantity was read live from BG (a stale
  * synced row is good enough to say what would happen, not to edit with).
  */
-export async function reduceBgCommitments(userId: number, released: readonly BgReleased[], enabled: boolean, now = new Date(), deps: BgDeps = realDeps): Promise<BgOutcome[]> {
+export async function reduceBgCommitments(
+  userId: number, released: readonly BgReleased[], enabled: boolean, now = new Date(), deps: BgDeps = realDeps,
+  /** The order whose cancel released the units, for the order's group activity log. */
+  ctx: GroupActionCtx | null = null,
+): Promise<BgOutcome[]> {
   const out: BgOutcome[] = [];
   if (!released.length) return out;
+  // One group_action row per edit_commitment call BG was sent (error undefined = it returned).
+  const recordEdit = (commitmentId: string, from: number, to: number, error?: unknown) => recordGroupAction({
+    userId, group: 'BG', action: 'edit_commitment', orderId: ctx?.orderId ?? null, commitmentId,
+    source: ctx?.source ?? 'auto', ...groupActionOutcome(error),
+    summary: qtySummary(from, to), detail: { from, to },
+  });
   try {
     const rows = await prisma.buyingGroupCommitment.findMany({
       where: { userId, id: { in: released.map(r => r.commitmentId) } },
@@ -74,7 +89,13 @@ export async function reduceBgCommitments(userId: number, released: readonly BgR
       if (!enabled) { out.push({ name: r.name, state: 'would', from: plan.from, to: plan.to }); continue; }
       if (plan.source !== 'live') { out.push({ name: r.name, state: 'skipped', from: plan.from, reason: 'BG could not be read just now' }); continue; }
       try {
-        await deps.edit(userId, plan.dealKey, plan.itemKey, plan.to);
+        try {
+          await deps.edit(userId, plan.dealKey, plan.itemKey, plan.to);
+        } catch (editErr) {
+          await recordEdit(row.commitmentId, plan.from, plan.to, editErr);
+          throw editErr;
+        }
+        await recordEdit(row.commitmentId, plan.from, plan.to);
         await prisma.buyingGroupCommitment.update({ where: { id: row.id }, data: { count: plan.to, total: Math.round(row.price * plan.to * 100) / 100 } });
         out.push({ name: r.name, state: 'reduced', from: plan.from, to: plan.to });
       } catch (e) {
@@ -92,10 +113,10 @@ export async function reduceBgCommitments(userId: number, released: readonly BgR
 }
 
 /** BuyingGroup lines for a cancel note: what the released commitment units did to BG (or would, with the setting off). */
-export async function bgReduceLines(userId: number, released: readonly ReleasedLink[], enabled: boolean, deps?: BgDeps): Promise<string[]> {
+export async function bgReduceLines(userId: number, released: readonly ReleasedLink[], enabled: boolean, deps?: BgDeps, ctx: GroupActionCtx | null = null): Promise<string[]> {
   const bg = released.filter(r => r.group === 'BuyingGroup' && r.commitmentId != null);
   if (!bg.length) return [];
-  const outcomes = await reduceBgCommitments(userId, bg.map(r => ({ commitmentId: r.commitmentId!, name: r.name, quantity: r.quantity })), enabled, new Date(), deps);
+  const outcomes = await reduceBgCommitments(userId, bg.map(r => ({ commitmentId: r.commitmentId!, name: r.name, quantity: r.quantity })), enabled, new Date(), deps, ctx);
   return outcomes.map(bgOutcomeLine);
 }
 
@@ -103,11 +124,11 @@ export async function bgReduceLines(userId: number, released: readonly ReleasedL
  * For any cancel path: reads the user's "reduce on cancel" setting and lowers BG by the released
  * commitment units when it is on. Returns the outcome lines. Never throws.
  */
-export async function reduceAfterCancel(userId: number, released: readonly ReleasedLink[], deps?: BgDeps): Promise<string[]> {
+export async function reduceAfterCancel(userId: number, released: readonly ReleasedLink[], deps?: BgDeps, ctx: GroupActionCtx | null = null): Promise<string[]> {
   try {
     if (!released.some(r => r.group === 'BuyingGroup' && r.commitmentId != null)) return [];
     const enabled = cancelReduceOn((await getSetting(userId, CANCEL_REDUCE_KEY))?.value);
-    return await bgReduceLines(userId, released, enabled, deps);
+    return await bgReduceLines(userId, released, enabled, deps, ctx);
   } catch (e) {
     console.error(`[cancel-reduce] failed for user ${userId}:`, String(e).slice(0, 160));
     return [];

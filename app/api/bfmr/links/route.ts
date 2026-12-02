@@ -7,6 +7,8 @@ import { shouldPushOrderNumber, shouldPushOrderNumberRest } from '@/lib/bfmrPush
 import { isRestWrites } from '@/lib/bfmrTransport';
 import { makeRestFetch, pushOrderNumberRest } from '@/lib/bfmrRestFlows';
 import { guardLink } from '@/lib/bfmrLinkGuard';
+import { recordGroupAction } from '@/lib/groupActionLog';
+import { groupActionOutcome, qtySummary } from '@/lib/groupActionLabels';
 import { NextRequest } from 'next/server';
 import { syncOrderFromLinks } from '@/lib/linkedItemsSync';
 
@@ -236,6 +238,13 @@ export async function POST(req: NextRequest) {
       // the types follow, rather than asserting non-null.
       const orderNumber = order.orderNumber;
       const myTrackerId = reservation.myTrackerId;
+      // One group_action row per push attempt (error undefined = the call returned).
+      const recordPush = (split: boolean | null, error?: unknown) => recordGroupAction({
+        userId: uid, group: 'BFMR', action: 'push_order_number', orderId: order.id, reservationId: reservation.id,
+        source: 'manual', ...groupActionOutcome(error),
+        summary: error !== undefined ? 'order number push failed' : split ? `order number pushed, ${qtySummary(reservation.qty, link.quantity)}` : 'order number pushed',
+        detail: { orderNumber, quantity: link.quantity, reservationQty: reservation.qty, transport: restOn ? 'rest' : 'web' },
+      });
       if (orderNumber && restOn) {
         try {
           const [k, s] = await Promise.all([getSetting(uid, 'bfmr_api_key'), getSetting(uid, 'bfmr_api_secret')]);
@@ -247,6 +256,7 @@ export async function POST(req: NextRequest) {
               reservation, link.quantity, orderNumber,
             );
             bfmrPush = { pushed: true, split: result.split, bfmrQty: result.bfmrQty };
+            await recordPush(result.split);
             // NOTE: on the REST path `split` comes from the LOCAL reservation
             // qty (the web path used BFMR's live qty). After a split, mark the
             // reservation stale so the next sync re-reads both rows.
@@ -259,6 +269,7 @@ export async function POST(req: NextRequest) {
           }
         } catch (e) {
           bfmrPush = { pushed: false, reason: String(e) };
+          await recordPush(null, e);
           console.warn('[bfmr/links] failed to push order number to BFMR (REST):', e);
         }
       } else if (orderNumber && myTrackerId != null) {
@@ -275,6 +286,7 @@ export async function POST(req: NextRequest) {
               myTrackerId, link.quantity, orderNumber, uid,
             );
             bfmrPush = { pushed: true, split: result.split, bfmrQty: result.bfmrQty };
+            await recordPush(result.split);
             // After a split BFMR holds two rows where we recorded one, and the
             // remainder's RID is not in the response. Mark this reservation stale
             // so the next sync re-reads both rows; without it the second link
@@ -289,6 +301,7 @@ export async function POST(req: NextRequest) {
           }
         } catch (e) {
           bfmrPush = { pushed: false, reason: String(e) };
+          await recordPush(null, e);
           console.warn('[bfmr/links] failed to push order_id to BFMR:', e);
         }
       }

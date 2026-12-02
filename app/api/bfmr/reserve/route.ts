@@ -3,6 +3,8 @@ import { NextRequest } from 'next/server';
 import { getSetting } from '@/lib/db';
 import { checkAndReserve } from '@/lib/bfmrWeb';
 import { getSessionUserId } from '@/lib/auth';
+import { recordGroupAction } from '@/lib/groupActionLog';
+import { groupActionOutcome } from '@/lib/groupActionLabels';
 
 export async function POST(req: NextRequest) {
   try {
@@ -18,7 +20,22 @@ export async function POST(req: NextRequest) {
   const { dealSlug, itemId, qty } = await req.json() as { dealSlug: string; itemId: number; qty: number };
   if (!dealSlug || !itemId) return new Response('dealSlug and itemId required', { status: 400 });
 
-  const result = await checkAndReserve(emailRow.value, passwordRow.value, dealSlug, itemId, qty ?? 1, uid);
+  let result: Awaited<ReturnType<typeof checkAndReserve>>;
+  try {
+    result = await checkAndReserve(emailRow.value, passwordRow.value, dealSlug, itemId, qty ?? 1, uid);
+  } catch (e) {
+    await recordGroupAction({
+      userId: uid, group: 'BFMR', action: 'reserve', source: 'manual', ...groupActionOutcome(e),
+      summary: `reserve qty ${qty ?? 1} failed`, detail: { dealSlug, itemId, qty: qty ?? 1 },
+    });
+    throw e;
+  }
+  await recordGroupAction({
+    userId: uid, group: 'BFMR', action: 'reserve', source: 'manual',
+    result: result.reserved ? 'ok' : 'skipped',
+    summary: result.reserved ? `reserved qty ${result.qtyReserved}` : 'nothing available to reserve',
+    detail: { dealSlug, itemId, qtyRequested: qty ?? 1, qtyReserved: result.qtyReserved },
+  });
   return Response.json(result);
   } catch (e) {
     reportRouteFailure('app/api/bfmr/reserve/route.ts', e);

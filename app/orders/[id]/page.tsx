@@ -10,6 +10,7 @@ import ReturnPanel from '@/components/ReturnPanel';
 import BgCommitmentLinker from '@/components/BgCommitmentLinker';
 import BigSkyCommitmentLinker from '@/components/BigSkyCommitmentLinker';
 import BfmrReservationLinker from '@/components/BfmrReservationLinker';
+import GroupActivity from '@/components/GroupActivity';
 import PaymentInfo from '@/components/PaymentInfo';
 import OrderBankHistory from '@/components/OrderBankHistory';
 import QuarantineBanner from '@/components/QuarantineBanner';
@@ -108,6 +109,7 @@ export default async function EditOrderPage({ params, searchParams }: { params: 
       {isBuyingGroup && <BgCommitmentLinker orderId={order.id} itemDescription={order.itemDescription} />}
       {isBigSky && <BigSkyCommitmentLinker orderId={order.id} itemDescription={order.itemDescription} />}
       {isBfmr && <BfmrReservationLinker orderId={order.id} trackingNumbers={order.trackingNumbers} itemDescription={order.itemDescription} />}
+      <GroupActivity orderId={order.id} />
       <PaymentInfo orderId={order.id} />
       {order.userId != null && <OrderBankHistory orderId={order.id} userId={order.userId} orderTotalCents={Math.round((order.cost + order.shippingCost + order.insuranceCost) * 100)} />}
     </div>
