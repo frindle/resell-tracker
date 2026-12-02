@@ -20,7 +20,7 @@ type Row = {
   ignoreRule: { fromDomain: string; subjectContains: string | null } | null;
   decision: 'ignored' | 'kept' | 'needs_parser' | 'dismissed' | null;
   decidedBy: 'auto' | 'manual' | null;
-  answeredBy?: 'local' | 'sonnet' | null;
+  answeredBy?: 'local' | 'paid' | null;
 };
 type Rule = { id: number; fromDomain: string; subjectContains: string | null; hits: number; lastHitAt: string | null };
 type Data = { enabled: boolean; autoEnabled: boolean; configured: boolean; rows: Row[]; rules: Rule[] };
@@ -131,7 +131,7 @@ export default function InboxTriage() {
                   <td className="px-3 py-2 text-gray-400">{r.category ?? '—'}</td>
                   <td className="px-3 py-2">
                     {r.recommend ? <span className={`text-xs px-2 py-0.5 rounded-full ${RECOMMEND_BADGE[r.recommend] ?? ''}`}>{r.recommend}</span> : '—'}
-                    {r.answeredBy === 'sonnet' && <span title="Answered by Sonnet after the local model could not decide" className="ml-1 text-xs px-1.5 py-0.5 rounded-full bg-indigo-900/40 text-indigo-300">Sonnet</span>}
+                    {r.answeredBy === 'paid' && <span title="Answered by the paid API model after the local model could not decide" className="ml-1 text-xs px-1.5 py-0.5 rounded-full bg-indigo-900/40 text-indigo-300">API</span>}
                   </td>
                   <td className="px-3 py-2 max-w-[280px] text-gray-300">
                     <div>{r.reason ?? '—'}</div>

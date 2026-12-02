@@ -80,7 +80,7 @@ test('promptJobsEnv is null unless both env vars are set', () => {
   }
 });
 
-const fb = { ...req, fallback: 'sonnet' as const, required: ['category', 'recommend', 'reason'], escalate_if: { key: 'recommend', in: ['review'] } };
+const fb = { ...req, fallback: 'paid' as const, required: ['category', 'recommend', 'reason'], escalate_if: { key: 'recommend', in: ['review'] } };
 
 test('submit carries the fallback fields in the body', async () => {
   const { fetchFn, calls } = stub(202, { id: 'job-1', status: 'pending' });
@@ -113,7 +113,7 @@ test('get reads escalated/escalation and tolerates them missing', async () => {
   const used = await getPromptJob(env, 'j', stub(200, { id: 'j', status: 'done', lane: 'anthropic', model: 'claude-sonnet-5-5', result: {}, escalated: true, escalation: 'used' }).fetchFn);
   assert.equal(used.escalated, true);
   assert.equal(used.escalation, 'used');
-  assert.equal(answeredBy(used), 'sonnet');
+  assert.equal(answeredBy(used), 'paid');
   const old = await getPromptJob(env, 'j', stub(200, { id: 'j', status: 'done', result: {} }).fetchFn);
   assert.equal(old.escalated, false);
   assert.equal(old.escalation, null);

@@ -9,7 +9,7 @@ type FetchFn = typeof fetch;
 // failed, lacks a required key, or matches escalate_if. The app never holds an Anthropic key; an old queue ignores these fields.
 export type PromptJobRequest = {
   app: string; ref: string; system: string; text: string; json: true; max_tokens?: number;
-  fallback?: 'sonnet';
+  fallback?: 'paid';
   required?: string[];
   escalate_if?: { key: string; in: string[] };
 };
@@ -17,8 +17,8 @@ export type PromptJobStatus = 'pending' | 'running' | 'done' | 'failed';
 export type PromptJob = { id: string; status: PromptJobStatus; lane: string | null; model: string | null; result: unknown; error: string | null; escalated: boolean; escalation: string | null };
 
 /** Who answered a done job: the paid fallback when the queue escalated it, else a local model. Never the model string (it can name a host). */
-export function answeredBy(job: Pick<PromptJob, 'escalated'>): 'sonnet' | 'local' {
-  return job.escalated ? 'sonnet' : 'local';
+export function answeredBy(job: Pick<PromptJob, 'escalated'>): 'paid' | 'local' {
+  return job.escalated ? 'paid' : 'local';
 }
 
 let loggedNotAllowed = false;

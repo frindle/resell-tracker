@@ -50,8 +50,8 @@ export async function prepare(raw: Buffer, id: string, terms: readonly string[],
   return {
     base: { fromDomain: domain, subject: cutChars(subject, 200), receivedAt }, domain, subject,
     req: { app: 'resell', ref: triageRef(id), system: TRIAGE_SYSTEM, text: redactForTriage({ fromDomain: domain, subject, text, matchedPlatform: matched?.platform, matchedKind: matched?.kind }, terms), json: true, max_tokens: 600,
-      // Local model first; the queue calls Sonnet only when the local answer failed, lacks a key, or says "review".
-      fallback: 'sonnet', required: ['category', 'recommend', 'reason'], escalate_if: { key: 'recommend', in: ['review'] } },
+      // Local model first; the queue calls the paid model only when the local answer failed, lacks a key, or says "review".
+      fallback: 'paid', required: ['category', 'recommend', 'reason'], escalate_if: { key: 'recommend', in: ['review'] } },
   };
 }
 
