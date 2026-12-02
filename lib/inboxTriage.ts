@@ -1,8 +1,59 @@
 import { createHash } from 'node:crypto';
 import { MAX_LINE_CHARS, cutLine } from './digestPrivate.ts';
+import type { ParsedEmailOrder } from './emailMessage.ts';
 
-// Inbox triage: mail the app did not recognize is redacted and sent to a local
-// model for a recommendation. Pure, no I/O (lib/inboxTriageRun.ts does the work).
+// Inbox triage: mail the app did not recognize, and mail it recognized but reads nothing from (dataUnused), is
+// redacted and sent to a local model for a recommendation. Pure, no I/O (lib/inboxTriageRun.ts does the work).
+
+/**
+ * True when the importer matched the mail (kind 'other') but nothing in the app uses its data, so triage should
+ * judge it like unrecognized mail. A row is used when it carries any payload a consumer reads. The consumers are
+ * what lib/emailAutoImport.ts runs on every parsed row (lib/emailAutoImportPlan.ts planAutoImport and the calls after it):
+ *   noise            -> plan.noise: deleted from the inbox (a rule already decided it)
+ *   bgReceipt        -> plan.receipts: BuyingGroup receipt sync
+ *   bgExpiry         -> plan.expiries: applyBgExpiries
+ *   bgPriceChange    -> plan.priceChanges: applyBgPriceChanges
+ *   remittance       -> plan.remittances: recordRemittanceEmails
+ *   egiftDelivery    -> ingestEgiftEmails (non-enumerable, read by name)
+ *   returnLabel      -> applyWalmartReturnLabels
+ *   amazonReturn     -> queueAmazonReturnLabelFetches
+ *   amazonReturnEvent-> applyAmazonReturnEvents
+ * Not payloads for a kind 'other' row, because the plan holds it as "needs-review" before any of them is read:
+ * tracking, expected, cancel, delay, extraOrders, orderLink, merchandiseSubtotal, itemDescription, cost, and
+ * `payment` (only read with kind 'payment'). If the plan ever reads one of these for 'other', add it here.
+ */
+export function dataUnused(row: ParsedEmailOrder): boolean {
+  if (row.kind !== 'other') return false;
+  return !(row.noise || row.bgReceipt || row.bgExpiry || row.bgPriceChange || row.remittance
+    || row.egiftDelivery || row.returnLabel || row.amazonReturn || row.amazonReturnEvent);
+}
+
+type CacheEntries = Iterable<readonly [string, ParsedEmailOrder | null]>;
+
+/** Ids triage may judge: mail the importer did not recognize (null) and mail whose data nothing uses. */
+export function triageCandidates(entries: CacheEntries): string[] {
+  return [...entries].filter(([, v]) => v === null || dataUnused(v)).map(([id]) => id);
+}
+
+/** Ids of mail the importer really reads: never a dataUnused row, so no sender it reads is marked as shared noise. */
+export function recognizedIds(entries: CacheEntries): string[] {
+  return [...entries].filter(([, v]) => v !== null && !dataUnused(v)).map(([id]) => id);
+}
+
+/** The group name a needs_parser report uses: the importer's platform, else the buying group's name, else 'other'. All lowercase. */
+export function triageGroup(platform: string | null | undefined, buyingGroup: string | null | undefined): string {
+  const ok = (s: string): boolean => /^[a-z0-9-]{1,24}$/.test(s);
+  const p = String(platform ?? '').trim().toLowerCase();
+  if (p && p !== 'unknown') return ok(p) ? p : 'other';
+  const g = String(buyingGroup ?? '').trim().toLowerCase();
+  return g && ok(g) ? g : 'other';
+}
+
+/** The model's ingest_kind when it is one short lowercase word, else undefined (it came from the mail, so only a plain word goes out). */
+export function safeIngestKind(kind: string | null | undefined): string | undefined {
+  const k = String(kind ?? '').trim().toLowerCase();
+  return /^[a-z]{2,20}$/.test(k) ? k : undefined;
+}
 
 export const BODY_MAX_CHARS = 4000;
 export const SUBJECT_MAX_CHARS = 300;
@@ -183,13 +234,16 @@ function redactText(s: string, extra: RegExp | null, subject = false): string {
  * The one string sent to the model: the sender's domain, then subject and body with personal data removed.
  * extraTerms (the account's own names and saved address rules) are removed verbatim, in any case.
  */
-export function redactForTriage(m: { fromDomain: string; subject: string; text: string }, extraTerms: readonly string[] = []): string {
+export function redactForTriage(m: { fromDomain: string; subject: string; text: string; matchedPlatform?: string }, extraTerms: readonly string[] = []): string {
   const domain = String(m.fromDomain ?? '').replace(/[^a-z0-9.-]/gi, '').toLowerCase();
   const extra = termsRe(extraTerms);
-  return `From domain: ${domain}\nSubject: ${cutChars(redactText(m.subject, extra, true), SUBJECT_MAX_CHARS)}\n\n${cutChars(redactText(m.text, extra), BODY_MAX_CHARS)}`;
+  // matchedPlatform is the importer's fixed platform name for a dataUnused row; anything else is left out.
+  const platform = /^[A-Za-z0-9-]{1,24}$/.test(m.matchedPlatform ?? '') && m.matchedPlatform !== 'Unknown' ? m.matchedPlatform : '';
+  const note = platform ? `Note: The app matched this to ${platform} order mail but reads nothing from it.\n` : '';
+  return `From domain: ${domain}\n${note}Subject: ${cutChars(redactText(m.subject, extra, true), SUBJECT_MAX_CHARS)}\n\n${cutChars(redactText(m.text, extra), BODY_MAX_CHARS)}`;
 }
 
-export const TRIAGE_SYSTEM = `You triage one email from a reseller's order inbox. The person buys items and gift cards online and resells them. They also rent computers out for paid compute jobs, which brings bills, leases, payouts and store-card statements. The app already recognizes order, shipping and payment emails and known noise, so this one is something it did not recognize.
+export const TRIAGE_SYSTEM = `You triage one email from a reseller's order inbox. The person buys items and gift cards online and resells them. They also rent computers out for paid compute jobs, which brings bills, leases, payouts and store-card statements. The app already recognizes order, shipping and payment emails and known noise, so this one is something it did not recognize. A "Note:" line may say the app matched the sender to a store but reads nothing from this email; judge whether its data is worth recording.
 
 The email has been redacted before you see it: [email], [link domain], [phone], [number], [address], [code] and [name] are placeholders for removed personal data. Amounts, dates and merchant names are left in. Do not try to guess what a placeholder hid.
 
