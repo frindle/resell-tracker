@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { senderDomain, redactForTriage, parseTriageResult, matchesIgnoreRule, normalizeDomain, safeIgnoreRule, cleanRuleSubject, planAutoTriage, isPendingRow, submitErrorKind, submitStep, cutChars, triageRef, triageDigestLine, TRIAGE_SYSTEM } from './inboxTriage.ts';
+import { senderDomain, redactForTriage, parseTriageResult, matchesIgnoreRule, normalizeDomain, safeIgnoreRule, cleanRuleSubject, planAutoTriage, isPendingRow, submitErrorKind, submitStep, cutChars, triageRef, triageDigestLine, TRIAGE_SYSTEM, dataUnused, triageCandidates, recognizedIds, triageGroup, safeIngestKind } from './inboxTriage.ts';
+import type { ParsedEmailOrder } from './emailMessage.ts';
 import { lineLooksPrivate, MAX_LINE_CHARS } from './digestPrivate.ts';
 
 const redact = (text: string, subject = '') => redactForTriage({ fromDomain: 'shop.example.com', subject, text });
@@ -418,4 +419,83 @@ test('isPendingRow: undecided review rows and needs_parser rows only', () => {
   assert.equal(isPendingRow({ status: 'done', decision: null, recommend: 'ignore' }), false);
   assert.equal(isPendingRow({ status: 'pending', decision: null, recommend: 'review' }), false);
   assert.equal(isPendingRow({ status: 'done', decision: 'kept', recommend: 'ingest' }), false);
+});
+
+// The row the importer gave a real "Undeliverable" mail: matched to a store, kind 'other', an order number and nothing else.
+function parsedRow(over: Partial<ParsedEmailOrder> = {}): ParsedEmailOrder {
+  return {
+    uid: 'm:x', messageId: '<x@test>', subject: 'Undeliverable: Widget', from: 'shipment@amazon.example.test', date: '2026-11-15T19:00:00Z',
+    platform: 'Amazon', kind: 'other', forwarded: false, orderNumber: '111-2223334-4445556', itemDescription: '',
+    cost: 0, shippingAddress: '', trackingNumbers: [], recipients: ['sam@orders.example.test'], senders: ['shipment@amazon.example.test'], rawSnippet: '',
+    ...over,
+  };
+}
+
+test('dataUnused: a kind-other row with no payload is unused, whatever else it names', () => {
+  assert.equal(dataUnused(parsedRow()), true);
+  assert.equal(dataUnused(parsedRow({ trackingNumbers: ['1Z999AA10123456784'], expected: { start: '2026-11-20', end: '2026-11-22' } })), true);
+});
+
+test('dataUnused: each payload a consumer reads makes the row used, and so does noise', () => {
+  const payloads: Partial<ParsedEmailOrder>[] = [
+    { noise: { reason: 'sign-in', purge: false } as never },
+    { bgReceipt: { receiptId: 'R-TEST1', trackingNumbers: [] } },
+    { bgExpiry: {} as never },
+    { bgPriceChange: {} as never },
+    { remittance: {} as never },
+    { returnLabel: {} as never },
+    { amazonReturn: {} as never },
+    { amazonReturnEvent: {} as never },
+  ];
+  for (const p of payloads) assert.equal(dataUnused(parsedRow(p)), false, Object.keys(p)[0]);
+  // The eGift link is non-enumerable on a real row; it is read by name.
+  const egift = parsedRow();
+  Object.defineProperty(egift, 'egiftDelivery', { value: {}, enumerable: false });
+  assert.equal(dataUnused(egift), false);
+});
+
+test('dataUnused: only kind other can be unused', () => {
+  for (const kind of ['ordered', 'shipped', 'delivered', 'cancelled', 'refund', 'delayed', 'payment'] as const) assert.equal(dataUnused(parsedRow({ kind })), false, kind);
+});
+
+test('triage candidates: unrecognized mail and unused rows, once each; recognized ids leave the unused rows out', () => {
+  const cache = new Map<string, ParsedEmailOrder | null>([
+    ['unknown', null],
+    ['unused', parsedRow()],
+    ['order', parsedRow({ kind: 'ordered' })],
+    ['noise', parsedRow({ noise: { reason: 'sign-in', purge: false } as never })],
+  ]);
+  assert.deepEqual(triageCandidates(cache), ['unknown', 'unused']);
+  assert.deepEqual(recognizedIds(cache), ['order', 'noise']);
+  // A message already judged is skipped by the run's own InboxTriage lookup, so a second run finds nothing new.
+  const seen = new Set(['unknown', 'unused']);
+  assert.deepEqual(triageCandidates(cache).filter(id => !seen.has(id)), []);
+});
+
+test('the prompt names the matched store for an unused row, and carries no order number', () => {
+  const m = { fromDomain: 'amazon.example.test', subject: 'Undeliverable: Widget', text: 'Order 111-2223334-4445556 could not be delivered.' };
+  const plain = redactForTriage(m);
+  assert.ok(!plain.includes('Note:'));
+  const out = redactForTriage({ ...m, matchedPlatform: 'Amazon' });
+  assert.ok(out.includes('\nNote: The app matched this to Amazon order mail but reads nothing from it.\nSubject:'));
+  assert.ok(!out.includes('4445556'));
+  // Only a plain platform name goes in the note.
+  assert.ok(!redactForTriage({ ...m, matchedPlatform: 'Sam <sam@home.example.test>' }).includes('Note:'));
+  assert.ok(!redactForTriage({ ...m, matchedPlatform: 'Unknown' }).includes('Note:'));
+});
+
+test('triageGroup: the platform, else the buying group, else other; always a plain lowercase name', () => {
+  assert.equal(triageGroup('Amazon', null), 'amazon');
+  assert.equal(triageGroup('Costco', 'bfmr'), 'costco');
+  assert.equal(triageGroup('Unknown', 'bfmr'), 'bfmr');
+  assert.equal(triageGroup(null, 'bigskybuyers'), 'bigskybuyers');
+  assert.equal(triageGroup(null, null), 'other');
+  assert.equal(triageGroup('Some Store!', 'bfmr'), 'other');
+});
+
+test('safeIngestKind keeps one short lowercase word only', () => {
+  assert.equal(safeIngestKind('Receipt'), 'receipt');
+  assert.equal(safeIngestKind('lease bill'), undefined);
+  assert.equal(safeIngestKind('order 12345'), undefined);
+  assert.equal(safeIngestKind(null), undefined);
 });

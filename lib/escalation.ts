@@ -99,7 +99,10 @@ export type EscalationReport = {
   pointer?: CodePointer;
 };
 
-export type UnparsedMail = { id: string; group: string; subject: string; body: string; day: string };
+/** `kind` (optional) is a short lowercase word naming what the mail is; the caller has already checked it. */
+export type UnparsedMail = { id: string; group: string; subject: string; body: string; day: string; kind?: string };
+
+export const UNPARSED_SIGNAL = 'unparsed-group-mail';
 
 // First line of every sample. Whoever writes a parser from the sample has only the shape to go on, and the shape
 // dropped case and punctuation: a pattern copied from it word for word misses the real mail ("Action Required: ...").
@@ -113,24 +116,28 @@ const ACTION_RE = /\b(?:action|attention|response|reply|update|verif\w*|confirm\
  * due() gives the reports whose count has grown since they were last sent; sent() records a successful send.
  */
 export class UnparsedTally {
-  private readonly rows = new Map<string, { group: string; subjectShape: string; action: boolean; ids: Set<string>; first: string; last: string; fixture: string; sentCount: number }>();
+  private readonly rows = new Map<string, { group: string; subjectShape: string; action: boolean; ids: Set<string>; first: string; last: string; fixture: string; sentCount: number; kind?: string }>();
   private readonly maxRows: number;
+  private readonly signal: string;
 
-  constructor(maxRows = 50) {
+  /** `signal` names the kind of report and is part of the fingerprint; the default keeps the original behaviour. */
+  constructor(maxRows = 50, signal = UNPARSED_SIGNAL) {
     this.maxRows = maxRows;
+    this.signal = signal;
   }
 
-  add(m: UnparsedMail): void {
+  /** Counts one message. Returns the report's fingerprint, or null when the tally is full and the kind is new. */
+  add(m: UnparsedMail): string | null {
     // A fixed name from the caller's own list; anything else is not passed on.
     const group = /^[a-z0-9-]{1,24}$/.test(m.group) ? m.group : 'other';
     const subjectShape = shapeOfLine(m.subject);
-    const fp = fingerprint(['unparsed-group-mail', group, subjectShape]);
+    const fp = fingerprint([this.signal, group, subjectShape]);
     let row = this.rows.get(fp);
     if (!row) {
-      if (this.rows.size >= this.maxRows) return;
+      if (this.rows.size >= this.maxRows) return null;
       const bodyShape = shapeOfText(m.body);
       row = {
-        group, subjectShape, action: ACTION_RE.test(`${m.subject}\n${m.body}`), ids: new Set(), first: m.day, last: m.day, sentCount: 0,
+        group, subjectShape, kind: m.kind, action: ACTION_RE.test(`${m.subject}\n${m.body}`), ids: new Set(), first: m.day, last: m.day, sentCount: 0,
         fixture: `${FIXTURE_LEGEND}\nSender group: ${group}\nSubject: ${subjectShape}\n\n${bodyShape}\n`,
       };
       this.rows.set(fp, row);
@@ -138,6 +145,7 @@ export class UnparsedTally {
     row.ids.add(createHash('sha256').update(String(m.id)).digest('hex').slice(0, 16));
     if (m.day < row.first) row.first = m.day;
     if (m.day > row.last) row.last = m.day;
+    return fp;
   }
 
   due(repo: string, component: string, max = 5): EscalationReport[] {
@@ -145,10 +153,10 @@ export class UnparsedTally {
     for (const [fp, row] of this.rows) {
       if (row.ids.size <= row.sentCount) continue;
       out.push({
-        repo, component, error_class: 'parse', signal: 'unparsed-group-mail', fingerprint: fp,
+        repo, component, error_class: 'parse', signal: this.signal, fingerprint: fp,
         count: row.ids.size, first_day: row.first, last_day: row.last,
-        fields: { sender_group: row.group, subject_shape: row.subjectShape.slice(0, MAX_FIELD_CHARS), asks_for_action: row.action ? 'yes' : 'no' },
-        fixture: { name: `unparsed-${row.group}-${fp.slice(0, 8)}.txt`, text: row.fixture },
+        fields: { sender_group: row.group, subject_shape: row.subjectShape.slice(0, MAX_FIELD_CHARS), asks_for_action: row.action ? 'yes' : 'no', ...(row.kind ? { ingest_kind: row.kind } : {}) },
+        fixture: { name: `${this.signal === UNPARSED_SIGNAL ? 'unparsed' : 'triage'}-${row.group}-${fp.slice(0, 8)}.txt`, text: row.fixture },
       });
       if (out.length >= max) break;
     }
@@ -187,17 +195,48 @@ export async function postEscalation(report: EscalationReport, env: EscalationEn
 }
 
 /**
- * Sends what is due and returns one log line per report: counts and fixed names only, never a subject or text.
- * A rejected report is marked sent as well, so the same refusal is not repeated on every run.
+ * Sends what is due. `lines` is one log line per report (counts and fixed names only, never a subject or text);
+ * `settled` holds the fingerprints of reports the queue took or refused. A rejected report is marked sent as well,
+ * so the same refusal is not repeated on every run; an error stops the loop and is retried next time.
  */
-export async function reportUnparsed(tally: UnparsedTally, component: string, env: EscalationEnv = escalationEnv(), fetchFn: typeof fetch = fetch): Promise<string[]> {
-  if (!env.url || !env.token || !env.repo) return [];
-  const lines: string[] = [];
+export async function reportDue(tally: UnparsedTally, component: string, env: EscalationEnv = escalationEnv(), fetchFn: typeof fetch = fetch): Promise<{ lines: string[]; settled: Set<string> }> {
+  const out = { lines: [] as string[], settled: new Set<string>() };
+  if (!env.url || !env.token || !env.repo) return out;
   for (const report of tally.due(env.repo, component)) {
     const r = await postEscalation(report, env, fetchFn);
-    if (r.result === 'ok' || r.result === 'rejected') tally.sent(report);
-    lines.push(`[escalation] component=${component} signal=${report.signal} group=${report.fields.sender_group} count=${report.count} result=${r.result}${r.status ? ` status=${r.status}` : ''}`);
+    if (r.result === 'ok' || r.result === 'rejected') {
+      tally.sent(report);
+      out.settled.add(report.fingerprint);
+    }
+    out.lines.push(`[escalation] component=${component} signal=${report.signal} group=${report.fields.sender_group} count=${report.count} result=${r.result}${r.status ? ` status=${r.status}` : ''}`);
     if (r.result === 'error') break;
   }
-  return lines;
+  return out;
+}
+
+/** Sends what is due and returns one log line per report. */
+export async function reportUnparsed(tally: UnparsedTally, component: string, env: EscalationEnv = escalationEnv(), fetchFn: typeof fetch = fetch): Promise<string[]> {
+  return (await reportDue(tally, component, env, fetchFn)).lines;
+}
+
+export const TRIAGE_SIGNAL = 'triage-needs-parser';
+
+/** One needs_parser triage row with the text to shape. `kind` is the model's ingest_kind, already checked. */
+export type TriageMail = { rowId: number; messageId: string; group: string; subject: string; body: string; day: string; kind?: string };
+
+/**
+ * Reports needs_parser rows (signal triage-needs-parser, one report per group and subject shape, counting distinct
+ * messages) and returns the log lines and the row ids whose report the queue took or refused: only those may be
+ * marked as reported. Nothing is sent, and nothing is done, unless the escalation env is set.
+ */
+export async function reportTriageNeedsParser(items: readonly TriageMail[], component: string, env: EscalationEnv = escalationEnv(), fetchFn: typeof fetch = fetch): Promise<{ lines: string[]; doneRowIds: number[] }> {
+  if (!env.url || !env.token || !env.repo) return { lines: [], doneRowIds: [] };
+  const tally = new UnparsedTally(50, TRIAGE_SIGNAL);
+  const fps = new Map<number, string>();
+  for (const m of items) {
+    const fp = tally.add({ id: m.messageId, group: m.group, subject: m.subject, body: m.body, day: m.day, kind: m.kind });
+    if (fp) fps.set(m.rowId, fp);
+  }
+  const { lines, settled } = await reportDue(tally, component, env, fetchFn);
+  return { lines, doneRowIds: [...fps].filter(([, fp]) => settled.has(fp)).map(([id]) => id) };
 }

@@ -4,13 +4,18 @@ import { fetchCloudflareRawChecked, listCloudflareMessages, type CloudflareCreds
 import { htmlToText, plainTextWithMarkup } from '@/lib/emailParse';
 import { autoBackfill, autoHandle, autoIsOn, rememberRecognizedDomains, AUTO_KEY, TRIAGE_KEY } from '@/lib/inboxTriageAuto';
 import { promptJobsEnv, submitPromptJob, getPromptJob } from '@/lib/promptJobs';
-import { TRIAGE_SYSTEM, cutChars, findIgnoreRule, parseTriageResult, redactForTriage, senderDomain, submitStep, triageRef } from '@/lib/inboxTriage';
+import { TRIAGE_SYSTEM, cutChars, dataUnused, findIgnoreRule, parseTriageResult, recognizedIds, redactForTriage, safeIngestKind, senderDomain, submitStep, triageCandidates, triageGroup, triageRef } from '@/lib/inboxTriage';
+import { escalationEnv, reportTriageNeedsParser, type TriageMail } from '@/lib/escalation';
+import { groupOf } from '@/lib/emailMessage';
 
-// Sends each message the app did not recognize, once and redacted, to the home
-// lab's local model (lib/promptJobs.ts) and stores the answer for a person to act
-// on (/import?tab=triage) and, unless inbox_triage_auto is off, decides most of them itself (lib/inboxTriageAuto.ts). Off unless the global setting inbox_triage is "on" and
-// the queue is configured. It never deletes, moves or imports mail, and logs only
-// row ids and statuses, never a subject or text.
+// Judges each message once, redacted, with the home lab's local model (lib/promptJobs.ts): mail the app did not
+// recognize, and mail it matched but reads nothing from (dataUnused). The answer is stored for a person to act
+// on (/import?tab=triage) and, unless inbox_triage_auto is off, most are decided here (lib/inboxTriageAuto.ts).
+// Off unless the global setting inbox_triage is "on" and the queue is configured. Ignore rules apply here only:
+// the importer never reads them. It never deletes, moves or imports mail (an ignored mail ages out of the inbox
+// on its own 7-day expiry), and logs only row ids and statuses, never a subject or text.
+// Rows decided needs_parser are reported once to the escalation queue (shapes only, see reportNeedsParser), when
+// ESCALATION_QUEUE_URL, ESCALATION_QUEUE_TOKEN and ESCALATION_REPO are set.
 
 export { TRIAGE_KEY };
 const GIVE_UP_MS = 48 * 60 * 60 * 1000;
@@ -33,7 +38,7 @@ export async function redactTerms(): Promise<string[]> {
 }
 
 // Parse and redact one fetched message. Throws when it cannot be read.
-export async function prepare(raw: Buffer, id: string, terms: readonly string[]): Promise<Prepared> {
+export async function prepare(raw: Buffer, id: string, terms: readonly string[], matchedPlatform?: string): Promise<Prepared> {
   const parsed = await simpleParser(raw);
   const subject = parsed.subject ?? '';
   // The address, not the display text: "service@paypal.com" <x@evil.example> is evil.example.
@@ -43,7 +48,7 @@ export async function prepare(raw: Buffer, id: string, terms: readonly string[])
   const text = plainTextWithMarkup(parsed.text ?? '') || (html ? htmlToText(html) : '');
   return {
     base: { fromDomain: domain, subject: cutChars(subject, 200), receivedAt }, domain, subject,
-    req: { app: 'resell', ref: triageRef(id), system: TRIAGE_SYSTEM, text: redactForTriage({ fromDomain: domain, subject, text }, terms), json: true, max_tokens: 600 },
+    req: { app: 'resell', ref: triageRef(id), system: TRIAGE_SYSTEM, text: redactForTriage({ fromDomain: domain, subject, text, matchedPlatform }, terms), json: true, max_tokens: 600 },
   };
 }
 
@@ -76,7 +81,8 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
   // Remember which sender domains carry mail the importer recognizes (a forwarder), so no domain-wide rule is made for them.
   if (on) {
     try {
-      const recognized = new Set([...cache].filter(([, v]) => v !== null).map(([id]) => id));
+      // Not the dataUnused rows: the importer matched them but reads nothing, so they say nothing about the sender being shared.
+      const recognized = new Set(recognizedIds(cache));
       if (recognized.size) await rememberRecognizedDomains((await listCloudflareMessages(cf)).filter(m => recognized.has(m.id)).map(m => senderDomain(m.from)));
     } catch (e) {
       console.error('[inbox-triage] could not note recognized senders:', String(e).slice(0, 160));
@@ -85,15 +91,17 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
   // Backfill: rows answered before auto handling existed, or while it was off.
   if (auto) await autoBackfill().catch(e => console.error('[inbox-triage] auto backfill failed:', String(e).slice(0, 160)));
   const env = promptJobsEnv();
-  if (!env) {
-    await failStale().catch(e => console.error('[inbox-triage] stale sweep failed:', String(e).slice(0, 160)));
-    return;
-  }
   const deadline = Date.now() + opts.budgetMs;
   const spent = () => Date.now() >= deadline;
+  if (!env) {
+    await failStale().catch(e => console.error('[inbox-triage] stale sweep failed:', String(e).slice(0, 160)));
+    await reportNeedsParser(cf, cache, spent);
+    return;
+  }
 
   // Submit: rows a person asked to retry first, then messages not seen before. Each message counts once against the cap, success or not.
-  const unknown = on ? [...cache].filter(([, v]) => v === null).map(([id]) => id) : [];
+  // Candidates: mail the importer did not recognize (null) and mail it matched but reads nothing from (dataUnused).
+  const unknown = on ? triageCandidates(cache) : [];
   const retry = on ? await prisma.inboxTriage.findMany({ where: { status: 'retry', decision: null }, orderBy: { createdAt: 'asc' }, take: opts.maxSubmit, select: { messageId: true } }) : [];
   const seen = new Set(unknown.length ? (await prisma.inboxTriage.findMany({ where: { messageId: { in: unknown } }, select: { messageId: true } })).map(r => r.messageId) : []);
   const work = [...retry.map(r => r.messageId), ...unknown.filter(id => !seen.has(id))];
@@ -126,7 +134,8 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
       }
       let prepared: Prepared;
       try {
-        prepared = await prepare(raw, id, terms ?? []);
+        const cached = cache.get(id);
+        prepared = await prepare(raw, id, terms ?? [], cached && dataUnused(cached) ? cached.platform : undefined);
       } catch (e) {
         console.error(`[inbox-triage] ${triageRef(id)} unreadable:`, String(e).slice(0, 160));
         await recordFailed(id, 'unreadable');
@@ -231,4 +240,64 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
   }
   // Also when the loop stopped early, so rows the queue never answered do not wait forever.
   await failStale().catch(e => console.error('[inbox-triage] stale sweep failed:', String(e).slice(0, 160)));
+  // After the poll, so a row the auto path just queued for a parser is reported in the same run.
+  await reportNeedsParser(cf, cache, spent);
+}
+
+const laDay = (d: Date): string => d.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+const REPORT_BATCH = 10;
+
+// Every needs_parser row (auto or a person's click) is reported once to the escalation queue: shapes only (lib/escalation.ts).
+// escalatedAt marks a row whose report the queue took or refused. Does nothing, and sets nothing, when the escalation env is
+// unset. A fetch or queue error ends the step for this run and never fails the import. Logs counts and fixed names only.
+async function reportNeedsParser(cf: CloudflareCreds, cache: ParsedCache, spent: () => boolean): Promise<void> {
+  const env = escalationEnv();
+  if (!env.url || !env.token || !env.repo) return;
+  try {
+    const rows = await prisma.inboxTriage.findMany({
+      where: { decision: 'needs_parser', escalatedAt: null },
+      orderBy: { id: 'asc' },
+      take: REPORT_BATCH,
+      select: { id: true, messageId: true, subject: true, ingestKind: true, receivedAt: true, createdAt: true },
+    });
+    const items: TriageMail[] = [];
+    for (const row of rows) {
+      if (spent()) break;
+      let subject = row.subject;
+      let body = '';
+      let buyingGroup: string | null = null;
+      let raw: Buffer | null;
+      try {
+        raw = await fetchCloudflareRawChecked(cf, row.messageId);
+      } catch (e) {
+        console.error(`[inbox-triage] ${row.id} report fetch failed:`, String((e as { status?: unknown } | null)?.status ?? e).slice(0, 160));
+        break;
+      }
+      // Gone from the inbox: report from the stored subject only, with an empty body shape.
+      if (raw) {
+        try {
+          const parsed = await simpleParser(raw);
+          const html = typeof parsed.html === 'string' ? parsed.html : '';
+          subject = parsed.subject ?? subject;
+          body = plainTextWithMarkup(parsed.text ?? '') || (html ? htmlToText(html) : '');
+          buyingGroup = groupOf([parsed.from?.value?.[0]?.address ?? '']);
+        } catch {
+          // unreadable: the stored subject is used
+        }
+      }
+      const cached = cache.get(row.messageId);
+      items.push({
+        rowId: row.id, messageId: row.messageId, subject, body,
+        group: triageGroup(cached ? cached.platform : null, buyingGroup),
+        day: laDay(row.receivedAt ?? row.createdAt),
+        kind: safeIngestKind(row.ingestKind),
+      });
+    }
+    if (!items.length) return;
+    const { lines, doneRowIds } = await reportTriageNeedsParser(items, 'order-email', env);
+    for (const line of lines) console.log(line);
+    if (doneRowIds.length) await prisma.inboxTriage.updateMany({ where: { id: { in: doneRowIds } }, data: { escalatedAt: new Date() } });
+  } catch (e) {
+    console.error('[inbox-triage] needs_parser report failed:', String(e).slice(0, 160));
+  }
 }
