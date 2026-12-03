@@ -1,4 +1,5 @@
-import { routeEmail, type EmailKind, type EmailRowInput, type RouteRule } from './emailParse.ts';
+import { createHash } from 'node:crypto';
+import { routeEmail, type EmailKind, type EmailRowInput, type RefundReason, type RouteRule } from './emailParse.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 import { matchShippingRule } from './shippingRuleMatch.ts';
 import type { BgReceiptEmail } from './bgReceiptEmail.ts';
@@ -31,7 +32,7 @@ export type HoldReason =
   | 'waiting-for-order' // shipping/delivery note whose order is not in the tracker yet
   | 'no-matching-order'; // still no order for it after WAIT_FOR_ORDER_MS
 
-export type HeldEmail = { id: string; userId: number | null; platform: string; kind: EmailKind; reason: HoldReason };
+export type HeldEmail = { id: string; userId: number | null; platform: string; kind: EmailKind; reason: HoldReason; /** A refund email held: its class, for the [email-refund] log line. */ refund?: RefundReason };
 
 export type UserBatch = { inputs: EmailRowInput[]; ids: string[]; noTotal: number };
 
@@ -39,7 +40,10 @@ export type UserBatch = { inputs: EmailRowInput[]; ids: string[]; noTotal: numbe
 export type ShippedNoTracking = { id: string; userId: number; platform: string; order: string };
 
 /** A cancellation email for an order the user has (or that this run imports). */
-export type CancelEmail = { id: string; userId: number; platform: string; order: string; amount: number; whole: boolean; /** Item name(s) the email gives, to fill an order that has none. */ item?: string; /** The email's date, for the order note a partial cancel leaves. */ date?: string; /** Amazon could not deliver the package: the item never arrived. */ undeliverable?: boolean };
+export type CancelEmail = { id: string; userId: number; platform: string; order: string; amount: number; whole: boolean; /** Item name(s) the email gives, to fill an order that has none. */ item?: string; /** The email's date, for the order note a partial cancel leaves. */ date?: string; /** Amazon could not deliver the package: the item never arrived. */ undeliverable?: boolean; /** A Walmart refund email read as a cancel: logged as [email-refund], and an order already cancelled is held, not released again. */ refund?: boolean };
+
+/** A Walmart refund email for a return the user's order has (or that this run creates). `date` is the email's, '' when undated. */
+export type RefundEmail = { id: string; messageId: string; userId: number; platform: string; order: string; amount: number; date: string; item?: string };
 
 /** An Amazon ORDER or SHIPPED email that was imported: the order it names and a safe link to its page, if the email had one. */
 export type AmazonVisitHint = { userId: number; order: string; kind: 'ordered' | 'shipped'; link?: string };
@@ -67,6 +71,8 @@ export type NoiseEmail = { id: string; purge: boolean };
 
 export type AutoImportPlan = {
   users: Map<number, UserBatch>; held: HeldEmail[]; shippedNoTracking: ShippedNoTracking[]; cancels: CancelEmail[];
+  /** Walmart refund emails about a return: recorded on the order's returns (lib/emailAutoImport.ts applyRefunds). */
+  refunds: RefundEmail[];
   /** Amazon order and shipping emails, for the targeted visit queue (lib/amazonVisitQueue.ts). */
   amazonVisits: AmazonVisitHint[];
   /** BuyingGroup receipt emails: they trigger the receipt sync, they are never imported. */
@@ -123,6 +129,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
   const held: HeldEmail[] = [];
   const shippedNoTracking: ShippedNoTracking[] = [];
   const cancels: CancelEmail[] = [];
+  const refunds: RefundEmail[] = [];
   const amazonVisits: AmazonVisitHint[] = [];
   const receipts: BgReceiptEmail[] = [];
   const payments: PaymentEmail[] = [];
@@ -174,6 +181,19 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     // A PayPal receipt is not an order: it is linked to one afterwards (paypalMatch).
     if (email.kind === 'payment' && email.payment) {
       payments.push({ id, userId: owner, receipt: email.payment, date: email.date });
+      continue;
+    }
+    // A Walmart refund is acted on when its class and order are clear; otherwise it is held for a person (and triage).
+    if (email.kind === 'refund' && email.platform === 'Walmart' && email.refund) {
+      const num = digitsOf(email.orderNumber);
+      const r = email.refund;
+      if (r.reason === 'unknown' || !num || !ctx.knownOrders(owner).has(num)) {
+        held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'needs-review', refund: r.reason });
+      } else if (r.reason === 'not_delivered_or_cancelled') {
+        cancels.push({ id, userId: owner, platform: email.platform, order: num, amount: r.amount, whole: r.whole, item: email.itemDescription, ...(email.undated ? {} : { date: email.date }), refund: true });
+      } else {
+        refunds.push({ id, messageId: email.messageId, userId: owner, platform: email.platform, order: num, amount: r.amount, date: email.undated ? '' : email.date, ...(email.itemDescription ? { item: email.itemDescription } : {}) });
+      }
       continue;
     }
     if (!IMPORT_KINDS.has(email.kind) && email.kind !== 'delayed') {
@@ -260,7 +280,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     users.set(userId, batch);
   }
 
-  return { users, held, shippedNoTracking, cancels, amazonVisits, receipts, delays, expected, expiries, priceChanges, noise, payments, remittances };
+  return { users, held, shippedNoTracking, cancels, refunds, amazonVisits, receipts, delays, expected, expiries, priceChanges, noise, payments, remittances };
 }
 
 export type CancelTarget = { id: number; cost: number; cancelled: boolean; locked: boolean };
@@ -409,4 +429,106 @@ export function trackingNudgeText(list: readonly Pick<ShippedNoTracking, 'platfo
       : `${orders} shipped, but the email had no tracking number. Check the order page.`);
   }
   return lines.join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// Walmart refund emails
+// ---------------------------------------------------------------------------
+
+export type RefundAction = 'cancelled' | 'partial' | 'return_refunded' | 'return_created' | 'duplicate' | 'held';
+
+/** One log line per refund email: enums and ids only, never the order number, items or amount. */
+export function refundLine(reason: RefundReason, action: RefundAction, orderId: number | null | undefined, userId: number | null): string {
+  return `[email-refund] platform=Walmart reason=${reason} action=${action} order=${orderId ?? '-'} user=${userId ?? 'none'}`;
+}
+
+/** The externalKey of the return row an email makes (or the marker kept in a marked row's notes): the same email never acts twice. */
+export const refundKey = (messageId: string): string => `email-refund:${createHash('sha256').update(messageId).digest('hex').slice(0, 16)}`;
+
+export type RefundableReturn = { id: number; status: string; refundAmount: number | null; externalKey: string | null; notes: string | null; itemName?: string | null; quantity?: number };
+
+export type ReturnRefundPlan =
+  | { kind: 'noop' }                                             // this email already acted
+  | { kind: 'duplicate' }                                        // the order already has a refunded return for this item or amount: record nothing
+  | { kind: 'mark'; id: number; notes: string }                  // an open return becomes refunded
+  | { kind: 'create' }                                           // a one-unit order with no live return: a refunded one is made
+  | { kind: 'hold' };                                            // can't tell which return, or no amount
+
+const OPEN_RETURN = new Set(['requested', 'in_transit', 'received']);
+// Words that name no product: stop words, the placeholder names ("Walmart order"), pack and count words.
+const FILLER_WORDS = new Set(['the', 'and', 'for', 'with', 'by', 'of', 'an', 'to', 'in', 'on', 'from', 'deal', 'pack', 'set', 'new', 'item', 'items', 'order', 'walmart', 'more', 'count', 'pcs', 'piece', 'pieces', 'size', 'each', 'gen', 'generation']);
+// Words that tell two products of one line apart no better than a brand does.
+const COLOUR_WORDS = new Set(['black', 'white', 'silver', 'gray', 'grey', 'blue', 'red', 'green', 'pink', 'purple', 'gold', 'rose', 'yellow', 'orange', 'brown', 'beige', 'navy', 'teal', 'clear', 'midnight', 'starlight', 'graphite', 'charcoal', 'ivory', 'cream', 'tan', 'bronze', 'copper', 'multicolor']);
+const SIZE_WORDS = new Set(['small', 'medium', 'large', 'xs', 'xl', 'xxl', 'inch', 'inches', 'oz', 'ounce', 'ounces', 'lb', 'lbs', 'qt', 'quart', 'gal', 'gallon', 'ml', 'liter', 'mm', 'cm', 'gb', 'tb']);
+// A size or count with its unit: 40mm, 2qt, 64gb, 1500w, x2. A bare number is kept: it is often the model (AirPods 4, Series 10).
+const MEASURE = /^(?:x\d+|\d+[a-z]{1,4})$/;
+// A generation: "2nd" is the "2" of "AirPods Pro 2".
+const ORDINAL = /^(\d+)(?:st|nd|rd|th)$/;
+const nameWords = (x: string | null | undefined): string[] =>
+  String(x ?? '').toLowerCase().split(/[^a-z0-9]+/).map(w => w.replace(ORDINAL, '$1'))
+    .filter(w => (w.length >= 2 || /^\d$/.test(w)) && !FILLER_WORDS.has(w) && !MEASURE.test(w));
+
+/**
+ * Whether two item names are one product. null: one side gives no name (missing, or only filler such as "Walmart order"),
+ * so there is nothing to compare. Otherwise brand (the first word, when both names start with it), colour and size words
+ * are set aside, and every remaining word of the shorter name must be in the other (model numbers such as M2, 4 or 10
+ * count). A name left with no distinctive word can't be told apart: false, never a guess.
+ */
+export function sameItemName(a: string | null | undefined, b: string | null | undefined): boolean | null {
+  const wa = nameWords(a), wb = nameWords(b);
+  if (!wa.length || !wb.length) return null;
+  const brand = wa[0] === wb[0] ? wa[0] : null;
+  const distinct = (ws: string[]) => new Set(ws.filter(w => w !== brand && !COLOUR_WORDS.has(w) && !SIZE_WORDS.has(w)));
+  const da = distinct(wa), db = distinct(wb);
+  if (!da.size || !db.size) return false;
+  const [small, big] = da.size <= db.size ? [da, db] : [db, da];
+  return [...small].every(w => big.has(w));
+}
+
+/**
+ * What a Walmart return-refund email does to its order's returns. One open return is marked refunded; two or more
+ * open need the amount to match exactly one's recorded refund, else a person decides. When both name an item, the
+ * return picked must name the same one (sameItemName), else a person decides. While a return is open, a refunded
+ * return with this same amount, or with no amount, makes the email ambiguous (a second email for that refund, or the
+ * open return's own refund of the same figure): a person decides. Item names
+ * don't settle it, since a return made by hand or by the BG sync carries the deal's name, not Walmart's. With none
+ * open, a refunded return with this amount, when the refunded returns cover every unit, means the money is recorded
+ * ("We received your return" and "Refund for your return" are two emails for one refund): nothing is written.
+ * The same amount is a duplicate only when, as well, the refunds recorded plus this one would come to more than the order
+ * cost (two $25 refunds on a $50 order are both real). Anything else is held (a second return, or a different figure).
+ * Only a one-unit order with no return (a cancelled one aside) opens a refunded one: a created return is one unit, and
+ * a rejected return still holds its units, so a new row would not be counted.
+ */
+/** Dollars (costs and refunds are dollar amounts) a same-amount refund must put the order past its cost before it is a duplicate:
+ *  tax rounded per unit can put real refunds a few cents over the cost, and a real refund must never be deleted. */
+export const DUPLICATE_OVER_COST_MARGIN = 1.0;
+
+export function planReturnRefund(r: Pick<RefundEmail, 'messageId' | 'amount'> & { item?: string }, returns: readonly RefundableReturn[], units = 1, cost: number | null = null): ReturnRefundPlan {
+  const key = refundKey(r.messageId);
+  if (returns.some(x => x.externalKey === key || x.notes?.includes(key))) return { kind: 'noop' };
+  if (!(r.amount > 0)) return { kind: 'hold' };
+  const sameAmount = (x: RefundableReturn) => x.refundAmount != null && Math.abs(x.refundAmount - r.amount) < 0.005;
+  const open = returns.filter(x => OPEN_RETURN.has(x.status));
+  const refunded = returns.filter(x => x.status === 'refunded');
+  if (open.length) {
+    // Never a duplicate while a return is open: the email may be the open return's own refund of the same figure, and
+    // dropping it would lose that refund. Never a mark either: it may be a second email for the refunded one. A refunded
+    // return with no amount recorded may be that same refund too.
+    if (refunded.some(x => x.refundAmount == null || sameAmount(x))) return { kind: 'hold' };
+    const pick = open.length === 1 ? open[0] : (() => { const m = open.filter(sameAmount); return m.length === 1 ? m[0] : null; })();
+    if (!pick || sameItemName(pick.itemName, r.item) === false) return { kind: 'hold' };
+    return { kind: 'mark', id: pick.id, notes: [pick.notes, key].filter(Boolean).join('\n') };
+  }
+  if (!refunded.length) return units === 1 && returns.every(x => x.status === 'cancelled') ? { kind: 'create' } : { kind: 'hold' };
+  // A duplicate only when the same amount is already recorded AND the refunded returns cover every unit AND the money recorded
+  // plus this would be more than a dollar past the order cost: otherwise it may be a real second refund, held, never deleted.
+  const covered = refunded.reduce((n, x) => n + (x.quantity ?? 1), 0) >= units;
+  const recorded = refunded.reduce((n, x) => n + (x.refundAmount ?? 0), 0);
+  const overCost = cost != null && cost > 0 && recorded + r.amount > cost + DUPLICATE_OVER_COST_MARGIN;
+  return covered && overCost && refunded.some(sameAmount) ? { kind: 'duplicate' } : { kind: 'hold' };
+}
+
+/** Pushover text for return refunds recorded from their email. Tracker ids and amounts, never order numbers or items. */
+export function refundNoteText(notes: readonly { orderId: number; amount: number; created: boolean }[]): string {
+  return notes.map(n => `Walmart return refund of $${n.amount.toFixed(2)} ${n.created ? 'recorded as a new return' : 'marked on the open return'} for order #${n.orderId}.`).join('\n');
 }

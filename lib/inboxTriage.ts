@@ -21,7 +21,7 @@ import type { ParsedEmailOrder } from './emailMessage.ts';
  *   amazonReturn     -> queueAmazonReturnLabelFetches
  *   amazonReturnEvent-> applyAmazonReturnEvents
  * Not payloads for a kind 'other' or 'refund' row, because the plan holds it as "needs-review" before any of them is read:
- * tracking, expected, cancel, delay, extraOrders, orderLink, merchandiseSubtotal, itemDescription, cost, and
+ * tracking, expected, cancel, refund (a Walmart refund the plan acts on is deleted from the inbox and cache before triage runs; one it holds stays and is judged), delay, extraOrders, orderLink, merchandiseSubtotal, itemDescription, cost, and
  * `payment` (only read with kind 'payment'). If the plan ever reads one of these for 'other' or 'refund', add it here.
  */
 export function dataUnused(row: ParsedEmailOrder): boolean {
