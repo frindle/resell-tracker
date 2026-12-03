@@ -4,12 +4,14 @@
 //  - nearNumberPick: a charge names an order number one or two digits off a tracker order.
 //  - rewardsAutoPick: a rewards redemption with one answer.
 //  - transferAutoPicks: a transfer pair that is unique and known.
+//  - cardPaymentPicks: a bank debit paying a card, when the pair is certain though the amount alone is not.
 //  - precedentPlan: Personal, like rows the user already marked Personal.
 
 import {
   expectedChargeCents, inChargeWindow, orderCovered, orderNumberHit, remainingChargeCents, retailerHit, REWARDS_REDEMPTION,
-  type MatchAccount, type MatchOrder, type MatchTxn, type Suggestion, type TransferPair,
+  transferCandidates, type MatchAccount, type MatchOrder, type MatchTxn, type Suggestion, type TransferPair,
 } from '../match.ts';
+import { nameWords } from './cardPayments.ts';
 
 type Named = Extract<Suggestion, { kind: 'named_order' }>;
 export type LinkLite = { kind: string; refId: number; amountCents: number; matchedBy?: string };
@@ -122,6 +124,59 @@ export function transferAutoPicks(pairs: TransferPair[], txns: MatchTxn[], accou
     const dn = normDesc(d.description), cn = normDesc(c.description);
     return history.some(h => h.debitAccountId === d.accountId && h.creditAccountId === c.accountId && (normDesc(h.debitDesc) === dn || normDesc(h.creditDesc) === cn));
   });
+}
+
+/** Words that say a row is a card payment. Bare "pay" is left out: "AMAZON PAY", "APPLE PAY" are wallets. */
+const PAY_WORDS = new Set(['payment', 'payments', 'pymt', 'pmt', 'autopay', 'epay']);
+/** A description says payment: a pay word, or a word ending in "payment" ("EPAYMENT", "ONETIMEPAYMENT"). */
+export const saysPayment = (description: string) => normDesc(description).split(' ').some(w => PAY_WORDS.has(w) || w.endsWith('payment'));
+
+/**
+ * Card payments the unique-and-known step cannot settle: a debit on a bank account paying a credit on a card account whose
+ * description says payment. `txns` are the open rows; `names`: each card account's names (its bank name, its card's name).
+ * A pair links when
+ *  a. it is unique both ways (neither row has another candidate) and is known, or the debit says payment too; or
+ *  b. it is known and is the only known candidate of both rows (another payment of the same amount the same week).
+ * Known: transferAutoPicks' tests (last four, or the same two accounts linked before with the same text); or the debit carries
+ * a word of this card's names that no other card's names have ("BILT", not "AMEX" when there are two Amex cards); or the user
+ * linked a debit with this same text to this card before, from any bank account.
+ */
+export function cardPaymentPicks(txns: MatchTxn[], accounts: MatchAccount[], history: PastTransfer[], noRule: Set<number>, names: Map<number, string[]>): TransferPair[] {
+  const byId = new Map(txns.map(t => [t.id, t]));
+  const acct = new Map(accounts.map(a => [a.id, a]));
+  const isCard = (id: number) => acct.get(id)?.creditCardId != null;
+  // Two accounts on one credit card are one card.
+  const cardKey = (id: number) => { const c = acct.get(id)?.creditCardId; return c != null ? `card:${c}` : `acct:${id}`; };
+  const words = new Map<string, Set<string>>();
+  for (const [id, ns] of names) {
+    if (!isCard(id)) continue;
+    const k = cardKey(id), w = words.get(k) ?? new Set<string>();
+    for (const x of nameWords(ns)) w.add(x);
+    words.set(k, w);
+  }
+  const own = new Map([...words].map(([k, w]) => [k, new Set([...w].filter(x => ![...words].some(([k2, w2]) => k2 !== k && w2.has(x))))]));
+  const known = (d: MatchTxn, c: MatchTxn) => {
+    if (transferAutoPicks([{ aId: d.id, bId: c.id, days: 0 }], txns, accounts, history, noRule).length) return true;
+    if (!isCard(c.accountId) || isCard(d.accountId) || !saysPayment(c.description)) return false;
+    const dn = normDesc(d.description), toks = new Set(dn.split(' '));
+    if ([...(own.get(cardKey(c.accountId)) ?? [])].some(w => toks.has(w))) return true;
+    return history.some(h => !isCard(h.debitAccountId) && isCard(h.creditAccountId) && cardKey(h.creditAccountId) === cardKey(c.accountId) && normDesc(h.debitDesc) === dn);
+  };
+  const cands = transferCandidates(txns, accounts);
+  const all = new Map<number, number>(), kn = new Map<number, number>(), isKnown = new Map<string, boolean>();
+  for (const p of cands) {
+    const d = byId.get(p.aId), c = byId.get(p.bId);
+    const k = !!d && !!c && known(d, c);
+    isKnown.set(`${p.aId}:${p.bId}`, k);
+    for (const id of [p.aId, p.bId]) { all.set(id, (all.get(id) ?? 0) + 1); if (k) kn.set(id, (kn.get(id) ?? 0) + 1); }
+  }
+  return cands.filter(p => {
+    const d = byId.get(p.aId), c = byId.get(p.bId);
+    if (!d || !c || noRule.has(d.id) || noRule.has(c.id) || isCard(d.accountId) || !isCard(c.accountId) || !saysPayment(c.description)) return false;
+    const k = isKnown.get(`${p.aId}:${p.bId}`)!;
+    if (all.get(d.id) === 1 && all.get(c.id) === 1) return k || saysPayment(d.description);
+    return k && kn.get(d.id) === 1 && kn.get(c.id) === 1;
+  }).map(({ aId, bId, days }) => ({ aId, bId, days }));
 }
 
 // ---- Personal by precedent ----

@@ -1,7 +1,7 @@
 // Pure tests for the auto-fixes in autofix.ts and the match.ts pieces they use. Made-up data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, precedentPlan, normDesc, type SwapInput, type PrecedentRow } from './autofix.ts';
+import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, cardPaymentPicks, saysPayment, precedentPlan, normDesc, type SwapInput, type PrecedentRow, type PastTransfer } from './autofix.ts';
 import { uniqueTransferPairs, suggestTransfers, ruleMatches, type MatchTxn, type MatchOrder, type MatchAccount, type MatchRuleIn, type Suggestion } from '../match.ts';
 
 let nid = 500;
@@ -103,6 +103,74 @@ test('transfers: auto when a description names the other account or the user did
   assert.equal(transferAutoPicks(m.pairs, m.txns, accounts, past, new Set()).length, 1);
   assert.equal(transferAutoPicks(m.pairs, m.txns, accounts, [{ ...past[0], debitAccountId: 3 }], new Set()).length, 0);
   assert.equal(transferAutoPicks(m.pairs, m.txns, accounts, past, new Set([1])).length, 0);
+});
+
+// ---- card payments ----
+// bank 2 and 3; cards: 4 Zephyr, 5 Orbit Store, 6 and 7 two cards of one issuer (Nimbus), 8 a second account on card 6.
+const cpAccounts: MatchAccount[] = [
+  { id: 2, last4: '2222', creditCardId: null }, { id: 3, last4: '3333', creditCardId: null },
+  { id: 4, last4: '4444', creditCardId: 14 }, { id: 5, last4: '5555', creditCardId: 15 },
+  { id: 6, last4: '6666', creditCardId: 16 }, { id: 7, last4: '7777', creditCardId: 17 }, { id: 8, last4: null, creditCardId: 16 },
+];
+const cpNames = new Map<number, string[]>([[4, ['Zephyr (4444)', 'Zephyr Rewards']], [5, ['Orbit Store Card', '']], [6, ['Nimbus Gold', '']], [7, ['Nimbus Platinum', '']], [8, ['Nimbus Gold', '']]]);
+const cpPick = (txns: MatchTxn[], history: PastTransfer[] = [], noRule = new Set<number>()) =>
+  cardPaymentPicks(txns, cpAccounts, history, noRule, cpNames).map(p => [p.aId, p.bId]);
+
+test('card payments: saysPayment reads pay words, not wallets', () => {
+  assert.equal(saysPayment('MOBILE PAYMENT - THANK YOU'), true);
+  assert.equal(saysPayment('ONETIMEPAYMENT'), true);
+  assert.equal(saysPayment('ACH NIMBUS EPAYMENT 0042'), true);
+  assert.equal(saysPayment('AUTOPAY 1234'), true);
+  assert.equal(saysPayment('AMAZON PAY'), false);
+  assert.equal(saysPayment('ACH ORBIT CORP'), false);
+});
+
+test('card payments: a unique pair links when both sides say payment, with no history', () => {
+  const d = tx({ id: 1, accountId: 2, amountCents: -12345, postedDate: '2027-03-02', description: 'ACH NIMBUS EPAYMENT' });
+  const c = tx({ id: 2, accountId: 6, amountCents: 12345, postedDate: '2027-03-01', description: 'MOBILE PAYMENT THANK YOU' });
+  assert.deepEqual(cpPick([d, c]), [[1, 2]]);
+  // the debit says nothing: not linked (it stays a suggestion)
+  assert.deepEqual(cpPick([{ ...d, description: 'ACH BIG BANK' }, c]), []);
+  // the card credit is not a payment (a refund): never
+  assert.deepEqual(cpPick([d, { ...c, description: 'ORBIT RETAIL REFUND' }]), []);
+  // a row the user unlinked by hand is left alone
+  assert.deepEqual(cpPick([d, c], [], new Set([1])), []);
+  // a credit on a bank account is not a card payment here (transferAutoPicks handles it)
+  assert.deepEqual(cpPick([d, { ...c, accountId: 3 }]), []);
+});
+
+test('card payments: the debit names the card by a word no other card has', () => {
+  const d = tx({ id: 1, accountId: 2, amountCents: -5000, postedDate: '2027-03-02', description: 'TO ZEPHYR CARD' });
+  const c = tx({ id: 2, accountId: 4, amountCents: 5000, postedDate: '2027-03-01', description: 'PAYMENT' });
+  assert.deepEqual(cpPick([d, c]), [[1, 2]]);
+  // "NIMBUS" is on two cards: it names neither, and the debit says no pay word
+  const d2 = tx({ id: 3, accountId: 2, amountCents: -7000, postedDate: '2027-03-02', description: 'TO NIMBUS' });
+  const c2 = tx({ id: 4, accountId: 6, amountCents: 7000, postedDate: '2027-03-01', description: 'PAYMENT RECEIVED' });
+  assert.deepEqual(cpPick([d2, c2]), []);
+});
+
+test('card payments: the same amount to two cards the same week links each to its own card', () => {
+  const dZ = tx({ id: 1, accountId: 2, amountCents: -100000, postedDate: '2027-03-02', description: 'TO ZEPHYR CARD' });
+  const dO = tx({ id: 2, accountId: 2, amountCents: -100000, postedDate: '2027-03-03', description: 'ORBIT' });
+  const cZ = tx({ id: 3, accountId: 4, amountCents: 100000, postedDate: '2027-03-02', description: 'PAYMENT' });
+  const cO = tx({ id: 4, accountId: 5, amountCents: 100000, postedDate: '2027-03-02', description: 'ONETIMEPAYMENT' });
+  assert.deepEqual(cpPick([dZ, dO, cZ, cO]).sort(), [[1, 3], [2, 4]]);
+  // two debits that both name the same card: nothing to choose by, nothing linked
+  const dZ2 = tx({ id: 5, accountId: 3, amountCents: -100000, postedDate: '2027-03-01', description: 'TO ZEPHYR CARD' });
+  assert.deepEqual(cpPick([dZ, dZ2, cZ]), []);
+});
+
+test('card payments: learned from the user, from any bank account, for the same card', () => {
+  const past: PastTransfer[] = [{ debitAccountId: 3, creditAccountId: 8, debitDesc: 'ACH BIG BANK 1', creditDesc: 'ONLINE PAYMENT' }];
+  const d = tx({ id: 1, accountId: 2, amountCents: -9000, postedDate: '2027-03-02', description: 'ACH BIG BANK 2' });
+  const c = tx({ id: 2, accountId: 6, amountCents: 9000, postedDate: '2027-03-01', description: 'ONLINE PAYMENT CONF' });
+  assert.deepEqual(cpPick([d, c], past), [[1, 2]]); // account 8 is card 16 too
+  assert.deepEqual(cpPick([d, { ...c, accountId: 7 }], past), []); // another card: not learned
+  // learned wins a tie against a plain transfer of the same amount the same week
+  const toSav = tx({ id: 3, accountId: 2, amountCents: -9000, postedDate: '2027-03-01', description: 'TO SAVINGS' });
+  assert.deepEqual(cpPick([d, c, toSav], past), [[1, 2]]);
+  // with nothing known on either debit, the tie stays
+  assert.deepEqual(cpPick([{ ...d, description: 'ACH OTHER' }, c, toSav], past), []);
 });
 
 // ---- Personal by precedent ----

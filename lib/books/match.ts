@@ -114,7 +114,11 @@ export function uniqueTransferPairs(txns: MatchTxn[], accounts: MatchAccount[] =
   return pairs.filter(p => partners.get(p.aId) === 1 && partners.get(p.bId) === 1);
 }
 
-function transferPicks(txns: MatchTxn[], accounts: MatchAccount[]): { pairs: TransferPair[]; partners: Map<number, number> } {
+/**
+ * Every candidate transfer pair before any choice: open rows in two different accounts, same amount, opposite signs, within
+ * TRANSFER_DAYS, no card debit, the last-four naming constraint kept. `hits`: how many of the two descriptions name an account.
+ */
+export function transferCandidates(txns: MatchTxn[], accounts: MatchAccount[] = []): (TransferPair & { hits: number })[] {
   const cards = new Set(accounts.filter(a => a.creditCardId != null).map(a => a.id));
   const byLast4 = new Map<string, number[]>();
   for (const a of accounts) if (a.last4 && /^\d{4}$/.test(a.last4)) (byLast4.get(a.last4) ?? byLast4.set(a.last4, []).get(a.last4)!).push(a.id);
@@ -139,6 +143,11 @@ function transferPicks(txns: MatchTxn[], accounts: MatchAccount[]): { pairs: Tra
       if (days <= TRANSFER_DAYS) all.push({ aId: n.id, bId: p.id, days, hits: (nn.size ? 1 : 0) + (pn.size ? 1 : 0) });
     }
   }
+  return all;
+}
+
+function transferPicks(txns: MatchTxn[], accounts: MatchAccount[]): { pairs: TransferPair[]; partners: Map<number, number> } {
+  const all = transferCandidates(txns, accounts);
   const partners = new Map<number, number>(); // row id -> how many candidate partners it had
   for (const p of all) for (const id of [p.aId, p.bId]) partners.set(id, (partners.get(id) ?? 0) + 1);
   all.sort((x, y) => y.hits - x.hits || x.days - y.days || Math.min(x.aId, x.bId) - Math.min(y.aId, y.bId) || x.aId - y.aId || x.bId - y.bId);

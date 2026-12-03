@@ -26,7 +26,7 @@ import { transferRefusal } from './transferPair.ts';
 import { cardPaymentRefusal, cardPaymentAuto, cardAccountIdOf } from './cardPayments.ts';
 import { loadCardPaymentPicks, loadCardSideFlags } from './cardPaymentsLoad.ts';
 import { amazonPaymentPicks } from './amazonCharges.ts';
-import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, precedentPlan, type PastTransfer } from './autofix.ts';
+import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, cardPaymentPicks, saysPayment, precedentPlan, type PastTransfer } from './autofix.ts';
 import { groupMerchants } from './merchants.ts';
 import { loadCancelledCharges, returnOrderIds } from './cancelRefundLoad.ts';
 import { cancelRefundKind } from './cancelRefund.ts';
@@ -561,14 +561,19 @@ async function runMatchingInner(userId: number) {
   // A transfer pair that is unique both ways and known (a description names the other account, or the user linked such a transfer
   // before) links at once.
   try {
-    const pairs = uniqueTransferPairs(txns, accts as MatchAccount[]).filter(p => !ruled.has(p.aId) && !ruled.has(p.bId) && sug.get(p.aId)?.kind === 'transfer' && sug.get(p.bId)?.kind === 'transfer');
-    if (pairs.length) {
+    let past: PastTransfer[] | null = null;
+    const loadHistory = async (): Promise<PastTransfer[]> => {
+      if (past) return past;
       const userLinks = await prisma.bankMatch.findMany({
         where: { userId, kind: 'transfer', OR: [{ matchedBy: 'user' }, { matchedBy: { startsWith: 'rule:' } }], txn: { amountCents: { lt: 0 } } },
         select: { refId: true, txn: { select: { bankAccountId: true, description: true } } },
       });
       const credits = new Map((await prisma.bankTransaction.findMany({ where: { userId, id: { in: userLinks.map(l => l.refId) } }, select: { id: true, bankAccountId: true, description: true } })).map(r => [r.id, r]));
-      const history: PastTransfer[] = userLinks.flatMap(l => { const c = credits.get(l.refId); return c ? [{ debitAccountId: l.txn.bankAccountId, creditAccountId: c.bankAccountId, debitDesc: l.txn.description, creditDesc: c.description }] : []; });
+      return past = userLinks.flatMap(l => { const c = credits.get(l.refId); return c ? [{ debitAccountId: l.txn.bankAccountId, creditAccountId: c.bankAccountId, debitDesc: l.txn.description, creditDesc: c.description }] : []; });
+    };
+    const pairs = uniqueTransferPairs(txns, accts as MatchAccount[]).filter(p => !ruled.has(p.aId) && !ruled.has(p.bId) && sug.get(p.aId)?.kind === 'transfer' && sug.get(p.bId)?.kind === 'transfer');
+    if (pairs.length) {
+      const history = await loadHistory();
       for (const p of transferAutoPicks(pairs, txns, accts as MatchAccount[], history, noRule)) {
         const a = hitTxn.get(p.aId), b = hitTxn.get(p.bId);
         if (!a || !b) continue;
@@ -578,6 +583,31 @@ async function runMatchingInner(userId: number) {
           sug.delete(a.id); sug.delete(b.id); ruled.add(a.id); ruled.add(b.id);
         } catch { /* stays suggested */ }
       }
+    }
+    // Card payments the step above cannot settle (no transfer history yet, or another payment of the same amount that week):
+    // see cardPaymentPicks. Only rows offered as a transfer, or offered nothing, are taken.
+    const cardAccts = new Set(accts.filter(a => a.creditCardId != null).map(a => a.id));
+    const openRows = txns.filter(t => !ruled.has(t.id));
+    if (openRows.some(t => t.amountCents > 0 && cardAccts.has(t.accountId) && saysPayment(t.description))) {
+      const [history, nameRows, cardRows] = await Promise.all([
+        loadHistory(),
+        prisma.bankAccount.findMany({ where: { userId, creditCardId: { not: null } }, select: { id: true, name: true, creditCardId: true } }),
+        prisma.creditCard.findMany({ where: { userId }, select: { id: true, name: true } }),
+      ]);
+      const cardName = new Map(cardRows.map(c => [c.id, c.name]));
+      const names = new Map(nameRows.map(a => [a.id, [a.name, cardName.get(a.creditCardId!) ?? '']]));
+      const free = (id: number) => { const k = sug.get(id)?.kind; return k === undefined || k === 'transfer'; };
+      for (const p of cardPaymentPicks(openRows, accts as MatchAccount[], history, noRule, names)) {
+        const a = hitTxn.get(p.aId), b = hitTxn.get(p.bId);
+        if (!a || !b || ruled.has(a.id) || ruled.has(b.id) || !free(a.id) || !free(b.id)) continue;
+        const abs = Math.abs(a.amountCents);
+        try {
+          await writeLinks(a.id, userId, [{ txnId: a.id, kind: 'transfer', refId: b.id, amountCents: abs }, { txnId: b.id, kind: 'transfer', refId: a.id, amountCents: abs }], 'matched', undefined, 'auto:card_payment');
+          sug.delete(a.id); sug.delete(b.id); ruled.add(a.id); ruled.add(b.id);
+        } catch { /* stays suggested */ }
+      }
+      // A transfer offer whose partner was just linked to another row has nothing left to offer.
+      for (const [id, sg] of [...sug]) if (sg.kind === 'transfer' && ruled.has(sg.txnId)) sug.delete(id);
     }
   } catch (e) { console.error('[books] transfer auto-accept failed:', e instanceof Error ? e.message : 'error'); }
   // Amazon's own "Your Payments" rows (card, amount, day, order): a bank row on the same card for the same amount posted 0-3 days
