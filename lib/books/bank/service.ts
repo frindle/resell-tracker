@@ -28,7 +28,7 @@ import { loadCardPaymentPicks, loadCardSideFlags } from './cardPaymentsLoad.ts';
 import { amazonPaymentPicks } from './amazonCharges.ts';
 import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, precedentPlan, type PastTransfer } from './autofix.ts';
 import { groupMerchants } from './merchants.ts';
-import { loadCancelledCharges } from './cancelRefundLoad.ts';
+import { loadCancelledCharges, returnOrderIds } from './cancelRefundLoad.ts';
 import { cancelRefundKind } from './cancelRefund.ts';
 import { parseOfx, looksLikeOfx, MAX_OFX_BYTES } from './ofx.ts';
 import {
@@ -1211,7 +1211,10 @@ const CANCEL_REFUND_KINDS = ['order_cancel_refund', 'darkbloom_cost_refund'];
 /** A cancelled order's credits (refund links) never exceed its linked charges: refuse a link that would. */
 async function assertCancelRefundRoom(userId: number, orderId: number, cents: number) {
   const sum = async (kinds: string[]) => (await prisma.bankMatch.aggregate({ where: { userId, refId: orderId, kind: { in: kinds } }, _sum: { amountCents: true } }))._sum.amountCents ?? 0;
-  const [charged, credited] = [await sum(CANCEL_CHARGE_KINDS), await sum(CANCEL_REFUND_KINDS)];
+  // An old order_refund link points at a return of the order: it counts as credited too.
+  const retIds = [...(await returnOrderIds(userId, [orderId])).keys()];
+  const legacy = retIds.length ? (await prisma.bankMatch.aggregate({ where: { userId, kind: 'order_refund', refId: { in: retIds } }, _sum: { amountCents: true } }))._sum.amountCents ?? 0 : 0;
+  const [charged, credited] = [await sum(CANCEL_CHARGE_KINDS), (await sum(CANCEL_REFUND_KINDS)) + legacy];
   if (credited + cents > charged) throw new HttpError(409, `that is more than what is left to refund on that cancelled order (${Math.max(charged - credited, 0)} cents)`);
 }
 

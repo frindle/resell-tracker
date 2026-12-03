@@ -232,3 +232,23 @@ test('the refund of a cancelled order from before go-live posts against opening 
   const equity = opening.flatMap(e => e.lines).filter(l => l.account.code !== '2100').reduce((x, l) => x + l.amountCents, 0);
   assert.equal(equity, 0);
 });
+
+test('the room for a cancel refund counts an order_refund already linked to the order\'s return', async () => {
+  for (const [charge, legacy, tooBig, fits] of [[2500, 2500, 2500, null], [5000, 2500, 3000, 2500]] as const) {
+    const w = await world();
+    const o = await w.order();
+    const ret = await prisma.orderReturn.create({ data: { orderId: o.id, itemName: 'made up item', status: 'refunded', refundAmount: 25, refundedAt: new Date('2027-02-08T20:00:00Z') } });
+    const c = await w.row(-charge, '2027-02-03', 'ACME STORE PURCHASE');
+    await w.link(c.id, 'order_charge', o.id, charge);
+    const old = await w.row(legacy, '2027-02-15', 'ACME STORE REFUND');
+    await w.link(old.id, 'order_refund', ret.id, legacy);
+    const big = await w.row(tooBig, '2027-02-20', 'ACME STORE REFUND');
+    await rejects(bank.applyMatchAction(w.user, big.id, { action: 'link', orderId: o.id }), 409, /more than what is left/);
+    assert.deepEqual(await w.kinds(big.id), []);
+    if (fits != null) {
+      const ok = await w.row(fits, '2027-02-21', 'ACME STORE REFUND');
+      await bank.applyMatchAction(w.user, ok.id, { action: 'link', orderId: o.id });
+      assert.deepEqual(await w.kinds(ok.id), ['order_cancel_refund']);
+    }
+  }
+});
