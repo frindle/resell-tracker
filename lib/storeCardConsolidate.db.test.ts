@@ -390,12 +390,12 @@ test('route wiring: POST names a retired card -> 400 message; PUT and PATCH fold
   assert.match((await patchCardWrite(9999999, orders.c.id, { cardId: '4' }))!, /not found/);
   // import: after the retire, only card 1 is a candidate; before it, retired records are still read for the extra
   const before = await loadImportCards(prisma, userId);
-  assert.deepEqual(before.userCards.map(c => c.id).sort(), [1, 3, 4, 20]);
+  assert.deepEqual(before.userCards.map(c => c.id).sort((a, b) => a - b), [1, 3, 4, 20]);
   await consolidateStoreCards(prisma as never, { apply: true });
   const after = await loadImportCards(prisma, userId);
   assert.deepEqual(after.userCards.map(c => c.id), [1]);
-  assert.deepEqual(after.retiredCards.map(c => c.id).sort(), [3, 4, 20]);
-  assert.deepEqual([...after.familyCards.keys()].sort(), [1, 3, 4, 20]);
+  assert.deepEqual(after.retiredCards.map(c => c.id).sort((a, b) => a - b), [3, 4, 20]);
+  assert.deepEqual([...after.familyCards.keys()].sort((a, b) => a - b), [1, 3, 4, 20]);
   assert.equal(after.picker.resolveCardId({ orderDate: '2026-11-05', cost: 1, shippingCost: 0, paymentLast4: '4242', paymentRatePercent: 7 }), 1);
   // the import update writes what resync returns (cashback, bonus, card)
   await prisma.order.update({ where: { id: orders.c.id }, data: { cashbackAmount: 0 } });
