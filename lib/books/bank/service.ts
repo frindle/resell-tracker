@@ -837,11 +837,14 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         if (o?.cancelled && held.length) {
           const darkbloom = held.some(h => h.kind === 'darkbloom_cost');
           if (darkbloom && !isMapped(t.account)) throw new HttpError(409, 'this account is not in your books; map it first');
+          if (t.account.creditCardId != null && o.cardId != null && t.account.creditCardId !== o.cardId) throw new HttpError(409, "that order is on a different card; change the order's card first");
           await assertCancelRefundRoom(userId, o.id, abs);
           await writeLinks(t.id, userId, [{ txnId: t.id, kind: cancelRefundKind(darkbloom), refId: o.id, amountCents: abs }], 'matched');
         } else if (o && await prisma.orderReturn.count({ where: { orderId: o.id } }) === 0) await linkSalePayment(userId, t, o);
         else {
           const returnId = act.returnId ?? await pickReturn(userId, o!.id, abs);
+          const retOrder = await prisma.orderReturn.findFirst({ where: { id: returnId, order: { userId } }, select: { order: { select: { cardId: true } } } });
+          if (t.account.creditCardId != null && retOrder?.order.cardId != null && t.account.creditCardId !== retOrder.order.cardId) throw new HttpError(409, "that order is on a different card; change the order's card first");
           await assertReturnRoom(userId, returnId, abs);
           await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_refund', refId: returnId, amountCents: abs }], 'matched');
         }
@@ -962,8 +965,9 @@ async function splitRow(userId: number, t: { id: number; amountCents: number; ac
       orderLinks.push({ refId: returnId, amountCents: p.cents });
     }
   }
+  const pendingByOrder = new Map<number, number>();
   for (const l of mergeLinks(orderLinks.map(x => ({ ...x, kind: credit ? 'order_refund' : 'order_charge' })))) {
-    if (credit) await assertReturnRoom(userId, l.refId, l.amountCents);
+    if (credit) await assertReturnRoom(userId, l.refId, l.amountCents, pendingByOrder);
     links.push({ txnId: t.id, ...l });
   }
   const made: number[] = [];
@@ -1219,14 +1223,15 @@ async function assertCancelRefundRoom(userId: number, orderId: number, cents: nu
   if (credited + cents > charged) throw new HttpError(409, `that is more than what is left to refund on that cancelled order (${Math.max(charged - credited, 0)} cents)`);
 }
 
-async function assertReturnRoom(userId: number, returnId: number, cents: number) {
+async function assertReturnRoom(userId: number, returnId: number, cents: number, pending?: Map<number, number>) {
   const r = await prisma.orderReturn.findFirst({ where: { id: returnId, order: { userId } } });
   if (!r) throw new HttpError(404, 'return not found');
   const left = await refundLeft(userId, r);
   if (left != null && cents > left) throw new HttpError(409, `that's more than what is left of the refund (${Math.max(left, 0)} cents)`);
   // A cancelled order's refunds, of either kind, never exceed what was charged to it.
   const o = await prisma.order.findFirst({ where: { id: r.orderId, userId }, select: { cancelled: true } });
-  if (o?.cancelled && await prisma.bankMatch.count({ where: { userId, refId: r.orderId, kind: { in: CANCEL_CHARGE_KINDS } } })) await assertCancelRefundRoom(userId, r.orderId, cents);
+  if (o?.cancelled && await prisma.bankMatch.count({ where: { userId, refId: r.orderId, kind: { in: CANCEL_CHARGE_KINDS } } })) await assertCancelRefundRoom(userId, r.orderId, cents + (pending?.get(r.orderId) ?? 0));
+  pending?.set(r.orderId, (pending.get(r.orderId) ?? 0) + cents); // the other parts of the same write count against the same order
 }
 
 /** Replace a row's links in one transaction and keep its status in step. Link sums must equal the row's amount. */

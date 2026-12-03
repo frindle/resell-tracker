@@ -160,7 +160,11 @@ export function desiredBankEntries(input: {
       for (const l of links) {
         // The refund of a cancelled Darkbloom purchase reverses the cost above (bloom-ledger voided its own side): Dr account, Cr Due to owner.
         if (l.kind === 'darkbloom_cost_refund') {
-          out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Darkbloom cost refunded to this account, ${row.description}`, source: 'bank', lines: [ln(ref, l.amountCents), ln(MOVE_ACCOUNT.darkbloom_cost, -l.amountCents)] });
+          // The part of it that returns a charge made before go-live (never posted) clears opening balance equity, like a regular cancel refund.
+          const preCharged = input.links.filter(x => x.kind === 'darkbloom_cost' && x.refId === l.refId && (rows.get(x.txnId)?.postedDate ?? goLive) < goLive).reduce((n, x) => n + x.amountCents, 0);
+          const pre = Math.min(l.amountCents, preCharged), rest = l.amountCents - pre;
+          if (pre > 0) out.push({ sourceKey: `bank:${row.id}:opening`, date: row.postedDate, memo: `Refund of a Darkbloom cost from before go-live, ${row.description}`, source: 'bank', lines: [ln(ref, pre), ln('opening_balance_equity', -pre)] });
+          if (rest > 0) out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Darkbloom cost refunded to this account, ${row.description}`, source: 'bank', lines: [ln(ref, rest), ln(MOVE_ACCOUNT.darkbloom_cost, -rest)] });
         } else if (l.kind === 'cashback') {
           const p = parseCashbackNote(l.note, l.amountCents);
           const lines: LineInput[] = [ln(ref, l.amountCents)];

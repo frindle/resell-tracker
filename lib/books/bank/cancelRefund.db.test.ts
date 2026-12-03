@@ -269,3 +269,76 @@ test('a return of a cancelled order cannot be refunded again on top of its cance
   await rejects(bank.applyMatchAction(w.user, second.id, { action: 'accept', returnId: ret.id }), 409, /more than what is left/);
   assert.deepEqual(await w.kinds(second.id), []);
 });
+
+test('one credit split across two returns of a cancelled order cannot exceed what is left to refund', async () => {
+  const w = await world();
+  const o = await w.order();
+  const r1 = await prisma.orderReturn.create({ data: { orderId: o.id, itemName: 'made up item 1', status: 'refunded', refundAmount: 50, refundedAt: new Date('2027-02-14T20:00:00Z') } });
+  const r2 = await prisma.orderReturn.create({ data: { orderId: o.id, itemName: 'made up item 2', status: 'refunded', refundAmount: 50, refundedAt: new Date('2027-02-14T20:00:00Z') } });
+  const c = await w.row(-5000, '2027-02-03', 'ACME STORE PURCHASE');
+  await w.link(c.id, 'order_charge', o.id, 5000);
+  const credit = await w.row(10000, '2027-02-20', 'ACME STORE REFUND');
+  const split = (id: number, a: number, b: number) => bank.applyMatchAction(w.user, id, { action: 'split', parts: [{ kind: 'order', orderId: o.id, returnId: r1.id, cents: a }, { kind: 'order', orderId: o.id, returnId: r2.id, cents: b }] });
+  await rejects(split(credit.id, 5000, 5000), 409, /more than what is left/);
+  assert.deepEqual(await w.kinds(credit.id), []);
+  const ok = await w.row(5000, '2027-02-21', 'ACME STORE REFUND');
+  await split(ok.id, 2000, 3000);
+  assert.equal(await w.status(ok.id), 'matched');
+});
+
+test('a credit on another card cannot be hand-linked to a cancelled order or a return charged on a different card', async () => {
+  const w = await world();
+  const cardB = await prisma.creditCard.create({ data: { userId: w.user, name: 'Other Card', last4: '9999' } });
+  const acctB = await prisma.bankAccount.create({ data: { userId: w.user, provider: 'ofx', providerAccountId: `ofxb:${w.user}`, name: 'Card B', creditCardId: cardB.id, ledgerAccountId: (await prisma.ledgerAccount.findFirstOrThrow({ where: { userId: w.user } })).id } });
+  const o = await w.order();
+  const c = await w.row(-5000, '2027-02-03', 'ACME STORE PURCHASE');
+  await w.link(c.id, 'order_charge', o.id, 5000);
+  const credit = await w.rowOn(acctB.id, 5000, '2027-02-20', 'ACME STORE REFUND');
+  await rejects(bank.applyMatchAction(w.user, credit.id, { action: 'link', orderId: o.id }), 409, /different card/);
+  assert.deepEqual(await w.kinds(credit.id), []);
+  const o2 = await w.order({ cancelled: false });
+  const ret = await prisma.orderReturn.create({ data: { orderId: o2.id, itemName: 'made up item', status: 'refunded', refundAmount: 50, refundedAt: new Date('2027-02-14T20:00:00Z') } });
+  await rejects(bank.applyMatchAction(w.user, credit.id, { action: 'link', orderId: o2.id, returnId: ret.id }), 409, /different card/);
+  const same = await w.row(5000, '2027-02-20', 'ACME STORE REFUND');
+  await bank.applyMatchAction(w.user, same.id, { action: 'link', orderId: o.id });
+  assert.deepEqual(await w.kinds(same.id), ['order_cancel_refund']);
+});
+
+test('a Darkbloom cost refund needs a mapped account, on the hand link and on auto-link', async () => {
+  const w = await world({ auto: true });
+  // The charge was linked while the account was mapped; the account is unmapped now (no card, no ledger account), so the matcher still offers the refund there.
+  const unmapped = await prisma.bankAccount.create({ data: { userId: w.user, provider: 'ofx', providerAccountId: `ofxu:${w.user}`, name: 'Unmapped' } });
+  const o = await w.order({ blockedAddressPattern: 'fake street', ignoredByRule: true });
+  const c = await w.rowOn(unmapped.id, -5000, '2027-02-03', 'ACME STORE PURCHASE');
+  await w.link(c.id, 'darkbloom_cost', o.id, 5000);
+  const credit = await w.rowOn(unmapped.id, 5000, '2027-02-20', 'ACME STORE REFUND');
+  await rejects(bank.applyMatchAction(w.user, credit.id, { action: 'link', orderId: o.id }), 409, /not in your books/);
+  await bank.runMatching(w.user);
+  assert.equal(await w.status(credit.id), 'suggested'); // offered, but never linked on its own
+  assert.deepEqual(await w.kinds(credit.id), []);
+  // control: a mapped account takes the same refund by auto-link
+  const w2 = await world({ auto: true });
+  const o2 = await w2.order({ blockedAddressPattern: 'fake street', ignoredByRule: true });
+  const c2 = await w2.row(-5000, '2027-02-03', 'ACME STORE PURCHASE');
+  await w2.link(c2.id, 'darkbloom_cost', o2.id, 5000);
+  const mapped = await w2.row(5000, '2027-02-20', 'ACME STORE REFUND');
+  await bank.runMatching(w2.user);
+  assert.equal(await w2.status(mapped.id), 'matched');
+  assert.deepEqual(await w2.kinds(mapped.id), ['darkbloom_cost_refund']);
+});
+
+test('a Darkbloom charge from before go-live that is refunded after go-live nets to zero across the accounts', async () => {
+  const w = await world({ goLive: '2027-02-10' });
+  const o = await w.order({ blockedAddressPattern: 'fake street', ignoredByRule: true });
+  const charge = await w.row(-5000, '2027-02-03', 'ACME STORE PURCHASE');
+  await w.link(charge.id, 'darkbloom_cost', o.id, 5000);
+  const credit = await w.row(5000, '2027-02-20', 'ACME STORE REFUND');
+  await bank.applyMatchAction(w.user, credit.id, { action: 'link', orderId: o.id });
+  const es = await prisma.journalEntry.findMany({ where: { userId: w.user, reversedAt: null }, include: { lines: { include: { account: true } } } });
+  const net = new Map<string, number>();
+  for (const e of es.filter(x => x.source === 'bank')) for (const l of e.lines) net.set(l.account.code, (net.get(l.account.code) ?? 0) + l.amountCents);
+  assert.equal(net.size, 2); // only the card and opening equity move; the unposted charge left nothing for the Darkbloom account to offset
+  assert.equal([...net.values()].sort((a, b) => a - b).join(), '-5000,5000');
+  assert.equal([...net.values()].reduce((x, v) => x + v, 0), 0);
+  assert.equal(es.filter(e => e.sourceKey === `bank:${credit.id}:opening`).length, 1);
+});
