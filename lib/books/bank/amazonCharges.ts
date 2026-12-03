@@ -23,15 +23,18 @@ export async function amazonPaymentPicks(
     select: { id: true, orderNumber: true },
   });
   const orderOf = new Map(orderRows.map(o => [o.orderNumber, o.id]));
-  const open = charges.filter(c => { const id = orderOf.get(c.orderNumber); return id != null && !coveredOrders.has(id); });
-  if (!open.length) return [];
+  // The "unique both ways" check must see EVERY stored charge (digital D01, untracked and cancelled orders too): a bank row
+  // that two charges fit is ambiguous even when one of them is not an order we can link. Only afterwards are the links
+  // narrowed to open tracked orders.
+  const openIds = new Set(orderRows.map(o => o.id).filter(id => !coveredOrders.has(id)));
+  if (!openIds.size) return [];
   // Charges whose bank row is already linked are used up (lib/amazonPaymentMatch.ts unusedCharges).
   const numberOf = new Map(orderRows.map(o => [o.id, o.orderNumber]));
   const links = await prisma.bankMatch.findMany({
-    where: { userId, kind: 'order_charge', refId: { in: [...new Set(open.map(c => orderOf.get(c.orderNumber)!))] } },
+    where: { userId, kind: 'order_charge', refId: { in: orderRows.map(o => o.id) } },
     select: { refId: true, amountCents: true },
   });
-  const usable = unusedCharges(open, links.map(l => ({ orderNumber: numberOf.get(l.refId)!, amountCents: l.amountCents })));
+  const usable = unusedCharges(charges, links.map(l => ({ orderNumber: numberOf.get(l.refId)!, amountCents: l.amountCents })));
   const acctById = new Map(accounts.map(a => [a.id, a]));
   const last4sOf = (accountId: number): string[] => {
     const a = acctById.get(accountId);
@@ -40,7 +43,7 @@ export async function amazonPaymentPicks(
   };
   const bank = txns.map(t => ({ id: t.id, postedDate: t.postedDate, amountCents: t.amountCents, description: t.description, last4s: last4sOf(t.accountId) }));
   const byId = new Map(usable.map(c => [c.id, c]));
-  return matchAmazonCharges(usable, bank).map(l => ({
-    txnId: l.txnId, orderId: orderOf.get(byId.get(l.chargeId)!.orderNumber)!, amountCents: byId.get(l.chargeId)!.amountCents,
-  }));
+  return matchAmazonCharges(usable, bank)
+    .filter(l => { const id = orderOf.get(l.orderNumber); return id != null && openIds.has(id); })
+    .map(l => ({ txnId: l.txnId, orderId: orderOf.get(l.orderNumber)!, amountCents: byId.get(l.chargeId)!.amountCents }));
 }

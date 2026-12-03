@@ -5,7 +5,7 @@ import { api } from '../ui';
 
 export type CardTie = { cardId: number; accountId: number; links: number; source: 'learned' | 'manual' };
 export type TieCard = { id: number; name: string; last4: string | null };
-export type TieData = { ties: CardTie[]; removed: number[] };
+export type TieData = { ties: CardTie[]; removed: { cardId: number; accountId: number }[] };
 
 /** Under an account: "Also pays for: <cards> (learned from N links)", with remove, restore and add by hand. */
 export default function CardTies({ accountId, data, cards, ownCardIds, onChanged }: {
@@ -21,7 +21,7 @@ export default function CardTies({ accountId, data, cards, ownCardIds, onChanged
   const mine = data.ties.filter(t => t.accountId === accountId);
   const taken = new Set(data.ties.map(t => t.cardId));
   const addable = cards.filter(c => !ownCardIds.has(c.id) && !taken.has(c.id));
-  const restorable = data.removed.filter(c => !taken.has(c));
+  const restorable = data.removed.filter(r => r.accountId === accountId && !taken.has(r.cardId)).map(r => r.cardId);
   if (!mine.length && !addable.length && !restorable.length) return null;
   return (
     <div className="text-xs text-gray-400">

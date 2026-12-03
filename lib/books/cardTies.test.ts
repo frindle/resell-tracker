@@ -6,6 +6,7 @@ import { suggestCharges, type MatchAccount, type MatchOrder, type MatchTxn, type
 import { matchAmazonCharges } from '../amazonPaymentMatch.ts';
 
 const L = (cardId: number, accountId: number, n = 1) => Array.from({ length: n }, () => ({ cardId, accountId }));
+const LT = (cardId: number, accountId: number, pairs: [number, number][]) => pairs.map(([txnId, refId]) => ({ cardId, accountId, txnId, refId })); // [bank row, order]
 const none = new Set<number>();
 
 test('two confirmed links onto one account tie a card that has no account of its own', () => {
@@ -69,7 +70,24 @@ test('a split bank row counts as one link toward the learning threshold', () => 
   assert.deepEqual(learnTies(split, none), []);
   assert.deepEqual(learnTies([...split, { cardId: 3, accountId: 6, txnId: 101 }], none).map(t => t.links), [2]);
   // the same row on two different cards is one link for each
-  assert.equal(learnTies([{ cardId: 3, accountId: 6, txnId: 1 }, { cardId: 3, accountId: 6, txnId: 2 }, { cardId: 4, accountId: 6, txnId: 1 }, { cardId: 4, accountId: 6, txnId: 1 }], none).length, 1);
+  const t = learnTies([{ cardId: 3, accountId: 6, txnId: 1 }, { cardId: 3, accountId: 6, txnId: 2 }, { cardId: 4, accountId: 6, txnId: 1 }, { cardId: 4, accountId: 6, txnId: 1 }, { cardId: 4, accountId: 6, txnId: 3 }], none);
+  assert.deepEqual(t.map(x => [x.cardId, x.links]), [[3, 2], [4, 2]]); // card 4: rows 1 and 3 (a dedupe keyed by row alone would give it 1)
+});
+
+test('one order linked to two bank rows is not a pattern: two distinct orders and two distinct rows are needed', () => {
+  assert.deepEqual(learnTies(LT(3, 6, [[1, 50], [2, 50]]), none), []); // one order, two rows
+  assert.deepEqual(learnTies(LT(3, 6, [[1, 50], [1, 51]]), none), []); // one row (a split), two orders
+  assert.deepEqual(learnTies(LT(3, 6, [[1, 50], [2, 51]]), none).map(x => x.links), [2]);
+});
+
+test('linkCardOk: same last 4 on another card record is the same physical card; otherwise still refused', () => {
+  const four = new Set(['1111', '2222']);
+  assert.equal(linkCardOk({ id: 6, creditCardId: 1, last4: '1111' }, 3, [], four), true);
+  assert.equal(linkCardOk({ id: 6, creditCardId: 1, last4: '9999' }, 3, [], four), false);
+  assert.equal(linkCardOk({ id: 6, creditCardId: 1, last4: null }, 3, [], four), false); // no last 4: the old rule
+  assert.equal(linkCardOk({ id: 6, creditCardId: 1 }, 3, [], four), false);
+  assert.equal(linkCardOk({ id: 6, creditCardId: 1, last4: '1111' }, 3, [], new Set()), false);
+  assert.equal(linkCardOk({ id: 6, creditCardId: null, last4: null }, 3, [], four), true);
 });
 
 test('a removal persists: add then un-add leaves the learned tie removed', () => {

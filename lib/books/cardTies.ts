@@ -7,27 +7,30 @@ export const MIN_LINKS = 2;
 export const TIES_SETTING = 'bank_card_ties';
 
 /** One user-confirmed order_charge link: an order on `cardId` linked to a bank row of `accountId`. */
-/** `txnId` is the bank row: a split row links several orders but is one confirmation. */
-export type TieLink = { cardId: number; accountId: number; txnId?: number };
+/** `txnId` is the bank row (a split row links several orders but is one confirmation); `refId` is the order. */
+export type TieLink = { cardId: number; accountId: number; txnId?: number; refId?: number };
 export type Tie = { cardId: number; accountId: number; links: number; source: 'learned' | 'manual' };
 /** Owner overrides: `remove` hides a learned tie for a card; `add` forces a card onto an account. */
 export type TieOverrides = { remove: number[]; add: { cardId: number; accountId: number }[] };
 
 /** Cards that already have a bank account of their own; they are never tied. */
 export function learnTies(links: readonly TieLink[], ownCardIds: ReadonlySet<number>): Tie[] {
-  const per = new Map<number, Map<number, number>>(); // card -> account -> links
-  const counted = new Set<string>();
+  // card -> account -> the distinct bank rows and distinct orders confirmed; a link missing its id counts as its own.
+  const per = new Map<number, Map<number, { txns: Set<string>; orders: Set<string> }>>();
+  let anon = 0;
   for (const l of links) {
     if (ownCardIds.has(l.cardId)) continue;
-    if (l.txnId != null) { const k = `${l.txnId}|${l.cardId}`; if (counted.has(k)) continue; counted.add(k); }
     const m = per.get(l.cardId) ?? per.set(l.cardId, new Map()).get(l.cardId)!;
-    m.set(l.accountId, (m.get(l.accountId) ?? 0) + 1);
+    const e = m.get(l.accountId) ?? m.set(l.accountId, { txns: new Set(), orders: new Set() }).get(l.accountId)!;
+    e.txns.add(l.txnId != null ? `t${l.txnId}` : `x${anon++}`);
+    e.orders.add(l.refId != null ? `o${l.refId}` : `y${anon++}`);
   }
   const out: Tie[] = [];
   for (const [cardId, m] of per) {
     if (m.size !== 1) continue; // confirmed links on two accounts: not one card account
-    const [accountId, n] = [...m][0];
-    if (n >= MIN_LINKS) out.push({ cardId, accountId, links: n, source: 'learned' });
+    const [accountId, e] = [...m][0];
+    // one order hand-linked to two rows (or one row to one order twice) is one confirmation, not a pattern
+    if (e.txns.size >= MIN_LINKS && e.orders.size >= MIN_LINKS) out.push({ cardId, accountId, links: e.txns.size, source: 'learned' });
   }
   return out.sort((a, b) => a.cardId - b.cardId);
 }
@@ -87,8 +90,16 @@ export function applyTieAction(o: TieOverrides, action: TieAction, cardId: numbe
   }
 }
 
-/** A manual link of an order on `orderCardId` to a row of this account: the account's own card, or a card tied to it. */
-export function linkCardOk(account: { id: number; creditCardId: number | null }, orderCardId: number | null, ties: readonly Pick<Tie, 'cardId' | 'accountId'>[]): boolean {
+/**
+ * A manual link of an order on `orderCardId` to a row of this account: the account's own card, a card tied to it, or (as the
+ * matcher's sameCard does) any card record whose last-4 set holds the account's last 4 (one physical card kept as several
+ * records). orderCardLast4s: the order card's last4 plus its lastFours.
+ */
+export function linkCardOk(
+  account: { id: number; creditCardId: number | null; last4?: string | null }, orderCardId: number | null, ties: readonly Pick<Tie, 'cardId' | 'accountId'>[],
+  orderCardLast4s: ReadonlySet<string> = new Set(),
+): boolean {
   return account.creditCardId == null || orderCardId == null || account.creditCardId === orderCardId
-    || ties.some(t => t.cardId === orderCardId && t.accountId === account.id);
+    || ties.some(t => t.cardId === orderCardId && t.accountId === account.id)
+    || (!!account.last4 && orderCardLast4s.has(account.last4));
 }

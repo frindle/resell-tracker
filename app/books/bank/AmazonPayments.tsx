@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../ui';
 
 type Status = { at: string; reason: string | null; rows: number } | null;
-type Result = { rows: number; added: number; skipped: number; reason: string | null };
+type Result = { rows: number; added: number; skipped: number; unsigned?: number; reason: string | null };
 const REASONS: Record<string, string> = {
   checkpoint: 'Amazon showed a verification page, nothing stored', 'sign-in': 'that is a sign-in page, nothing stored',
   'no-rows': 'no readable charge rows found', layout: 'the page layout was not recognized (order number or amount before the card), nothing kept',
@@ -37,7 +37,7 @@ export default function AmazonPayments({ onChanged }: { onChanged: () => void })
           <input type="file" accept=".html,.htm,text/html" onChange={async e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) await send(await f.text()); }} /></label>
       </div>
       {err && <div className="text-xs text-red-400">{err}</div>}
-      {res && <div className="text-xs text-gray-300">{res.reason ? (REASONS[res.reason] ?? res.reason) : `${res.rows} row${res.rows === 1 ? '' : 's'} read, ${res.added} new, ${res.rows - res.added} already stored`}{res.skipped ? `, ${res.skipped} skipped (a charge naming several orders or no date)` : ''}</div>}
+      {res && <div className="text-xs text-gray-300">{res.reason ? (REASONS[res.reason] ?? res.reason) : `${res.rows} row${res.rows === 1 ? '' : 's'} read, ${res.added} new, ${res.rows - res.added} already stored`}{res.skipped ? `, ${res.skipped} skipped (a charge naming several orders or no date)` : ''}{res.unsigned ? `, ${res.unsigned} skipped because the amount had no +/- sign` : ''}</div>}
       {info && <div className="text-xs text-gray-500">{info.stored} charge row{info.stored === 1 ? '' : 's'} stored. {info.status ? `Last capture ${new Date(info.status.at).toLocaleString()}: ${info.status.rows} row${info.status.rows === 1 ? '' : 's'}${info.status.reason ? ` (${info.status.reason})` : ''}.` : 'Nothing captured yet.'}</div>}
     </details>
   );

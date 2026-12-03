@@ -46,13 +46,13 @@ test('a heading without a year is the latest such day not after now', () => {
 
 test('a checkpoint page gives no rows and the reason checkpoint, even with order text on it', () => {
   const html = page(`<h4>Enter the characters you see below</h4><div>Sorry, we just need to make sure you're not a robot.</div><div>November 20, 2026</div>${row('1111', '-$40.00', '111-0000000-0000001')}`);
-  assert.deepEqual(parseAmazonPayments(html, NOW), { rows: [], reason: 'checkpoint', skipped: 0 });
+  assert.deepEqual(parseAmazonPayments(html, NOW), { rows: [], reason: 'checkpoint', skipped: 0, unsigned: 0 });
   assert.equal(parseAmazonPayments('<form action="/errors/validateCaptcha"></form>', NOW).reason, 'checkpoint');
 });
 
 test('a sign-in page gives no rows and the reason sign-in; the navbar form of a signed-in page does not', () => {
   const login = '<html><body><input id="ap_email" name="email"><input id="ap_password"></body></html>';
-  assert.deepEqual(parseAmazonPayments(login, NOW), { rows: [], reason: 'sign-in', skipped: 0 });
+  assert.deepEqual(parseAmazonPayments(login, NOW), { rows: [], reason: 'sign-in', skipped: 0, unsigned: 0 });
   const ok = parseAmazonPayments(page(`<div>November 20, 2026</div>${row('1111', '-$40.00', '111-0000000-0000001')}`), NOW);
   assert.equal(ok.rows.length, 1);
 });
@@ -169,7 +169,8 @@ test('refund: the word alone (minus sign), the plus sign alone, and neither (ski
   assert.equal(one('-$9.00').rows[0].status, 'charged');
   assert.equal(one('−$9.00').rows[0].status, 'charged');
   const none = one('$9.00');
-  assert.deepEqual([none.rows.length, none.skipped], [0, 1]);
+  assert.deepEqual([none.rows.length, none.skipped, none.unsigned], [0, 0, 1]);
+  assert.equal(none.reason, 'no-rows'); // an all-unsigned paste: the UI names the missing sign, not "several orders or no date"
 });
 
 test('CRLF and lone CR line ends and no-break, figure and narrow no-break spaces are normalised', () => {

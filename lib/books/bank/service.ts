@@ -39,8 +39,8 @@ import { loadPayoutOrders, loadGroupPayments } from './payoutOrders.ts';
 import { learnAlias, loadAliases, listAliases, setAlias } from './payouts.ts';
 import { shortNote, parseShort } from '../payoutReview.ts';
 import type { BankAcctIn, BankTxnIn, FeedError } from './types.ts';
-import { loadTies } from '../cardTiesLoad.ts';
-import { withTies, linkCardOk } from '../cardTies.ts';
+import { loadTies, orderCardOkForAccount } from '../cardTiesLoad.ts';
+import { withTies } from '../cardTies.ts';
 
 const REQ_LOG_KEY = 'bank.simplefin.requests';
 
@@ -815,7 +815,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
       if (t.amountCents < 0) {
         const o = await findOrder(userId, act);
         if (o.cancelled) throw new HttpError(409, 'that order is cancelled');
-        if (!linkCardOk({ id: t.bankAccountId, creditCardId: t.account.creditCardId }, o.cardId, await loadTies(userId))) {
+        if (!await orderCardOkForAccount(userId, t.bankAccountId, o.cardId)) {
           throw new HttpError(409, "that order is on a different card; change the order's card first");
         }
         await assertOrderOpen(userId, o.id);
@@ -926,7 +926,7 @@ async function splitRow(userId: number, t: { id: number; bankAccountId: number; 
     else if (!credit) {
       const o = await findOrder(userId, p);
       if (o.cancelled) throw new HttpError(409, `order #${o.id} is cancelled`);
-      if (!linkCardOk({ id: t.bankAccountId, creditCardId: t.account.creditCardId }, o.cardId, await loadTies(userId))) throw new HttpError(409, `order #${o.id} is on a different card; change the order's card first`);
+      if (!await orderCardOkForAccount(userId, t.bankAccountId, o.cardId)) throw new HttpError(409, `order #${o.id} is on a different card; change the order's card first`);
       await assertOrderOpen(userId, o.id);
       orderLinks.push({ refId: o.id, amountCents: p.cents });
     } else {

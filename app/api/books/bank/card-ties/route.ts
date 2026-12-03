@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   return withBooks(async userId => {
     const [{ learned, ownCardIds }, o] = await Promise.all([loadLearned(userId), loadOverrides(userId)]);
-    return Response.json({ ties: effectiveTies(learned, o, ownCardIds), removed: o.remove.filter(c => learned.some(t => t.cardId === c)) });
+    return Response.json({ ties: effectiveTies(learned, o, ownCardIds), removed: learned.filter(t => o.remove.includes(t.cardId)).map(t => ({ cardId: t.cardId, accountId: t.accountId })) });
   });
 }
 

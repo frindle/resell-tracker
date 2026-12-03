@@ -57,3 +57,19 @@ test('split charges link to their order; ambiguous, late and manual rows are lef
   await svc.runMatching(userId);
   assert.equal(await prisma.bankMatch.count({ where: { userId } }), before);
 });
+
+test('a same-amount digital (D01) charge on the same card keeps a tracked order charge from auto-linking', async () => {
+  const userId = (await prisma.user.create({ data: { name: 'amzpay-d01' } })).id;
+  const acct = await prisma.bankAccount.create({ data: { userId, provider: 'ofx', providerAccountId: 'ofx:d1', name: 'Card', last4: '1111' } });
+  await prisma.order.create({ data: { userId, platform: 'Amazon', orderNumber: '111-0000000-0000009', orderDate: new Date('2026-11-18T20:00:00Z'), cost: 25 } });
+  const row = await prisma.bankTransaction.create({ data: { userId, bankAccountId: acct.id, providerTxnId: 'd1', source: 'ofx', postedDate: '2026-11-21', amountCents: -2500, description: 'AMAZON MKTPLACE PMTS' } });
+  const c = (orderNumber: string) => ({ userId, orderNumber, chargedAt: '2026-11-20', amountCents: 2500, cardLast4: '1111', status: 'charged' });
+  await prisma.amazonCharge.create({ data: c('111-0000000-0000009') });
+  await svc.runMatching(userId);
+  assert.equal(await prisma.bankMatch.count({ where: { userId, txnId: row.id } }), 1); // alone: linked
+  await prisma.bankMatch.deleteMany({ where: { userId } });
+  await prisma.bankTransaction.update({ where: { id: row.id }, data: { matchStatus: 'unmatched' } });
+  await prisma.amazonCharge.create({ data: c('D01-0000000-0000001') }); // digital order, not a tracked order
+  await svc.runMatching(userId);
+  assert.equal(await prisma.bankMatch.count({ where: { userId, txnId: row.id, matchedBy: 'auto:amazon_payment' } }), 0); // two charges fit: ambiguous
+});
