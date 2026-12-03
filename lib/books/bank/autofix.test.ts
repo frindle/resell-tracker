@@ -1,7 +1,7 @@
 // Pure tests for the auto-fixes in autofix.ts and the match.ts pieces they use. Made-up data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, cardPaymentPicks, saysPayment, precedentPlan, normDesc, type SwapInput, type PrecedentRow, type PastTransfer } from './autofix.ts';
+import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, cardPaymentPicks, saysPayment, notCardPayment, precedentPlan, normDesc, type SwapInput, type PrecedentRow, type PastTransfer } from './autofix.ts';
 import { uniqueTransferPairs, suggestTransfers, ruleMatches, type MatchTxn, type MatchOrder, type MatchAccount, type MatchRuleIn, type Suggestion } from '../match.ts';
 
 let nid = 500;
@@ -113,8 +113,8 @@ const cpAccounts: MatchAccount[] = [
   { id: 6, last4: '6666', creditCardId: 16 }, { id: 7, last4: '7777', creditCardId: 17 }, { id: 8, last4: null, creditCardId: 16 },
 ];
 const cpNames = new Map<number, string[]>([[4, ['Zephyr (4444)', 'Zephyr Rewards']], [5, ['Orbit Store Card', '']], [6, ['Nimbus Gold', '']], [7, ['Nimbus Platinum', '']], [8, ['Nimbus Gold', '']]]);
-const cpPick = (txns: MatchTxn[], history: PastTransfer[] = [], noRule = new Set<number>()) =>
-  cardPaymentPicks(txns, cpAccounts, history, noRule, cpNames).map(p => [p.aId, p.bId]);
+const cpPick = (txns: MatchTxn[], history: PastTransfer[] = [], noRule = new Set<number>(), cardNames = new Map<number, string>()) =>
+  cardPaymentPicks(txns, cpAccounts, history, noRule, cpNames, cardNames).map(p => [p.aId, p.bId]);
 
 test('card payments: saysPayment reads pay words, not wallets', () => {
   assert.equal(saysPayment('MOBILE PAYMENT - THANK YOU'), true);
@@ -151,7 +151,13 @@ test('card payments: the debit names the card by a pay word and a word no other 
   assert.deepEqual(cpPick([{ ...d, description: 'TO ZEPHYR CARD' }, c]), []);
   // last four, on either side
   assert.deepEqual(cpPick([{ ...d, description: 'TO CARD 4444' }, c]), [[1, 2]]);
-  assert.deepEqual(cpPick([{ ...d, description: 'TO CARD' }, { ...c, description: 'PAYMENT FROM 2222' }]), [[1, 2]]);
+  assert.deepEqual(cpPick([{ ...d, description: 'ONLINE PMT' }, { ...c, description: 'PAYMENT FROM 2222' }]), [[1, 2]]);
+  // the card naming the bank vouches only for a debit that says payment and is not a person-to-person one
+  for (const text of ['TO CARD', 'ZELLE PAYMENT TO FRIEND'])
+    assert.deepEqual(cpPick([{ ...d, description: text }, { ...c, description: 'PAYMENT FROM CHK 2222' }]), [], text);
+  // the same in the transfer step, where the pair is unique
+  const step1 = (dd: string) => { const t = [{ ...d, description: dd }, { ...c, description: 'PAYMENT FROM CHK 2222' }]; return transferAutoPicks(uniqueTransferPairs(t, cpAccounts), t, cpAccounts, [], new Set()).length; };
+  assert.deepEqual([step1('ONLINE PMT'), step1('TO CARD'), step1('ZELLE PAYMENT TO FRIEND')], [1, 0, 0]);
   // a store card named after a shop: a purchase there is not its payment, and neither is an unnamed payment
   const buy = tx({ id: 3, accountId: 2, amountCents: -6420, postedDate: '2027-03-01', description: 'ORBIT.COM*AB1CD2 ORBIT.COM/BILL' });
   const real = tx({ id: 4, accountId: 3, amountCents: -6420, postedDate: '2027-03-02', description: 'SYNCB ONLINE PMT' });
@@ -186,6 +192,42 @@ test('card payments: learned from the debit text the user linked, from any bank 
   assert.deepEqual(cpPick([{ ...d, description: 'ACH OTHER' }, c, toSav], past), []);
 });
 
+test('card payments: a word shared with a card that has no account here is no one card\'s own', () => {
+  const d = tx({ id: 1, accountId: 2, amountCents: -50000, postedDate: '2027-03-02', description: 'ZEPHYR EPAYMENT' });
+  const c = tx({ id: 2, accountId: 4, amountCents: 50000, postedDate: '2027-03-03', description: 'PAYMENT THANK YOU' });
+  assert.deepEqual(cpPick([d, c], [], new Set(), new Map([[14, 'Zephyr Ruby']])), [[1, 2]]);
+  const two = new Map([[14, 'Zephyr Ruby'], [18, 'Zephyr Opal']]);
+  assert.deepEqual(cpPick([d, c], [], new Set(), two), []);
+  assert.deepEqual(cpPick([{ ...d, description: 'ZEPHYR RUBY EPAYMENT' }, c], [], new Set(), two), [[1, 2]]);
+});
+
+test('card payments: a number that reads as the date is not a last four', () => {
+  const acc: MatchAccount[] = [{ id: 2, last4: '2222', creditCardId: null }, { id: 9, last4: '0302', creditCardId: 19 }, { id: 10, last4: '2027', creditCardId: 20 }];
+  const pick = (t: MatchTxn[]) => cardPaymentPicks(t, acc, [], new Set(), new Map()).map(p => [p.aId, p.bId]);
+  const buy = tx({ id: 1, accountId: 2, amountCents: -2500, postedDate: '2027-03-03', description: 'CHECKCARD 0302 CORNER SHOP' });
+  const c = tx({ id: 2, accountId: 9, amountCents: 2500, postedDate: '2027-03-04', description: 'PAYMENT THANK YOU' });
+  assert.deepEqual(pick([buy, c]), []);
+  assert.deepEqual(transferAutoPicks(uniqueTransferPairs([buy, c], acc), [buy, c], acc, [], new Set()), []);
+  // the same number well away from the date is the account
+  assert.deepEqual(pick([{ ...buy, description: 'TO CARD 0302', postedDate: '2027-06-20' }, { ...c, postedDate: '2027-06-21' }]), [[1, 2]]);
+  // the row's year
+  assert.deepEqual(pick([{ ...buy, description: 'CARD PMT 2027' }, { ...c, accountId: 10 }]), []);
+});
+
+test('card payments: person-to-person, wallet and loan debits never link by card name or last four', () => {
+  assert.equal(notCardPayment('ZELLE PAYMENT TO FRIEND'), true);
+  assert.equal(notCardPayment('CASH APP*FRIEND'), true);
+  assert.equal(notCardPayment('ZEPHYR AUTO LOAN PMT'), true);
+  assert.equal(notCardPayment('ZEPHYR EPAYMENT'), false);
+  const c = tx({ id: 2, accountId: 4, amountCents: 30000, postedDate: '2027-03-03', description: 'PAYMENT THANK YOU' });
+  for (const text of ['ZEPHYR AUTO LOAN PMT', 'VENMO PAYMENT ZEPHYR 1029384756', 'ZEPHYR MORTGAGE PAYMENT', 'ZELLE PAYMENT 4444'])
+    assert.deepEqual(cpPick([tx({ id: 1, accountId: 2, amountCents: -30000, postedDate: '2027-03-02', description: text }), c]), [], text);
+  // nor in the transfer step
+  const z = [tx({ id: 3, accountId: 2, amountCents: -30000, postedDate: '2027-03-02', description: 'ZELLE PAYMENT 4444' }), c];
+  assert.deepEqual(transferAutoPicks(uniqueTransferPairs(z, cpAccounts), z, cpAccounts, [], new Set()), []);
+  assert.equal(transferAutoPicks(uniqueTransferPairs([{ ...z[0], description: 'CARD PMT 4444' }, c], cpAccounts), [{ ...z[0], description: 'CARD PMT 4444' }, c], cpAccounts, [], new Set()).length, 1);
+});
+
 test('card payments: credit text matching a past link says nothing about the debit', () => {
   // the user once linked checking 2 to card 4 with the credit text "PAYMENT THANK YOU"
   const past: PastTransfer[] = [{ debitAccountId: 2, creditAccountId: 4, debitDesc: 'ONLINE PMT ZEPHYR', creditDesc: 'PAYMENT THANK YOU' }];
@@ -194,6 +236,15 @@ test('card payments: credit text matching a past link says nothing about the deb
   const c = tx({ id: 3, accountId: 4, amountCents: 35000, postedDate: '2027-03-02', description: 'PAYMENT THANK YOU' });
   assert.deepEqual(cpPick([loan, real, c], past), []);
   assert.deepEqual(cpPick([loan, c], past), []);
+  // nor in the transfer step, where the pair is unique
+  assert.deepEqual(transferAutoPicks(uniqueTransferPairs([loan, c], cpAccounts), [loan, c], cpAccounts, past, new Set()), []);
+  // the debit text the user linked still counts there
+  const same = { ...loan, description: 'ONLINE PMT ZEPHYR' };
+  assert.equal(transferAutoPicks(uniqueTransferPairs([same, c], cpAccounts), [same, c], cpAccounts, past, new Set()).length, 1);
+  // between two bank accounts the credit text still counts
+  const bank: PastTransfer[] = [{ debitAccountId: 2, creditAccountId: 3, debitDesc: 'X', creditDesc: 'DEPOSIT FROM CHK' }];
+  const d2 = tx({ id: 4, accountId: 2, amountCents: -1500, postedDate: '2027-03-01', description: 'ONLINE XFER' }), c2 = tx({ id: 5, accountId: 3, amountCents: 1500, postedDate: '2027-03-01', description: 'DEPOSIT FROM CHK' });
+  assert.equal(transferAutoPicks(uniqueTransferPairs([d2, c2], cpAccounts), [d2, c2], cpAccounts, bank, new Set()).length, 1);
 });
 
 // ---- Personal by precedent ----

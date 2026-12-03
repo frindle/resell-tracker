@@ -8,8 +8,8 @@
 //  - precedentPlan: Personal, like rows the user already marked Personal.
 
 import {
-  expectedChargeCents, inChargeWindow, orderCovered, orderNumberHit, remainingChargeCents, retailerHit, REWARDS_REDEMPTION,
-  transferCandidates, type MatchAccount, type MatchOrder, type MatchTxn, type Suggestion, type TransferPair,
+  dayDiff, expectedChargeCents, inChargeWindow, orderCovered, orderNumberHit, remainingChargeCents, retailerHit, REWARDS_REDEMPTION,
+  TRANSFER_DAYS, transferCandidates, type MatchAccount, type MatchOrder, type MatchTxn, type Suggestion, type TransferPair,
 } from '../match.ts';
 import { nameWords } from './cardPayments.ts';
 
@@ -105,14 +105,35 @@ export function rewardsAutoPick(sg: Suggestion | undefined, description: string)
 /** An earlier transfer the user linked (by hand or by a rule): the debit and credit rows' accounts and descriptions. */
 export type PastTransfer = { debitAccountId: number; creditAccountId: number; debitDesc: string; creditDesc: string };
 
-/** A description carries the other account's last four. */
-function namesAccount(description: string, other: MatchAccount | undefined): boolean {
-  return !!other?.last4 && ((description.match(/(?<!\d)\d{4}(?!\d)/g) ?? []) as string[]).includes(other.last4);
+/** A 4-digit number that reads as the row's date: its year, or a month and day within TRANSFER_DAYS of when it posted. */
+function dateLike(n: string, postedDate: string): boolean {
+  const y = Number(postedDate.slice(0, 4));
+  if (Number(n) === y) return true;
+  return [y - 1, y, y + 1].some(yy => {
+    const iso = `${yy}-${n.slice(0, 2)}-${n.slice(2)}`, t = Date.parse(`${iso}T00:00:00Z`);
+    return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === iso && Math.abs(dayDiff(postedDate, iso)) <= TRANSFER_DAYS;
+  });
 }
+
+/** A description carries the other account's last four ("CHECKCARD 0302" on March 3 is a date, not account 0302). */
+function namesAccount(t: MatchTxn, other: MatchAccount | undefined): boolean {
+  return !!other?.last4 && ((t.description.match(/(?<!\d)\d{4}(?!\d)/g) ?? []) as string[]).some(n => n === other.last4 && !dateLike(n, t.postedDate));
+}
+
+/** Words that make a debit something other than a card payment whatever else it says: person-to-person, wallets, loans. */
+const NOT_CARD_PAY = new Set(['zelle', 'venmo', 'paypal', 'cashapp', 'popmoney', 'loan', 'loans', 'mortgage', 'mtg', 'heloc', 'lease']);
+const NOT_CARD_PAY_PAIRS = ['cash app', 'apple cash'];
+export const notCardPayment = (description: string) => {
+  const n = normDesc(description);
+  return n.split(' ').some(w => NOT_CARD_PAY.has(w)) || NOT_CARD_PAY_PAIRS.some(p => ` ${n} `.includes(` ${p} `));
+};
 
 /**
  * Of the transfer pairs unique both ways, the known ones: a description names the other row's account by its last four, or the
- * user already linked a transfer between these two accounts, same direction, with equal normalized debit or credit text.
+ * user already linked a transfer between these two accounts, same direction, with equal normalized debit or credit text. When
+ * the credit is on a card, only evidence about the debit counts: the card's text ("PAYMENT THANK YOU") is the same whoever
+ * paid it, so it never vouches for the debit, and the card naming the bank's last four needs a debit that says payment and is
+ * not a person-to-person, wallet or loan payment.
  */
 export function transferAutoPicks(pairs: TransferPair[], txns: MatchTxn[], accounts: MatchAccount[], history: PastTransfer[], noRule: Set<number>): TransferPair[] {
   const byId = new Map(txns.map(t => [t.id, t]));
@@ -120,9 +141,11 @@ export function transferAutoPicks(pairs: TransferPair[], txns: MatchTxn[], accou
     const d = byId.get(p.aId), c = byId.get(p.bId);
     if (!d || !c || noRule.has(d.id) || noRule.has(c.id) || d.matchStatus === 'matched' || c.matchStatus === 'matched') return false;
     const da = accounts.find(a => a.id === d.accountId), ca = accounts.find(a => a.id === c.accountId);
-    if (namesAccount(d.description, ca) || namesAccount(c.description, da)) return true;
+    const toCard = ca?.creditCardId != null, other = toCard && notCardPayment(d.description);
+    if (namesAccount(d, ca) && !other) return true;
+    if (namesAccount(c, da) && (!toCard || (saysPayment(d.description) && !other))) return true;
     const dn = normDesc(d.description), cn = normDesc(c.description);
-    return history.some(h => h.debitAccountId === d.accountId && h.creditAccountId === c.accountId && (normDesc(h.debitDesc) === dn || normDesc(h.creditDesc) === cn));
+    return history.some(h => h.debitAccountId === d.accountId && h.creditAccountId === c.accountId && (normDesc(h.debitDesc) === dn || (!toCard && normDesc(h.creditDesc) === cn)));
   });
 }
 
@@ -133,15 +156,18 @@ export const saysPayment = (description: string) => normDesc(description).split(
 
 /**
  * Card payments the unique-and-known step cannot settle: a debit on a bank account paying a credit on a card account whose
- * description says payment. `txns` are the open rows; `names`: each card account's names (its bank name, its card's name).
+ * description says payment. `txns` are the open rows; `names`: each card account's names (its bank name, its card's name);
+ * `cardNames`: every card's name by card id, those with no account here included, so a word two cards share is no one's own.
  * A pair links only when it is known and is the only known candidate of both rows, and the debit has no candidate on a bank
  * account (it could be a plain transfer). Known, from evidence about the debit or the pair, never the credit's text alone:
- *  - a description names the other row's account by its last four;
+ *  - the debit names the card account by its last four (not a number that reads as the date);
+ *  - the card names the bank account by its last four, and the debit says payment;
  *  - the debit says payment and carries a word of this card's names that no other card's names have ("BILT", not "AMEX" when
  *    there are two Amex cards), and no such word of another card;
  *  - the user linked a debit with this same text before, from any bank account, and only ever to this card.
+ * The first three never count for a person-to-person, wallet or loan debit ("ZELLE PAYMENT", "ZEPHYR AUTO LOAN PMT").
  */
-export function cardPaymentPicks(txns: MatchTxn[], accounts: MatchAccount[], history: PastTransfer[], noRule: Set<number>, names: Map<number, string[]>): TransferPair[] {
+export function cardPaymentPicks(txns: MatchTxn[], accounts: MatchAccount[], history: PastTransfer[], noRule: Set<number>, names: Map<number, string[]>, cardNames: Map<number, string> = new Map()): TransferPair[] {
   const byId = new Map(txns.map(t => [t.id, t]));
   const acct = new Map(accounts.map(a => [a.id, a]));
   const isCard = (id: number) => acct.get(id)?.creditCardId != null;
@@ -154,13 +180,21 @@ export function cardPaymentPicks(txns: MatchTxn[], accounts: MatchAccount[], his
     for (const x of nameWords(ns)) w.add(x);
     words.set(k, w);
   }
+  for (const [cid, n] of cardNames) {
+    const k = `card:${cid}`, w = words.get(k) ?? new Set<string>();
+    for (const x of nameWords([n])) w.add(x);
+    words.set(k, w);
+  }
   const own = new Map([...words].map(([k, w]) => [k, new Set([...w].filter(x => ![...words].some(([k2, w2]) => k2 !== k && w2.has(x))))]));
   const known = (d: MatchTxn, c: MatchTxn) => {
     if (!isCard(c.accountId) || isCard(d.accountId) || !saysPayment(c.description)) return false;
-    if (namesAccount(d.description, acct.get(c.accountId)) || namesAccount(c.description, acct.get(d.accountId))) return true;
     const dn = normDesc(d.description), toks = new Set(dn.split(' ')), key = cardKey(c.accountId);
-    const hasOwn = (k: string) => [...(own.get(k) ?? [])].some(w => toks.has(w));
-    if (saysPayment(d.description) && hasOwn(key) && ![...own.keys()].some(k => k !== key && hasOwn(k))) return true;
+    if (!notCardPayment(d.description)) {
+      if (namesAccount(d, acct.get(c.accountId))) return true;
+      if (saysPayment(d.description) && namesAccount(c, acct.get(d.accountId))) return true;
+      const hasOwn = (k: string) => [...(own.get(k) ?? [])].some(w => toks.has(w));
+      if (saysPayment(d.description) && hasOwn(key) && ![...own.keys()].some(k => k !== key && hasOwn(k))) return true;
+    }
     if (!/[a-z]{3}/.test(dn)) return false;
     const to = new Set(history.filter(h => !isCard(h.debitAccountId) && normDesc(h.debitDesc) === dn).map(h => cardKey(h.creditAccountId)));
     return to.size === 1 && to.has(key);

@@ -598,7 +598,7 @@ async function runMatchingInner(userId: number) {
       const cardName = new Map(cardRows.map(c => [c.id, c.name]));
       const names = new Map(nameRows.map(a => [a.id, [a.name, cardName.get(a.creditCardId!) ?? '']]));
       const free = (id: number) => { const k = sug.get(id)?.kind; return k === undefined || k === 'transfer'; };
-      for (const p of cardPaymentPicks(openRows, accts as MatchAccount[], history, noRule, names)) {
+      for (const p of cardPaymentPicks(openRows, accts as MatchAccount[], history, noRule, names, cardName)) {
         const a = hitTxn.get(p.aId), b = hitTxn.get(p.bId);
         if (!a || !b || ruled.has(a.id) || ruled.has(b.id) || !free(a.id) || !free(b.id) || cardSideIds.has(a.id) || cardSideIds.has(b.id)) continue;
         const abs = Math.abs(a.amountCents);
