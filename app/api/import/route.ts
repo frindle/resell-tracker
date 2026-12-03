@@ -193,6 +193,7 @@ async function importOrders(req: NextRequest) {
       notes: true,
       orderedAt: true,
       orderDate: true,
+      noRushBonusPercent: true,
     },
   });
   // When a number is on two orders (a cancelled one and a live one), the live one, then the newest, takes the row.
