@@ -342,3 +342,39 @@ test('a Darkbloom charge from before go-live that is refunded after go-live nets
   assert.equal([...net.values()].reduce((x, v) => x + v, 0), 0);
   assert.equal(es.filter(e => e.sourceKey === `bank:${credit.id}:opening`).length, 1);
 });
+
+test('a refund on a card record with the same last 4 (alias card) links, for a return and for a cancelled order', async () => {
+  const w = await world();
+  const alias = await prisma.creditCard.create({ data: { userId: w.user, name: 'Same Card Old Record', last4: '7316' } });
+  await prisma.bankAccount.updateMany({ where: { userId: w.user }, data: { last4: '7316' } });
+  const o = await w.order({ cardId: alias.id });
+  const c = await w.row(-5000, '2027-02-03', 'ACME STORE PURCHASE');
+  await w.link(c.id, 'order_charge', o.id, 5000);
+  const credit = await w.row(5000, '2027-02-20', 'ZZZ CREDIT');
+  await bank.applyMatchAction(w.user, credit.id, { action: 'link', orderId: o.id });
+  assert.deepEqual(await w.kinds(credit.id), ['order_cancel_refund']);
+  const o2 = await w.order({ cancelled: false, cardId: alias.id });
+  const ret = await prisma.orderReturn.create({ data: { orderId: o2.id, itemName: 'made up', status: 'refunded', refundAmount: 50, refundedAt: new Date('2027-02-08T20:00:00Z') } });
+  const credit2 = await w.row(5000, '2027-02-20', 'ACME STORE REFUND');
+  await bank.applyMatchAction(w.user, credit2.id, { action: 'link', orderId: o2.id, returnId: ret.id });
+  assert.deepEqual(await w.kinds(credit2.id), ['order_refund']);
+});
+
+test('Darkbloom: one charge before go-live and one after, both refunded, nets to zero on due to owner and clears opening equity once', async () => {
+  const { desiredBankEntries } = await import('../bankPostings.ts');
+  const es = desiredBankEntries({
+    rows: [
+      { id: 1, accountId: 1, postedDate: '2027-02-05', amountCents: -3000, pending: false, description: 'ACME A' },
+      { id: 2, accountId: 1, postedDate: '2027-02-12', amountCents: -3000, pending: false, description: 'ACME B' },
+      { id: 3, accountId: 1, postedDate: '2027-02-20', amountCents: 3000, pending: false, description: 'ACME REFUND 1' },
+      { id: 4, accountId: 1, postedDate: '2027-02-21', amountCents: 3000, pending: false, description: 'ACME REFUND 2' },
+    ],
+    links: [
+      { txnId: 1, kind: 'darkbloom_cost', refId: 7, amountCents: 3000 }, { txnId: 2, kind: 'darkbloom_cost', refId: 7, amountCents: 3000 },
+      { txnId: 3, kind: 'darkbloom_cost_refund', refId: 7, amountCents: 3000 }, { txnId: 4, kind: 'darkbloom_cost_refund', refId: 7, amountCents: 3000 },
+    ],
+    accounts: [{ id: 1, creditCardId: 1, ledgerAccountId: null }], orderDays: new Map([[7, '2027-02-01']]), goLive: '2027-02-10',
+  });
+  const sum = (a: string) => es.flatMap(e => e.lines).filter(l => l.account === a).reduce((x, l) => x + l.amountCents, 0);
+  assert.deepEqual({ due: sum('due_to_owner'), obe: sum('opening_balance_equity') }, { due: 0, obe: -3000 });
+});

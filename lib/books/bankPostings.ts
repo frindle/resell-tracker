@@ -81,6 +81,7 @@ export function desiredBankEntries(input: {
   const byTxn = new Map<number, BankLinkForBooks[]>();
   for (const l of input.links) (byTxn.get(l.txnId) ?? byTxn.set(l.txnId, []).get(l.txnId)!).push(l);
   const out: DesiredEntry[] = [];
+  const preUsed = new Map<number, number>();
 
   for (const row of [...input.rows].sort((a, b) => a.id - b.id)) {
     if (row.pending || row.postedDate < goLive) continue;
@@ -162,7 +163,8 @@ export function desiredBankEntries(input: {
         if (l.kind === 'darkbloom_cost_refund') {
           // The part of it that returns a charge made before go-live (never posted) clears opening balance equity, like a regular cancel refund.
           const preCharged = input.links.filter(x => x.kind === 'darkbloom_cost' && x.refId === l.refId && (rows.get(x.txnId)?.postedDate ?? goLive) < goLive).reduce((n, x) => n + x.amountCents, 0);
-          const pre = Math.min(l.amountCents, preCharged), rest = l.amountCents - pre;
+          const pre = Math.min(l.amountCents, preCharged - (preUsed.get(l.refId) ?? 0)), rest = l.amountCents - pre;
+          preUsed.set(l.refId, (preUsed.get(l.refId) ?? 0) + pre); // each pre-go-live charge clears opening equity once, across all the refunds of the order
           if (pre > 0) out.push({ sourceKey: `bank:${row.id}:opening`, date: row.postedDate, memo: `Refund of a Darkbloom cost from before go-live, ${row.description}`, source: 'bank', lines: [ln(ref, pre), ln('opening_balance_equity', -pre)] });
           if (rest > 0) out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Darkbloom cost refunded to this account, ${row.description}`, source: 'bank', lines: [ln(ref, rest), ln(MOVE_ACCOUNT.darkbloom_cost, -rest)] });
         } else if (l.kind === 'cashback') {

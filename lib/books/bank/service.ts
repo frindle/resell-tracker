@@ -842,14 +842,14 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         if (o?.cancelled && held.length) {
           const darkbloom = held.some(h => h.kind === 'darkbloom_cost');
           if (darkbloom && !isMapped(t.account)) throw new HttpError(409, 'this account is not in your books; map it first');
-          if (t.account.creditCardId != null && o.cardId != null && t.account.creditCardId !== o.cardId) throw new HttpError(409, "that order is on a different card; change the order's card first");
+          if (!await orderCardOkForAccount(userId, t.bankAccountId, o.cardId)) throw new HttpError(409, "that order is on a different card; change the order's card first");
           await assertCancelRefundRoom(userId, o.id, abs);
           await writeLinks(t.id, userId, [{ txnId: t.id, kind: cancelRefundKind(darkbloom), refId: o.id, amountCents: abs }], 'matched');
         } else if (o && await prisma.orderReturn.count({ where: { orderId: o.id } }) === 0) await linkSalePayment(userId, t, o);
         else {
           const returnId = act.returnId ?? await pickReturn(userId, o!.id, abs);
           const retOrder = await prisma.orderReturn.findFirst({ where: { id: returnId, order: { userId } }, select: { order: { select: { cardId: true } } } });
-          if (t.account.creditCardId != null && retOrder?.order.cardId != null && t.account.creditCardId !== retOrder.order.cardId) throw new HttpError(409, "that order is on a different card; change the order's card first");
+          if (retOrder && !await orderCardOkForAccount(userId, t.bankAccountId, retOrder.order.cardId)) throw new HttpError(409, "that order is on a different card; change the order's card first");
           await assertReturnRoom(userId, returnId, abs);
           await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_refund', refId: returnId, amountCents: abs }], 'matched');
         }
