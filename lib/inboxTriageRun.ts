@@ -1,5 +1,5 @@
 import { simpleParser } from 'mailparser';
-import type { Prisma } from '@prisma/client';
+import type { Prisma } from '@/app/generated/prisma/client';
 import { prisma, getSetting } from '@/lib/db';
 import { fetchCloudflareRawChecked, listCloudflareMessages, type CloudflareCreds, type ParsedCache } from '@/lib/emailCloudflare';
 import { htmlToText, plainTextWithMarkup } from '@/lib/emailParse';
