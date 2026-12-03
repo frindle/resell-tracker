@@ -125,52 +125,75 @@ test('card payments: saysPayment reads pay words, not wallets', () => {
   assert.equal(saysPayment('ACH ORBIT CORP'), false);
 });
 
-test('card payments: a unique pair links when both sides say payment, with no history', () => {
-  const d = tx({ id: 1, accountId: 2, amountCents: -12345, postedDate: '2027-03-02', description: 'ACH NIMBUS EPAYMENT' });
+test('card payments: a pair with nothing known about the debit is never linked, even when unique', () => {
+  const d = tx({ id: 1, accountId: 2, amountCents: -12345, postedDate: '2027-03-02', description: 'NIMBUS GOLD EPAYMENT' });
   const c = tx({ id: 2, accountId: 6, amountCents: 12345, postedDate: '2027-03-01', description: 'MOBILE PAYMENT THANK YOU' });
   assert.deepEqual(cpPick([d, c]), [[1, 2]]);
-  // the debit says nothing: not linked (it stays a suggestion)
-  assert.deepEqual(cpPick([{ ...d, description: 'ACH BIG BANK' }, c]), []);
+  // "NIMBUS" alone is on two cards; a bill or P2P payment; a debit naming another card: all left as suggestions
+  for (const text of ['ACH NIMBUS EPAYMENT', 'ZELLE PAYMENT TO FRIEND', 'ORBIT EPAYMENT', 'NIMBUS GOLD ORBIT EPAYMENT', 'ACH BIG BANK'])
+    assert.deepEqual(cpPick([{ ...d, description: text }, c]), [], text);
   // the card credit is not a payment (a refund): never
   assert.deepEqual(cpPick([d, { ...c, description: 'ORBIT RETAIL REFUND' }]), []);
   // a row the user unlinked by hand is left alone
   assert.deepEqual(cpPick([d, c], [], new Set([1])), []);
   // a credit on a bank account is not a card payment here (transferAutoPicks handles it)
   assert.deepEqual(cpPick([d, { ...c, accountId: 3 }]), []);
+  // the debit could be a plain transfer to a bank account the same week: not certain
+  const dep = tx({ id: 3, accountId: 3, amountCents: 12345, postedDate: '2027-03-02', description: 'DEPOSIT' });
+  assert.deepEqual(cpPick([d, c, dep]), []);
 });
 
-test('card payments: the debit names the card by a word no other card has', () => {
-  const d = tx({ id: 1, accountId: 2, amountCents: -5000, postedDate: '2027-03-02', description: 'TO ZEPHYR CARD' });
+test('card payments: the debit names the card by a pay word and a word no other card has, or by last four', () => {
+  const d = tx({ id: 1, accountId: 2, amountCents: -5000, postedDate: '2027-03-02', description: 'ZEPHYR ONLINE PMT' });
   const c = tx({ id: 2, accountId: 4, amountCents: 5000, postedDate: '2027-03-01', description: 'PAYMENT' });
   assert.deepEqual(cpPick([d, c]), [[1, 2]]);
-  // "NIMBUS" is on two cards: it names neither, and the debit says no pay word
-  const d2 = tx({ id: 3, accountId: 2, amountCents: -7000, postedDate: '2027-03-02', description: 'TO NIMBUS' });
-  const c2 = tx({ id: 4, accountId: 6, amountCents: 7000, postedDate: '2027-03-01', description: 'PAYMENT RECEIVED' });
-  assert.deepEqual(cpPick([d2, c2]), []);
+  // the card's word without a pay word could be a purchase
+  assert.deepEqual(cpPick([{ ...d, description: 'TO ZEPHYR CARD' }, c]), []);
+  // last four, on either side
+  assert.deepEqual(cpPick([{ ...d, description: 'TO CARD 4444' }, c]), [[1, 2]]);
+  assert.deepEqual(cpPick([{ ...d, description: 'TO CARD' }, { ...c, description: 'PAYMENT FROM 2222' }]), [[1, 2]]);
+  // a store card named after a shop: a purchase there is not its payment, and neither is an unnamed payment
+  const buy = tx({ id: 3, accountId: 2, amountCents: -6420, postedDate: '2027-03-01', description: 'ORBIT.COM*AB1CD2 ORBIT.COM/BILL' });
+  const real = tx({ id: 4, accountId: 3, amountCents: -6420, postedDate: '2027-03-02', description: 'SYNCB ONLINE PMT' });
+  const cO = tx({ id: 5, accountId: 5, amountCents: 6420, postedDate: '2027-03-02', description: 'PAYMENT - THANK YOU' });
+  assert.deepEqual(cpPick([buy, real, cO]), []);
 });
 
 test('card payments: the same amount to two cards the same week links each to its own card', () => {
-  const dZ = tx({ id: 1, accountId: 2, amountCents: -100000, postedDate: '2027-03-02', description: 'TO ZEPHYR CARD' });
-  const dO = tx({ id: 2, accountId: 2, amountCents: -100000, postedDate: '2027-03-03', description: 'ORBIT' });
+  const dZ = tx({ id: 1, accountId: 2, amountCents: -100000, postedDate: '2027-03-02', description: 'ZEPHYR EPAYMENT' });
+  const dO = tx({ id: 2, accountId: 2, amountCents: -100000, postedDate: '2027-03-03', description: 'ORBIT ONLINE PMT' });
   const cZ = tx({ id: 3, accountId: 4, amountCents: 100000, postedDate: '2027-03-02', description: 'PAYMENT' });
   const cO = tx({ id: 4, accountId: 5, amountCents: 100000, postedDate: '2027-03-02', description: 'ONETIMEPAYMENT' });
   assert.deepEqual(cpPick([dZ, dO, cZ, cO]).sort(), [[1, 3], [2, 4]]);
   // two debits that both name the same card: nothing to choose by, nothing linked
-  const dZ2 = tx({ id: 5, accountId: 3, amountCents: -100000, postedDate: '2027-03-01', description: 'TO ZEPHYR CARD' });
+  const dZ2 = tx({ id: 5, accountId: 3, amountCents: -100000, postedDate: '2027-03-01', description: 'ZEPHYR EPAYMENT' });
   assert.deepEqual(cpPick([dZ, dZ2, cZ]), []);
 });
 
-test('card payments: learned from the user, from any bank account, for the same card', () => {
+test('card payments: learned from the debit text the user linked, from any bank account, to this card only', () => {
   const past: PastTransfer[] = [{ debitAccountId: 3, creditAccountId: 8, debitDesc: 'ACH BIG BANK 1', creditDesc: 'ONLINE PAYMENT' }];
   const d = tx({ id: 1, accountId: 2, amountCents: -9000, postedDate: '2027-03-02', description: 'ACH BIG BANK 2' });
   const c = tx({ id: 2, accountId: 6, amountCents: 9000, postedDate: '2027-03-01', description: 'ONLINE PAYMENT CONF' });
   assert.deepEqual(cpPick([d, c], past), [[1, 2]]); // account 8 is card 16 too
   assert.deepEqual(cpPick([d, { ...c, accountId: 7 }], past), []); // another card: not learned
+  // the same debit text also went to another card, or to a bank account: it names no one card
+  assert.deepEqual(cpPick([d, c], [...past, { ...past[0], creditAccountId: 7 }]), []);
+  assert.deepEqual(cpPick([d, c], [...past, { ...past[0], creditAccountId: 3 }]), []);
   // learned wins a tie against a plain transfer of the same amount the same week
   const toSav = tx({ id: 3, accountId: 2, amountCents: -9000, postedDate: '2027-03-01', description: 'TO SAVINGS' });
   assert.deepEqual(cpPick([d, c, toSav], past), [[1, 2]]);
   // with nothing known on either debit, the tie stays
   assert.deepEqual(cpPick([{ ...d, description: 'ACH OTHER' }, c, toSav], past), []);
+});
+
+test('card payments: credit text matching a past link says nothing about the debit', () => {
+  // the user once linked checking 2 to card 4 with the credit text "PAYMENT THANK YOU"
+  const past: PastTransfer[] = [{ debitAccountId: 2, creditAccountId: 4, debitDesc: 'ONLINE PMT ZEPHYR', creditDesc: 'PAYMENT THANK YOU' }];
+  const loan = tx({ id: 1, accountId: 2, amountCents: -35000, postedDate: '2027-03-01', description: 'AUTO LOAN DEBIT' });
+  const real = tx({ id: 2, accountId: 3, amountCents: -35000, postedDate: '2027-03-02', description: 'EXTERNAL TRANSFER' });
+  const c = tx({ id: 3, accountId: 4, amountCents: 35000, postedDate: '2027-03-02', description: 'PAYMENT THANK YOU' });
+  assert.deepEqual(cpPick([loan, real, c], past), []);
+  assert.deepEqual(cpPick([loan, c], past), []);
 });
 
 // ---- Personal by precedent ----

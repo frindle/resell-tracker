@@ -134,12 +134,12 @@ export const saysPayment = (description: string) => normDesc(description).split(
 /**
  * Card payments the unique-and-known step cannot settle: a debit on a bank account paying a credit on a card account whose
  * description says payment. `txns` are the open rows; `names`: each card account's names (its bank name, its card's name).
- * A pair links when
- *  a. it is unique both ways (neither row has another candidate) and is known, or the debit says payment too; or
- *  b. it is known and is the only known candidate of both rows (another payment of the same amount the same week).
- * Known: transferAutoPicks' tests (last four, or the same two accounts linked before with the same text); or the debit carries
- * a word of this card's names that no other card's names have ("BILT", not "AMEX" when there are two Amex cards); or the user
- * linked a debit with this same text to this card before, from any bank account.
+ * A pair links only when it is known and is the only known candidate of both rows, and the debit has no candidate on a bank
+ * account (it could be a plain transfer). Known, from evidence about the debit or the pair, never the credit's text alone:
+ *  - a description names the other row's account by its last four;
+ *  - the debit says payment and carries a word of this card's names that no other card's names have ("BILT", not "AMEX" when
+ *    there are two Amex cards), and no such word of another card;
+ *  - the user linked a debit with this same text before, from any bank account, and only ever to this card.
  */
 export function cardPaymentPicks(txns: MatchTxn[], accounts: MatchAccount[], history: PastTransfer[], noRule: Set<number>, names: Map<number, string[]>): TransferPair[] {
   const byId = new Map(txns.map(t => [t.id, t]));
@@ -156,26 +156,28 @@ export function cardPaymentPicks(txns: MatchTxn[], accounts: MatchAccount[], his
   }
   const own = new Map([...words].map(([k, w]) => [k, new Set([...w].filter(x => ![...words].some(([k2, w2]) => k2 !== k && w2.has(x))))]));
   const known = (d: MatchTxn, c: MatchTxn) => {
-    if (transferAutoPicks([{ aId: d.id, bId: c.id, days: 0 }], txns, accounts, history, noRule).length) return true;
     if (!isCard(c.accountId) || isCard(d.accountId) || !saysPayment(c.description)) return false;
-    const dn = normDesc(d.description), toks = new Set(dn.split(' '));
-    if ([...(own.get(cardKey(c.accountId)) ?? [])].some(w => toks.has(w))) return true;
-    return history.some(h => !isCard(h.debitAccountId) && isCard(h.creditAccountId) && cardKey(h.creditAccountId) === cardKey(c.accountId) && normDesc(h.debitDesc) === dn);
+    if (namesAccount(d.description, acct.get(c.accountId)) || namesAccount(c.description, acct.get(d.accountId))) return true;
+    const dn = normDesc(d.description), toks = new Set(dn.split(' ')), key = cardKey(c.accountId);
+    const hasOwn = (k: string) => [...(own.get(k) ?? [])].some(w => toks.has(w));
+    if (saysPayment(d.description) && hasOwn(key) && ![...own.keys()].some(k => k !== key && hasOwn(k))) return true;
+    if (!/[a-z]{3}/.test(dn)) return false;
+    const to = new Set(history.filter(h => !isCard(h.debitAccountId) && normDesc(h.debitDesc) === dn).map(h => cardKey(h.creditAccountId)));
+    return to.size === 1 && to.has(key);
   };
   const cands = transferCandidates(txns, accounts);
-  const all = new Map<number, number>(), kn = new Map<number, number>(), isKnown = new Map<string, boolean>();
+  const kn = new Map<number, number>(), isKnown = new Map<string, boolean>(), toBank = new Set<number>();
   for (const p of cands) {
     const d = byId.get(p.aId), c = byId.get(p.bId);
     const k = !!d && !!c && known(d, c);
     isKnown.set(`${p.aId}:${p.bId}`, k);
-    for (const id of [p.aId, p.bId]) { all.set(id, (all.get(id) ?? 0) + 1); if (k) kn.set(id, (kn.get(id) ?? 0) + 1); }
+    if (c && !isCard(c.accountId)) toBank.add(p.aId);
+    if (k) for (const id of [p.aId, p.bId]) kn.set(id, (kn.get(id) ?? 0) + 1);
   }
   return cands.filter(p => {
     const d = byId.get(p.aId), c = byId.get(p.bId);
     if (!d || !c || noRule.has(d.id) || noRule.has(c.id) || isCard(d.accountId) || !isCard(c.accountId) || !saysPayment(c.description)) return false;
-    const k = isKnown.get(`${p.aId}:${p.bId}`)!;
-    if (all.get(d.id) === 1 && all.get(c.id) === 1) return k || saysPayment(d.description);
-    return k && kn.get(d.id) === 1 && kn.get(c.id) === 1;
+    return isKnown.get(`${p.aId}:${p.bId}`)! && kn.get(d.id) === 1 && kn.get(c.id) === 1 && !toBank.has(d.id);
   }).map(({ aId, bId, days }) => ({ aId, bId, days }));
 }
 

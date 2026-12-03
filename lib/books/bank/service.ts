@@ -576,7 +576,7 @@ async function runMatchingInner(userId: number) {
       const history = await loadHistory();
       for (const p of transferAutoPicks(pairs, txns, accts as MatchAccount[], history, noRule)) {
         const a = hitTxn.get(p.aId), b = hitTxn.get(p.bId);
-        if (!a || !b) continue;
+        if (!a || !b || cardSideIds.has(a.id) || cardSideIds.has(b.id)) continue;
         const abs = Math.abs(a.amountCents);
         try {
           await writeLinks(a.id, userId, [{ txnId: a.id, kind: 'transfer', refId: b.id, amountCents: abs }, { txnId: b.id, kind: 'transfer', refId: a.id, amountCents: abs }], 'matched', undefined, 'auto:transfer');
@@ -585,7 +585,8 @@ async function runMatchingInner(userId: number) {
       }
     }
     // Card payments the step above cannot settle (no transfer history yet, or another payment of the same amount that week):
-    // see cardPaymentPicks. Only rows offered as a transfer, or offered nothing, are taken.
+    // see cardPaymentPicks. Only rows offered as a transfer, or offered nothing, are taken; a card credit whose payer is already
+    // linked as a card payment (card_side) stays in openRows as a competitor but is never linked again.
     const cardAccts = new Set(accts.filter(a => a.creditCardId != null).map(a => a.id));
     const openRows = txns.filter(t => !ruled.has(t.id));
     if (openRows.some(t => t.amountCents > 0 && cardAccts.has(t.accountId) && saysPayment(t.description))) {
@@ -599,7 +600,7 @@ async function runMatchingInner(userId: number) {
       const free = (id: number) => { const k = sug.get(id)?.kind; return k === undefined || k === 'transfer'; };
       for (const p of cardPaymentPicks(openRows, accts as MatchAccount[], history, noRule, names)) {
         const a = hitTxn.get(p.aId), b = hitTxn.get(p.bId);
-        if (!a || !b || ruled.has(a.id) || ruled.has(b.id) || !free(a.id) || !free(b.id)) continue;
+        if (!a || !b || ruled.has(a.id) || ruled.has(b.id) || !free(a.id) || !free(b.id) || cardSideIds.has(a.id) || cardSideIds.has(b.id)) continue;
         const abs = Math.abs(a.amountCents);
         try {
           await writeLinks(a.id, userId, [{ txnId: a.id, kind: 'transfer', refId: b.id, amountCents: abs }, { txnId: b.id, kind: 'transfer', refId: a.id, amountCents: abs }], 'matched', undefined, 'auto:card_payment');
