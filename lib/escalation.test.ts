@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { shapeOfLine, shapeOfText, fingerprint, UnparsedTally, postEscalation, reportUnparsed, reportTriageNeedsParser, TRIAGE_SIGNAL, FIXTURE_LEGEND, type EscalationReport, type TriageMail } from './escalation.ts';
+import { shapeOfLine, shapeOfText, fingerprint, UnparsedTally, postEscalation, reportUnparsed, reportTriageNeedsParser, TRIAGE_SIGNAL, TRIAGE_REVIEW_SIGNAL, FIXTURE_LEGEND, type EscalationReport, type TriageMail } from './escalation.ts';
 import { parseRawOrderEmail, groupOf, type UnparsedGroupMail } from './emailMessage.ts';
 
 // Synthetic people, addresses, ids and amounts throughout.
@@ -254,4 +254,18 @@ test('with the escalation env unset nothing is sent and no row is done', async (
   const f = (async () => { calls++; return new Response('{}'); }) as typeof fetch;
   assert.deepEqual(await reportTriageNeedsParser([triageMail(1, 'm1')], 'order-email', {}, f), { lines: [], doneRowIds: [] });
   assert.equal(calls, 0);
+});
+
+test('an undecided review report uses its own signal, a different fingerprint, and shapes only', async () => {
+  const bodies: string[] = [];
+  const f = (async (_url: string | URL | Request, init?: RequestInit) => { bodies.push(String(init!.body)); return new Response('{}', { status: 202 }); }) as typeof fetch;
+  const { doneRowIds, lines } = await reportTriageNeedsParser([triageMail(7, 'm7')], 'order-email', ENV, f, TRIAGE_REVIEW_SIGNAL);
+  assert.deepEqual(doneRowIds, [7]);
+  assert.deepEqual(lines, ['[escalation] component=order-email signal=triage-review group=amazon count=1 result=ok status=202']);
+  const r = JSON.parse(bodies[0]) as EscalationReport;
+  assert.equal(r.signal, 'triage-review');
+  assert.equal(r.error_class, 'parse');
+  assert.equal(r.fingerprint, fingerprint([TRIAGE_REVIEW_SIGNAL, 'amazon', SHAPE]));
+  assert.notEqual(r.fingerprint, fingerprint([TRIAGE_SIGNAL, 'amazon', SHAPE]));
+  for (const leak of ['Sam', 'CM-', 'Widget', 'Portland', 'abcDEF123', 'm7']) assert.ok(!bodies[0].includes(leak), `report leaked ${leak}`);
 });

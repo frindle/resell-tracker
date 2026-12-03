@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { senderDomain, redactForTriage, parseTriageResult, matchesIgnoreRule, normalizeDomain, safeIgnoreRule, cleanRuleSubject, planAutoTriage, isPendingRow, submitErrorKind, submitStep, cutChars, triageRef, triageDigestLine, TRIAGE_SYSTEM, dataUnused, triageCandidates, recognizedIds, triageGroup, safeIngestKind, guardRefund } from './inboxTriage.ts';
+import { senderDomain, redactForTriage, parseTriageResult, matchesIgnoreRule, normalizeDomain, safeIgnoreRule, cleanRuleSubject, planAutoTriage, isPendingRow, submitErrorKind, submitStep, cutChars, triageRef, triageDigestLine, TRIAGE_SYSTEM, dataUnused, triageCandidates, recognizedIds, triageGroup, safeIngestKind, guardRefund, isReviewReportable, reviewReportCutoff, reportSignalFor, REVIEW_REPORT_WAIT_MS } from './inboxTriage.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 import { lineLooksPrivate, MAX_LINE_CHARS } from './digestPrivate.ts';
 
@@ -538,4 +538,24 @@ test('safeIngestKind keeps one short lowercase word only', () => {
   assert.equal(safeIngestKind('lease bill'), undefined);
   assert.equal(safeIngestKind('order 12345'), undefined);
   assert.equal(safeIngestKind(null), undefined);
+});
+
+test('review mail is reported only when done, undecided, unreported and a day old', () => {
+  const now = new Date('2026-12-02T12:00:00Z');
+  const row = { status: 'done', recommend: 'review', decision: null as string | null, escalatedAt: null as Date | null, triagedAt: new Date('2026-12-01T11:59:00Z') };
+  assert.equal(isReviewReportable(row, now), true);
+  assert.equal(isReviewReportable({ ...row, triagedAt: new Date(now.getTime() - REVIEW_REPORT_WAIT_MS) }, now), true);
+  assert.equal(isReviewReportable({ ...row, triagedAt: new Date('2026-12-01T12:01:00Z') }, now), false);
+  assert.equal(isReviewReportable({ ...row, status: 'failed' }, now), false);
+  assert.equal(isReviewReportable({ ...row, recommend: 'ignore' }, now), false);
+  assert.equal(isReviewReportable({ ...row, decision: 'dismissed' }, now), false);
+  assert.equal(isReviewReportable({ ...row, escalatedAt: now }, now), false);
+  assert.equal(reviewReportCutoff(now).toISOString(), '2026-12-01T12:00:00.000Z');
+});
+
+test('the report signal separates needs_parser from undecided review mail', () => {
+  assert.equal(reportSignalFor({ decision: 'needs_parser', recommend: 'review' }), 'triage-needs-parser');
+  assert.equal(reportSignalFor({ decision: null, recommend: 'review' }), 'triage-review');
+  assert.equal(reportSignalFor({ decision: null, recommend: 'ingest' }), null);
+  assert.equal(reportSignalFor({ decision: 'dismissed', recommend: 'review' }), null);
 });

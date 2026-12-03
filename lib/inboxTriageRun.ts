@@ -1,11 +1,12 @@
 import { simpleParser } from 'mailparser';
+import type { Prisma } from '@prisma/client';
 import { prisma, getSetting } from '@/lib/db';
 import { fetchCloudflareRawChecked, listCloudflareMessages, type CloudflareCreds, type ParsedCache } from '@/lib/emailCloudflare';
 import { htmlToText, plainTextWithMarkup } from '@/lib/emailParse';
 import { autoBackfill, autoHandle, autoIsOn, rememberRecognizedDomains, AUTO_KEY, TRIAGE_KEY } from '@/lib/inboxTriageAuto';
 import { promptJobsEnv, submitPromptJob, getPromptJob, answeredBy } from '@/lib/promptJobs';
-import { TRIAGE_SYSTEM, cutChars, dataUnused, findIgnoreRule, guardRefund, parseTriageResult, recognizedIds, redactForTriage, safeIngestKind, senderDomain, submitStep, triageCandidates, triageGroup, triageRef } from '@/lib/inboxTriage';
-import { escalationEnv, reportTriageNeedsParser, type TriageMail } from '@/lib/escalation';
+import { TRIAGE_SYSTEM, cutChars, dataUnused, findIgnoreRule, guardRefund, parseTriageResult, recognizedIds, redactForTriage, safeIngestKind, senderDomain, submitStep, triageCandidates, triageGroup, triageRef, reviewReportCutoff } from '@/lib/inboxTriage';
+import { escalationEnv, reportTriageNeedsParser, TRIAGE_REVIEW_SIGNAL, TRIAGE_SIGNAL, type TriageMail } from '@/lib/escalation';
 import { groupOf } from '@/lib/emailMessage';
 
 // Judges each message once, redacted, with the home lab's local model (lib/promptJobs.ts): mail the app did not
@@ -247,22 +248,36 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
   await failStale().catch(e => console.error('[inbox-triage] stale sweep failed:', String(e).slice(0, 160)));
   // After the poll, so a row the auto path just queued for a parser is reported in the same run.
   await reportNeedsParser(cf, cache, spent);
+  // Its own small query and cap, after needs_parser, so it never takes needs_parser's slots.
+  await reportUndecidedReview(cf, cache, spent);
 }
 
 const laDay = (d: Date): string => d.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
 const REPORT_BATCH = 10;
+const REVIEW_BATCH = 5;
 
 // Every needs_parser row (auto or a person's click) is reported once to the escalation queue: shapes only (lib/escalation.ts).
 // escalatedAt marks a row whose report the queue took or refused. Does nothing, and sets nothing, when the escalation env is
 // unset. A fetch or queue error ends the step for this run and never fails the import. Logs counts and fixed names only.
 async function reportNeedsParser(cf: CloudflareCreds, cache: ParsedCache, spent: () => boolean): Promise<void> {
+  await reportRows(cf, cache, spent, { decision: 'needs_parser', escalatedAt: null }, REPORT_BATCH, TRIAGE_SIGNAL);
+}
+
+// Rows triage left at recommend=review with no decision for a day (a person or the paid fallback had their chance) go to the
+// same queue with the signal triage-review, so a fix lane can write the handler. Same shapes-only path and escalatedAt mark.
+async function reportUndecidedReview(cf: CloudflareCreds, cache: ParsedCache, spent: () => boolean): Promise<void> {
+  const where = { status: 'done', recommend: 'review', decision: null, escalatedAt: null, updatedAt: { lte: reviewReportCutoff(new Date()) } };
+  await reportRows(cf, cache, spent, where, REVIEW_BATCH, TRIAGE_REVIEW_SIGNAL);
+}
+
+async function reportRows(cf: CloudflareCreds, cache: ParsedCache, spent: () => boolean, where: Prisma.InboxTriageWhereInput, take: number, signal: string): Promise<void> {
   const env = escalationEnv();
   if (!env.url || !env.token || !env.repo) return;
   try {
     const rows = await prisma.inboxTriage.findMany({
-      where: { decision: 'needs_parser', escalatedAt: null },
+      where,
       orderBy: { id: 'asc' },
-      take: REPORT_BATCH,
+      take,
       select: { id: true, messageId: true, subject: true, ingestKind: true, receivedAt: true, createdAt: true },
     });
     const items: TriageMail[] = [];
@@ -299,10 +314,10 @@ async function reportNeedsParser(cf: CloudflareCreds, cache: ParsedCache, spent:
       });
     }
     if (!items.length) return;
-    const { lines, doneRowIds } = await reportTriageNeedsParser(items, 'order-email', env);
+    const { lines, doneRowIds } = await reportTriageNeedsParser(items, 'order-email', env, fetch, signal);
     for (const line of lines) console.log(line);
     if (doneRowIds.length) await prisma.inboxTriage.updateMany({ where: { id: { in: doneRowIds } }, data: { escalatedAt: new Date() } });
   } catch (e) {
-    console.error('[inbox-triage] needs_parser report failed:', String(e).slice(0, 160));
+    console.error(`[inbox-triage] ${signal} report failed:`, String(e).slice(0, 160));
   }
 }
