@@ -179,8 +179,8 @@ test('double refund: "received your return" then "Refund for your return" record
   assert.deepEqual(p1, { kind: 'create' });
   rows.push(ret({ id: 1, status: 'refunded', refundAmount: 24.5, externalKey: refundKey(first.messageId), itemName: 'Acme Desk Lamp' }));
   assert.deepEqual(planReturnRefund(second, rows), { kind: 'duplicate' });
-  // The same item with another figure still counts; a different figure and item is held for a person.
-  assert.deepEqual(planReturnRefund({ ...second, amount: 20, item: 'acme desk lamp' }, rows), { kind: 'duplicate' });
+  // The same item with another figure may be a real second refund: held for a person, never dropped.
+  assert.deepEqual(planReturnRefund({ ...second, amount: 20, item: 'acme desk lamp' }, rows), { kind: 'hold' });
   assert.deepEqual(planReturnRefund({ ...second, amount: 9.99, item: 'Other Thing' }, rows), { kind: 'hold' });
   // A refunded return with no recorded amount or item can't be told apart: held, never a second row.
   assert.deepEqual(planReturnRefund(second, [ret({ id: 4, status: 'refunded' })]), { kind: 'hold' });
@@ -213,4 +213,52 @@ test('refund log line: a duplicate is its own action', () => {
 test('a Walmart refund row stays a triage candidate when the plan holds it (nothing else records it)', () => {
   assert.equal(dataUnused(row('Your refund', CANCELLED)), true);
   assert.equal(dataUnused(row('Your refund', RETURNED)), true);
+});
+
+test('second refund: same amount on an order with more units than refunded returns is held, not a duplicate', () => {
+  const a = ret({ id: 1, status: 'refunded', refundAmount: 25, quantity: 1, itemName: 'Acme Desk Lamp' });
+  const e = { messageId: '<refund-2@example.com>', amount: 25, item: 'Acme Desk Lamp' };
+  assert.deepEqual(planReturnRefund(e, [a], 2), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund(e, [a], 1), { kind: 'duplicate' });
+  assert.deepEqual(planReturnRefund(e, [a, ret({ id: 2, status: 'refunded', refundAmount: 25, quantity: 1 })], 2), { kind: 'duplicate' });
+  // A refunded return that covers two units covers the order of two.
+  assert.deepEqual(planReturnRefund(e, [ret({ id: 1, status: 'refunded', refundAmount: 25, quantity: 2 })], 2), { kind: 'duplicate' });
+  // Different amount on a fully covered order: held.
+  assert.deepEqual(planReturnRefund({ ...e, amount: 30 }, [a], 1), { kind: 'hold' });
+});
+
+test('duplicate amount tolerance: under half a cent is the same amount, a cent is not', () => {
+  const a = ret({ id: 1, status: 'refunded', refundAmount: 25, quantity: 1 });
+  const e = { messageId: '<refund-2@example.com>', amount: 25.004 };
+  assert.deepEqual(planReturnRefund(e, [a]), { kind: 'duplicate' });
+  assert.deepEqual(planReturnRefund({ ...e, amount: 25.006 }, [a]), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund({ ...e, amount: 24.996 }, [a]), { kind: 'duplicate' });
+  assert.deepEqual(planReturnRefund({ ...e, amount: 24.99 }, [a]), { kind: 'hold' });
+  // The same tolerance picks among open returns.
+  assert.deepEqual(planReturnRefund(e, [ret({ id: 3, refundAmount: 25.004 }), ret({ id: 4, refundAmount: 10 })]), { kind: 'mark', id: 3, notes: refundKey(e.messageId) });
+});
+
+test('no double refund: a refunded return with this amount and item makes the email its duplicate, not a refund of the open one', () => {
+  const a = ret({ id: 1, status: 'refunded', refundAmount: 25, itemName: 'Acme Desk Lamp' });
+  const b = ret({ id: 2, status: 'requested', itemName: 'Acme Desk Lamp' });
+  const e = { messageId: '<refund-2@example.com>', amount: 25, item: 'Acme Desk Lamp' };
+  assert.deepEqual(planReturnRefund(e, [a, b], 2), { kind: 'duplicate' });
+  assert.deepEqual(planReturnRefund({ ...e, item: undefined }, [a, b], 2), { kind: 'duplicate' });
+  // Another figure or another item is a refund of the open return.
+  assert.deepEqual(planReturnRefund({ ...e, amount: 30 }, [a, b], 2), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
+  assert.deepEqual(planReturnRefund({ ...e, item: 'Other Thing' }, [a, b], 2), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
+  // The open return expects this very amount: can't be told apart, so a person decides.
+  assert.deepEqual(planReturnRefund(e, [a, ret({ id: 2, refundAmount: 25 })], 2), { kind: 'hold' });
+});
+
+test('plan: an unknown-reason refund for a KNOWN order is held, not cancelled or recorded', () => {
+  const plan = planAutoImport([row('Your refund is on its way', UNKNOWN)], ctx());
+  assert.deepEqual(plan.held.map(h => [h.id, h.reason, h.kind, h.refund]), [['m:r', 'needs-review', 'refund', 'unknown']]);
+  assert.equal(plan.cancels.length + plan.refunds.length, 0);
+});
+
+test('reason: a sentence about a pickup with no other return wording is not a cancel', () => {
+  for (const t of ['The pickup was cancelled.', 'Your package was picked up and the order was cancelled.'])
+    assert.equal(walmartRefundReason('Your refund', t), 'unknown', t);
+  assert.equal(walmartRefundReason('Your refund', 'The order was cancelled.'), 'not_delivered_or_cancelled');
 });

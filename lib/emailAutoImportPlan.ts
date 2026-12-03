@@ -445,7 +445,7 @@ export function refundLine(reason: RefundReason, action: RefundAction, orderId: 
 /** The externalKey of the return row an email makes (or the marker kept in a marked row's notes): the same email never acts twice. */
 export const refundKey = (messageId: string): string => `email-refund:${createHash('sha256').update(messageId).digest('hex').slice(0, 16)}`;
 
-export type RefundableReturn = { id: number; status: string; refundAmount: number | null; externalKey: string | null; notes: string | null; itemName?: string | null };
+export type RefundableReturn = { id: number; status: string; refundAmount: number | null; externalKey: string | null; notes: string | null; itemName?: string | null; quantity?: number };
 
 export type ReturnRefundPlan =
   | { kind: 'noop' }                                             // this email already acted
@@ -467,18 +467,26 @@ const sameItem = (a: string | null | undefined, b: string | null | undefined): b
  * "Refund for your return" are two emails for one refund): nothing is written. A refunded return that covers
  * neither is held (a second return, or a different figure), and only an order with no return opens a refunded one.
  */
-export function planReturnRefund(r: Pick<RefundEmail, 'messageId' | 'amount'> & { item?: string }, returns: readonly RefundableReturn[]): ReturnRefundPlan {
+export function planReturnRefund(r: Pick<RefundEmail, 'messageId' | 'amount'> & { item?: string }, returns: readonly RefundableReturn[], units = 1): ReturnRefundPlan {
   const key = refundKey(r.messageId);
   if (returns.some(x => x.externalKey === key || x.notes?.includes(key))) return { kind: 'noop' };
   if (!(r.amount > 0)) return { kind: 'hold' };
+  const sameAmount = (x: RefundableReturn) => x.refundAmount != null && Math.abs(x.refundAmount - r.amount) < 0.005;
   const open = returns.filter(x => OPEN_RETURN.has(x.status));
+  const refunded = returns.filter(x => x.status === 'refunded');
   if (open.length) {
-    const pick = open.length === 1 ? open[0] : (() => { const m = open.filter(x => x.refundAmount != null && Math.abs(x.refundAmount - r.amount) < 0.005); return m.length === 1 ? m[0] : null; })();
+    // A refunded return that already has this amount and item is this email's refund (a second email for it), not a refund of
+    // the open one. If an open return expects the very same amount the two can't be told apart: a person decides.
+    const twin = refunded.some(x => sameAmount(x) && (!r.item || !x.itemName || sameItem(x.itemName, r.item)));
+    if (twin) return open.some(sameAmount) ? { kind: 'hold' } : { kind: 'duplicate' };
+    const pick = open.length === 1 ? open[0] : (() => { const m = open.filter(sameAmount); return m.length === 1 ? m[0] : null; })();
     return pick ? { kind: 'mark', id: pick.id, notes: [pick.notes, key].filter(Boolean).join('\n') } : { kind: 'hold' };
   }
-  const refunded = returns.filter(x => x.status === 'refunded');
   if (!refunded.length) return { kind: 'create' };
-  return refunded.some(x => (x.refundAmount != null && Math.abs(x.refundAmount - r.amount) < 0.005) || sameItem(x.itemName, r.item)) ? { kind: 'duplicate' } : { kind: 'hold' };
+  // A duplicate only when the same amount is already recorded AND the refunded returns cover every unit: otherwise it may be a
+  // real second refund, which is held for a person and never deleted.
+  const covered = refunded.reduce((n, x) => n + (x.quantity ?? 1), 0) >= units;
+  return covered && refunded.some(sameAmount) ? { kind: 'duplicate' } : { kind: 'hold' };
 }
 
 /** Pushover text for return refunds recorded from their email. Tracker ids and amounts, never order numbers or items. */

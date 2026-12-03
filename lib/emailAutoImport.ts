@@ -34,6 +34,7 @@ import { repriceCommitmentOrders, previewCommitmentReprice, notifyPriceChange, w
 import { loopbackPost } from '@/lib/autoSync';
 import { applyWalmartReturnLabels } from '@/lib/walmartReturnLabelDb';
 import { queueAmazonReturnLabelFetches } from '@/lib/amazonReturnLabelDb';
+import { isFullyReturned } from '@/lib/returnStatus';
 import { applyAmazonReturnEvents, deleteUndeliverableReturns, defaultDeps as returnDeps } from '@/lib/amazonReturnEventDb';
 import { ingestEgiftEmails, sweepEgiftScrapes } from '@/lib/egiftIngestDb';
 import { recordRemittanceEmails } from '@/lib/remittanceRun';
@@ -379,15 +380,25 @@ async function applyRefunds(refunds: RefundEmail[], held: HeldEmail[]): Promise<
       orderId = o?.id;
       if (o) {
         const returns = await prisma.orderReturn.findMany({
-          where: { orderId: o.id }, select: { id: true, status: true, refundAmount: true, externalKey: true, notes: true, itemName: true }, orderBy: { id: 'asc' },
+          where: { orderId: o.id }, select: { id: true, status: true, refundAmount: true, externalKey: true, notes: true, itemName: true, quantity: true }, orderBy: { id: 'asc' },
         });
-        const plan = planReturnRefund(r, returns);
+        // Units the order holds: its link lines, or one when it has none.
+        const lineQtys = [
+          ...(await (await import('@/lib/orderReturns')).getReturnableLines(o.id)).filter(l => l.key !== 'order').map(l => l.quantity),
+          ...(await prisma.orderBigSkyLink.findMany({ where: { orderId: o.id }, select: { quantity: true } })).map(l => l.quantity),
+        ];
+        const plan = planReturnRefund(r, returns, lineQtys.length ? lineQtys.reduce((a, b) => a + b, 0) : 1);
         const at = r.date ? new Date(r.date) : new Date();
         // The sale price of an order with no group links is zeroed by the return recalculation (lib/orderReturns.ts), and
         // deleting the return does not bring it back. A refund email never changes it: it is put back, and the note says so.
         const keepSalePrice = async (): Promise<boolean> => {
-          const [bfmr, commit] = await Promise.all([prisma.orderBfmrLink.count({ where: { orderId: o.id } }), prisma.orderCommitmentLink.count({ where: { orderId: o.id } })]);
-          if (bfmr || commit || !o.salePrice) return false;
+          const [bfmr, commit, bigSky] = await Promise.all([
+            prisma.orderBfmrLink.count({ where: { orderId: o.id } }), prisma.orderCommitmentLink.count({ where: { orderId: o.id } }), prisma.orderBigSkyLink.count({ where: { orderId: o.id } }),
+          ]);
+          if (bfmr || commit || bigSky || !o.salePrice) return false;
+          // An order whose returns cover every unit keeps a sale price of 0 (lib/orderReturns.ts): the refund already sits in returnedCost.
+          const after = await prisma.orderReturn.findMany({ where: { orderId: o.id }, select: { quantity: true, status: true } });
+          if (isFullyReturned(after, lineQtys)) return false;
           const n = await prisma.order.updateMany({ where: { id: o.id, salePrice: 0 }, data: { salePrice: o.salePrice } });
           return n.count > 0;
         };
