@@ -16,12 +16,14 @@ export type PaymentsReason = 'checkpoint' | 'sign-in' | 'no-rows' | 'layout';
 export type PaymentsParse = { rows: PaymentRow[]; reason: PaymentsReason | null; skipped: number };
 
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
-const ORDER_RE = /\b(\d{3}-\d{7}-\d{7})\b/g;
+// Physical orders (111-1234567-1234567) and digital ones (D01-1234567-1234567).
+const ORDER_RE = /\b((?:\d{3}|D01)-\d{7}-\d{7})\b/g;
 const DATE_RE = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:,\s*(\d{4}))?\b/g;
 // "Visa ending in 1234", "ending in ****1234", "Visa ****1234", "Visa x1234", "Visa •••• 1234"; a text copy keeps these as typed.
 const CARD_RE = /ending\s+in\s*[*•·x.…]{0,8}\s*(\d{4})\b|(?:[*•·]\s*){2,}(\d{4})\b/gi;
-// A copied row of a payment that is not on a card ("Gift Card" / "Amazon Gift Card Balance" on its own line) ends the row before it.
-const NONCARD_RE = /^[ \t]*(?:Amazon\s+)?Gift\s+Card(?:\s+Balance)?[ \t]*$/gim;
+// A copied row of a payment that is not on a card ("Gift Card", "Amazon Gift Card Balance", "Rewards Points", "Promotional
+// Credit" and the like, alone on a line) ends the row before it, so its amount and order cannot join the previous card's.
+const NONCARD_RE = /^[ \t]*(?:Amazon\s+)?(?:Gift\s+Card(?:\s+Balance)?|Rewards?\s+Points?|Points|(?:Promotional|Store|Amazon)\s+Credits?|Balance)[ \t]*$/gim;
 const AMOUNT_RE = /([+\-−])?\s*\$\s*([\d,]+\.\d{2})/;
 
 const CHECKPOINT_RE = /enter the characters you see|type the characters you see|not a robot|are you a human|i am human|verify you(?:'|’)re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|validatecaptcha/i;
@@ -96,13 +98,19 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
       if (c[1] == null && c[2] == null) return; // a non-card cut
       const seg = sec.slice(c.index!, j + 1 < starts.length ? starts[j + 1].index! : sec.length);
       const orders = [...new Set([...seg.matchAll(ORDER_RE)].map(o => o[1]))];
-      const amt = seg.match(AMOUNT_RE);
-      if (orders.length !== 1 || !amt || !h.iso) { skipped++; return; }
+      const amts = [...seg.matchAll(new RegExp(AMOUNT_RE.source, 'g'))];
+      const amt = amts[0];
+      // A second amount between the first one and the order means the order belongs to that other amount.
+      const orderAt = seg.search(new RegExp(ORDER_RE.source));
+      const muddled = !!amt && amts.some((a, k) => k > 0 && a.index! < orderAt);
+      // Sign or the word "Refund" says which way the money went; with neither, it cannot be told (not guessed).
+      const refunded = /refund/i.test(seg) || amt?.[1] === '+';
+      if (orders.length !== 1 || !amt || !h.iso || muddled || (!refunded && !amt[1])) { skipped++; return; }
       const cents = Math.round(Number(amt[2].replace(/,/g, '')) * 100);
       if (!(cents > 0)) { skipped++; return; }
       const row: PaymentRow = {
         orderNumber: orders[0], chargedAt: h.iso, amountCents: cents, cardLast4: c[1] ?? c[2],
-        status: /refund/i.test(seg) || amt[1] === '+' ? 'refunded' : 'charged',
+        status: refunded ? 'refunded' : 'charged',
       };
       const key = [row.orderNumber, row.chargedAt, row.amountCents, row.cardLast4, row.status].join('|');
       if (seen.has(key)) return; // the same row twice (matches the table's unique key)

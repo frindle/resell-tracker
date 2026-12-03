@@ -1,7 +1,7 @@
 // Learned card-to-account ties and their effect on the matchers. Invented ids, numbers and amounts only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { learnTies, effectiveTies, parseOverrides, withTies, accountLast4s } from './cardTies.ts';
+import { learnTies, effectiveTies, parseOverrides, withTies, accountLast4s, applyTieAction, linkCardOk } from './cardTies.ts';
 import { suggestCharges, type MatchAccount, type MatchOrder, type MatchTxn, type CardLastFours } from './match.ts';
 import { matchAmazonCharges } from '../amazonPaymentMatch.ts';
 
@@ -54,4 +54,57 @@ test('amazon payments: a row carrying the tied card number fits the tied account
   assert.equal(matchAmazonCharges([charge], [bank(6)]).length, 1);
   assert.equal(matchAmazonCharges([charge], [bank(7)]).length, 0);
   assert.equal(matchAmazonCharges([charge], [{ ...bank(6), last4s: accountLast4s(accounts[0], fours, []) }]).length, 0);
+});
+
+test('a tied account with no last4 and no card of its own still gets order-charge suggestions', () => {
+  const bare: MatchAccount[] = [{ id: 8, last4: null, creditCardId: null }];
+  const tied = withTies(fours, [{ cardId: 3, accountId: 8 }]);
+  assert.deepEqual(suggestCharges([txn(8)], bare, [order], tied), [{ txnId: 10, candidates: [{ orderId: 1, exact: true }] }]);
+  assert.deepEqual(suggestCharges([txn(8)], bare, [order], fours), []); // untied: still nothing
+  assert.deepEqual(suggestCharges([txn(8)], bare, [order], withTies(fours, [{ cardId: 3, accountId: 6 }])), []); // tied to another account
+});
+
+test('a split bank row counts as one link toward the learning threshold', () => {
+  const split = [{ cardId: 3, accountId: 6, txnId: 100 }, { cardId: 3, accountId: 6, txnId: 100 }];
+  assert.deepEqual(learnTies(split, none), []);
+  assert.deepEqual(learnTies([...split, { cardId: 3, accountId: 6, txnId: 101 }], none).map(t => t.links), [2]);
+  // the same row on two different cards is one link for each
+  assert.equal(learnTies([{ cardId: 3, accountId: 6, txnId: 1 }, { cardId: 3, accountId: 6, txnId: 2 }, { cardId: 4, accountId: 6, txnId: 1 }, { cardId: 4, accountId: 6, txnId: 1 }], none).length, 1);
+});
+
+test('a removal persists: add then un-add leaves the learned tie removed', () => {
+  const learned = learnTies(L(3, 6, 2), none);
+  let o = applyTieAction({ remove: [], add: [] }, 'remove', 3);
+  o = applyTieAction(o, 'add', 3, 7);
+  assert.deepEqual(effectiveTies(learned, o, none).map(t => [t.cardId, t.accountId, t.source]), [[3, 7, 'manual']]);
+  o = applyTieAction(o, 'unadd', 3);
+  assert.deepEqual(effectiveTies(learned, o, none), []);
+  o = applyTieAction(o, 'restore', 3);
+  assert.deepEqual(effectiveTies(learned, o, none).map(t => t.accountId), [6]);
+  assert.deepEqual(applyTieAction({ remove: [3], add: [] }, 'remove', 3).remove, [3]); // no duplicate
+  assert.deepEqual(applyTieAction({ remove: [], add: [{ cardId: 3, accountId: 7 }] }, 'remove', 3), { remove: [3], add: [] });
+});
+
+test('a manual tie replaces a learned one for its card, and keeps its link count only on the same account', () => {
+  const learned = learnTies(L(3, 6, 4), none);
+  const same = effectiveTies(learned, { remove: [], add: [{ cardId: 3, accountId: 6 }] }, none);
+  assert.deepEqual(same, [{ cardId: 3, accountId: 6, links: 4, source: 'manual' }]);
+  const other = effectiveTies(learned, { remove: [], add: [{ cardId: 3, accountId: 7 }] }, none);
+  assert.deepEqual(other, [{ cardId: 3, accountId: 7, links: 0, source: 'manual' }]);
+});
+
+test('effective ties are ordered by card id whatever the order of learned and manual ones', () => {
+  const learned = learnTies([...L(30, 6, 2), ...L(10, 6, 2)], none);
+  const eff = effectiveTies(learned, { remove: [], add: [{ cardId: 20, accountId: 6 }, { cardId: 5, accountId: 6 }, { cardId: 40, accountId: 6 }] }, none);
+  assert.deepEqual(eff.map(t => t.cardId), [5, 10, 20, 30, 40]);
+});
+
+test('a manual link on a tied card is allowed; on another card of a card-bearing account it is not', () => {
+  const ties = [{ cardId: 3, accountId: 6 }];
+  assert.equal(linkCardOk({ id: 6, creditCardId: 1 }, 3, ties), true);
+  assert.equal(linkCardOk({ id: 7, creditCardId: 2 }, 3, ties), false);
+  assert.equal(linkCardOk({ id: 6, creditCardId: 1 }, 4, ties), false);
+  assert.equal(linkCardOk({ id: 6, creditCardId: 1 }, 1, []), true);
+  assert.equal(linkCardOk({ id: 6, creditCardId: null }, 4, []), true);
+  assert.equal(linkCardOk({ id: 6, creditCardId: 1 }, null, []), true);
 });

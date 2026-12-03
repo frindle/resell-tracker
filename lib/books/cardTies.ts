@@ -7,7 +7,8 @@ export const MIN_LINKS = 2;
 export const TIES_SETTING = 'bank_card_ties';
 
 /** One user-confirmed order_charge link: an order on `cardId` linked to a bank row of `accountId`. */
-export type TieLink = { cardId: number; accountId: number };
+/** `txnId` is the bank row: a split row links several orders but is one confirmation. */
+export type TieLink = { cardId: number; accountId: number; txnId?: number };
 export type Tie = { cardId: number; accountId: number; links: number; source: 'learned' | 'manual' };
 /** Owner overrides: `remove` hides a learned tie for a card; `add` forces a card onto an account. */
 export type TieOverrides = { remove: number[]; add: { cardId: number; accountId: number }[] };
@@ -15,8 +16,10 @@ export type TieOverrides = { remove: number[]; add: { cardId: number; accountId:
 /** Cards that already have a bank account of their own; they are never tied. */
 export function learnTies(links: readonly TieLink[], ownCardIds: ReadonlySet<number>): Tie[] {
   const per = new Map<number, Map<number, number>>(); // card -> account -> links
+  const counted = new Set<string>();
   for (const l of links) {
     if (ownCardIds.has(l.cardId)) continue;
+    if (l.txnId != null) { const k = `${l.txnId}|${l.cardId}`; if (counted.has(k)) continue; counted.add(k); }
     const m = per.get(l.cardId) ?? per.set(l.cardId, new Map()).get(l.cardId)!;
     m.set(l.accountId, (m.get(l.accountId) ?? 0) + 1);
   }
@@ -70,4 +73,22 @@ export function accountLast4s(
   if (a.creditCardId != null) for (const x of lastFours.get(a.creditCardId) ?? []) s.add(x);
   for (const t of ties) if (t.accountId === a.id) for (const x of lastFours.get(t.cardId) ?? []) if (/^\d{4}$/.test(x)) s.add(x);
   return [...s];
+}
+
+export type TieAction = 'remove' | 'restore' | 'add' | 'unadd';
+/** The overrides after one user action. A removal persists: adding a tie by hand and un-adding it leaves the card removed. */
+export function applyTieAction(o: TieOverrides, action: TieAction, cardId: number, accountId?: number): TieOverrides {
+  const add = o.add.filter(a => a.cardId !== cardId);
+  switch (action) {
+    case 'add': return { remove: o.remove, add: [...add, { cardId, accountId: accountId! }] };
+    case 'unadd': return { remove: o.remove, add };
+    case 'remove': return { remove: o.remove.includes(cardId) ? o.remove : [...o.remove, cardId], add };
+    case 'restore': return { remove: o.remove.filter(c => c !== cardId), add: o.add };
+  }
+}
+
+/** A manual link of an order on `orderCardId` to a row of this account: the account's own card, or a card tied to it. */
+export function linkCardOk(account: { id: number; creditCardId: number | null }, orderCardId: number | null, ties: readonly Pick<Tie, 'cardId' | 'accountId'>[]): boolean {
+  return account.creditCardId == null || orderCardId == null || account.creditCardId === orderCardId
+    || ties.some(t => t.cardId === orderCardId && t.accountId === account.id);
 }

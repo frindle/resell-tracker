@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { withBooks } from '@/lib/books/api';
 import { prisma } from '@/lib/db';
-import { effectiveTies, type TieOverrides } from '@/lib/books/cardTies';
+import { effectiveTies, applyTieAction, type TieAction, type TieOverrides } from '@/lib/books/cardTies';
 import { loadLearned, loadOverrides, saveOverrides } from '@/lib/books/cardTiesLoad';
 
 export const dynamic = 'force-dynamic';
@@ -30,12 +30,8 @@ export async function POST(req: NextRequest) {
       ]);
       if (!card || !acct) return Response.json({ error: 'card or account not found' }, { status: 404 });
       if (own) return Response.json({ error: 'that card has a bank account of its own' }, { status: 409 });
-      o.add = [...o.add.filter(a => a.cardId !== cardId), { cardId, accountId }];
-      o.remove = o.remove.filter(c => c !== cardId);
-    } else if (b?.action === 'unadd') o.add = o.add.filter(a => a.cardId !== cardId);
-    else if (b?.action === 'remove') { o.add = o.add.filter(a => a.cardId !== cardId); if (!o.remove.includes(cardId)) o.remove.push(cardId); }
-    else o.remove = o.remove.filter(c => c !== cardId);
-    await saveOverrides(userId, o);
+    }
+    await saveOverrides(userId, applyTieAction(o, b?.action as TieAction, cardId, accountId));
     return Response.json({ ok: true });
   });
 }

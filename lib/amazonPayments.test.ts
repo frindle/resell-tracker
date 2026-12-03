@@ -114,3 +114,78 @@ test('pasting page 2 after page 1 gives rows whose keys add up and repeat-paste 
   const p2 = parseAmazonPayments('November 22, 2026\nVisa ending in 1111\n-$5.00\nOrder #111-0000000-0000002', NOW).rows;
   assert.equal(new Set([...p1, ...p2, ...p1].map(key)).size, 2);
 });
+
+// A card row, then `label`, then a second amount and order. The label either ends the card's row or it does not.
+const withLabel = (label: string) => parseAmazonPayments(`November 20, 2026\nVisa ending in 1111\n-$40.00\nOrder #111-0000000-0000001\n${label}\n-$5.00\nOrder #111-0000000-0000002\n`, NOW);
+
+test('a digital D01 order closes the card row; the points line after it cannot lend its order to the card amount', () => {
+  const p = parseAmazonPayments('November 20, 2026\nVisa ****4444\n-$14.99\nOrder #D01-0000000-0000003\nRewards Points\n-$5.00\nOrder #111-0000000-0000021\n', NOW);
+  assert.deepEqual(p.rows, [{ orderNumber: 'D01-0000000-0000003', chargedAt: '2026-11-20', amountCents: 1499, cardLast4: '4444', status: 'charged' }]);
+  // even with no label line between, a D01 order and a physical one are two orders: nothing is attributed
+  const q = parseAmazonPayments('November 20, 2026\nVisa ****4444\n-$14.99\nOrder #D01-0000000-0000003\nOrder #111-0000000-0000021\n', NOW);
+  assert.deepEqual([q.rows.length, q.skipped], [0, 1]);
+});
+
+test('a second amount between the first amount and the order: the row is skipped, not paired', () => {
+  const p = parseAmazonPayments('November 20, 2026\nVisa ending in 1111\n-$14.99\nSomething else\n-$5.00\nOrder #111-0000000-0000021\n', NOW);
+  assert.deepEqual([p.rows.length, p.skipped], [0, 1]);
+  // an amount after the order does not matter
+  const q = parseAmazonPayments('November 20, 2026\nVisa ending in 1111\n-$14.99\nOrder #111-0000000-0000021\n-$5.00\n', NOW);
+  assert.deepEqual(q.rows.map(r => [r.orderNumber, r.amountCents]), [['111-0000000-0000021', 1499]]);
+});
+
+test('non-card payment lines end the row before them: gift card, balance, points, credit, any case', () => {
+  for (const label of ['Gift Card', 'Amazon Gift Card', 'Gift Card Balance', 'Amazon Gift Card Balance', 'gift card balance', 'Rewards Points', 'Reward Point', 'Points', 'Promotional Credit', 'Store Credit', 'Amazon Credit', 'Balance', '  Gift Card  ']) {
+    const p = withLabel(label);
+    assert.deepEqual(p.rows.map(r => r.orderNumber), ['111-0000000-0000001'], label);
+  }
+});
+
+test('a line that only mentions a gift card does not end the row (anchored at both ends)', () => {
+  for (const label of ['Redeem a Gift Card', 'Gift Card payments', 'Points earned today']) {
+    const p = withLabel(label);
+    assert.deepEqual([p.rows.length, p.skipped], [0, 1], label); // two orders in one row: skipped
+  }
+});
+
+test('masks: ending in ****, bullets, and a bare masked card all give the last four', () => {
+  const last4 = (cardLine: string) => parseAmazonPayments(`November 20, 2026\n${cardLine}\n-$3.00\nOrder #111-0000000-0000001\n`, NOW).rows.map(r => r.cardLast4);
+  assert.deepEqual(last4('Visa ending in ****1234'), ['1234']);
+  assert.deepEqual(last4('Visa ending in 1234'), ['1234']);
+  assert.deepEqual(last4('Visa ending in x1234'), ['1234']);
+  assert.deepEqual(last4('Visa ending in •••• 1234'), ['1234']);
+  assert.deepEqual(last4('Visa •••• 1234'), ['1234']);
+  assert.deepEqual(last4('Visa ****1234'), ['1234']);
+  assert.deepEqual(last4('Visa * * * * 1234'), ['1234']);
+  assert.deepEqual(last4('VISA ENDING IN 1234'), ['1234']); // the case flag
+  assert.deepEqual(last4('Visa *1234'), []); // one mask character is not a card marker
+});
+
+test('refund: the word alone (minus sign), the plus sign alone, and neither (skipped, not guessed)', () => {
+  const one = (mid: string) => parseAmazonPayments(`November 20, 2026\nVisa ending in 1111\n${mid}\nOrder #111-0000000-0000001\n`, NOW);
+  assert.equal(one('Refunded\n-$9.00').rows[0].status, 'refunded');
+  assert.equal(one('REFUND\n-$9.00').rows[0].status, 'refunded');
+  assert.equal(one('+$9.00').rows[0].status, 'refunded');
+  assert.equal(one('-$9.00').rows[0].status, 'charged');
+  assert.equal(one('−$9.00').rows[0].status, 'charged');
+  const none = one('$9.00');
+  assert.deepEqual([none.rows.length, none.skipped], [0, 1]);
+});
+
+test('CRLF and lone CR line ends and no-break, figure and narrow no-break spaces are normalised', () => {
+  const crlf = parseAmazonPayments('November 20, 2026\r\nVisa ending in 1111\r\n-$7.00\r\nOrder #111-0000000-0000001\r\nGift Card\r\n-$5.00\r\nOrder #111-0000000-0000002\r\n', NOW);
+  assert.deepEqual(crlf.rows.map(r => r.orderNumber), ['111-0000000-0000001']); // the "Gift Card" line is a whole line only after CRLF is folded
+  const cr = parseAmazonPayments('November 20, 2026\rVisa ending in 1111\r-$7.00\rOrder #111-0000000-0000001\r', NOW);
+  assert.equal(cr.rows.length, 1);
+  for (const sp of [' ', ' ', ' ']) {
+    const p = parseAmazonPayments(`November 20, 2026\nVisa${sp}ending${sp}in${sp}1111\n-$7.00\nOrder${sp}#111-0000000-0000001\n`, NOW);
+    assert.equal(p.rows.length, 1, JSON.stringify(sp));
+  }
+});
+
+test('no-break spaces around a non-card line are folded to plain spaces, so the line still ends the row', () => {
+  for (const sp of [' ', ' ', ' ']) {
+    const p = withLabel(`${sp}Gift Card${sp}`);
+    assert.deepEqual(p.rows.map(r => r.orderNumber), ['111-0000000-0000001'], JSON.stringify(sp));
+  }
+});

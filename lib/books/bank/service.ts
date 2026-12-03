@@ -40,7 +40,7 @@ import { learnAlias, loadAliases, listAliases, setAlias } from './payouts.ts';
 import { shortNote, parseShort } from '../payoutReview.ts';
 import type { BankAcctIn, BankTxnIn, FeedError } from './types.ts';
 import { loadTies } from '../cardTiesLoad.ts';
-import { withTies } from '../cardTies.ts';
+import { withTies, linkCardOk } from '../cardTies.ts';
 
 const REQ_LOG_KEY = 'bank.simplefin.requests';
 
@@ -815,7 +815,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
       if (t.amountCents < 0) {
         const o = await findOrder(userId, act);
         if (o.cancelled) throw new HttpError(409, 'that order is cancelled');
-        if (t.account.creditCardId != null && o.cardId != null && t.account.creditCardId !== o.cardId) {
+        if (!linkCardOk({ id: t.bankAccountId, creditCardId: t.account.creditCardId }, o.cardId, await loadTies(userId))) {
           throw new HttpError(409, "that order is on a different card; change the order's card first");
         }
         await assertOrderOpen(userId, o.id);
@@ -913,7 +913,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
  * one transaction (a failure deletes the costs just made). An order part counts toward that order's linked charges; the row posts
  * only its Personal part (the orders and costs post themselves).
  */
-async function splitRow(userId: number, t: { id: number; amountCents: number; account: { creditCardId: number | null } }, raw: unknown) {
+async function splitRow(userId: number, t: { id: number; bankAccountId: number; amountCents: number; account: { creditCardId: number | null } }, raw: unknown) {
   const credit = t.amountCents > 0;
   if (t.amountCents === 0) throw new HttpError(400, 'a zero row has nothing to split');
   const chk = checkSplit(raw, Math.abs(t.amountCents), credit, COST_CATEGORIES);
@@ -926,7 +926,7 @@ async function splitRow(userId: number, t: { id: number; amountCents: number; ac
     else if (!credit) {
       const o = await findOrder(userId, p);
       if (o.cancelled) throw new HttpError(409, `order #${o.id} is cancelled`);
-      if (t.account.creditCardId != null && o.cardId != null && t.account.creditCardId !== o.cardId) throw new HttpError(409, `order #${o.id} is on a different card; change the order's card first`);
+      if (!linkCardOk({ id: t.bankAccountId, creditCardId: t.account.creditCardId }, o.cardId, await loadTies(userId))) throw new HttpError(409, `order #${o.id} is on a different card; change the order's card first`);
       await assertOrderOpen(userId, o.id);
       orderLinks.push({ refId: o.id, amountCents: p.cents });
     } else {
