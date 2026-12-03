@@ -68,3 +68,25 @@ test('removing one of two links reprices to the one left', () => {
   assert.deepEqual(decideBigSkySalePrice(o, [{ dealPrice: 100, quantity: 1 }], { previousTotal: 600 }),
     { action: 'write', salePrice: 100, bgExpectedPayout: 100 });
 });
+
+test('returned units come off at the price per unit: 0 of 2 keeps the total, 1 of 2 halves it, 2 of 2 is 0', () => {
+  const links = [{ dealPrice: 40, quantity: 2 }];
+  assert.equal(bigSkyLinkTotal(links, 0), 80);
+  assert.equal(bigSkyLinkTotal(links, 1), 40);
+  assert.equal(bigSkyLinkTotal(links, 2), 0);
+  assert.equal(bigSkyLinkTotal(links, 5), 0, 'never below 0');
+  // Two deals: returns are not tied to one link, so a unit comes off at the average price per unit.
+  assert.equal(bigSkyLinkTotal([{ dealPrice: 30, quantity: 1 }, { dealPrice: 60, quantity: 2 }], 1), 100);
+});
+
+test('a link-set price follows returns, both ways', () => {
+  const links = [{ dealPrice: 40, quantity: 2 }];
+  const bg = { respectLock: true };
+  const full = { ...open, salePrice: 80, bgExpectedPayout: 80 };
+  assert.deepEqual(decideBigSkySalePrice(full, links, { ...bg, returnedUnits: 0 }), { action: 'skip', reason: 'unchanged' });
+  assert.deepEqual(decideBigSkySalePrice(full, links, { ...bg, returnedUnits: 1 }), { action: 'write', salePrice: 40, bgExpectedPayout: 40 });
+  assert.deepEqual(decideBigSkySalePrice(full, links, { ...bg, returnedUnits: 2 }), { action: 'write', salePrice: 0, bgExpectedPayout: 0 });
+  // The return deleted: back to the full total.
+  assert.deepEqual(decideBigSkySalePrice({ ...open, salePrice: 40, bgExpectedPayout: 40 }, links, { ...bg, returnedUnits: 0 }),
+    { action: 'write', salePrice: 80, bgExpectedPayout: 80 });
+});
