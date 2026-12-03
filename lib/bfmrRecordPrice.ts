@@ -13,18 +13,19 @@ export async function applyBfmrRecordPrices(scope: { userId: number } | { orderI
       ...('orderIds' in scope ? { orderId: { in: scope.orderIds } } : {}),
       payment: { group: 'bfmr', ...('userId' in scope ? { userId: scope.userId } : {}) },
     },
-    select: { orderId: true, amountCents: true, payment: { select: { externalRef: true } } },
+    select: { orderId: true, amountCents: true, payment: { select: { externalRef: true, paidDate: true } } },
   });
-  const email = emailCentsByOrder(rows.map(r => ({ orderId: r.orderId, amountCents: r.amountCents, externalRef: r.payment.externalRef })));
+  const email = emailCentsByOrder(rows.map(r => ({ orderId: r.orderId, amountCents: r.amountCents, externalRef: r.payment.externalRef, paidDate: r.payment.paidDate })));
   if (email.size === 0) return 0;
-  // paid in full: the sync marks that salePriceSynced (a part-paid split order is not), with the paid amount set
+  // Paid in full: the paid amount is the sale price (a split order with a leg unpaid has paid < sale price, and salePriceSynced
+  // alone does not say so). No return: a return nets the price below the email's gross, and the email must not undo that.
   const orders = await prisma.order.findMany({
-    where: { id: { in: [...email.keys()] }, cancelled: false, salePriceSynced: true, bgPaidAmount: { not: null } },
-    select: { id: true, bgPaidAmount: true, buyer: { select: { name: true } } },
+    where: { id: { in: [...email.keys()] }, cancelled: false, salePriceSynced: true, bgPaidAmount: { not: null }, returns: { none: { status: { not: 'cancelled' } } } },
+    select: { id: true, salePrice: true, bgPaidAmount: true, buyer: { select: { name: true } } },
   });
   let changed = 0;
   for (const o of orders) {
-    if (!bfmrOwnsPayout(o.buyer?.name)) continue;
+    if (!bfmrOwnsPayout(o.buyer?.name) || o.salePrice == null || Math.round(o.salePrice * 100) !== Math.round((o.bgPaidAmount ?? 0) * 100)) continue;
     const to = recordRaise(Math.round((o.bgPaidAmount ?? 0) * 100), email.get(o.id));
     if (to == null) continue;
     await prisma.order.update({ where: { id: o.id }, data: { salePrice: to / 100, bgPaidAmount: to / 100 } });

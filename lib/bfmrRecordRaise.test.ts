@@ -34,12 +34,24 @@ test('reservation-built payments are not emails', () => {
 });
 
 test('cents are summed per order over emails only', () => {
+  const d = '2026-10-19';
   const m = emailCentsByOrder([
-    { orderId: 1, amountCents: 5000, externalRef: 'PAYA' },
-    { orderId: 1, amountCents: 2500, externalRef: 'PAYB' },
-    { orderId: 1, amountCents: 9999, externalRef: 'bfmr-2026-10-19' },
-    { orderId: 2, amountCents: 700, externalRef: 'bfmr-2026-10-20' },
-    { orderId: 3, amountCents: 1200, externalRef: 'PAYA' },
+    { orderId: 1, amountCents: 5000, externalRef: 'PAYA', paidDate: d },
+    { orderId: 1, amountCents: 2500, externalRef: 'PAYB', paidDate: d },
+    { orderId: 1, amountCents: 9999, externalRef: 'bfmr-2026-10-19', paidDate: d },
+    { orderId: 2, amountCents: 700, externalRef: 'bfmr-2026-10-20', paidDate: '2026-10-20' },
+    { orderId: 3, amountCents: 1200, externalRef: 'PAYA', paidDate: d },
   ]);
   assert.deepEqual([...m].sort((a, b) => a[0] - b[0]), [[1, 7500], [3, 1200]]);
+});
+
+test('one email stored under two refs counts once; the same cents another day is another payment', () => {
+  const m = emailCentsByOrder([
+    { orderId: 1, amountCents: 100000, externalRef: 'PAYLEGB', paidDate: '2026-10-19' },
+    { orderId: 1, amountCents: 3000, externalRef: 'PAYLEGA', paidDate: '2026-10-19' },
+    { orderId: 1, amountCents: 3000, externalRef: 'email-2026-10-19-3000-abc', paidDate: '2026-10-19' },
+    { orderId: 2, amountCents: 3000, externalRef: 'PAYX', paidDate: '2026-10-19' },
+    { orderId: 2, amountCents: 3000, externalRef: 'PAYY', paidDate: '2026-10-26' },
+  ]);
+  assert.deepEqual([...m].sort((a, b) => a[0] - b[0]), [[1, 103000], [2, 6000]]);
 });

@@ -96,6 +96,37 @@ test('a payment email from another group does not touch prices', async () => {
   assert.equal((await get(a.id)).salePrice, 100);
 });
 
+test('a split order with a leg unpaid keeps its sale price', async () => {
+  const w = await world('g');
+  // the import marks it synced from the paid leg; the paid amount is that leg only
+  const o = await w.paid(1030, { bgPaidAmount: 1000 });
+  await w.pay('PAYG', [[o.id, 100730]]);
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 0);
+  assert.deepEqual([(await get(o.id)).salePrice, (await get(o.id)).bgPaidAmount], [1030, 1000]);
+});
+
+test('a return nets the price and the email does not undo it', async () => {
+  const w = await world('h');
+  const o = await w.paid(1040);
+  const row = await prisma.order.findUniqueOrThrow({ where: { id: o.id } });
+  const link = async (rid: string, v: number) => {
+    const r = await prisma.bfmrReservation.create({ data: { userId: w.userId, reserveId: rid, bfmrOrderId: row.orderNumber, trackingNumber: row.trackingNumbers, status: 'paid', qty: 1, totalPayout: v } });
+    return prisma.orderBfmrLink.create({ data: { orderId: o.id, reservationId: r.id, trackingNumber: row.trackingNumbers, quantity: 1, value: v } });
+  };
+  await link('R-h-1', 1000); const acc = await link('R-h-2', 40);
+  await w.pay('PAYH', [[o.id, 104000]]);
+  const ret = await prisma.orderReturn.create({ data: { orderId: o.id, bfmrLinkId: acc.id, itemName: 'accessory', quantity: 1, status: 'received' } });
+  const { recalcAfterReturnChange } = await import('./orderReturns.ts');
+  await recalcAfterReturnChange(o.id);
+  assert.deepEqual([(await get(o.id)).salePrice, (await get(o.id)).bgPaidAmount], [1000, 1000]);
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 0);
+  // a cancelled return is no return
+  await prisma.orderReturn.update({ where: { id: ret.id }, data: { status: 'cancelled' } });
+  await prisma.order.update({ where: { id: o.id }, data: { salePrice: 1000, bgPaidAmount: 1000 } });
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 1);
+  assert.equal((await get(o.id)).salePrice, 1040);
+});
+
 test('rebuilding the sale price from its links keeps the email amount', async () => {
   const w = await world('f');
   const o = await w.paid(1000);
