@@ -13,6 +13,8 @@ import { fillGroups } from '@/lib/groupFillRun';
 import { captureDeliveryPhoto } from '@/lib/deliveryPhoto';
 import { computeCashback } from '@/lib/cashback';
 import { makeCardPicker } from '@/lib/importCard';
+import { STORE_CARD_RETIRED_IDS, isStoreCardFamily } from '@/lib/storeCard';
+import type { FoldCard } from '@/lib/storeCardFold';
 import { resolveOrderSyncFields, parseUserEditedFields } from '@/lib/orderFieldSync';
 import { isPlaceholderDescription, isReplaceableDescription } from '@/lib/gapFill';
 import { cancelledOrderMoney } from '@/lib/orderNotes';
@@ -194,6 +196,8 @@ async function importOrders(req: NextRequest) {
       orderedAt: true,
       orderDate: true,
       noRushBonusPercent: true,
+      delayedShipping: true,
+      insuranceCost: true,
     },
   });
   // When a number is on two orders (a cancelled one and a live one), the live one, then the newest, takes the row.
@@ -271,7 +275,13 @@ async function importOrders(req: NextRequest) {
     },
   });
   
-  const picker = makeCardPicker(userCards, m => console.log(`[import] ${m}`));
+  // The retired store-card records are never picked, only read for the extra their rate held (a still-unmigrated order, an explicit old id).
+  const retiredCards = await prisma.creditCard.findMany({
+    where: { userId: userId ?? null, id: { in: STORE_CARD_RETIRED_IDS } },
+    select: { id: true, last4: true, rewardsRate: true, excludeShippingFromCashback: true, rateHistory: { select: { effectiveFrom: true, rewardsRate: true, basePointsPerDollar: true } }, lastFours: { select: { last4: true } } },
+  });
+  const familyCards = new Map<number, FoldCard>([...userCards, ...retiredCards].filter(c => isStoreCardFamily(c.id)).map(c => [c.id, c]));
+  const picker = makeCardPicker(userCards, m => console.log(`[import] ${m}`), retiredCards);
   const resolveCardId = (r: ImportRow) => picker.resolveCardId(r);
   const resolveCashback = (r: ImportRow, cardId: number | null) => picker.cashbackFor(r, cardId);
 
@@ -370,9 +380,9 @@ async function importOrders(req: NextRequest) {
         // a charge is already linked to the order (the bank has the final word on which card paid).
         const swapTo = r.replaceCard && existing.cardId != null && !parseUserEditedFields(existing.userEditedFields).includes('cardId')
           && !chargedOrderIds.has(id) ? resolveCardId(r) : null;
-        const cardSwapped = swapTo != null && swapTo !== existing.cardId;
-        const resolvedCardId = cardSwapped ? swapTo : existing.cardId ?? resolveCardId(r);
-        if (cardSwapped) console.log(`[import] card changed on page for ${r.platform} #${r.orderNumber}: card ${existing.cardId} -> ${swapTo}`);
+        const cardFields = picker.resync(existing, r, swapTo, parseUserEditedFields(existing.userEditedFields).includes('cashbackAmount'), familyCards);
+        const resolvedCardId = cardFields.cardId;
+        if (cardFields.swapped) console.log(`[import] card changed on page for ${r.platform} #${r.orderNumber}: card ${existing.cardId} -> ${swapTo}`);
         return prisma.order.update({
           where: { id },
           data: {
@@ -400,16 +410,14 @@ async function importOrders(req: NextRequest) {
             // Same for the Costco merchandise subtotal; the reward is re-figured from it below.
             ...(existing.cancelled !== true && existing.merchandiseSubtotal == null && r.merchandiseSubtotal != null ? { merchandiseSubtotal: r.merchandiseSubtotal } : {}),
             // The cashback follows a swapped card, unless it was typed by hand.
-            cashbackAmount: cardSwapped && !parseUserEditedFields(existing.userEditedFields).includes('cashbackAmount')
-              ? resolveCashback(r, resolvedCardId)
-              : existing.cashbackAmount !== 0 ? existing.cashbackAmount : resolveCashback(r, resolvedCardId),
+            cashbackAmount: cardFields.cashbackAmount,
             skipAddressBlock: true,
             ...(r.cancelled === true ? { cancelled: true } : {}),
             ...(trackingMaterialChange ? { trackingSubmittedToBg: false } : {}),
             // A cancelled order keeps its zeroed money (out of P&L) and gets no tracking; the real total goes into its notes.
             ...(existing.cancelled === true ? { ...cancelledOrderMoney(existing, r.cost), trackingNumbers: undefined } : {}),
             // A re-sync never rewrites an existing order's bonus: only a store-card order with the field still empty gets it.
-            ...picker.bonusFields(r, resolvedCardId, existing),
+            ...cardFields.bonus,
           },
         });
       })

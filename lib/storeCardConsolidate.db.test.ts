@@ -21,6 +21,10 @@ const { loadLearned } = await import('./books/cardTiesLoad.ts');
 const { listPickerCards, bankPickerCards } = await import('./cardPickers.ts');
 const { STATS_MILES_SELECT } = await import('./statsSelect.ts');
 const { calcMiles } = await import('./analytics.ts');
+const { cardWriteFor } = await import('./storeCardWrite.ts');
+const { checkStoreCards } = await import('./storeCardCheck.ts');
+const { compareOrder } = await import('./amazonCompare.ts');
+const { editedCashback } = await import('./storeCard.ts');
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -45,7 +49,7 @@ async function world(name: string, opts: { conflict?: boolean; badCashback?: boo
 }
 const snapshot = async () => (await prisma.order.findMany({ orderBy: { id: 'asc' } })).map(o => ({ id: o.id, cb: o.cashbackAmount, locked: o.locked }));
 
-test('dry run writes nothing; apply moves every order to card 1 with the bonus and leaves cashback byte-identical', async () => {
+test('dry run writes nothing; apply moves EVERY order to card 1 with the implied bonus and leaves cashback byte-identical', async () => {
   const { orders } = await world('mig', { conflict: true });
   const before = await snapshot();
   const dry = await consolidateStoreCards(prisma as never, { apply: false });
@@ -56,29 +60,36 @@ test('dry run writes nothing; apply moves every order to card 1 with the bonus a
   const rep = await consolidateStoreCards(prisma as never, { apply: true });
   assert.equal(rep.aborted, null);
   assert.equal(rep.applied, true);
+  assert.deepEqual(rep.refused, []);
   assert.deepEqual(await snapshot(), before); // every cashbackAmount, locked ones included, unchanged
   const by = Object.fromEntries(rep.perCard.map(c => [c.cardId, c]));
   assert.deepEqual([by[3].moved, by[3].bonusSet, by[3].refused], [2, 2, 0]);
-  assert.deepEqual([by[4].moved, by[4].bonusSet, by[4].refused, by[4].lockedMoved], [1, 1, 1, 1]); // e conflicts: bonus 1 on a 7% card
+  assert.deepEqual([by[4].moved, by[4].bonusSet, by[4].bonusChanged, by[4].lockedMoved], [2, 1, 1, 1]); // e held bonus 1 on a 7% record: the implied 2 wins
   assert.deepEqual([by[20].moved, by[20].bonusKept], [1, 1]);
-  assert.deepEqual(by[4].refusedIds, [orders.e.id]);
+  assert.deepEqual(rep.bonusConflicts, [{ id: orders.e.id, oldPercent: 1, newPercent: 2 }]);
   assert.equal(rep.lockedMoved, 1);
   assert.equal(rep.storedCentsBefore, rep.storedCentsAfter);
-  assert.ok(!/T-mig|Store card|4242/.test(formatReport(rep)), 'no order numbers, names or last4s in the output');
+  assert.deepEqual(rep.moves.map(m => [m.id, m.oldCard, m.newBonus]), [[orders.a.id, 3, 1], [orders.b.id, 3, 1], [orders.c.id, 4, 2], [orders.d.id, 20, 3], [orders.e.id, 4, 2]]);
+  const text = formatReport(rep);
+  assert.ok(!/T-mig|Store card|4242/.test(text), 'no order numbers, names or last4s in the output');
+  assert.ok(text.includes(`${orders.a.id} 3 1 600`), 'the restore record line');
 
   const o = (id: number) => prisma.order.findUniqueOrThrow({ where: { id } });
-  for (const k of ['a', 'b', 'c', 'd'] as const) assert.equal((await o(orders[k].id)).cardId, 1);
+  for (const k of ['a', 'b', 'c', 'd', 'e'] as const) assert.equal((await o(orders[k].id)).cardId, 1);
   assert.equal((await o(orders.a.id)).noRushBonusPercent, 1);
   assert.equal((await o(orders.c.id)).noRushBonusPercent, 2);
   assert.equal((await o(orders.d.id)).noRushBonusPercent, 3);
-  const e = await o(orders.e.id); // the conflict stays put, all four columns untouched
-  assert.deepEqual([e.cardId, e.noRushBonusPercent, e.delayedShipping, e.cashbackAmount], [4, 1, true, 7]);
+  const e = await o(orders.e.id);
+  assert.deepEqual([e.cardId, e.noRushBonusPercent, e.delayedShipping, e.cashbackAmount], [1, 2, true, 7]);
+  assert.equal((await o(orders.f.id)).noRushBonusPercent, null); // card 1's own order untouched
   assert.equal((await prisma.creditCard.findMany({ where: { retiredAt: { not: null } } })).length, 3);
   assert.equal((await prisma.creditCard.findUniqueOrThrow({ where: { id: 1 } })).retiredAt, null);
+  assert.deepEqual((await checkStoreCards(prisma as never)), { onRetiredCards: 0, bonusWithoutDelayed: [], differing: [], baselineStillDiffering: 0 });
 
-  const again = await consolidateStoreCards(prisma as never, { apply: true }); // second run: only the refused one is left
+  const again = await consolidateStoreCards(prisma as never, { apply: true }); // second --apply: a no-op
   assert.deepEqual(again.perCard.map(c => c.moved), [0, 0, 0]);
-  assert.equal((await o(orders.e.id)).cardId, 4);
+  assert.deepEqual(again.moves, []);
+  assert.deepEqual(await snapshot(), before);
 });
 
 test('a second run with nothing left is a no-op', async () => {
@@ -91,26 +102,49 @@ test('a second run with nothing left is a no-op', async () => {
   assert.deepEqual(await prisma.order.findMany({ orderBy: { id: 'asc' } }), snap);
 });
 
-test('an order whose stored cashback differs from its post-move value is refused and listed; the rest still move', async () => {
-  const { orders } = await world('abort', { badCashback: true });
+test('an order whose stored cashback already differed from its recompute still moves, money untouched, and is listed', async () => {
+  const { orders } = await world('differ', { badCashback: true });
   const rep = await consolidateStoreCards(prisma as never, { apply: true });
   assert.equal(rep.aborted, null);
-  assert.deepEqual(rep.mismatchIds.map(m => [m.id, m.storedCents, m.afterCents]), [[orders.a.id, 900, 600]]);
-  assert.equal(rep.perCard.find(c => c.cardId === 3)!.refused, 1);
-  const kept = await prisma.order.findUniqueOrThrow({ where: { id: orders.a.id } }); // refused: all four columns exactly as they were
-  assert.deepEqual([kept.cardId, kept.noRushBonusPercent, kept.delayedShipping, kept.cashbackAmount], [3, null, false, 9]);
-  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: orders.b.id } })).cardId, 1);
+  assert.deepEqual(rep.alreadyDiffered, [{ id: orders.a.id, storedCents: 900, computedCents: 600 }]);
+  const a = await prisma.order.findUniqueOrThrow({ where: { id: orders.a.id } });
+  assert.deepEqual([a.cardId, a.noRushBonusPercent, a.delayedShipping, a.cashbackAmount], [1, 1, true, 9]);
 });
 
-test('card-20 orders with the bonus already set: stored at 8% moves, stored at 11% (rate plus bonus counted twice) is refused', async () => {
-  const { userId } = await world('c20');
-  const mk = (cashbackAmount: number) => prisma.order.create({ data: { userId, platform: 'Acme', orderNumber: `T-c20-${++n}`, orderDate: new Date('2026-11-05T20:00:00Z'), cost: 100, cardId: 20, cashbackAmount, noRushBonusPercent: 3, delayedShipping: true } });
-  const ok = await mk(8), twice = await mk(11);
+test('an order the app cannot express on card 1 (old rate below it) is refused and keeps cardId, bonus, delayedShipping and cashback exactly', async () => {
+  const { orders } = await world('refuse');
+  await prisma.creditCard.update({ where: { id: 3 }, data: { rewardsRate: 4 } });
   const rep = await consolidateStoreCards(prisma as never, { apply: true });
   assert.equal(rep.aborted, null);
-  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: ok.id } })).cardId, 1);
-  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: twice.id } })).cardId, 20);
-  assert.ok(rep.perCard.find(c => c.cardId === 20)!.refusedIds.includes(twice.id));
+  assert.deepEqual(rep.refused.map(r => r.id), [orders.a.id, orders.b.id]);
+  const kept = await prisma.order.findUniqueOrThrow({ where: { id: orders.a.id } });
+  assert.deepEqual([kept.cardId, kept.noRushBonusPercent, kept.delayedShipping, kept.cashbackAmount], [3, null, false, 6]);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: orders.c.id } })).cardId, 1);
+});
+
+test('abort before writing: sibling with a different shipping rule, last4 or an unknown rate on an order date', async () => {
+  for (const [name, change] of [['ship', { excludeShippingFromCashback: true }], ['last4', { last4: '9999' }], ['rate', { rewardsRate: null }]] as const) {
+    await world(`abort-${name}`);
+    await prisma.creditCard.update({ where: { id: 20 }, data: change });
+    const snap = await prisma.order.findMany({ orderBy: { id: 'asc' } });
+    const rep = await consolidateStoreCards(prisma as never, { apply: true });
+    assert.ok(rep.aborted, name);
+    assert.deepEqual(await prisma.order.findMany({ orderBy: { id: 'asc' } }), snap, name);
+    assert.equal(await prisma.creditCard.count({ where: { retiredAt: { not: null } } }), 0, name);
+  }
+});
+
+test('card-20 orders: bonus kept at 8% moves; 11% stored (counted twice) also moves, listed as already differing', async () => {
+  const { userId } = await world('c20');
+  const mk = (cashbackAmount: number, extra: Record<string, unknown>) => prisma.order.create({ data: { userId, platform: 'Acme', orderNumber: `T-c20-${++n}`, orderDate: new Date('2026-11-05T20:00:00Z'), cost: 100, cardId: 20, cashbackAmount, ...extra } });
+  const ok = await mk(8, { noRushBonusPercent: 3, delayedShipping: true }), twice = await mk(11, { noRushBonusPercent: 3, delayedShipping: true });
+  const keptNoFlag = await mk(8, { noRushBonusPercent: 3, delayedShipping: false }); // bonus held, flag off: a later form save would drop it
+  const rep = await consolidateStoreCards(prisma as never, { apply: true });
+  assert.equal(rep.aborted, null);
+  for (const o of [ok, twice, keptNoFlag]) assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).cardId, 1);
+  assert.deepEqual(rep.alreadyDiffered.map(d => d.id), [twice.id]);
+  const k = await prisma.order.findUniqueOrThrow({ where: { id: keptNoFlag.id } });
+  assert.deepEqual([k.noRushBonusPercent, k.delayedShipping, k.cashbackAmount], [3, true, 8]);
 });
 
 test('an import between deploy and apply, with all four records still active, lands on card 1 plus the bonus at the same money', async () => {
@@ -210,4 +244,91 @@ test('dashboard miles through the real query shape: a moved order keeps its 6x',
   await consolidateStoreCards(prisma as never, { apply: true });
   const rows = await prisma.order.findMany({ where: { userId, id: orders.a.id }, select: { cost: true, shippingCost: true, insuranceCost: true, platform: true, orderDate: true, ...STATS_MILES_SELECT } });
   assert.equal(calcMiles(rows[0] as never), 600); // 100 x (5 + 1), not 500
+});
+
+// ---- replay: re-syncs and saves after (and before) the migration never change card, bonus, delayedShipping or cashback ----
+const family = async (userId: number) => new Map((await prisma.creditCard.findMany({ where: { userId, id: { in: [1, 3, 4, 20] } }, include: { rateHistory: true } })).map(c => [c.id, c]));
+async function resyncOnce(userId: number, orderId: number, rowExtra: Record<string, unknown>, opts: { replace?: boolean } = {}) {
+  const fam = await family(userId);
+  const active = (await prisma.creditCard.findMany({ where: { userId, retiredAt: null }, include: { lastFours: true, rateHistory: true } }));
+  const retired = (await prisma.creditCard.findMany({ where: { userId, id: { in: [3, 4, 20] } }, include: { lastFours: true, rateHistory: true } }));
+  const picker = makeCardPicker(active, undefined, retired);
+  const existing = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+  const r = { orderDate: '2026-11-05', cost: existing.cost, shippingCost: 0, paymentLast4: '4242', ...rowExtra } as never;
+  const swapTo = opts.replace && existing.cardId != null ? picker.resolveCardId(r) : null;
+  const f = picker.resync(existing, r, swapTo, false, fam);
+  await prisma.order.update({ where: { id: orderId }, data: { cardId: f.cardId, cashbackAmount: f.cashbackAmount, ...f.bonus } });
+}
+const money = async (id: number) => { const o = await prisma.order.findUniqueOrThrow({ where: { id } }); return [o.cardId, o.noRushBonusPercent, o.delayedShipping, o.cashbackAmount]; };
+const VARIANTS: [string, Record<string, unknown>, { replace?: boolean }][] = [
+  ['scraped with the bonus', { paymentRatePercent: 8, noRushBonusPercent: 3 }, {}],
+  ['scraped without the bonus', { paymentRatePercent: 5 }, {}],
+  ['scraped with a different bonus', { paymentRatePercent: 7, noRushBonusPercent: 1 }, {}],
+  ['replaceCard', { paymentRatePercent: 8, noRushBonusPercent: 3 }, { replace: true }],
+  ['replaceCard without bonus', { paymentRatePercent: 5 }, { replace: true }],
+  ['naming the old card id explicitly', { cardId: '20', paymentRatePercent: 8, noRushBonusPercent: 3 }, {}],
+  ['naming card 4 explicitly', { cardId: '4' }, { replace: true }],
+];
+
+test('replay after the migration: no re-sync, order-form save or card re-check changes a moved order', async () => {
+  const { userId, orders } = await world('replay');
+  await consolidateStoreCards(prisma as never, { apply: true });
+  for (const k of ['a', 'b', 'c', 'd', 'e'] as const) {
+    const id = orders[k].id, settled = await money(id);
+    for (const [name, row, opts] of VARIANTS) { await resyncOnce(userId, id, row, opts); assert.deepEqual(await money(id), settled, `${k}: ${name}`); }
+    // the order form save: the cashback it computes for card 1 at the stored bonus equals the stored one (except the one that already differed)
+    const o = await prisma.order.findUniqueOrThrow({ where: { id } });
+    assert.equal(editedCashback({ cost: o.cost, shipping: 0, insurance: 0, rate: 5, excludeShipping: false, cardId: 1, delayedShipping: o.delayedShipping, noRushBonusPercent: o.noRushBonusPercent }), o.cashbackAmount, `${k}: form save`);
+    assert.deepEqual((await cardWriteFor(userId, id, 1)).ok && (await cardWriteFor(userId, id, 1)), { ok: true, data: { cardId: 1 } });
+    // the card re-check from a page scrape (PR 316)
+    const bonus = o.noRushBonusPercent ?? 0;
+    const a = compareOrder(
+      { orderNumber: o.orderNumber!, orderDate: '2026-11-05', cost: o.cost, itemDescription: 'Widget', shippingAddress: '100 Example St, Testville, ZZ 00000', trackingNumbers: [], paymentLast4: '4242', paymentRatePercent: 5 + bonus, ...(bonus ? { noRushBonusPercent: bonus } : {}), taxAmount: 0, trackUrls: [] } as never,
+      { id, orderNumber: o.orderNumber, orderDate: o.orderDate, cost: o.cost, itemDescription: 'Widget', shippingAddress: '100 Example St, Testville, ZZ 00000', trackingNumbers: null, taxAmount: 0, cardId: 1, cardLast4s: ['4242'], noRushBonusPercent: o.noRushBonusPercent, locked: false, cancelled: false, userEditedFields: null, hasPhoto: true } as never,
+      { savedCardLast4s: new Set(['4242']) });
+    assert.equal(a.discrepancies.filter(d => d.field === 'card').length, 0, `${k}: card re-check`);
+  }
+});
+
+test('replay on an UNmigrated order (deploy before --apply): the re-sync ends it on card 1 with the implied bonus, cashback unchanged', async () => {
+  for (const [name, row, opts] of VARIANTS) {
+    const { userId, orders } = await world(`gap-${name}`);
+    const todo = [orders.a, orders.c, orders.d, orders.e];
+    for (const ord of todo) {
+      const stored = (await money(ord.id))[3];
+      await resyncOnce(userId, ord.id, row, opts);
+      const [cardId, bonus, delayed, cb] = await money(ord.id);
+      const implied = { [orders.a.id]: 1, [orders.c.id]: 2, [orders.d.id]: 3, [orders.e.id]: 2 }[ord.id];
+      assert.deepEqual([cardId, bonus, delayed, cb], [1, implied, true, stored], `${name} order ${ord.id}`);
+    }
+  }
+});
+
+test('a scraped bonus never stacks on a retired record, and an explicit retired id is card 1 plus the implied bonus', async () => {
+  const { userId } = await world('retstack');
+  const active = await prisma.creditCard.findMany({ where: { userId, id: 1 }, include: { lastFours: true, rateHistory: true } });
+  const retired = await prisma.creditCard.findMany({ where: { userId, id: { in: [3, 4, 20] } }, include: { lastFours: true, rateHistory: true } });
+  const p = makeCardPicker(active, undefined, retired);
+  const r = { orderDate: '2026-11-05', cost: 100, shippingCost: 0, noRushBonusPercent: 2 };
+  assert.equal(p.cashbackFor(r, 4), 7); // not 9
+  assert.equal(p.resolveCardId({ ...r, cardId: '20' }), 1);
+  assert.equal(p.bonusFor({ ...r, cardId: '20' }, 1), 3);
+  assert.equal(p.cashbackFor({ ...r, cardId: '20' }, 1), 8);
+  const nonStore = makeCardPicker([{ id: 9, last4: '1111', rewardsRate: 2, excludeShippingFromCashback: false, rateHistory: [], lastFours: [] }]);
+  assert.deepEqual(nonStore.bonusFields({ ...r, paymentLast4: '1111' }, 9, { noRushBonusPercent: 1 }), { delayedShipping: true, noRushBonusPercent: 2 }); // other cards behave as before the fold
+});
+
+test('writes naming a retired record become card 1 plus the bonus; the check script counts a clean state', async () => {
+  const { userId, orders } = await world('write');
+  const w = await cardWriteFor(userId, orders.c.id, 4);
+  assert.deepEqual(w, { ok: true, data: { cardId: 1, noRushBonusPercent: 2, delayedShipping: true } });
+  assert.deepEqual(await cardWriteFor(userId, orders.f.id, 9), { ok: true, data: { cardId: 9 } });
+  const c = await checkStoreCards(prisma as never);
+  assert.equal(c.onRetiredCards, 5);
+  await prisma.order.update({ where: { id: orders.f.id }, data: { noRushBonusPercent: 1, delayedShipping: false } });
+  assert.deepEqual((await checkStoreCards(prisma as never)).bonusWithoutDelayed, [orders.f.id]);
+  assert.deepEqual((await checkStoreCards(prisma as never, [])).differing.map(d => d.id), []);
+  await prisma.order.update({ where: { id: orders.f.id }, data: { cashbackAmount: 1, delayedShipping: true } });
+  assert.deepEqual((await checkStoreCards(prisma as never)).differing.map(d => d.id), [orders.f.id]);
+  assert.equal((await checkStoreCards(prisma as never, [orders.f.id])).baselineStillDiffering, 1);
 });
