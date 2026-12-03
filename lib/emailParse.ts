@@ -622,8 +622,10 @@ export type RefundReason = 'not_delivered_or_cancelled' | 'return' | 'unknown';
 export type RefundInfo = { reason: RefundReason; amount: number; whole: boolean };
 
 // Walmart's usual refund wording, kept in one place. Conservative: a phrase must name the order or item itself
-// (not just contain "cancelled", which also sits in titles like "Noise Cancelled Headphones"). Text is lower-cased
-// with curly apostrophes folded first.
+// (not just contain "cancelled", which also sits in titles like "Noise Cancelled Headphones"), and is read one
+// sentence at a time. A sentence about a return or a pickup, or one that is conditional or in the future
+// ("once we receive it", "we'll refund"), never counts toward 'not_delivered_or_cancelled': "your return was
+// cancelled" and "the item you returned to us" are not a cancel. Text is lower-cased with curly apostrophes folded.
 export const WALMART_NOT_DELIVERED_PHRASES: readonly RegExp[] = [
   /\b(?:was|were|has been|have been|is|are|got) (?:been )?cancel+ed\b/,
   /\bcancel+ed (?:by|due to|because)\b/,
@@ -634,20 +636,22 @@ export const WALMART_NOT_DELIVERED_PHRASES: readonly RegExp[] = [
   /\bundeliverable\b/,
   /\b(?:lost|damaged) in transit\b/,
   /\b(?:never|didn't|did not|hasn't|has not) (?:arrived?|been delivered)\b/,
-  /\b(?:returned|being returned) to (?:the )?(?:sender|seller|us)\b/,
 ];
 export const WALMART_RETURN_PHRASES: readonly RegExp[] = [
-  /\b(?:we've|we have|we) (?:received|processed) your return\b/,
+  /\b(?:we've|we have|we) (?:received|processed) your return\b(?!\s+(?:request|label|authori[sz]ation|started|initiated))/,
   /\b(?:your )?return (?:was|has been|is) (?:received|processed|complete|completed)\b/,
-  /\bwe(?:'ve| have)? received (?:the|your) (?:returned )?(?:item|package|return)/,
+  /\bwe(?:'ve| have)? received (?:the|your) (?:returned )?(?:item|package|return)\b(?!\s+(?:request|label|authori[sz]ation|started|initiated))/,
   /\brefund for your return\b/,
 ];
+const RETURN_CONTEXT = /\breturn(?:s|ed|ing)?\b|\bpick-?\s?up\b|\bpicked up\b/;
+const NOT_A_STATEMENT = /\b(?:once|when|after|as soon as|until|if|will|you'll|we'll|can|could be|may|might|should)\b/;
 
 /** The class of a Walmart refund email. Both kinds of phrase at once, or neither, is 'unknown'. */
 export function walmartRefundReason(subject: string, body: string): RefundReason {
-  const t = `${subject}\n${body}`.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ');
-  const gone = WALMART_NOT_DELIVERED_PHRASES.some(re => re.test(t));
-  const back = WALMART_RETURN_PHRASES.some(re => re.test(t));
+  const sentences = `${subject}\n${body}`.toLowerCase().replace(/[\u2018\u2019]/g, "'").split(/[.!?\n]+/).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const stated = sentences.filter(x => !NOT_A_STATEMENT.test(x.replace(/\bcould not\b|\bcouldn't\b/g, '')));
+  const gone = stated.some(x => !RETURN_CONTEXT.test(x) && WALMART_NOT_DELIVERED_PHRASES.some(re => re.test(x)));
+  const back = stated.some(x => WALMART_RETURN_PHRASES.some(re => re.test(x)));
   return gone === back ? 'unknown' : gone ? 'not_delivered_or_cancelled' : 'return';
 }
 

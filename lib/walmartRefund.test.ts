@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseOrderEmail, walmartRefundReason } from './emailParse.ts';
-import { planAutoImport, planReturnRefund, refundKey, refundLine, cancelAction, type PlanContext, type RefundableReturn } from './emailAutoImportPlan.ts';
+import { partialNoteLine, partialItemNoted } from './cancelReducePlan.ts';
+import { planAutoImport, planReturnRefund, refundKey, refundLine, refundNoteText, cancelAction, type PlanContext, type RefundableReturn } from './emailAutoImportPlan.ts';
 import { dataUnused } from './inboxTriage.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 
@@ -42,13 +43,31 @@ test('parse: a Walmart refund email carries its order number, amount and a reaso
 test('reason: cancelled, out of stock, undelivered, lost or damaged are not_delivered_or_cancelled', () => {
   for (const t of [
     'Your order was cancelled.', 'The item is out of stock, so we cancelled it.', 'We could not deliver your package.',
-    'It was damaged in transit.', 'Your package never arrived.', 'It is being returned to the sender.',
+    'It was damaged in transit.', 'Your package never arrived.',
   ]) assert.equal(walmartRefundReason('Your refund', t), 'not_delivered_or_cancelled', t);
 });
 
 test('reason: a received or processed return is return', () => {
   for (const t of ['We have received your return.', 'Your return has been processed.', 'Your return was received at our warehouse.'])
     assert.equal(walmartRefundReason('Your refund', t), 'return', t);
+});
+
+test('reason: return or pickup wording is never a cancel (it is unknown, so a person looks)', () => {
+  for (const t of [
+    'Your return was cancelled.', 'We received the item you returned to us.', 'The pickup for your return was cancelled.',
+    'Your return could not be picked up.', 'The item is being returned to the sender.', 'Your return request was cancelled by you.',
+  ]) assert.notEqual(walmartRefundReason('Your refund', t), 'not_delivered_or_cancelled', t);
+  assert.equal(walmartRefundReason('Your refund', 'Your return was cancelled.'), 'unknown');
+  // A future or conditional statement is not something that happened.
+  assert.equal(walmartRefundReason('Your refund', 'If the item is out of stock we will cancel it.'), 'unknown');
+});
+
+test('reason: a started return is not a received one (no word boundary slip)', () => {
+  for (const t of [
+    'We have received your return request.', "We've received your return request and will email a label.", 'We received your return label request.',
+    'Your return request was received.', 'You will get a refund for your return once we receive it.',
+  ]) assert.equal(walmartRefundReason('Your refund', t), 'unknown', t);
+  assert.equal(walmartRefundReason('Your refund', 'We have received your return.'), 'return');
 });
 
 test('reason: anything else, or both kinds at once, is unknown; a title with "Cancelled" is not a cancel', () => {
@@ -123,7 +142,7 @@ test('return refund: one open return is marked refunded and notes carry the key'
 
 test('return refund: no open return creates a refunded one', () => {
   assert.deepEqual(planReturnRefund(R, []), { kind: 'create' });
-  assert.deepEqual(planReturnRefund(R, [ret({ id: 4, status: 'refunded' }), ret({ id: 5, status: 'rejected' })]), { kind: 'create' });
+  assert.deepEqual(planReturnRefund(R, [ret({ id: 5, status: 'rejected' })]), { kind: 'create' });
 });
 
 test('return refund: reading the same email again does nothing, after a create or after a mark', () => {
@@ -152,9 +171,46 @@ test('log line: enums and ids only, no order number, items or amount', () => {
   }
 });
 
-test('dataUnused: a Walmart refund the plan acts on is used; an unknown one still goes to triage; no payload stays unused', () => {
-  assert.equal(dataUnused(row('Your refund', CANCELLED)), false);
-  assert.equal(dataUnused(row('Your refund', RETURNED)), false);
-  assert.equal(dataUnused(row('Your refund', UNKNOWN)), true);
-  assert.equal(dataUnused(row('Your refund', CANCELLED, { refund: undefined })), true);
+test('double refund: "received your return" then "Refund for your return" records one refund', () => {
+  const first = { messageId: '<return-received@example.com>', amount: 24.5, item: 'Acme Desk Lamp' };
+  const second = { messageId: '<refund-issued@example.com>', amount: 24.5 };
+  const rows: RefundableReturn[] = [];
+  const p1 = planReturnRefund(first, rows);
+  assert.deepEqual(p1, { kind: 'create' });
+  rows.push(ret({ id: 1, status: 'refunded', refundAmount: 24.5, externalKey: refundKey(first.messageId), itemName: 'Acme Desk Lamp' }));
+  assert.deepEqual(planReturnRefund(second, rows), { kind: 'duplicate' });
+  // The same item with another figure still counts; a different figure and item is held for a person.
+  assert.deepEqual(planReturnRefund({ ...second, amount: 20, item: 'acme desk lamp' }, rows), { kind: 'duplicate' });
+  assert.deepEqual(planReturnRefund({ ...second, amount: 9.99, item: 'Other Thing' }, rows), { kind: 'hold' });
+  // A refunded return with no recorded amount or item can't be told apart: held, never a second row.
+  assert.deepEqual(planReturnRefund(second, [ret({ id: 4, status: 'refunded' })]), { kind: 'hold' });
+});
+
+test('partial cancel: the item-cancelled email and the later refund email are one cancel (per item, not per day or amount)', () => {
+  const notes = partialNoteLine('2026-11-10', 1, 'Acme Desk Lamp', 0);
+  assert.equal(partialItemNoted(notes, 1, 'Acme Desk Lamp'), true);
+  // The refund email: another day, an amount.
+  assert.notEqual(partialNoteLine('2026-11-12', 1, 'Acme Desk Lamp', 24.5), notes);
+  assert.equal(partialItemNoted(`other\n${notes}`, 1, 'Acme Desk Lamp'), true);
+  assert.equal(partialItemNoted(partialNoteLine('2026-11-12', 1, 'Acme Desk Lamp', 24.5), 1, 'Acme Desk Lamp'), true);
+  // Another item, other units, or a longer name that merely starts the same, is a different cancel.
+  assert.equal(partialItemNoted(notes, 1, 'Acme Desk Mat'), false);
+  assert.equal(partialItemNoted(notes, 2, 'Acme Desk Lamp'), false);
+  assert.equal(partialItemNoted(partialNoteLine('2026-11-10', 1, 'Acme Desk Lamp Deluxe', 0), 1, 'Acme Desk Lamp'), false);
+  assert.equal(partialItemNoted(null, 1, 'Acme Desk Lamp'), false);
+});
+
+test('refund note text: tracker ids and the amount only, with the sale-price caution', () => {
+  const t = refundNoteText([{ orderId: 7, amount: 24.5, created: true, salePriceKept: true }, { orderId: 8, amount: 5, created: false, salePriceKept: false }]);
+  assert.match(t, /^Walmart return refund of \$24\.50 recorded as a new return for order #7\. The order's sale price is left as it was: check it\.\n/);
+  assert.match(t, /\$5\.00 marked on the open return for order #8\.$/);
+});
+
+test('refund log line: a duplicate is its own action', () => {
+  assert.equal(refundLine('return', 'duplicate', 3, 1), '[email-refund] platform=Walmart reason=return action=duplicate order=3 user=1');
+});
+
+test('a Walmart refund row stays a triage candidate when the plan holds it (nothing else records it)', () => {
+  assert.equal(dataUnused(row('Your refund', CANCELLED)), true);
+  assert.equal(dataUnused(row('Your refund', RETURNED)), true);
 });

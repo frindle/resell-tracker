@@ -201,6 +201,21 @@ export function undeliverableNoteLine(day: string, units: number, item: string):
   return `Partial cancel ${day}: ${units}× ${noteName(item)} undeliverable. Order cost not changed: fix it`;
 }
 
+/**
+ * Whether the order's notes already record a partial cancel of these units of this item, whatever its day or amount:
+ * the "item cancelled" email and the later refund email for the same item differ in both, and must reduce the group
+ * link once.
+ */
+export function partialItemNoted(notes: string | null | undefined, units: number, item: string): boolean {
+  const head = `: ${units}× ${noteName(item)}`;
+  return String(notes ?? '').split('\n').some(l => {
+    const t = l.trim();
+    if (!t.startsWith('Partial cancel ')) return false;
+    const i = t.indexOf(head);
+    return i > 0 && /^(?:[,.]| undeliverable)/.test(t.slice(i + head.length));
+  });
+}
+
 /** Whether the order's notes already record this undeliverable partial cancel. */
 export function undeliverableNoted(notes: string | null | undefined, units: number, item: string): boolean {
   const tail = `: ${units}× ${noteName(item)} undeliverable.`;

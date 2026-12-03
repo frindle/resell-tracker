@@ -435,7 +435,7 @@ export function trackingNudgeText(list: readonly Pick<ShippedNoTracking, 'platfo
 // Walmart refund emails
 // ---------------------------------------------------------------------------
 
-export type RefundAction = 'cancelled' | 'partial' | 'return_refunded' | 'return_created' | 'held';
+export type RefundAction = 'cancelled' | 'partial' | 'return_refunded' | 'return_created' | 'duplicate' | 'held';
 
 /** One log line per refund email: enums and ids only, never the order number, items or amount. */
 export function refundLine(reason: RefundReason, action: RefundAction, orderId: number | null | undefined, userId: number | null): string {
@@ -445,29 +445,43 @@ export function refundLine(reason: RefundReason, action: RefundAction, orderId: 
 /** The externalKey of the return row an email makes (or the marker kept in a marked row's notes): the same email never acts twice. */
 export const refundKey = (messageId: string): string => `email-refund:${createHash('sha256').update(messageId).digest('hex').slice(0, 16)}`;
 
-export type RefundableReturn = { id: number; status: string; refundAmount: number | null; externalKey: string | null; notes: string | null };
+export type RefundableReturn = { id: number; status: string; refundAmount: number | null; externalKey: string | null; notes: string | null; itemName?: string | null };
 
 export type ReturnRefundPlan =
   | { kind: 'noop' }                                             // this email already acted
+  | { kind: 'duplicate' }                                        // the order already has a refunded return for this item or amount: record nothing
   | { kind: 'mark'; id: number; notes: string }                  // an open return becomes refunded
-  | { kind: 'create' }                                           // no open return: a refunded one is made
+  | { kind: 'create' }                                           // no open or refunded return: a refunded one is made
   | { kind: 'hold' };                                            // can't tell which return, or no amount
 
 const OPEN_RETURN = new Set(['requested', 'in_transit', 'received']);
+const sameItem = (a: string | null | undefined, b: string | null | undefined): boolean => {
+  const n = (x: string | null | undefined) => String(x ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return !!n(a) && n(a) === n(b);
+};
 
 /**
- * What a Walmart return-refund email does to its order's returns. One open return is marked refunded; none opens a
- * refunded row; two or more open need the amount to match exactly one's recorded refund, else a person decides.
+ * What a Walmart return-refund email does to its order's returns. One open return is marked refunded; two or more
+ * open need the amount to match exactly one's recorded refund, else a person decides. With none open, a refunded
+ * return that already covers this amount or item means the money is recorded ("We received your return" and
+ * "Refund for your return" are two emails for one refund): nothing is written. A refunded return that covers
+ * neither is held (a second return, or a different figure), and only an order with no return opens a refunded one.
  */
-export function planReturnRefund(r: Pick<RefundEmail, 'messageId' | 'amount'>, returns: readonly RefundableReturn[]): ReturnRefundPlan {
+export function planReturnRefund(r: Pick<RefundEmail, 'messageId' | 'amount'> & { item?: string }, returns: readonly RefundableReturn[]): ReturnRefundPlan {
   const key = refundKey(r.messageId);
   if (returns.some(x => x.externalKey === key || x.notes?.includes(key))) return { kind: 'noop' };
   if (!(r.amount > 0)) return { kind: 'hold' };
   const open = returns.filter(x => OPEN_RETURN.has(x.status));
-  const pick = open.length === 1 ? open[0]
-    : open.length > 1 ? (() => { const m = open.filter(x => x.refundAmount != null && Math.abs(x.refundAmount - r.amount) < 0.005); return m.length === 1 ? m[0] : null; })()
-    : undefined;
-  if (pick === null) return { kind: 'hold' };
-  if (!pick) return { kind: 'create' };
-  return { kind: 'mark', id: pick.id, notes: [pick.notes, key].filter(Boolean).join('\n') };
+  if (open.length) {
+    const pick = open.length === 1 ? open[0] : (() => { const m = open.filter(x => x.refundAmount != null && Math.abs(x.refundAmount - r.amount) < 0.005); return m.length === 1 ? m[0] : null; })();
+    return pick ? { kind: 'mark', id: pick.id, notes: [pick.notes, key].filter(Boolean).join('\n') } : { kind: 'hold' };
+  }
+  const refunded = returns.filter(x => x.status === 'refunded');
+  if (!refunded.length) return { kind: 'create' };
+  return refunded.some(x => (x.refundAmount != null && Math.abs(x.refundAmount - r.amount) < 0.005) || sameItem(x.itemName, r.item)) ? { kind: 'duplicate' } : { kind: 'hold' };
+}
+
+/** Pushover text for return refunds recorded from their email. Tracker ids and amounts, never order numbers or items. */
+export function refundNoteText(notes: readonly { orderId: number; amount: number; created: boolean; salePriceKept: boolean }[]): string {
+  return notes.map(n => `Walmart return refund of $${n.amount.toFixed(2)} ${n.created ? 'recorded as a new return' : 'marked on the open return'} for order #${n.orderId}.${n.salePriceKept ? " The order's sale price is left as it was: check it." : ''}`).join('\n');
 }
