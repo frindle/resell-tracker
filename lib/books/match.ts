@@ -261,8 +261,15 @@ export function costIsChargeTotal(platform: string, sourceUrl: string | null | u
   return false;
 }
 
+/** True when some card is tied to this account ("@acct:<id>" in the card last-4 sets, lib/books/cardTies.ts). */
+function hasTie(a: MatchAccount, cardLastFours: CardLastFours): boolean {
+  for (const v of cardLastFours.values()) if (v.has(`@acct:${a.id}`)) return true;
+  return false;
+}
+
 function sameCard(a: MatchAccount, cardId: number, cardLastFours: CardLastFours): boolean {
-  return a.creditCardId === cardId || (a.last4 != null && (cardLastFours.get(cardId)?.has(a.last4) ?? false));
+  // "@acct:<id>" is a learned tie: the card has no account of its own and this account pays it (lib/books/cardTies.ts).
+  return a.creditCardId === cardId || (a.last4 != null && (cardLastFours.get(cardId)?.has(a.last4) ?? false)) || (cardLastFours.get(cardId)?.has(`@acct:${a.id}`) ?? false);
 }
 
 /** What is still to be charged for this order: its expected amount less the charges already linked to it. */
@@ -300,7 +307,7 @@ export function suggestCharges(
   for (const t of txns) {
     if (!open(t) || t.amountCents >= 0) continue;
     const a = acct.get(t.accountId);
-    if (!a || (a.creditCardId == null && !a.last4)) continue;
+    if (!a || (a.creditCardId == null && !a.last4 && !hasTie(a, cardLastFours))) continue;
     const charge = -t.amountCents;
     let found: (ChargeCandidate & { o: MatchOrder })[] = [];
     for (const o of orders) {
