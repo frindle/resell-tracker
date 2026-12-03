@@ -104,6 +104,29 @@ test('an order with no card that is paid in full counts as covered: a spare char
   assert.equal(await spareChargeLinks('amzpay-covered-nocard', false), 0);
 });
 
+test('a charge used up by a covered order is not spare: it neither takes the row nor blocks the open order on the same card', async () => {
+  const userId = (await prisma.user.create({ data: { name: 'amzpay-usedup' } })).id;
+  const card = await prisma.creditCard.create({ data: { userId, name: 'Fake card', last4: '1111' } });
+  const acct = await prisma.bankAccount.create({ data: { userId, provider: 'ofx', providerAccountId: 'ofx:amzpay-usedup', name: 'Card', last4: '1111', creditCardId: card.id } });
+  const mk = (n: string, cost: number) => prisma.order.create({ data: { userId, platform: 'Amazon', orderNumber: n, orderDate: new Date('2026-11-18T20:00:00Z'), cost, cardId: card.id } });
+  const covered = await mk('111-0000000-0000041', 25);
+  const open = await mk('111-0000000-0000042', 40); // shipped in two charges, 25 + 15
+  let k = 0;
+  const row = (cents: number) => prisma.bankTransaction.create({ data: { userId, bankAccountId: acct.id, providerTxnId: `usedup${++k}`, source: 'ofx', postedDate: '2026-11-21', amountCents: cents, description: 'AMAZON MKTPLACE PMTS' } });
+  const hand = await row(-2500);
+  await prisma.bankMatch.create({ data: { userId, txnId: hand.id, kind: 'order_charge', refId: covered.id, amountCents: 2500, matchedBy: 'user' } });
+  await prisma.bankTransaction.update({ where: { id: hand.id }, data: { matchStatus: 'matched' } });
+  const next = await row(-2500);
+  const c = (orderNumber: string, amountCents: number) => ({ userId, orderNumber, chargedAt: '2026-11-20', amountCents, cardLast4: '1111', status: 'charged' });
+  await prisma.amazonCharge.createMany({ data: [c('111-0000000-0000041', 2500), c('111-0000000-0000042', 2500), c('111-0000000-0000042', 1500)] });
+  await svc.runMatching(userId);
+  // The covered order's 2500 is used up by the hand link, so only the open order's 2500 fits the new row. Counted as spare,
+  // the used one would make the row fit two charges and nothing would link.
+  const links = await prisma.bankMatch.findMany({ where: { userId, txnId: next.id }, select: { refId: true, matchedBy: true } });
+  assert.deepEqual(links, [{ refId: open.id, matchedBy: 'auto:amazon_payment' }]);
+  assert.equal(await prisma.bankMatch.count({ where: { userId, refId: covered.id, kind: 'order_charge' } }), 1); // only the hand link
+});
+
 test('a pasted page reports unsigned and unread-card rows, with rows stored and with none', async () => {
   const userId = (await prisma.user.create({ data: { name: 'amzpay-capture' } })).id;
   const now = new Date('2026-12-01T12:00:00Z');
