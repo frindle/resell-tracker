@@ -132,6 +132,21 @@ export function desiredBankEntries(input: {
         });
       }
     }
+    // The refund of a cancelled order from before go-live mirrors its charge above: the card balance clears opening balance equity.
+    if (ref != null && row.amountCents > 0) {
+      let pre = 0;
+      for (const l of links) {
+        if (l.kind !== 'order_cancel_refund') continue;
+        const day = input.orderDays.get(l.refId);
+        if (day != null && day < goLive) pre += l.amountCents;
+      }
+      if (pre > 0) {
+        out.push({
+          sourceKey: `bank:${row.id}:opening`, date: row.postedDate, memo: `Refund of a cancelled order before go-live, ${row.description}`, source: 'bank',
+          lines: [ln(ref, pre), ln('opening_balance_equity', -pre)],
+        });
+      }
+    }
     // Darkbloom top-up or cost paid from a mapped account (also entered in bloom-ledger, whose tally books it as paid by
     // the owner): Dr Owner contributions / Due to owner, Cr the account.
     if (ref != null && row.amountCents < 0) {
@@ -181,7 +196,7 @@ export function desiredBankEntries(input: {
         out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Payout deposit, ${row.description}`, source: 'bank', lines });
       }
     }
-    // order_charge (rest), order_refund, order_cancel_refund (the order is cancelled and posts nothing, so the charge and its credit net to zero), cost, reversal_pair, ignore: nothing here, the order / cost / return posts it.
+    // order_charge (rest), order_refund, order_cancel_refund (the order is cancelled and posts nothing, so the charge and its credit net to zero; before go-live, see above), cost, reversal_pair, ignore: nothing here, the order / cost / return posts it.
   }
   return mergeSameKey(out);
 }

@@ -24,7 +24,7 @@ export async function reconcileBankRows(userId: number, goLive: string, now: Dat
   const [rows, accounts, orders] = await Promise.all([
     prisma.bankTransaction.findMany({ where: { userId, id: { in: [...new Set([...txnIds, ...partnerIds])] } } }),
     prisma.bankAccount.findMany({ where: { userId }, select: { id: true, creditCardId: true, ledgerAccountId: true } }),
-    prisma.order.findMany({ where: { userId, id: { in: [...new Set(links.filter(l => l.kind === 'order_charge').map(l => l.refId))] } }, select: { id: true, orderDate: true } }),
+    prisma.order.findMany({ where: { userId, id: { in: [...new Set(links.filter(l => l.kind === 'order_charge' || l.kind === 'order_cancel_refund').map(l => l.refId))] } }, select: { id: true, orderDate: true } }),
   ]);
   const desired = desiredBankEntries({
     rows: rows.map(r => ({ id: r.id, accountId: r.bankAccountId, postedDate: r.postedDate, amountCents: r.amountCents, pending: r.pending, description: r.description })),

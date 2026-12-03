@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { suggestCancelRefunds, cancelRefundAutoPicks, type MatchCancelled, type MatchTxn, type MatchAccount, type Suggestion } from '../match.ts';
-import { findCancelledNoRefund } from './cancelRefund.ts';
+import { findCancelledNoRefund, cancelRefundKind } from './cancelRefund.ts';
 import { desiredBankEntries } from '../bankPostings.ts';
-import { reconcileMonth } from '../bankReconcile.ts';
+import { reconcileMonth, recOk, REFUND_DUE_DAYS } from '../bankReconcile.ts';
 import { acceptOptions } from './acceptOptions.ts';
 
 const accts: MatchAccount[] = [{ id: 1, last4: '1111', creditCardId: 5 }, { id: 2, last4: '1111', creditCardId: 5 }, { id: 3, last4: '2222', creditCardId: 6 }];
@@ -88,4 +88,83 @@ test('reconcile: a cancelled, charged order with no refund is explained; once re
   assert.equal(open.status, 'explained');
   assert.equal(open.items[0].kind, 'refund_due');
   assert.equal(rec([{ postedDate: '2026-10-20', cents: 5000 }], 0).status, 'tied');
+});
+
+test('link kind: Darkbloom takes the Darkbloom refund kind, a plain order the plain one', () => {
+  assert.equal(cancelRefundKind(true), 'darkbloom_cost_refund');
+  assert.equal(cancelRefundKind(false), 'order_cancel_refund');
+});
+test('list: the last charge counts, whatever the order of the rows', () => {
+  const two = (a: string, b: string) => order({ charges: [
+    { accountId: 1, creditCardId: 5, postedDate: a, cents: 3000, merchant: 'amazon' },
+    { accountId: 1, creditCardId: 5, postedDate: b, cents: 2000, merchant: 'amazon' }] });
+  for (const o of [two('2026-10-05', '2026-10-20'), two('2026-10-20', '2026-10-05')]) {
+    const r = findCancelledNoRefund([o], '2026-10-30');
+    assert.deepEqual(r.map(x => [x.lastChargeDate, x.daysSince, x.chargedCents]), [['2026-10-20', 10, 5000]]);
+    assert.equal(findCancelledNoRefund([o], '2026-10-29').length, 0); // 9 days after the later charge
+  }
+});
+
+test('match: every charge of the order must be on the card, from the merchant and in the window', () => {
+  const two = (second: Partial<MatchCancelled['charges'][0]>) => order({ charges: [
+    { accountId: 1, creditCardId: 5, postedDate: '2026-10-05', cents: 3000, merchant: 'amazon' },
+    { accountId: 1, creditCardId: 5, postedDate: '2026-10-06', cents: 2000, merchant: 'amazon', ...second }] });
+  assert.equal(run([credit({})], [two({})]).length, 1);
+  assert.equal(run([credit({})], [two({ accountId: 3, creditCardId: 6 })]).length, 0); // one charge on another card
+  assert.equal(run([credit({})], [two({ merchant: 'walmart' })]).length, 0);
+  assert.equal(run([credit({})], [two({ postedDate: '2026-10-25' })]).length, 0); // charge after the credit
+});
+test('match: same account without a card matches; two different cardless accounts do not', () => {
+  const plain: MatchAccount[] = [{ id: 4, last4: '3333', creditCardId: null }, { id: 5, last4: '3333', creditCardId: null }];
+  const chargeOn = (id: number) => order({ charges: [{ accountId: id, creditCardId: null, postedDate: '2026-10-05', cents: 5000, merchant: 'amazon' }] });
+  assert.equal(suggestCancelRefunds([credit({ accountId: 4 })], plain, [chargeOn(4)]).length, 1);
+  assert.equal(suggestCancelRefunds([credit({ accountId: 5 })], plain, [chargeOn(4)]).length, 0);
+});
+
+const recBase = { accountId: 1, month: '2026-10', monthEnd: '2026-10-31', goLive: '2026-01-01', booksCents: 0 };
+type RecIn = Parameters<typeof reconcileMonth>[0];
+const recCancelled = (c: { cancelled: NonNullable<RecIn['cancelled']>; monthEnd?: string }, statement: number) =>
+  reconcileMonth({ ...recBase, monthEnd: c.monthEnd ?? recBase.monthEnd, statements: [{ date: c.monthEnd ?? recBase.monthEnd, balanceCents: statement, source: 'manual' }], rows: [], cancelled: c.cancelled });
+const canc = (o: Partial<NonNullable<RecIn['cancelled']>[0]> = {}) => ({ orderId: 7, day: '2026-10-01', charges: [{ postedDate: '2026-10-05', cents: 5000 }], refunds: [], ...o });
+
+test('reconcile: a refund due explains the month for REFUND_DUE_DAYS after the last charge, then it is overdue and fails the gate', () => {
+  assert.equal(REFUND_DUE_DAYS, 30);
+  const at = (monthEnd: string) => recCancelled({ monthEnd, cancelled: [canc()] }, -5000);
+  const ok = at('2026-11-04'); // day 30
+  assert.deepEqual([ok.items[0].kind, ok.status, recOk(ok.status)], ['refund_due', 'explained', true]);
+  const late = at('2026-11-05'); // day 31
+  assert.deepEqual([late.items[0].kind, late.items[0].effectCents, late.status, recOk(late.status)], ['refund_overdue', 0, 'unexplained', false]);
+  assert.equal(late.explainedCents, 0);
+});
+test('reconcile: only charges and refunds on or before the month end and on or after go-live count', () => {
+  // a charge after the month end is not owed yet
+  assert.equal(recCancelled({ cancelled: [canc({ charges: [{ postedDate: '2026-11-02', cents: 5000 }] })] }, 0).items.length, 0);
+  // a refund after the month end does not reduce what is owed that month
+  const r = recCancelled({ cancelled: [canc({ refunds: [{ postedDate: '2026-11-02', cents: 5000 }] })] }, -5000);
+  assert.deepEqual([r.items[0].kind, r.items[0].effectCents], ['refund_due', 5000]);
+  // a charge or refund from before go-live is carried by the opening
+  assert.equal(recCancelled({ cancelled: [canc({ day: '2026-01-05', charges: [{ postedDate: '2025-12-30', cents: 5000 }] })] }, 0).items.length, 0);
+  const ref = recCancelled({ cancelled: [canc({ day: '2026-01-05', charges: [{ postedDate: '2026-01-06', cents: 5000 }], refunds: [{ postedDate: '2025-12-31', cents: 5000 }] })] }, -5000);
+  assert.equal(ref.items[0].effectCents, 5000);
+  // a cancelled order dated before go-live is never listed
+  assert.equal(recCancelled({ cancelled: [canc({ day: '2025-12-20' })] }, 0).items.length, 0);
+});
+test('reconcile: nothing owed when refunded in full or over', () => {
+  assert.equal(recCancelled({ cancelled: [canc({ refunds: [{ postedDate: '2026-10-20', cents: 5000 }] })] }, 0).items.length, 0);
+  assert.equal(recCancelled({ cancelled: [canc({ refunds: [{ postedDate: '2026-10-20', cents: 6000 }] })] }, 0).items.length, 0);
+});
+
+test('books: the refund of a cancelled order from before go-live clears opening equity, mirroring its charge', () => {
+  const args = (kind: string, charge: string) => ({
+    rows, accounts, goLive: '2026-10-01', orderDays: new Map([[7, '2026-09-20']]),
+    links: [{ txnId: 1, kind: charge, refId: 7, amountCents: 5000 }, { txnId: 2, kind, refId: 7, amountCents: 5000 }],
+  });
+  const es = desiredBankEntries(args('order_cancel_refund', 'order_charge'));
+  assert.equal(es.length, 2);
+  const net = new Map<string, number>();
+  for (const e of es) for (const l of e.lines) net.set(String(l.account), (net.get(String(l.account)) ?? 0) + l.amountCents);
+  assert.deepEqual([...net.values()].every(v => v === 0), true); // charge and refund net to zero on both accounts
+  assert.equal(es.some(e => e.sourceKey === 'bank:2:opening'), true);
+  // after go-live nothing is posted for either row
+  assert.deepEqual(desiredBankEntries({ ...args('order_cancel_refund', 'order_charge'), orderDays: new Map([[7, '2026-10-02']]) }), []);
 });

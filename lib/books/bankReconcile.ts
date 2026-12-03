@@ -7,7 +7,8 @@
 //   - an open row (unmatched / suggested) dated on or before the month end: on the statement, not in the books: -amount
 //   - an order purchase on this card with no charge row yet by the month end, still inside the charge window: -remaining
 //   - a cancelled order's linked charge with no refund linked yet (by the month end): the order posts nothing, so the books are
-//     ahead of the statement by what is still owed back: +charged - refunded
+//     ahead of the statement by what is still owed back: +charged - refunded (only within REFUND_DUE_DAYS of its last charge;
+//     after that it is listed as an overdue refund and explains nothing)
 //   - a transfer whose other row is on or before the month end but this row is after it: the single entry is dated the
 //     earlier row, so this account's books are ahead of its statement: +this row's amount
 // A month ties when books - statement - explained = 0.
@@ -23,11 +24,13 @@ export type RecPurchase = {
   /** Charge rows linked to this order on this account: when each posted, and how much of it is this order's. */
   charges: { postedDate: string; cents: number }[];
 };
+/** Days after a cancelled order's last charge that its missing refund still explains a month; later it is overdue. */
+export const REFUND_DUE_DAYS = 30;
 /** A cancelled order on this card: its linked charges and linked refunds on this account (order_cancel_refund links). */
 export type RecCancelled = { orderId: number; day: string; charges: { postedDate: string; cents: number }[]; refunds: { postedDate: string; cents: number }[] };
 export type RecTransferLeg = { txnId: number; postedDate: string; amountCents: number; partnerPostedDate: string };
 
-export type RecItem = { kind: 'open_row' | 'order_in_transit' | 'refund_due' | 'transfer_in_transit'; id: number; label: string; effectCents: number };
+export type RecItem = { kind: 'open_row' | 'order_in_transit' | 'refund_due' | 'refund_overdue' | 'transfer_in_transit'; id: number; label: string; effectCents: number };
 export type RecStatus = 'tied' | 'explained' | 'unexplained' | 'no_balance' | 'empty';
 export type RecResult = {
   accountId: number;
@@ -82,7 +85,11 @@ export function reconcileMonth(a: {
     if (c.day < a.goLive) continue; // the opening carried it
     const sum = (xs: { postedDate: string; cents: number }[]) => xs.filter(x => x.postedDate <= a.monthEnd && x.postedDate >= a.goLive).reduce((n, x) => n + x.cents, 0);
     const owed = sum(c.charges) - sum(c.refunds);
-    if (owed > 0) items.push({ kind: 'refund_due', id: c.orderId, label: `order #${c.orderId} was cancelled, its charge is not refunded yet`, effectCents: owed });
+    if (owed <= 0) continue;
+    const last = c.charges.filter(x => x.postedDate <= a.monthEnd && x.postedDate >= a.goLive).map(x => x.postedDate).sort().at(-1)!;
+    // Within the wait it explains the month; past it the refund is overdue: reported, but it explains nothing (the month stays unexplained).
+    if (dayDiff(last, a.monthEnd) <= REFUND_DUE_DAYS) items.push({ kind: 'refund_due', id: c.orderId, label: `order #${c.orderId} was cancelled, its charge is not refunded yet`, effectCents: owed });
+    else items.push({ kind: 'refund_overdue', id: c.orderId, label: `order #${c.orderId} was cancelled ${dayDiff(last, a.monthEnd)} days after its charge and the refund has not arrived`, effectCents: 0 });
   }
   for (const t of a.transfers ?? []) {
     if (t.postedDate > a.monthEnd && t.partnerPostedDate <= a.monthEnd) {

@@ -584,12 +584,14 @@ async function runMatchingInner(userId: number) {
       try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_charge', refId: p.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:amazon_payment'); sug.delete(t.id); ruled.add(t.id); } catch { /* stays suggested */ }
     }
   } catch (e) { console.error('[books] amazon payments failed:', e instanceof Error ? e.message : 'error'); }
-  // The refund of a cancelled order's linked charge (suggestCancelRefunds): one order, exact, and no other credit fits that order,
-  // links at once, whether or not autoMatch is on. A Darkbloom cost's refund needs a mapped account (it posts a reversal).
-  for (const [id, pick] of cancelRefundAutoPicks(sug)) {
-    const t = hitTxn.get(id);
-    if (!t || ruled.has(id) || noRule.has(id) || (pick.darkbloom && !mappedIds.has(t.bankAccountId))) continue;
-    try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: cancelRefundKind(pick.darkbloom), refId: pick.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:cancel_refund'); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
+  // The refund of a cancelled order's linked charge (suggestCancelRefunds): only with autoMatch on, one order, exact, and no other
+  // credit fits that order. A Darkbloom cost's refund needs a mapped account (it posts a reversal).
+  if ((await getSetting(userId, 'accounting.autoMatch'))?.value === 'true') {
+    for (const [id, pick] of cancelRefundAutoPicks(sug)) {
+      const t = hitTxn.get(id);
+      if (!t || ruled.has(id) || noRule.has(id) || (pick.darkbloom && !mappedIds.has(t.bankAccountId))) continue;
+      try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: cancelRefundKind(pick.darkbloom), refId: pick.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:cancel_refund'); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
+    }
   }
   // A closed set of interchangeable twins (N charges, N identical orders, nothing else in play) links one-to-one.
   if ((await getSetting(userId, 'accounting.autoMatch'))?.value === 'true') {
@@ -828,12 +830,12 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
       } else if (t.amountCents > 0) {
         // A credit is a return's refund, or, for an order with no return, the sale's payment.
         const o = act.returnId == null ? await findOrder(userId, act) : null;
-        if (o?.cancelled) {
-          // The refund of a cancelled order's charge. A Darkbloom cost's refund needs a mapped account (it posts a reversal).
-          const held = await prisma.bankMatch.findMany({ where: { userId, refId: o.id, kind: { in: ['order_charge', 'darkbloom_cost'] } }, select: { kind: true } });
-          if (!held.length) throw new HttpError(409, 'that cancelled order has no linked charge to refund');
+        // The refund of a cancelled order's linked charge. With no linked charge the credit takes its old path (sale payment / return).
+        const held = o?.cancelled ? await prisma.bankMatch.findMany({ where: { userId, refId: o.id, kind: { in: CANCEL_CHARGE_KINDS } }, select: { kind: true } }) : [];
+        if (o?.cancelled && held.length) {
           const darkbloom = held.some(h => h.kind === 'darkbloom_cost');
           if (darkbloom && !isMapped(t.account)) throw new HttpError(409, 'this account is not in your books; map it first');
+          await assertCancelRefundRoom(userId, o.id, abs);
           await writeLinks(t.id, userId, [{ txnId: t.id, kind: cancelRefundKind(darkbloom), refId: o.id, amountCents: abs }], 'matched');
         } else if (o && await prisma.orderReturn.count({ where: { orderId: o.id } }) === 0) await linkSalePayment(userId, t, o);
         else {
@@ -902,6 +904,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         const pick = act.action === 'accept' ? (act.orderId != null ? offered.find(o => o.orderId === act.orderId) : offered.length === 1 ? offered[0] : undefined) : undefined;
         if (!pick) throw new HttpError(400, 'choose one of the suggested orders');
         if (pick.darkbloom && !isMapped(t.account)) throw new HttpError(409, 'this account is not in your books; map it first');
+        await assertCancelRefundRoom(userId, pick.orderId, abs);
         await writeLinks(t.id, userId, [{ txnId: t.id, kind: cancelRefundKind(pick.darkbloom), refId: pick.orderId, amountCents: abs }], 'matched');
       } else if (s.kind === 'cashback' && s.options?.length) {
         const opts = s.options;
@@ -1053,7 +1056,18 @@ export async function reclassOrderLinks(userId: number, orderId: number, to: 'da
   return exclusive(userId, async () => {
     const from = to === 'darkbloom_cost' ? 'personal' : 'darkbloom_cost';
     const links = await prisma.bankMatch.findMany({ where: { userId, kind: from, refId: orderId } });
-    if (!links.length) return { moved: 0 };
+    // Unmarked: a cancelled Darkbloom purchase's refund link (it posts the reversal of the cost) goes back to unmatched too.
+    const refunds = to === 'personal' ? await prisma.bankMatch.findMany({ where: { userId, kind: 'darkbloom_cost_refund', refId: orderId } }) : [];
+    if (refunds.length) {
+      await prisma.bankMatch.deleteMany({ where: { id: { in: refunds.map(l => l.id) } } });
+      for (const id of new Set(refunds.map(l => l.txnId))) {
+        if (!(await prisma.bankMatch.count({ where: { txnId: id } }))) await prisma.bankTransaction.update({ where: { id }, data: { matchStatus: 'unmatched', suggestion: null } });
+      }
+    }
+    if (!links.length) {
+      if (refunds.length) { await runMatchingInner(userId); await postAfterChange(userId); }
+      return { moved: 0 };
+    }
     const order = await prisma.order.findFirst({ where: { id: orderId, userId }, select: { orderNumber: true, blockedAddressPattern: true } });
     const label = order?.orderNumber ?? `#${orderId}`;
     if (to === 'personal' && order?.blockedAddressPattern == null) {
@@ -1186,6 +1200,15 @@ async function pickReturn(userId: number, orderId: number, cents: number) {
 }
 
 /** A refund can arrive in parts; refuse a credit that would take the return past its refund amount. */
+const CANCEL_CHARGE_KINDS = ['order_charge', 'darkbloom_cost'];
+const CANCEL_REFUND_KINDS = ['order_cancel_refund', 'darkbloom_cost_refund'];
+/** A cancelled order's credits (refund links) never exceed its linked charges: refuse a link that would. */
+async function assertCancelRefundRoom(userId: number, orderId: number, cents: number) {
+  const sum = async (kinds: string[]) => (await prisma.bankMatch.aggregate({ where: { userId, refId: orderId, kind: { in: kinds } }, _sum: { amountCents: true } }))._sum.amountCents ?? 0;
+  const [charged, credited] = [await sum(CANCEL_CHARGE_KINDS), await sum(CANCEL_REFUND_KINDS)];
+  if (credited + cents > charged) throw new HttpError(409, `that is more than what is left to refund on that cancelled order (${Math.max(charged - credited, 0)} cents)`);
+}
+
 async function assertReturnRoom(userId: number, returnId: number, cents: number) {
   const r = await prisma.orderReturn.findFirst({ where: { id: returnId, order: { userId } } });
   if (!r) throw new HttpError(404, 'return not found');
