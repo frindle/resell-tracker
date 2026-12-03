@@ -14,6 +14,7 @@ import { attributeReceipts, isCardCenterBuyer } from '@/lib/bgReceiptAttribution
 import { bgReceiptExpectedPayout } from '@/lib/groupPayoutOwnership';
 import { parseUserEditedFields } from '@/lib/orderFieldSync';
 import { recordGroupPayment, recordGroupPaymentTotal, commonBuyerId, dayOf } from '@/lib/groupPayments';
+import { allTrackingsKnown } from '@/lib/bigskyTrackingFlag';
 
 function normalize(n: string | null | undefined): string {
   return (n ?? '').replace(/\D/g, '');
@@ -155,7 +156,7 @@ export async function runBgReceiptSync(force = false): Promise<{ updated: number
         for (const order of orders) {
           if (order.trackingSubmittedToBg) continue;
           if (!order.trackingNumbers) continue;
-          const submitted = order.trackingNumbers.split(',').map(s => normalize(s.trim())).some(t => t && bgSubmittedTrackings.has(t));
+          const submitted = allTrackingsKnown(order.trackingNumbers, bgSubmittedTrackings); // every number: one package BG has must not stand for the others
           if (submitted) {
             await prisma.order.update({ where: { id: order.id }, data: { trackingSubmittedToBg: true } });
             order.trackingSubmittedToBg = true;

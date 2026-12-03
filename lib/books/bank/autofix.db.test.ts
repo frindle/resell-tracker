@@ -1,0 +1,168 @@
+// DB tests for the matcher's auto-fixes (named-order swap, near order number, rewards, Personal by precedent) against a real
+// SQLite file (migrations applied). Invented data only. Run with `npm run test:books-db`.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const dir = mkdtempSync(path.join(tmpdir(), 'autofix-db-'));
+process.env.DATABASE_URL = `file:${path.join(dir, 'test.db')}`;
+execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 'pipe' });
+
+const { prisma } = await import('../../db.ts');
+const svc = await import('./service.ts');
+
+after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
+
+const NUM_A = '2000111122223333', NUM_B = '2000999988887777', NUM_B_NEAR = '2000999988887799';
+
+/** A user with one card, one card account, orders A and B ($100 exact, same card, same day) and a row-maker. */
+async function world(name: string) {
+  const userId = (await prisma.user.create({ data: { name } })).id;
+  const card = await prisma.creditCard.create({ data: { userId, name: 'Test Card', last4: '4242' } });
+  const acct = await prisma.bankAccount.create({ data: { userId, provider: 'ofx', providerAccountId: `ofx:${name}`, name: 'Card', last4: '4242', creditCardId: card.id } });
+  const order = (orderNumber: string, extra: Record<string, unknown> = {}) => prisma.order.create({ data: {
+    userId, platform: 'Acme', orderNumber, orderDate: new Date('2027-02-01T20:00:00Z'), cost: 100, subtotalAmount: 100, taxAmount: 0, cardId: card.id, ...extra,
+  } });
+  let n = 0;
+  const row = (amountCents: number, postedDate: string, description: string) =>
+    prisma.bankTransaction.create({ data: { userId, bankAccountId: acct.id, providerTxnId: `${name}-${n++}`, source: 'ofx', postedDate, amountCents, description } });
+  const link = async (txnId: number, orderId: number, cents: number, matchedBy: string) => {
+    await prisma.bankMatch.create({ data: { userId, txnId, kind: 'order_charge', refId: orderId, amountCents: cents, matchedBy } });
+    await prisma.bankTransaction.update({ where: { id: txnId }, data: { matchStatus: 'matched' } });
+  };
+  const holders = async (orderId: number) => (await prisma.bankMatch.findMany({ where: { userId, kind: 'order_charge', refId: orderId }, orderBy: { txnId: 'asc' } })).map(l => l.txnId);
+  return { userId, card, acct, order, row, link, holders };
+}
+
+test('swap: an auto amount-only pick moves to the one free order, the row naming its order takes it, and the move is noted', async () => {
+  const w = await world('swapok');
+  const a = await w.order(NUM_A), b = await w.order(NUM_B);
+  const x = await w.row(-10000, '2027-02-03', 'ACME MASKED 0042');
+  await w.link(x.id, a.id, 10000, 'auto:amount');
+  const t = await w.row(-10000, '2027-02-04', `ACME ${NUM_A}`);
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.holders(a.id), [t.id]);
+  assert.deepEqual(await w.holders(b.id), [x.id]);
+  const moved = await prisma.bankMatch.findFirstOrThrow({ where: { txnId: x.id, kind: 'order_charge' } });
+  assert.equal(moved.matchedBy, 'auto:named_swap');
+  assert.match(moved.note ?? '', new RegExp(`^Moved from order #${a.id} \\(auto:amount\\)`));
+});
+
+test('swap: a link a person made is never moved', async () => {
+  const w = await world('swapuser');
+  const a = await w.order(NUM_A), b = await w.order(NUM_B);
+  const x = await w.row(-10000, '2027-02-03', 'ACME MASKED 0042');
+  await w.link(x.id, a.id, 10000, 'user');
+  const t = await w.row(-10000, '2027-02-04', `ACME ${NUM_A}`);
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.holders(a.id), [x.id]);
+  assert.deepEqual(await w.holders(b.id), []);
+  assert.equal((await prisma.bankMatch.findFirstOrThrow({ where: { txnId: x.id } })).matchedBy, 'user');
+  assert.equal(await prisma.bankMatch.count({ where: { txnId: t.id } }), 0);
+});
+
+test('one order never gets two charges: B was linked by number earlier in the run, so the swap leaves it alone', async () => {
+  const w = await world('twoa');
+  const a = await w.order(NUM_A), b = await w.order(NUM_B);
+  const x = await w.row(-10000, '2027-02-03', 'ACME MASKED 0042');
+  await w.link(x.id, a.id, 10000, 'auto:amount');
+  const t = await w.row(-10000, '2027-02-04', `ACME ${NUM_A}`);
+  const wRow = await w.row(-10000, '2027-02-04', `ACME ${NUM_B}`);
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.holders(b.id), [wRow.id]);
+  assert.deepEqual(await w.holders(a.id), [x.id]);
+  assert.equal(await prisma.bankMatch.count({ where: { txnId: t.id } }), 0);
+  await svc.runMatching(w.userId); // a second run changes nothing
+  assert.deepEqual(await w.holders(b.id), [wRow.id]);
+});
+
+test('one order never gets two charges: two rows naming A that both fit B are both left alone', async () => {
+  const w = await world('twob');
+  const a = await w.order(NUM_A), b = await w.order(NUM_B);
+  const x = await w.row(-10000, '2027-02-03', 'ACME MASKED 0042');
+  await w.link(x.id, a.id, 10000, 'auto:amount');
+  const t1 = await w.row(-10000, '2027-02-04', `ACME ${NUM_A}`);
+  const t2 = await w.row(-10000, '2027-02-04', `ACME ${NUM_A}`);
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.holders(a.id), [x.id]);
+  assert.deepEqual(await w.holders(b.id), []);
+  assert.equal(await prisma.bankMatch.count({ where: { txnId: { in: [t1.id, t2.id] } } }), 0);
+});
+
+test('one order never gets two charges: a swap onto B and a near-number pick on B do not both happen', async () => {
+  const w = await world('twoc');
+  const a = await w.order(NUM_A), b = await w.order(NUM_B);
+  const x = await w.row(-10000, '2027-02-03', 'ACME MASKED 0042');
+  await w.link(x.id, a.id, 10000, 'auto:amount');
+  const t = await w.row(-10000, '2027-02-04', `ACME ${NUM_A}`);
+  const near = await w.row(-10000, '2027-02-04', `ACME ${NUM_B_NEAR}`);
+  await svc.runMatching(w.userId);
+  assert.ok((await w.holders(b.id)).length <= 1);
+  assert.deepEqual(await w.holders(b.id), []);
+  assert.deepEqual(await w.holders(a.id), [x.id]);
+  assert.equal(await prisma.bankMatch.count({ where: { txnId: { in: [t.id, near.id] } } }), 0);
+});
+
+test('near number: one digit pair off links to the order its amount fits', async () => {
+  const w = await world('near');
+  const b = await w.order(NUM_B);
+  const near = await w.row(-10000, '2027-02-04', `ACME ${NUM_B_NEAR}`);
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.holders(b.id), [near.id]);
+  assert.equal((await prisma.bankMatch.findFirstOrThrow({ where: { txnId: near.id } })).matchedBy, 'auto:order_number_near');
+});
+
+test('rewards: one receivable is never cleared by two credits; a lone redemption still links', async () => {
+  const w = await world('rewards2');
+  const o = await w.order('2000555566667777', { cashbackAmount: 5 });
+  const c1 = await w.row(500, '2027-02-20', 'MANUAL REWARDS REDEMPTION');
+  const c2 = await w.row(500, '2027-02-21', 'MANUAL REWARDS REDEMPTION');
+  await svc.runMatching(w.userId);
+  assert.equal(await prisma.bankMatch.count({ where: { userId: w.userId, kind: 'cashback', refId: o.id } }), 0);
+  assert.deepEqual((await prisma.bankTransaction.findMany({ where: { id: { in: [c1.id, c2.id] } }, orderBy: { id: 'asc' } })).map(r => r.matchStatus), ['suggested', 'suggested']);
+  // control: with one credit and one receivable the redemption links on its own
+  const lone = await world('rewards1');
+  const o1 = await lone.order('2000555566668888', { cashbackAmount: 5 });
+  const c = await lone.row(500, '2027-02-20', 'MANUAL REWARDS REDEMPTION');
+  await svc.runMatching(lone.userId);
+  const links = await prisma.bankMatch.findMany({ where: { txnId: c.id } });
+  assert.deepEqual(links.map(l => [l.kind, l.refId, l.matchedBy]), [['cashback', o1.id, 'auto:rewards']]);
+});
+
+test('precedent: same text but a far amount stays open; a near amount links Personal', async () => {
+  const w = await world('prec');
+  const past = async (id: string, desc: string) => {
+    const r = await w.row(-700, '2027-01-10', desc);
+    await prisma.bankMatch.create({ data: { userId: w.userId, txnId: r.id, kind: 'personal', refId: 0, amountCents: 700, matchedBy: 'user' } });
+    await prisma.bankTransaction.update({ where: { id: r.id }, data: { matchStatus: 'matched' } });
+    void id;
+  };
+  await past('1', 'CAFE LUNA #1'); await past('2', 'CAFE LUNA #2');
+  const near = await w.row(-750, '2027-02-05', 'CAFE LUNA #77');
+  const far = await w.row(-9000, '2027-02-05', 'CAFE LUNA #78');
+  await svc.runMatching(w.userId);
+  const nl = await prisma.bankMatch.findFirstOrThrow({ where: { txnId: near.id } });
+  assert.deepEqual([nl.kind, nl.matchedBy], ['personal', 'auto:precedent']);
+  assert.equal(await prisma.bankMatch.count({ where: { txnId: far.id } }), 0);
+  assert.notEqual((await prisma.bankTransaction.findUniqueOrThrow({ where: { id: far.id } })).matchStatus, 'matched');
+});
+
+test('precedent: a card payment the user once marked Personal is suggested as a card payment, never linked Personal or personal_like', async () => {
+  const w = await world('precard');
+  const checking = await prisma.bankAccount.create({ data: { userId: w.userId, provider: 'ofx', providerAccountId: 'ofx:precard-chk', name: 'Checking', last4: '9999' } });
+  const mk = (cents: number, date: string, desc: string, n: number) => prisma.bankTransaction.create({ data: { userId: w.userId, bankAccountId: checking.id, providerTxnId: `precard-chk-${n}`, source: 'ofx', postedDate: date, amountCents: cents, description: desc } });
+  for (const n of [1, 2]) {
+    const r = await mk(-70000, '2027-01-10', `TEST CARD PAYMENT ${n}`, n);
+    await prisma.bankMatch.create({ data: { userId: w.userId, txnId: r.id, kind: 'personal', refId: 0, amountCents: 70000, matchedBy: 'user' } });
+    await prisma.bankTransaction.update({ where: { id: r.id }, data: { matchStatus: 'matched' } });
+  }
+  const pay = await mk(-70000, '2027-02-05', 'TEST CARD PAYMENT 77', 3);
+  await svc.runMatching(w.userId);
+  assert.equal(await prisma.bankMatch.count({ where: { txnId: pay.id } }), 0);
+  const after = await prisma.bankTransaction.findUniqueOrThrow({ where: { id: pay.id } });
+  assert.equal(after.matchStatus, 'suggested');
+  assert.equal(JSON.parse(after.suggestion ?? '{}').kind, 'card_payment');
+});
