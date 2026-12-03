@@ -220,6 +220,8 @@ export async function reportUnparsed(tally: UnparsedTally, component: string, en
 }
 
 export const TRIAGE_SIGNAL = 'triage-needs-parser';
+/** Mail triage left at recommend=review with no decision after a day: nobody and no fallback settled it. */
+export const TRIAGE_REVIEW_SIGNAL = 'triage-review';
 
 /** One needs_parser triage row with the text to shape. `kind` is the model's ingest_kind, already checked. */
 export type TriageMail = { rowId: number; messageId: string; group: string; subject: string; body: string; day: string; kind?: string };
@@ -229,9 +231,9 @@ export type TriageMail = { rowId: number; messageId: string; group: string; subj
  * messages) and returns the log lines and the row ids whose report the queue took or refused: only those may be
  * marked as reported. Nothing is sent, and nothing is done, unless the escalation env is set.
  */
-export async function reportTriageNeedsParser(items: readonly TriageMail[], component: string, env: EscalationEnv = escalationEnv(), fetchFn: typeof fetch = fetch): Promise<{ lines: string[]; doneRowIds: number[] }> {
+export async function reportTriageNeedsParser(items: readonly TriageMail[], component: string, env: EscalationEnv = escalationEnv(), fetchFn: typeof fetch = fetch, signal: string = TRIAGE_SIGNAL): Promise<{ lines: string[]; doneRowIds: number[] }> {
   if (!env.url || !env.token || !env.repo) return { lines: [], doneRowIds: [] };
-  const tally = new UnparsedTally(50, TRIAGE_SIGNAL);
+  const tally = new UnparsedTally(50, signal);
   const fps = new Map<number, string>();
   for (const m of items) {
     const fp = tally.add({ id: m.messageId, group: m.group, subject: m.subject, body: m.body, day: m.day, kind: m.kind });

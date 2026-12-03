@@ -537,3 +537,26 @@ export function triageDigestLine(c: { found: number; ignore: number; ingest: num
   const line = `Inbox triage handled itself: ${parts.join(', ')}.`;
   return Array.from(line).length > MAX_LINE_CHARS ? cutLine(line) : line;
 }
+
+/** Review mail is reported only after this long undecided, so a person or the paid fallback had a chance first. */
+export const REVIEW_REPORT_WAIT_MS = 24 * 60 * 60 * 1000;
+
+/** Rows triaged at or before this instant are old enough to report. */
+export function reviewReportCutoff(now: Date): Date {
+  return new Date(now.getTime() - REVIEW_REPORT_WAIT_MS);
+}
+
+export type ReviewReportRow = { status: string; recommend: string | null; decision: string | null; escalatedAt: Date | null; triagedAt: Date };
+
+/** The selection rule of the review report step (the query in lib/inboxTriageRun.ts must match it). */
+export function isReviewReportable(row: ReviewReportRow, now: Date): boolean {
+  return row.status === 'done' && row.recommend === 'review' && row.decision === null && row.escalatedAt === null
+    && row.triagedAt.getTime() <= reviewReportCutoff(now).getTime();
+}
+
+/** The escalation signal for a row: undecided review mail has its own, everything else is needs_parser. */
+export function reportSignalFor(row: { decision: string | null; recommend: string | null }): 'triage-needs-parser' | 'triage-review' | null {
+  if (row.decision === 'needs_parser') return 'triage-needs-parser';
+  if (row.decision === null && row.recommend === 'review') return 'triage-review';
+  return null;
+}
