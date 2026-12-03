@@ -28,9 +28,11 @@ import { loadCardPaymentPicks, loadCardSideFlags } from './cardPaymentsLoad.ts';
 import { amazonPaymentPicks } from './amazonCharges.ts';
 import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, precedentPlan, type PastTransfer } from './autofix.ts';
 import { groupMerchants } from './merchants.ts';
+import { loadCancelledCharges } from './cancelRefundLoad.ts';
+import { cancelRefundKind } from './cancelRefund.ts';
 import { parseOfx, looksLikeOfx, MAX_OFX_BYTES } from './ofx.ts';
 import {
-  suggestAll, uniqueTransferPairs, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName, BONUS_MAX_CENTS_PER_ORDER,
+  suggestAll, cancelRefundAutoPicks, uniqueTransferPairs, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName, BONUS_MAX_CENTS_PER_ORDER,
   type MatchPayout, type MatchGroupPayment, type DepositPart, type DepositOption, type MatchTxn, type MatchAccount, type MatchOrder, type MatchReturn, type MatchRecv, type CardLastFours, type CashbackOption, type MatchReceipt, type Suggestion,
 } from '../match.ts';
 import { closedOnRefusal, isPostClose, leftoverCents, leftoverMessage } from './closed.ts';
@@ -392,7 +394,8 @@ async function runMatchingInner(userId: number) {
     groupPayments = await loadGroupPayments(userId);
     bonusBuyerIds = new Set((await prisma.buyer.findMany({ select: { id: true, name: true } })).filter(b => isBuyingGroupName(b.name)).map(b => b.id));
   }
-  const sug = suggestAll(txns, accts as MatchAccount[], orders, lastFours, taken, { returns, takenReturnIds, recvs, depositAccountIds, payouts, aliases, groupPayments, bonusBuyerIds, darkbloomOrders, blockedOrders, receipts });
+  const cancelled = await loadCancelledCharges(userId);
+  const sug = suggestAll(txns, accts as MatchAccount[], orders, lastFours, taken, { returns, takenReturnIds, recvs, cancelled, depositAccountIds, payouts, aliases, groupPayments, bonusBuyerIds, darkbloomOrders, blockedOrders, receipts });
 
   // Step 8, user rules, on rows nothing else claimed. A rule acts at once (rules are always auto-accepted); portal rules
   // only narrow the row to portal cashback, which is suggested. A row the user undid is never re-ruled (noRule).
@@ -581,6 +584,13 @@ async function runMatchingInner(userId: number) {
       try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_charge', refId: p.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:amazon_payment'); sug.delete(t.id); ruled.add(t.id); } catch { /* stays suggested */ }
     }
   } catch (e) { console.error('[books] amazon payments failed:', e instanceof Error ? e.message : 'error'); }
+  // The refund of a cancelled order's linked charge (suggestCancelRefunds): one order, exact, and no other credit fits that order,
+  // links at once, whether or not autoMatch is on. A Darkbloom cost's refund needs a mapped account (it posts a reversal).
+  for (const [id, pick] of cancelRefundAutoPicks(sug)) {
+    const t = hitTxn.get(id);
+    if (!t || ruled.has(id) || noRule.has(id) || (pick.darkbloom && !mappedIds.has(t.bankAccountId))) continue;
+    try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: cancelRefundKind(pick.darkbloom), refId: pick.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:cancel_refund'); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
+  }
   // A closed set of interchangeable twins (N charges, N identical orders, nothing else in play) links one-to-one.
   if ((await getSetting(userId, 'accounting.autoMatch'))?.value === 'true') {
     for (const p of closedTwinPairs(txns, accts as MatchAccount[], orders, lastFours, taken)) {
@@ -818,7 +828,14 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
       } else if (t.amountCents > 0) {
         // A credit is a return's refund, or, for an order with no return, the sale's payment.
         const o = act.returnId == null ? await findOrder(userId, act) : null;
-        if (o && await prisma.orderReturn.count({ where: { orderId: o.id } }) === 0) await linkSalePayment(userId, t, o);
+        if (o?.cancelled) {
+          // The refund of a cancelled order's charge. A Darkbloom cost's refund needs a mapped account (it posts a reversal).
+          const held = await prisma.bankMatch.findMany({ where: { userId, refId: o.id, kind: { in: ['order_charge', 'darkbloom_cost'] } }, select: { kind: true } });
+          if (!held.length) throw new HttpError(409, 'that cancelled order has no linked charge to refund');
+          const darkbloom = held.some(h => h.kind === 'darkbloom_cost');
+          if (darkbloom && !isMapped(t.account)) throw new HttpError(409, 'this account is not in your books; map it first');
+          await writeLinks(t.id, userId, [{ txnId: t.id, kind: cancelRefundKind(darkbloom), refId: o.id, amountCents: abs }], 'matched');
+        } else if (o && await prisma.orderReturn.count({ where: { orderId: o.id } }) === 0) await linkSalePayment(userId, t, o);
         else {
           const returnId = act.returnId ?? await pickReturn(userId, o!.id, abs);
           await assertReturnRoom(userId, returnId, abs);
@@ -880,6 +897,12 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         if (pick == null || !s.returns.some(r => r.returnId === pick)) throw new HttpError(400, 'choose one of the suggested returns');
         await assertReturnRoom(userId, pick, abs);
         await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_refund', refId: pick, amountCents: abs }], 'matched');
+      } else if (s.kind === 'cancel_refund' && (s as unknown as Extract<Suggestion, { kind: 'cancel_refund' }>).orders?.length) {
+        const offered = (s as unknown as Extract<Suggestion, { kind: 'cancel_refund' }>).orders;
+        const pick = act.action === 'accept' ? (act.orderId != null ? offered.find(o => o.orderId === act.orderId) : offered.length === 1 ? offered[0] : undefined) : undefined;
+        if (!pick) throw new HttpError(400, 'choose one of the suggested orders');
+        if (pick.darkbloom && !isMapped(t.account)) throw new HttpError(409, 'this account is not in your books; map it first');
+        await writeLinks(t.id, userId, [{ txnId: t.id, kind: cancelRefundKind(pick.darkbloom), refId: pick.orderId, amountCents: abs }], 'matched');
       } else if (s.kind === 'cashback' && s.options?.length) {
         const opts = s.options;
         const ids = act.action === 'accept' ? act.orderIds : undefined;

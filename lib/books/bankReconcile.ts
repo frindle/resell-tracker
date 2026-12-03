@@ -6,6 +6,8 @@
 // Items in transit explain a difference; each has an `effectCents`, its contribution to (books - statement):
 //   - an open row (unmatched / suggested) dated on or before the month end: on the statement, not in the books: -amount
 //   - an order purchase on this card with no charge row yet by the month end, still inside the charge window: -remaining
+//   - a cancelled order's linked charge with no refund linked yet (by the month end): the order posts nothing, so the books are
+//     ahead of the statement by what is still owed back: +charged - refunded
 //   - a transfer whose other row is on or before the month end but this row is after it: the single entry is dated the
 //     earlier row, so this account's books are ahead of its statement: +this row's amount
 // A month ties when books - statement - explained = 0.
@@ -21,9 +23,11 @@ export type RecPurchase = {
   /** Charge rows linked to this order on this account: when each posted, and how much of it is this order's. */
   charges: { postedDate: string; cents: number }[];
 };
+/** A cancelled order on this card: its linked charges and linked refunds on this account (order_cancel_refund links). */
+export type RecCancelled = { orderId: number; day: string; charges: { postedDate: string; cents: number }[]; refunds: { postedDate: string; cents: number }[] };
 export type RecTransferLeg = { txnId: number; postedDate: string; amountCents: number; partnerPostedDate: string };
 
-export type RecItem = { kind: 'open_row' | 'order_in_transit' | 'transfer_in_transit'; id: number; label: string; effectCents: number };
+export type RecItem = { kind: 'open_row' | 'order_in_transit' | 'refund_due' | 'transfer_in_transit'; id: number; label: string; effectCents: number };
 export type RecStatus = 'tied' | 'explained' | 'unexplained' | 'no_balance' | 'empty';
 export type RecResult = {
   accountId: number;
@@ -55,7 +59,7 @@ export function statementAtMonthEnd(points: StatementPoint[], rows: RecRow[], mo
 export function reconcileMonth(a: {
   accountId: number; month: string; monthEnd: string; goLive: string;
   statements: StatementPoint[]; rows: RecRow[]; booksCents: number;
-  purchases?: RecPurchase[]; transfers?: RecTransferLeg[];
+  purchases?: RecPurchase[]; transfers?: RecTransferLeg[]; cancelled?: RecCancelled[];
 }): RecResult {
   const st = statementAtMonthEnd(a.statements, a.rows, a.monthEnd);
   const items: RecItem[] = [];
@@ -73,6 +77,12 @@ export function reconcileMonth(a: {
     const chargeAfter = p.charges.some(c => c.postedDate > a.monthEnd);
     if (!chargeAfter && dayDiff(p.day, a.monthEnd) > CHARGE_MAX_DAYS) continue; // past the window: it should have been charged
     items.push({ kind: 'order_in_transit', id: p.orderId, label: `order #${p.orderId} bought ${p.day}, charge not on the statement yet`, effectCents: -remaining });
+  }
+  for (const c of a.cancelled ?? []) {
+    if (c.day < a.goLive) continue; // the opening carried it
+    const sum = (xs: { postedDate: string; cents: number }[]) => xs.filter(x => x.postedDate <= a.monthEnd && x.postedDate >= a.goLive).reduce((n, x) => n + x.cents, 0);
+    const owed = sum(c.charges) - sum(c.refunds);
+    if (owed > 0) items.push({ kind: 'refund_due', id: c.orderId, label: `order #${c.orderId} was cancelled, its charge is not refunded yet`, effectCents: owed });
   }
   for (const t of a.transfers ?? []) {
     if (t.postedDate > a.monthEnd && t.partnerPostedDate <= a.monthEnd) {

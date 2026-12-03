@@ -143,7 +143,10 @@ export function desiredBankEntries(input: {
     // Cashback credit, Darkbloom payout, interest earned: credits on a mapped account.
     if (ref != null && row.amountCents > 0) {
       for (const l of links) {
-        if (l.kind === 'cashback') {
+        // The refund of a cancelled Darkbloom purchase reverses the cost above (bloom-ledger voided its own side): Dr account, Cr Due to owner.
+        if (l.kind === 'darkbloom_cost_refund') {
+          out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Darkbloom cost refunded to this account, ${row.description}`, source: 'bank', lines: [ln(ref, l.amountCents), ln(MOVE_ACCOUNT.darkbloom_cost, -l.amountCents)] });
+        } else if (l.kind === 'cashback') {
           const p = parseCashbackNote(l.note, l.amountCents);
           const lines: LineInput[] = [ln(ref, l.amountCents)];
           if (p.cb) lines.push({ ...ln('cashback_card_recv', -p.cb), orderId: l.refId });
@@ -178,7 +181,7 @@ export function desiredBankEntries(input: {
         out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Payout deposit, ${row.description}`, source: 'bank', lines });
       }
     }
-    // order_charge (rest), order_refund, cost, reversal_pair, ignore: nothing here, the order / cost / return posts it.
+    // order_charge (rest), order_refund, order_cancel_refund (the order is cancelled and posts nothing, so the charge and its credit net to zero), cost, reversal_pair, ignore: nothing here, the order / cost / return posts it.
   }
   return mergeSameKey(out);
 }

@@ -6,7 +6,7 @@ import { orderDay } from '../../formatOrderDate.ts';
 import { PrismaStore } from '../prismaStore.ts';
 import { applyDesired, type ReconcileResult } from '../reconcile.ts';
 import { desiredBankEntries, accountRef, type BankAcctForBooks } from '../bankPostings.ts';
-import { reconcileMonth, recOk, type RecResult, type RecPurchase, type RecTransferLeg } from '../bankReconcile.ts';
+import { reconcileMonth, recOk, type RecResult, type RecPurchase, type RecTransferLeg, type RecCancelled } from '../bankReconcile.ts';
 import { lastDayOfMonth } from '../dates.ts';
 import { cents } from '../money.ts';
 import { checkDueForMonth } from './closed.ts';
@@ -81,6 +81,15 @@ export async function reconcileGrid(userId: number, month: string, goLive: strin
         if (p && r) p.charges.push({ postedDate: r.postedDate, cents: l.amountCents });
       }
     }
+    const cancelled: RecCancelled[] = [];
+    if (a.creditCardId != null) {
+      const ids = [...new Set(links.filter(l => l.kind === 'order_charge' || l.kind === 'order_cancel_refund').map(l => l.refId))];
+      const orders = ids.length ? await prisma.order.findMany({ where: { userId, id: { in: ids }, cancelled: true }, select: { id: true, orderDate: true } }) : [];
+      for (const o of orders) {
+        const pick = (kind: string) => links.filter(l => l.kind === kind && l.refId === o.id).flatMap(l => { const r = rowById.get(l.txnId); return r ? [{ postedDate: r.postedDate, cents: l.amountCents }] : []; });
+        cancelled.push({ orderId: o.id, day: orderDay(o.orderDate), charges: pick('order_charge'), refunds: pick('order_cancel_refund') });
+      }
+    }
     const transfers: RecTransferLeg[] = [];
     if (posting) {
       for (const l of links) {
@@ -94,7 +103,7 @@ export async function reconcileGrid(userId: number, month: string, goLive: strin
       accountId: a.id, month, monthEnd, goLive,
       statements: a.balances.map(b => ({ date: b.date, balanceCents: b.balanceCents, source: b.source })),
       rows: rows.map(r => ({ id: r.id, postedDate: r.postedDate, amountCents: r.amountCents, pending: r.pending, matchStatus: r.matchStatus, description: r.description })),
-      booksCents, purchases, transfers,
+      booksCents, purchases, transfers, cancelled,
     });
     const openRows = rec.items.filter(i => i.kind === 'open_row').length;
     out.push({ ...rec, accountName: label(a), kind: a.kind, openRows });

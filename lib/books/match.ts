@@ -675,6 +675,57 @@ export function suggestPairs(txns: MatchTxn[], accounts: MatchAccount[]): PairSu
   return out;
 }
 
+// ---- Rule 3c: the refund of a cancelled order's linked charge ----
+
+/** Days after a linked charge that its cancellation refund can still arrive. */
+export const CANCEL_REFUND_DAYS = 60;
+export type CancelledCharge = { accountId: number; creditCardId: number | null; postedDate: string; cents: number; merchant: string };
+/** A cancelled order with money charged to it: its linked charge rows, and what refund links it already holds (cents). */
+export type MatchCancelled = { orderId: number; darkbloom: boolean; charges: CancelledCharge[]; refundedCents: number };
+export type CancelRefundSuggestion = { txnId: number; orders: { orderId: number; darkbloom: boolean }[] };
+
+/**
+ * An open credit that returns the money of a cancelled order whose charge was linked before the cancel. It must be on the
+ * same card account as that charge row (same account, or same creditCardId), from the same merchant, 0-60 days after the
+ * charge, for the amount of one linked charge or of all of the order's linked charges together (what is left, once a refund
+ * is linked). Several orders can fit; the user then picks.
+ */
+export function suggestCancelRefunds(txns: MatchTxn[], accounts: MatchAccount[], cancelled: MatchCancelled[]): CancelRefundSuggestion[] {
+  const acct = new Map(accounts.map(a => [a.id, a]));
+  const same = (x: MatchAccount | undefined, c: CancelledCharge) => !!x && (x.id === c.accountId || (x.creditCardId != null && x.creditCardId === c.creditCardId));
+  const out: CancelRefundSuggestion[] = [];
+  for (const t of txns) {
+    if (!open(t) || t.amountCents <= 0) continue;
+    const a = acct.get(t.accountId);
+    const key = merchantKey(t.description);
+    if (!a || !key) continue;
+    const orders: CancelRefundSuggestion['orders'] = [];
+    for (const o of cancelled) {
+      const total = o.charges.reduce((x, c) => x + c.cents, 0);
+      if (o.charges.length === 0 || o.refundedCents >= total) continue;
+      // A refund already linked: only what is left, taken as the whole order again.
+      const sets = o.refundedCents > 0 ? [o.charges] : [...o.charges.map(c => [c]), ...(o.charges.length > 1 ? [o.charges] : [])];
+      const fits = sets.some(set => {
+        const sum = set.reduce((x, c) => x + c.cents, 0);
+        if (sum !== t.amountCents + (set === o.charges ? o.refundedCents : 0)) return false;
+        return set.every(c => same(a, c) && c.merchant === key && dayDiff(c.postedDate, t.postedDate) >= 0 && dayDiff(c.postedDate, t.postedDate) <= CANCEL_REFUND_DAYS);
+      });
+      if (fits) orders.push({ orderId: o.orderId, darkbloom: o.darkbloom });
+    }
+    if (orders.length) out.push({ txnId: t.id, orders: orders.sort((x, y) => x.orderId - y.orderId) });
+  }
+  return out;
+}
+
+/** The credits a cancel-refund suggestion can link at once: one order, and no other credit is offered that order. */
+export function cancelRefundAutoPicks(sug: Map<number, Suggestion>): Map<number, { orderId: number; darkbloom: boolean }> {
+  const offers = new Map<number, number>();
+  for (const sg of sug.values()) if (sg.kind === 'cancel_refund') for (const o of sg.orders) offers.set(o.orderId, (offers.get(o.orderId) ?? 0) + 1);
+  const out = new Map<number, { orderId: number; darkbloom: boolean }>();
+  for (const [id, sg] of sug) if (sg.kind === 'cancel_refund' && sg.orders.length === 1 && offers.get(sg.orders[0].orderId) === 1) out.set(id, sg.orders[0]);
+  return out;
+}
+
 // ---- Rule 5: cashback credits ----
 
 /** Open cashback receivables of one order (cents): what its books carry less what bank links already cleared. */
@@ -1382,6 +1433,8 @@ export type Suggestion =
   | { kind: 'refund'; returns: { returnId: number; orderId: number; partial: boolean }[] }
   /** A charge and the refund of it on the same card (the other row). */
   | { kind: 'pair'; txnId: number }
+  /** A credit that refunds a cancelled order's charge that was linked before the cancel (several orders: the user picks). */
+  | { kind: 'cancel_refund'; orders: { orderId: number; darkbloom: boolean }[] }
   /** A credit that clears cashback receivables: several options means the user picks one. */
   | { kind: 'cashback'; portal: boolean; options: CashbackOption[] }
   /** A credit that clears undeposited payouts. `aliased`: the payee is a known buyer (needed to auto-accept). */
@@ -1395,7 +1448,7 @@ export type Suggestion =
   | { kind: 'personal_like'; txnId: number; count: number };
 
 export type MatchExtras = {
-  returns?: MatchReturn[]; takenReturnIds?: Set<number>; recvs?: MatchRecv[];
+  returns?: MatchReturn[]; takenReturnIds?: Set<number>; recvs?: MatchRecv[]; cancelled?: MatchCancelled[];
   /** Deposits: ids of bank accounts that can hold payouts, open payouts, and payee aliases (token -> buyer id). */
   depositAccountIds?: Set<number>; payouts?: MatchPayout[]; aliases?: Map<string, number>; groupPayments?: MatchGroupPayment[];
   /** Orders marked as Darkbloom purchases (not in `orders`): their card charge is suggested as a Darkbloom cost. */
@@ -1510,6 +1563,10 @@ export function suggestAll(
   for (const p of suggestPairs(left(), accounts)) {
     out.set(p.chargeId, { kind: 'pair', txnId: p.refundId });
     out.set(p.refundId, { kind: 'pair', txnId: p.chargeId });
+  }
+  // 3c. refunds of cancelled orders whose charge was linked before the cancel
+  for (const c of suggestCancelRefunds(left(), accounts, extras.cancelled ?? [])) {
+    out.set(c.txnId, { kind: 'cancel_refund', orders: c.orders });
   }
   // 4. deposits to payouts
   if (extras.depositAccountIds && extras.payouts) {
