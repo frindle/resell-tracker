@@ -248,7 +248,7 @@ test('a duplicate ignored by the dedupe pass is not a hidden fit; a user-ignored
 });
 
 test('a charge that fits an order a rule ignores is not unexplained', () => {
-  const o = order({ ignoredByRule: true, orderDate: '2027-02-27' }), t = txn({ amountCents: -10000, postedDate: '2027-03-01' });
+  const o = order({ ignoredByRule: true, orderDate: '2027-02-27' }), t = txn({ amountCents: -10000, postedDate: '2027-03-01', description: 'AMAZON MKTPLACE 0001' });
   assert.equal(of(auditLinks(base({ txns: [t], orders: [o] })), 'unexplained').length, 0);
 });
 
