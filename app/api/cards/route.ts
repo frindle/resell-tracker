@@ -17,11 +17,13 @@ function spendPeriodStart(card: { spendYearType: string; spendYearResetMMDD: str
   return new Date(now.getFullYear(), 0, 1);
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
   const userId = await getSessionUserId();
+  // An order still on a retired card keeps it in its own picker (?include=<card id>), shown as retired.
+  const keep = parseInt(new URL(req.url).searchParams.get('include') ?? '');
   const cards = await prisma.creditCard.findMany({
-    where: { ...(userId ? { userId } : { userId: null }), retiredAt: null }, // a retired card stays in the DB for history, out of every picker
+    where: { ...(userId ? { userId } : { userId: null }), ...(Number.isInteger(keep) ? { OR: [{ retiredAt: null }, { id: keep }] } : { retiredAt: null }) }, // a retired card stays in the DB for history, out of every picker
     orderBy: { name: 'asc' },
     include: { 
       merchantRates: { orderBy: { merchant: 'asc' } },

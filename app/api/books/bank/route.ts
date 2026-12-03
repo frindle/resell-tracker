@@ -10,7 +10,7 @@ export async function GET() {
     const [status, accounts, cards, ledger, counts] = await Promise.all([
       connectionStatus(userId),
       prisma.bankAccount.findMany({ where: { userId }, orderBy: { name: 'asc' } }),
-      prisma.creditCard.findMany({ where: { userId }, select: { id: true, name: true, last4: true } }),
+      prisma.creditCard.findMany({ where: { userId, retiredAt: null }, select: { id: true, name: true, last4: true } }),
       prisma.ledgerAccount.findMany({ where: { userId, active: true, type: { in: ['asset', 'liability'] } }, select: { id: true, code: true, name: true }, orderBy: { code: 'asc' } }),
       prisma.bankTransaction.groupBy({ by: ['bankAccountId', 'matchStatus'], where: { userId }, _count: true }),
     ]);

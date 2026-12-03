@@ -2,6 +2,7 @@
 // the caller's query (retiredAt: null), so a store card folded into one record resolves to that record alone.
 import { computeCashback } from './cashback.ts';
 import { ratesOn, type CardWithRates } from './cardRates.ts';
+import { STORE_CARD_ID, STORE_CARD_RETIRED_IDS } from './storeCard.ts';
 
 export type PickerCard = CardWithRates & { id: number; last4: string | null; excludeShippingFromCashback: boolean; lastFours: { last4: string }[] };
 export type PickRow = { cardId?: string; paymentLast4?: string; paymentRatePercent?: number; orderDate: string; noRushBonusPercent?: number; cost: number; shippingCost: number; cashbackAmount?: number };
@@ -20,8 +21,10 @@ export function makeCardPicker(cards: PickerCard[], log: (m: string) => void = (
   function resolveCardId(r: PickRow): number | null {
     if (r.cardId) return parseInt(r.cardId); // explicit wins
     if (!r.paymentLast4) return null;
-    const cands = byLast4.get(r.paymentLast4);
+    let cands = byLast4.get(r.paymentLast4);
     if (!cands) return null;
+    // The store card is one record (card 1) from deploy on, whether or not its siblings are retired yet: the extra rides on the order.
+    if (cands.some(c => c.id === STORE_CARD_ID)) cands = cands.filter(c => !STORE_CARD_RETIRED_IDS.includes(c.id));
     if (cands.length === 1) return cands[0].id;
     if (r.paymentRatePercent != null) {
       const hit = cands.find(c => ratesOn(c, r.orderDate).rewardsRate === r.paymentRatePercent);
@@ -33,6 +36,7 @@ export function makeCardPicker(cards: PickerCard[], log: (m: string) => void = (
   /** The No-Rush bonus the order carries: the scraped one, else what the scraped rate shows above the card's own rate. */
   function bonusFor(r: PickRow, cardId: number | null): number | undefined {
     if (r.noRushBonusPercent != null) return r.noRushBonusPercent;
+    if (cardId !== STORE_CARD_ID) return undefined; // only the store card carries its extra as a bonus; a promo on another card is not one
     const card = cardId != null ? byId.get(cardId) : null;
     const rate = card ? ratesOn(card, r.orderDate).rewardsRate : null;
     if (rate != null && r.paymentRatePercent != null && r.paymentRatePercent > rate) return r.paymentRatePercent - rate;
@@ -47,5 +51,10 @@ export function makeCardPicker(cards: PickerCard[], log: (m: string) => void = (
     return computeCashback(r.cost, r.shippingCost, 0, rate, card.excludeShippingFromCashback, bonusFor(r, cardId) ?? 0);
   }
 
-  return { resolveCardId, bonusFor, cashbackFor };
+  /** Whether a re-sync of an existing order may write the bonus: store-card orders only, and only into an empty field. */
+  function mayWriteBonus(cardId: number | null, existingBonus: number | null | undefined): boolean {
+    return cardId === STORE_CARD_ID && existingBonus == null;
+  }
+
+  return { resolveCardId, bonusFor, cashbackFor, mayWriteBonus };
 }

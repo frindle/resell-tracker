@@ -1,5 +1,6 @@
 'use client';
 
+import { stackedBonus } from '@/lib/storeCard';
 import { savePendingCards } from '@/lib/pendingCardSave';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
@@ -21,7 +22,7 @@ export type OrderFormHandle = {
 
 type Buyer = { id: number; name: string };
 type MerchantRate = { merchant: string; pointsPerDollar: number };
-type Card = { id: number; name: string; rewardsRate: number | null; excludeShippingFromCashback: boolean; basePointsPerDollar: number | null; merchantRates: MerchantRate[]; rateHistory?: RateEntry[] };
+type Card = { id: number; name: string; retiredAt?: string | null; rewardsRate: number | null; excludeShippingFromCashback: boolean; basePointsPerDollar: number | null; merchantRates: MerchantRate[]; rateHistory?: RateEntry[] };
 
 type OrderFormProps = {
   returnTo?: string;
@@ -154,7 +155,7 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
 
   useEffect(() => {
     fetch('/api/buyers').then(r => r.json()).then(setBuyers);
-    fetch('/api/cards').then(r => r.json()).then(setCards);
+    fetch(`/api/cards${initialData?.cardId ? `?include=${initialData.cardId}` : ''}`).then(r => r.json()).then(setCards);
     fetch('/api/settings').then(r => r.json())
       .then((s: Record<string, string>) => setRewardRate(parseRewardRate(s?.[COSTCO_REWARD_RATE_KEY])))
       .catch(() => {});
@@ -191,6 +192,7 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
     if (initialData && inputsKey === openedWith.current && (initialData.cashbackAmount ?? 0) !== 0) return;
     if (!form.cardId) { set('cashbackAmount', '0'); return; }
     const card = cards.find(c => c.id === parseInt(form.cardId));
+    if (!card) return; // cards not loaded yet, or a card this list does not know: leave the stored cashback alone, never zero it
     // The rate in effect on the order date, so an old order keeps its old earnings after a rate change.
     const rates = card ? ratesOn(card, dayKey(new Date(form.orderDate))) : null;
     if (!card || !rates || rates.rewardsRate == null) { set('cashbackAmount', '0'); return; }
@@ -204,7 +206,7 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
     const cost = parseAmt(form.cost) - returnedCost;
     const shipping = parseAmt(form.shippingCost);
     const insurance = parseAmt(form.insuranceCost);
-    const bonusPercent = initialData?.delayedShipping ? (initialData?.noRushBonusPercent ?? 0) : 0;
+    const bonusPercent = initialData?.delayedShipping ? stackedBonus(card.id, initialData?.noRushBonusPercent) : 0; // a retired sibling's rate already includes it
     const cb = computeCashback(cost, shipping, insurance, rates.rewardsRate, card.excludeShippingFromCashback, bonusPercent);
     const cbStr = cb.toFixed(2);
     set('cashbackAmount', cbStr);
@@ -798,7 +800,7 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
             <option value="">— no card —</option>
             {cards.map(c => (
               <option key={c.id} value={c.id}>
-                {c.name}{c.rewardsRate != null ? ` (${c.rewardsRate}%)` : c.basePointsPerDollar != null ? ` (${c.basePointsPerDollar}×)` : ''}
+                {c.name}{c.retiredAt ? ' (retired)' : ''}{c.rewardsRate != null ? ` (${c.rewardsRate}%)` : c.basePointsPerDollar != null ? ` (${c.basePointsPerDollar}×)` : ''}
               </option>
             ))}
           </select>

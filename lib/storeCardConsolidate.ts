@@ -57,18 +57,27 @@ export async function consolidateStoreCards(db: Db, opts: { apply: boolean }): P
       s.moved++;
       if (o.locked) { s.lockedMoved++; report.lockedMoved++; }
     }
-    // Before and after the move, each order must recompute to exactly what is stored.
-    for (const { o, bonus } of plan) {
+    // The invariant: stored cashback == computeCashback(the order as it will be after the move). An order that breaks it
+    // is refused and listed (ids and cents), not moved; the rest still go. The pre-move figure is informational only.
+    const moving: typeof plan = [];
+    for (const p of plan) {
+      const { o, bonus } = p;
       const old = byId.get(o.cardId!)!;
-      const before = computeCashback(o.cost, o.shippingCost, o.insuranceCost, ratesOn(old, o.orderDate).rewardsRate!, old.excludeShippingFromCashback, 0); // the old record's own rate already includes the extra (a kept bonus equals old rate minus 5)
       const after = computeCashback(o.cost, o.shippingCost, o.insuranceCost, ratesOn(target, o.orderDate).rewardsRate!, target.excludeShippingFromCashback, bonus ?? 0);
-      report.storedCentsBefore += cents(o.cashbackAmount);
-      if (cents(before) !== cents(o.cashbackAmount) || cents(after) !== cents(o.cashbackAmount)) {
+      if (cents(after) !== cents(o.cashbackAmount)) {
+        const before = computeCashback(o.cost, o.shippingCost, o.insuranceCost, ratesOn(old, o.orderDate).rewardsRate!, old.excludeShippingFromCashback, 0);
+        const s = sum.get(o.cardId!)!;
+        s.moved--; s.refused++; s.refusedIds.push(o.id);
+        if (p.setBonus) s.bonusSet--; else if (o.noRushBonusPercent != null) s.bonusKept--;
+        if (o.locked) { s.lockedMoved--; report.lockedMoved--; }
         report.mismatchIds.push({ id: o.id, storedCents: cents(o.cashbackAmount), beforeCents: cents(before), afterCents: cents(after) });
+        continue;
       }
+      report.storedCentsBefore += cents(o.cashbackAmount);
+      moving.push(p);
     }
+    plan.length = 0; plan.push(...moving);
     report.perCard = [...sum.values()];
-    if (report.mismatchIds.length) { report.aborted = `${report.mismatchIds.length} order(s) do not recompute to their stored cashback`; report.storedCentsAfter = report.storedCentsBefore; return report; }
     if (opts.apply) {
       for (const { o, bonus, setBonus } of plan) {
         // cashbackAmount is deliberately absent. delayedShipping goes with a new bonus because the order form only adds the bonus when it is on.
@@ -93,7 +102,7 @@ export function formatReport(r: Report): string {
   for (const c of r.perCard) lines.push(`card ${c.cardId}: moved ${c.moved}, bonus set ${c.bonusSet}, bonus kept ${c.bonusKept}, refused ${c.refused}${c.refusedIds.length ? ` (order ids ${c.refusedIds.join(',')})` : ''}, locked moved ${c.lockedMoved}`);
   lines.push(`stored cashback cents before ${r.storedCentsBefore}, after ${r.storedCentsAfter}`);
   lines.push(`locked orders moved ${r.lockedMoved}`);
-  for (const m of r.mismatchIds) lines.push(`MISMATCH order id ${m.id}: stored ${m.storedCents}, before ${m.beforeCents}, after ${m.afterCents}`);
+  for (const m of r.mismatchIds) lines.push(`REFUSED (stored cashback differs from the post-move value) order id ${m.id}: stored ${m.storedCents}, before ${m.beforeCents}, after ${m.afterCents}`);
   if (r.aborted) lines.push(`ABORTED: ${r.aborted}`);
   return lines.join('\n');
 }

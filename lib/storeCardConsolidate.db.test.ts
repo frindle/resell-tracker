@@ -86,15 +86,37 @@ test('a second run with nothing left is a no-op', async () => {
   assert.deepEqual(await prisma.order.findMany({ orderBy: { id: 'asc' } }), snap);
 });
 
-test('an order that does not recompute to its stored cashback aborts the whole run: nothing moves', async () => {
-  await world('abort', { badCashback: true });
-  const snap = await prisma.order.findMany({ orderBy: { id: 'asc' } });
+test('an order whose stored cashback differs from its post-move value is refused and listed; the rest still move', async () => {
+  const { orders } = await world('abort', { badCashback: true });
   const rep = await consolidateStoreCards(prisma as never, { apply: true });
-  assert.ok(rep.aborted);
-  assert.equal(rep.mismatchIds.length, 1);
-  assert.equal(rep.applied, false);
-  assert.deepEqual(await prisma.order.findMany({ orderBy: { id: 'asc' } }), snap);
-  assert.equal(await prisma.creditCard.count({ where: { retiredAt: { not: null } } }), 0);
+  assert.equal(rep.aborted, null);
+  assert.deepEqual(rep.mismatchIds.map(m => [m.id, m.storedCents, m.afterCents]), [[orders.a.id, 900, 600]]);
+  assert.equal(rep.perCard.find(c => c.cardId === 3)!.refused, 1);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: orders.a.id } })).cardId, 3); // stays put, cashback untouched
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: orders.a.id } })).cashbackAmount, 9);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: orders.b.id } })).cardId, 1);
+});
+
+test('card-20 orders with the bonus already set: stored at 8% moves, stored at 11% (rate plus bonus counted twice) is refused', async () => {
+  const { userId } = await world('c20');
+  const mk = (cashbackAmount: number) => prisma.order.create({ data: { userId, platform: 'Acme', orderNumber: `T-c20-${++n}`, orderDate: new Date('2026-11-05T20:00:00Z'), cost: 100, cardId: 20, cashbackAmount, noRushBonusPercent: 3, delayedShipping: true } });
+  const ok = await mk(8), twice = await mk(11);
+  const rep = await consolidateStoreCards(prisma as never, { apply: true });
+  assert.equal(rep.aborted, null);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: ok.id } })).cardId, 1);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: twice.id } })).cardId, 20);
+  assert.ok(rep.perCard.find(c => c.cardId === 20)!.refusedIds.includes(twice.id));
+});
+
+test('an import between deploy and apply, with all four records still active, lands on card 1 plus the bonus at the same money', async () => {
+  const { userId } = await world('gap');
+  const cards = await prisma.creditCard.findMany({ where: { userId, retiredAt: null }, include: { lastFours: true, rateHistory: true } });
+  assert.equal(cards.length, 4);
+  const pick = makeCardPicker(cards);
+  const r = { paymentLast4: '4242', paymentRatePercent: 8, noRushBonusPercent: 3, orderDate: '2026-11-05', cost: 100, shippingCost: 0 };
+  const id = pick.resolveCardId(r);
+  assert.equal(id, 1);
+  assert.equal(pick.cashbackFor(r, id), 8);
 });
 
 test('a retired card is in no picker or matcher', async () => {

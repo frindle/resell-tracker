@@ -32,3 +32,16 @@ test('several records on one last4 still resolve by the scraped rate', () => {
   assert.equal(p.resolveCardId({ ...row, paymentLast4: '4242', paymentRatePercent: 6 }), 3);
   assert.equal(p.resolveCardId({ ...row, paymentLast4: '4242' }), null);
 });
+
+test('a promo on a non-store card is not a No-Rush bonus; a re-sync only writes the bonus on an empty store-card field', () => {
+  const p = makeCardPicker([card(1, 5), card(9, 2, '1111')]);
+  assert.equal(p.bonusFor({ ...row, paymentLast4: '1111', paymentRatePercent: 5 }, 9), undefined);
+  assert.equal(p.mayWriteBonus(9, null), false);
+  assert.equal(p.mayWriteBonus(1, 2), false);
+  assert.equal(p.mayWriteBonus(1, null), true);
+});
+
+test('before the retire, card 1 still wins over its siblings on the same last4', () => {
+  const p = makeCardPicker([card(1, 5), card(3, 6), card(4, 7), card(20, 8)]);
+  assert.equal(p.resolveCardId({ ...row, paymentLast4: '4242', paymentRatePercent: 8, noRushBonusPercent: 3 }), 1);
+});

@@ -17,6 +17,7 @@ import { linkSubmissionState } from '@/lib/bfmrLinkSubmission';
 import { BFMR_STATUS_RANK, BFMR_TERMINAL_STATUSES } from '@/lib/bfmr';
 import { bfmrStatusPart, bfmrTrackerOutcome } from '@/lib/syncGroups';
 import { ratesOn, type RateEntry } from '@/lib/cardRates';
+import { storeCardMilesRate } from '@/lib/storeCard';
 import { keptShare } from '@/lib/analytics';
 import { AMAZON_BUTTON_COMMAND, AMAZON_BUTTON_HINT } from '@/lib/amazonSync';
 import { merchantUrl } from '@/lib/merchantUrl';
@@ -102,7 +103,7 @@ function estimatedMiles(o: Order): number | null {
     const target = base + (o.noRushBonusPercent ?? 0);
     const exact = merchantRates.find(r => Math.abs(r.pointsPerDollar - target) < 0.01);
     // One merchant rate plus a No-Rush bonus (the folded store card): the rate earned is the base plus the bonus.
-    rate = exact?.pointsPerDollar ?? (merchantRates.length === 1 && o.noRushBonusPercent ? base + o.noRushBonusPercent : base);
+    rate = storeCardMilesRate(o.card, o.platform, o.noRushBonusPercent) ?? exact?.pointsPerDollar ?? base;
   } else {
     rate = baseRate ?? undefined;
   }
