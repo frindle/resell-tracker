@@ -101,6 +101,5 @@ export function formatReport(r: Report): string {
   lines.push('MOVES (id oldCard newBonus cashbackCents)');
   for (const m of r.moves) lines.push(`${m.id} ${m.oldCard} ${m.newBonus} ${m.cashbackCents}`);
   if (r.aborted) lines.push(`ABORTED: ${r.aborted}`);
-  return lines.join('
-');
+  return lines.join('\n');
 }
