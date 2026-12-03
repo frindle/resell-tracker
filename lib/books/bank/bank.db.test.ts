@@ -290,7 +290,7 @@ test('the card guard compares last4: another record of the same physical card li
   const a = await prisma.creditCard.create({ data: { userId: u3, name: 'Rec A', last4: '4444' } });
   const b = await prisma.creditCard.create({ data: { userId: u3, name: 'Rec B', last4: '4444' } });
   const other = await prisma.creditCard.create({ data: { userId: u3, name: 'Rec C', last4: '5555' } });
-  const acct = await prisma.bankAccount.create({ data: { userId: u3, provider: 'ofx', providerAccountId: 'ofx:g1', name: 'Rec A acct', kind: 'credit', creditCardId: a.id } });
+  const acct = await prisma.bankAccount.create({ data: { userId: u3, provider: 'ofx', providerAccountId: 'ofx:g1', name: 'Rec A acct', kind: 'credit', last4: '4444', creditCardId: a.id } });
   const mkOrder = (cardId: number) => prisma.order.create({ data: { userId: u3, platform: 'Acme', orderDate: new Date('2027-02-05T20:00:00Z'), cost: 20, cardId } });
   const ob = await mkOrder(b.id), oc = await mkOrder(other.id);
   const t = await row(acct.id, 'g1', -2000);
