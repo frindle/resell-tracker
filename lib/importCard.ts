@@ -59,7 +59,7 @@ export function makeCardPicker(cards: PickerCard[], log: (m: string) => void = (
 
   function cashbackFor(r: PickRow, cardId: number | null): number {
     if (r.cashbackAmount) return r.cashbackAmount; // explicit wins
-    const card = cardId != null ? byId.get(cardId) : null;
+    const card = cardId != null ? byId.get(cardId) ?? retiredById.get(cardId) : null;
     const rate = card ? ratesOn(card, r.orderDate).rewardsRate : null; // the rate in effect on the order's own date
     if (!card || !rate) return 0;
     return computeCashback(r.cost, r.shippingCost, 0, rate, card.excludeShippingFromCashback, bonusFor(r, cardId) ?? 0); // bonusFor is empty on a retired record
