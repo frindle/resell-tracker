@@ -1528,3 +1528,15 @@ model GroupAction {
   @@index([userId, orderId, at])
   @@index([userId, at])
 }
+
+// A bank-link audit finding the owner marked reviewed. `key` names the finding (kind, code, ids); `fingerprint` is the hash
+// of the data it rested on, so the finding comes back once that data changes. lib/books/bank/audit.ts.
+model BankAuditDismissal {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  key         String
+  fingerprint String
+  createdAt   DateTime @default(now())
+
+  @@unique([userId, key])
+}
