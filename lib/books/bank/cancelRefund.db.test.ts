@@ -378,3 +378,26 @@ test('Darkbloom: one charge before go-live and one after, both refunded, nets to
   const sum = (a: string) => es.flatMap(e => e.lines).filter(l => l.account === a).reduce((x, l) => x + l.amountCents, 0);
   assert.deepEqual({ due: sum('due_to_owner'), obe: sum('opening_balance_equity') }, { due: 0, obe: -3000 });
 });
+
+test('Darkbloom: a charge and its refund both before go-live leave opening equity alone when a later charge is refunded after go-live', async () => {
+  const { desiredBankEntries } = await import('../bankPostings.ts');
+  const run = (preRefund: number, postRefund: number) => {
+    const es = desiredBankEntries({
+      rows: [
+        { id: 1, accountId: 1, postedDate: '2027-02-05', amountCents: -3000, pending: false, description: 'ACME A' },
+        { id: 2, accountId: 1, postedDate: '2027-02-07', amountCents: preRefund, pending: false, description: 'ACME REFUND PRE' },
+        { id: 3, accountId: 1, postedDate: '2027-02-12', amountCents: -3000, pending: false, description: 'ACME B' },
+        { id: 4, accountId: 1, postedDate: '2027-02-20', amountCents: postRefund, pending: false, description: 'ACME REFUND POST' },
+      ],
+      links: [
+        { txnId: 1, kind: 'darkbloom_cost', refId: 7, amountCents: 3000 }, { txnId: 2, kind: 'darkbloom_cost_refund', refId: 7, amountCents: preRefund },
+        { txnId: 3, kind: 'darkbloom_cost', refId: 7, amountCents: 3000 }, { txnId: 4, kind: 'darkbloom_cost_refund', refId: 7, amountCents: postRefund },
+      ],
+      accounts: [{ id: 1, creditCardId: 1, ledgerAccountId: null }], orderDays: new Map([[7, '2027-02-01']]), goLive: '2027-02-10',
+    });
+    const sum = (a: string) => es.flatMap(e => e.lines).filter(l => l.account === a).reduce((x, l) => x + l.amountCents, 0);
+    return { due: sum('due_to_owner'), obe: sum('opening_balance_equity') };
+  };
+  assert.deepEqual(run(3000, 3000), { due: 0, obe: 0 });
+  assert.deepEqual(run(1000, 3000), { due: 2000, obe: -2000 }); // 2000 clears opening equity; 1000 reverses the later charge, leaving 2000 of it owed
+});

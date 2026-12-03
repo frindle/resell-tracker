@@ -162,7 +162,8 @@ export function desiredBankEntries(input: {
         // The refund of a cancelled Darkbloom purchase reverses the cost above (bloom-ledger voided its own side): Dr account, Cr Due to owner.
         if (l.kind === 'darkbloom_cost_refund') {
           // The part of it that returns a charge made before go-live (never posted) clears opening balance equity, like a regular cancel refund.
-          const preCharged = input.links.filter(x => x.kind === 'darkbloom_cost' && x.refId === l.refId && (rows.get(x.txnId)?.postedDate ?? goLive) < goLive).reduce((n, x) => n + x.amountCents, 0);
+          const preSum = (kind: string) => input.links.filter(x => x.kind === kind && x.refId === l.refId && (rows.get(x.txnId)?.postedDate ?? goLive) < goLive).reduce((n, x) => n + x.amountCents, 0);
+          const preCharged = Math.max(0, preSum('darkbloom_cost') - preSum('darkbloom_cost_refund')); // a refund already in the opening balance used up its part of the charge
           const pre = Math.min(l.amountCents, preCharged - (preUsed.get(l.refId) ?? 0)), rest = l.amountCents - pre;
           preUsed.set(l.refId, (preUsed.get(l.refId) ?? 0) + pre); // each pre-go-live charge clears opening equity once, across all the refunds of the order
           if (pre > 0) out.push({ sourceKey: `bank:${row.id}:opening`, date: row.postedDate, memo: `Refund of a Darkbloom cost from before go-live, ${row.description}`, source: 'bank', lines: [ln(ref, pre), ln('opening_balance_equity', -pre)] });
