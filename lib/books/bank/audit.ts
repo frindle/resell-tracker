@@ -2,6 +2,7 @@
 // testable without a database (the loader is in auditLoad.ts). It only reports: every fix is an action the owner clicks,
 // run through the existing row endpoint. It never links across cards by itself.
 import { createHash } from 'node:crypto';
+import { tieToken } from '../cardTies.ts';
 import {
   dayDiff, expectedChargeCents, namesOtherShop, orderCovered, remainingChargeCents, retailerHit, retailerHit2,
   type CardLastFours, type MatchOrder,
@@ -101,13 +102,14 @@ export function auditLinks(inp: AuditInput): Finding[] {
     if (!a) return null;
     if (a.creditCardId != null) return a.creditCardId;
     if (a.last4 != null) for (const [id, fours] of cardLastFours) if (fours.has(a.last4)) return id;
+    for (const [id, fours] of cardLastFours) if (fours.has(tieToken(a.id))) return id;
     return null;
   };
   const cardOfTxn = (t: AuditTxn) => cardOf(acctById.get(t.accountId));
   // match.ts sameCard: the account's card link, or its last4 among the card's last fours. Card records sharing a last4 are one card here.
   const onCard = (o: AuditOrder, accountId: number): boolean => {
     const a = acctById.get(accountId);
-    return !!a && o.cardId != null && (a.creditCardId === o.cardId || (a.last4 != null && (cardLastFours.get(o.cardId)?.has(a.last4) ?? false)));
+    return !!a && o.cardId != null && (a.creditCardId === o.cardId || (a.last4 != null && (cardLastFours.get(o.cardId)?.has(a.last4) ?? false)) || (cardLastFours.get(o.cardId)?.has(tieToken(a.id)) ?? false));
   };
   const dayOf = (o: AuditOrder) => o.day ?? o.orderDate;
   const isOpen = (t: AuditTxn) => t.matchStatus === 'unmatched' || t.matchStatus === 'suggested';

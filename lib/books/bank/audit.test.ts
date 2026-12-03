@@ -285,3 +285,14 @@ test('an order whose only candidate is pending is waiting, not missing', () => {
   assert.deepEqual(u.map(f => f.code), ['pending']);
   assert.match(u[0].reason, /wait/);
 });
+
+test('card ties: a charge on a bank account tied to the order card is no cross_card and no cross_card_fit; an untied account still is', () => {
+  const tied = new Map([[1, new Set(['1111', '@acct:2'])], [2, new Set(['2222'])]]);
+  const o = order({ cardId: 1 }), t = matched(-10000, { accountId: 2 });
+  const l = [link(t.id, 'order_charge', o.id, 10000)];
+  const fs = auditLinks(base({ cardLastFours: tied, txns: [t], orders: [o], links: l }));
+  assert.equal(of(fs, 'cross_card').length, 0);
+  const open = txn({ amountCents: -10000, accountId: 2 }), o2 = order({ cardId: 1 });
+  assert.equal(of(auditLinks(base({ cardLastFours: tied, txns: [open], orders: [o2] })), 'cross_card_fit').length, 0);
+  assert.equal(of(auditLinks(base({ txns: [t], orders: [o], links: l })), 'cross_card').length, 1);
+});

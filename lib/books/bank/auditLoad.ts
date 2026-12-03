@@ -5,6 +5,8 @@ import { laDay } from '../dates.ts';
 import { cents } from '../money.ts';
 import { costIsChargeTotal, type CardLastFours } from '../match.ts';
 import { getGoLive, todayLA } from '../service.ts';
+import { withTies } from '../cardTies.ts';
+import { loadTies } from '../cardTiesLoad.ts';
 import { applyDismissals, auditCounts, auditLinks, type AuditCounts, type AuditInput, type Finding } from './audit.ts';
 
 const orderDayOf = (d: Date) => (isDateOnlyOrderDate(d) ? formatOrderDateIso(d) : laDay(d));
@@ -23,6 +25,7 @@ export async function loadAuditInput(userId: number): Promise<AuditInput> {
     getGoLive(userId),
   ]);
   const cardLastFours: CardLastFours = new Map(cards.map(c => [c.id, new Set([...(c.last4 ? [c.last4] : []), ...c.lastFours.map(l => l.last4)])]));
+  const ties = await loadTies(userId);
   const firsts = new Map<number, string>();
   for (const t of txns) { const f = firsts.get(t.bankAccountId); if (!f || t.postedDate < f) firsts.set(t.bankAccountId, t.postedDate); }
   const feedStart = new Map<number, string | null>();
@@ -35,7 +38,7 @@ export async function loadAuditInput(userId: number): Promise<AuditInput> {
   }
   return {
     txns: txns.map(t => ({ id: t.id, accountId: t.bankAccountId, postedDate: t.postedDate, amountCents: t.amountCents, description: t.description, matchStatus: t.matchStatus, pending: t.pending })),
-    links, accounts, cardLastFours, feedStart, goLive, today: todayLA(),
+    links, accounts, cardLastFours: withTies(cardLastFours, ties), feedStart, goLive, today: todayLA(),
     orders: orders.map(o => ({
       id: o.id, platform: o.platform, orderNumber: o.orderNumber, orderDate: formatOrderDateIso(o.orderDate), day: orderDayOf(o.orderDate), cardId: o.cardId,
       cost: o.cost, shippingCost: o.shippingCost, insuranceCost: o.insuranceCost, taxAmount: o.taxAmount, subtotalAmount: o.subtotalAmount,
