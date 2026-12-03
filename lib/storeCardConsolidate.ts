@@ -60,7 +60,7 @@ export async function consolidateStoreCards(db: Db, opts: { apply: boolean }): P
     // Before and after the move, each order must recompute to exactly what is stored.
     for (const { o, bonus } of plan) {
       const old = byId.get(o.cardId!)!;
-      const before = computeCashback(o.cost, o.shippingCost, o.insuranceCost, ratesOn(old, o.orderDate).rewardsRate!, old.excludeShippingFromCashback, o.noRushBonusPercent ?? 0);
+      const before = computeCashback(o.cost, o.shippingCost, o.insuranceCost, ratesOn(old, o.orderDate).rewardsRate!, old.excludeShippingFromCashback, 0); // the old record's own rate already includes the extra (a kept bonus equals old rate minus 5)
       const after = computeCashback(o.cost, o.shippingCost, o.insuranceCost, ratesOn(target, o.orderDate).rewardsRate!, target.excludeShippingFromCashback, bonus ?? 0);
       report.storedCentsBefore += cents(o.cashbackAmount);
       if (cents(before) !== cents(o.cashbackAmount) || cents(after) !== cents(o.cashbackAmount)) {
