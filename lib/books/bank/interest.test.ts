@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { interestAccountKey, interestBusiness, interestAutoPicks, INTEREST_TEXT } from './interest.ts';
+import { interestAccountKey, interestBusiness, interestAutoPicks, interestAccountIds, INTEREST_TEXT } from './interest.ts';
 import { desiredBankEntries } from '../bankPostings.ts';
 import { CHART_BY_KEY } from '../chart.ts';
 
@@ -55,4 +55,21 @@ test('auto picks: skipped on an unmapped account, a debit, a ruled / undone row,
   assert.deepEqual(interestAutoPicks([t(1, 1, 500)], opts({ skip: new Set([1]) })), []);
   assert.deepEqual(interestAutoPicks([t(1, 1, 500)], opts({ declinedAccountIds: new Set([1]) })), []);
   assert.deepEqual(interestAutoPicks([t(1, 1, 500)], opts({ declinedAccountIds: new Set([2]) })), [1]);
+});
+
+test('the entry hash reads the business and the account of each line (a change of either replaces the entry)', async () => {
+  const { hashEntry } = await import('../desired.ts');
+  const line = (account: string | number, business?: string) => ({ account, amountCents: 100, ...(business ? { business } : {}) });
+  const e = (...lines: ReturnType<typeof line>[]) => ({ date: '2027-02-01', lines });
+  assert.notEqual(hashEntry(e(line('interest_income', 'resell'))), hashEntry(e(line('interest_income', 'darkbloom'))));
+  assert.notEqual(hashEntry(e(line('interest_income', 'resell'))), hashEntry(e(line('interest_income'))));
+  assert.notEqual(hashEntry(e(line(70, 'resell'))), hashEntry(e(line(71, 'resell'))));
+  assert.equal(hashEntry(e(line(70, 'resell'))), hashEntry(e(line(70, 'resell'))));
+});
+
+test('interest accounts: asset ledger, no card link, no card last 4', () => {
+  const a = (id: number, o: Partial<{ last4: string | null; creditCardId: number | null; ledgerAccountId: number | null }> = {}) => ({ id, last4: null, creditCardId: null, ledgerAccountId: 10 + id, ...o });
+  const assets = new Set([11, 12, 13, 14]);
+  const got = interestAccountIds([a(1), a(2, { creditCardId: 5 }), a(3, { last4: '4242' }), a(4, { ledgerAccountId: null }), a(5, { ledgerAccountId: 99 }), a(6, { last4: '1111', ledgerAccountId: 14 })], new Set(['4242']), assets);
+  assert.deepEqual([...got].sort(), [1, 6]);
 });

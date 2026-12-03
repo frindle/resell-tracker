@@ -208,7 +208,7 @@ export default function BankPage() {
           <select key="l" className="input" value={a.ledgerAccountId ?? ''} onChange={e => link(a.id, { ledgerAccountId: e.target.value ? Number(e.target.value) : null })}>
             <option value="">none</option>{ov.ledger.map(k => <option key={k.id} value={k.id}>{k.code} {k.name}{k.closedOn ? ' (closed)' : ''}</option>)}
           </select>,
-          a.ledgerAccountId
+          a.ledgerAccountId && a.business != null
             ? <select key="biz" className="input" title="Where this account's interest is credited" value={a.business ?? 'shared'} onChange={e => link(a.id, { business: e.target.value })}>
               <option value="resell">Resell</option><option value="darkbloom">AI (Darkbloom)</option><option value="shared">Shared</option>
             </select>

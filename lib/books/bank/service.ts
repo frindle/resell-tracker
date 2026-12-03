@@ -1503,17 +1503,36 @@ export function setAccountClosed(userId: number, accountId: number, closedOn: st
  * Set which business a mapped bank account belongs to (resell | darkbloom | shared). It is stored on the account's ledger account,
  * and decides which interest income account its interest credits post to. Posted interest moves to the right account at once.
  */
-export function setAccountBusiness(userId: number, accountId: number, business: string) {
+export async function businessRefusal(userId: number, ledgerAccountId: number | null, business: string): Promise<HttpError | null> {
+  if (ledgerAccountId == null) return new HttpError(409, 'map this account to a ledger account first');
+  if (interestBusiness(business) !== business) return new HttpError(400, 'business must be resell, darkbloom or shared');
+  const la = await prisma.ledgerAccount.findFirst({ where: { id: ledgerAccountId, userId }, select: { type: true } });
+  if (!la) return new HttpError(400, 'unknown ledger account');
+  if (la.type !== 'asset') return new HttpError(409, 'business applies only to an asset account (a card or loan has no interest income)');
+  return null;
+}
+
+/**
+ * Change a bank account's links (card, ledger account, last 4, name, hidden) and, optionally, its business, in ONE transaction. The business
+ * and the mapping it lands on are checked first, so a refusal writes nothing.
+ */
+export function updateAccountAndBusiness(userId: number, accountId: number, data: { creditCardId?: number | null; ledgerAccountId?: number | null; last4?: string | null; name?: string; hidden?: boolean }, business?: string) {
   return exclusive(userId, async () => {
     const a = await prisma.bankAccount.findFirst({ where: { id: accountId, userId } });
     if (!a) throw new HttpError(404, 'not found');
-    if (a.ledgerAccountId == null) throw new HttpError(409, 'map this account to a ledger account first');
-    const biz = interestBusiness(business);
-    if (biz !== business) throw new HttpError(400, 'business must be resell, darkbloom or shared');
-    await prisma.ledgerAccount.update({ where: { id: a.ledgerAccountId }, data: { business: biz } });
-    await postAfterChange(userId); // the interest entries re-post to the right account (the old one is reversed)
+    const ledgerId = data.ledgerAccountId !== undefined ? data.ledgerAccountId : a.ledgerAccountId;
+    if (business !== undefined) { const r = await businessRefusal(userId, ledgerId, business); if (r) throw r; }
+    await prisma.$transaction(async tx => {
+      await tx.bankAccount.update({ where: { id: a.id }, data });
+      if (business !== undefined && ledgerId != null) await tx.ledgerAccount.update({ where: { id: ledgerId }, data: { business } });
+    });
+    if (business !== undefined) await postAfterChange(userId); // the interest entries re-post to the right account (the old one is reversed)
     return { ok: true };
   });
+}
+
+export function setAccountBusiness(userId: number, accountId: number, business: string) {
+  return updateAccountAndBusiness(userId, accountId, {}, business);
 }
 
 /** For a closed account: what is left in it (cents) and the message to show, or nulls when it is open, zero or unknown. */
