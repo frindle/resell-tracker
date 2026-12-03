@@ -21,7 +21,7 @@ export async function GET() {
   try {
   const userId = await getSessionUserId();
   const cards = await prisma.creditCard.findMany({
-    where: userId ? { userId } : { userId: null },
+    where: { ...(userId ? { userId } : { userId: null }), retiredAt: null }, // a retired card stays in the DB for history, out of every picker
     orderBy: { name: 'asc' },
     include: { 
       merchantRates: { orderBy: { merchant: 'asc' } },

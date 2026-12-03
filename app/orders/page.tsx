@@ -101,7 +101,8 @@ function estimatedMiles(o: Order): number | null {
     const base = Math.min(...merchantRates.map(r => r.pointsPerDollar));
     const target = base + (o.noRushBonusPercent ?? 0);
     const exact = merchantRates.find(r => Math.abs(r.pointsPerDollar - target) < 0.01);
-    rate = exact?.pointsPerDollar ?? base;
+    // One merchant rate plus a No-Rush bonus (the folded store card): the rate earned is the base plus the bonus.
+    rate = exact?.pointsPerDollar ?? (merchantRates.length === 1 && o.noRushBonusPercent ? base + o.noRushBonusPercent : base);
   } else {
     rate = baseRate ?? undefined;
   }

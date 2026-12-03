@@ -11,7 +11,7 @@ export async function loadDraftCtx(uid: number): Promise<DraftCtx> {
   const [platformRows, merchantRows, cards, pastItems] = await Promise.all([
     prisma.order.findMany({ where: { userId: uid }, select: { platform: true }, distinct: ['platform'] }),
     prisma.giftCard.findMany({ where: { order: { userId: uid } }, select: { merchant: true }, distinct: ['merchant'] }),
-    prisma.creditCard.findMany({ where: { userId: uid }, select: { id: true, last4: true, lastFours: { select: { last4: true } } } }),
+    prisma.creditCard.findMany({ where: { userId: uid, retiredAt: null }, select: { id: true, last4: true, lastFours: { select: { last4: true } } } }),
     // Recent items with a dollar amount ("$50 Doordash GC"), for a new gift card order's face value.
     prisma.order.findMany({
       where: { userId: uid, itemDescription: { contains: '$' } },

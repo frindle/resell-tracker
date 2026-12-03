@@ -18,7 +18,7 @@ export async function loadLearned(userId: number): Promise<{ learned: Tie[]; own
     prisma.bankMatch.findMany({ where: { userId, kind: 'order_charge', matchedBy: 'user' }, select: { refId: true, txnId: true, txn: { select: { bankAccountId: true } } } }),
   ]);
   const ownCardIds = new Set(own.map(a => a.creditCardId!));
-  const orders = await prisma.order.findMany({ where: { userId, id: { in: [...new Set(rows.map(r => r.refId))] }, cardId: { not: null } }, select: { id: true, cardId: true } });
+  const orders = await prisma.order.findMany({ where: { userId, id: { in: [...new Set(rows.map(r => r.refId))] }, cardId: { not: null }, card: { retiredAt: null } }, select: { id: true, cardId: true } });
   const cardOf = new Map(orders.map(o => [o.id, o.cardId!]));
   const links = rows.filter(r => cardOf.has(r.refId)).map(r => ({ cardId: cardOf.get(r.refId)!, accountId: r.txn.bankAccountId, txnId: r.txnId, refId: r.refId }));
   return { learned: learnTies(links, ownCardIds), ownCardIds };
