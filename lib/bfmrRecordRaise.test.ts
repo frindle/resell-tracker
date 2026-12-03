@@ -1,0 +1,45 @@
+// Unit tests for lib/bfmrRecordRaise.ts. Invented data only.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { recordRaise, emailCentsByOrder, isReservationRef, RECORD_RAISE_MAX } from './bfmrRecordRaise.ts';
+
+test('an email paying a little more becomes the paid amount', () => {
+  assert.equal(recordRaise(100000, 100730), 100730);
+  assert.equal(recordRaise(100000, 100001), 100001);
+});
+
+test('the cap is inclusive and anything past it is left alone', () => {
+  assert.equal(RECORD_RAISE_MAX, 0.05);
+  assert.equal(recordRaise(100000, 105000), 105000);
+  assert.equal(recordRaise(100000, 105001), null);
+  assert.equal(recordRaise(100000, 200000), null, 'the same email recorded twice is not a bonus');
+});
+
+test('an email paying the same or less, or no email, changes nothing', () => {
+  assert.equal(recordRaise(100000, 100000), null);
+  assert.equal(recordRaise(100000, 99000), null);
+  assert.equal(recordRaise(100000, undefined), null);
+});
+
+test('no paid amount, no raise', () => {
+  assert.equal(recordRaise(0, 500), null);
+  assert.equal(recordRaise(-100, 500), null);
+});
+
+test('reservation-built payments are not emails', () => {
+  assert.equal(isReservationRef('bfmr-2026-10-19'), true);
+  assert.equal(isReservationRef('PAY12345'), false);
+  assert.equal(isReservationRef('bfmr-2026-10-19x'), false);
+  assert.equal(isReservationRef('email-bfmr-2026-10-19'), false);
+});
+
+test('cents are summed per order over emails only', () => {
+  const m = emailCentsByOrder([
+    { orderId: 1, amountCents: 5000, externalRef: 'PAYA' },
+    { orderId: 1, amountCents: 2500, externalRef: 'PAYB' },
+    { orderId: 1, amountCents: 9999, externalRef: 'bfmr-2026-10-19' },
+    { orderId: 2, amountCents: 700, externalRef: 'bfmr-2026-10-20' },
+    { orderId: 3, amountCents: 1200, externalRef: 'PAYA' },
+  ]);
+  assert.deepEqual([...m].sort((a, b) => a[0] - b[0]), [[1, 7500], [3, 1200]]);
+});

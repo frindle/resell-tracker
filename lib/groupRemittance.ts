@@ -6,6 +6,7 @@ import { commonBuyerId } from '@/lib/groupPaymentDay';
 import { recordGroupPayment, recordGroupPaymentTotal } from '@/lib/groupPayments';
 import { planRemittance, trackingIndex, pickOwner } from '@/lib/groupRemittancePlan';
 import type { RemittanceLine } from '@/lib/remittanceParse';
+import { applyBfmrRecordPrices } from '@/lib/bfmrRecordPrice';
 
 export type RemittanceInput = { group: string; ref: string; totalCents: number; paidDay: string; lines: RemittanceLine[] };
 export type RemittanceResult = { exact: boolean; resolved: number; unresolved: number; recorded: boolean };
@@ -20,6 +21,8 @@ export async function recordRemittance(userId: number, input: RemittanceInput): 
   const plan = planRemittance(totalCents, lines, trackingIndex(orders));
   if (plan.exact) {
     await recordGroupPayment(userId, group, ref, totalCents / 100, paidDay, new Map([...plan.amounts].map(([id, c]) => [id, c / 100])));
+    // BFMR's email is what it paid: an order it pays a little more goes up to it (lib/bfmrRecordRaise.ts)
+    if (group === 'bfmr') await applyBfmrRecordPrices({ orderIds: [...plan.amounts.keys()] });
   } else {
     const buyerBy = new Map(orders.map(o => [o.id, o.buyerId]));
     await recordGroupPaymentTotal(userId, group, ref, totalCents / 100, paidDay, commonBuyerId(plan.orderIds.map(id => buyerBy.get(id) ?? null)));

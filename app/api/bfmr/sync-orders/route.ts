@@ -14,6 +14,7 @@ import { bfmrOwnsPayout } from '@/lib/groupPayoutOwnership';
 import { dropOffOrderTracking } from '@/lib/offOrderTracking';
 import { pickByItem } from '@/lib/itemMatch';
 import { lockedOrderFill } from '@/lib/lockedOrderFill';
+import { applyBfmrRecordPrices } from '@/lib/bfmrRecordPrice';
 
 function normalize(n: string | null | undefined): string {
   return (n ?? '').replace(/\D/g, '');
@@ -452,6 +453,13 @@ export async function POST(req: NextRequest) {
         && await prisma.orderReturn.count({ where: { orderId: order.id } }) > 0) {
       await recalcAfterReturnChange(order.id);
     }
+  }
+
+  // BFMR's payment emails win over the API payout on paid orders (lib/bfmrRecordRaise.ts). After the loop, so a patch above
+  // that just marked an order paid at the API figure is raised in the same sync.
+  if (uid) {
+    try { await applyBfmrRecordPrices({ userId: uid }); }
+    catch (e) { console.error('[bfmr/sync] payment email prices:', e instanceof Error ? e.message : e); }
   }
 
   // Backfill: check shipment status for processed orders that never had rejection data captured
