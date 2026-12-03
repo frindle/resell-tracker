@@ -28,8 +28,8 @@ test('an unknown last4 and an explicit card id', () => {
 });
 
 test('several records on one last4 still resolve by the scraped rate', () => {
-  const p = makeCardPicker([card(1, 5), card(3, 6)]);
-  assert.equal(p.resolveCardId({ ...row, paymentLast4: '4242', paymentRatePercent: 6 }), 3);
+  const p = makeCardPicker([card(7, 5), card(8, 6)]);
+  assert.equal(p.resolveCardId({ ...row, paymentLast4: '4242', paymentRatePercent: 6 }), 8);
   assert.equal(p.resolveCardId({ ...row, paymentLast4: '4242' }), null);
 });
 
