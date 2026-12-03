@@ -39,6 +39,8 @@ import { loadPayoutOrders, loadGroupPayments } from './payoutOrders.ts';
 import { learnAlias, loadAliases, listAliases, setAlias } from './payouts.ts';
 import { shortNote, parseShort } from '../payoutReview.ts';
 import type { BankAcctIn, BankTxnIn, FeedError } from './types.ts';
+import { loadTies, orderCardOkForAccount } from '../cardTiesLoad.ts';
+import { withTies } from '../cardTies.ts';
 
 const REQ_LOG_KEY = 'bank.simplefin.requests';
 
@@ -359,7 +361,10 @@ async function runMatchingInner(userId: number) {
     costIsTotal: costIsChargeTotal(o.platform, o.sourceUrl),
     linkedCents: personalLinked.get(o.id) ?? 0,
   }));
-  const lastFours: CardLastFours = new Map(cards.map(c => [c.id, new Set([...(c.last4 ? [c.last4] : []), ...c.lastFours.map(l => l.last4)])]));
+  const plainLastFours: CardLastFours = new Map(cards.map(c => [c.id, new Set([...(c.last4 ? [c.last4] : []), ...c.lastFours.map(l => l.last4)])]));
+  // Cards with no account of their own that the owner's confirmed links show are paid by one account (lib/books/cardTies.ts).
+  const ties = await loadTies(userId);
+  const lastFours = withTies(plainLastFours, ties);
   const taken = new Set(orders.filter(orderCovered).map(o => o.id));
   // Receipt photos' TOTALs on open resell orders (photo OCR, lib/receiptParse.ts): a charge of a whole receipt is split.
   const receipts = await loadReceiptTotals(userId, new Set(orders.filter(o => !o.cancelled && !taken.has(o.id)).map(o => o.id)));
@@ -575,7 +580,7 @@ async function runMatchingInner(userId: number) {
   // later, unique both ways, links to that order. Only open rows are considered, so a manual link is never overwritten.
   try {
     const open = txns.filter(t => !ruled.has(t.id) && !noRule.has(t.id));
-    for (const p of await amazonPaymentPicks(userId, open, accts as MatchAccount[], lastFours, taken)) {
+    for (const p of await amazonPaymentPicks(userId, open, accts as MatchAccount[], plainLastFours, taken, ties)) {
       const t = hitTxn.get(p.txnId);
       if (!t || ruled.has(t.id)) continue;
       try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_charge', refId: p.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:amazon_payment'); sug.delete(t.id); ruled.add(t.id); } catch { /* stays suggested */ }
@@ -810,7 +815,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
       if (t.amountCents < 0) {
         const o = await findOrder(userId, act);
         if (o.cancelled) throw new HttpError(409, 'that order is cancelled');
-        if (t.account.creditCardId != null && o.cardId != null && t.account.creditCardId !== o.cardId) {
+        if (!await orderCardOkForAccount(userId, t.bankAccountId, o.cardId)) {
           throw new HttpError(409, "that order is on a different card; change the order's card first");
         }
         await assertOrderOpen(userId, o.id);
@@ -908,7 +913,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
  * one transaction (a failure deletes the costs just made). An order part counts toward that order's linked charges; the row posts
  * only its Personal part (the orders and costs post themselves).
  */
-async function splitRow(userId: number, t: { id: number; amountCents: number; account: { creditCardId: number | null } }, raw: unknown) {
+async function splitRow(userId: number, t: { id: number; bankAccountId: number; amountCents: number; account: { creditCardId: number | null } }, raw: unknown) {
   const credit = t.amountCents > 0;
   if (t.amountCents === 0) throw new HttpError(400, 'a zero row has nothing to split');
   const chk = checkSplit(raw, Math.abs(t.amountCents), credit, COST_CATEGORIES);
@@ -921,7 +926,7 @@ async function splitRow(userId: number, t: { id: number; amountCents: number; ac
     else if (!credit) {
       const o = await findOrder(userId, p);
       if (o.cancelled) throw new HttpError(409, `order #${o.id} is cancelled`);
-      if (t.account.creditCardId != null && o.cardId != null && t.account.creditCardId !== o.cardId) throw new HttpError(409, `order #${o.id} is on a different card; change the order's card first`);
+      if (!await orderCardOkForAccount(userId, t.bankAccountId, o.cardId)) throw new HttpError(409, `order #${o.id} is on a different card; change the order's card first`);
       await assertOrderOpen(userId, o.id);
       orderLinks.push({ refId: o.id, amountCents: p.cents });
     } else {

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import SplitEditor from './SplitEditor';
 import { BooksShell, Off, Table, api, money } from '../ui';
 import { merchantKey } from '@/lib/books/match';
+import { tieBlockShown } from '@/lib/books/cardTies';
 import Shortfalls from './Shortfalls';
 import Payees from './Payees';
 import Merchants, { type MerchantGroup } from './Merchants';
@@ -11,6 +12,8 @@ import RowActions from './RowActions';
 import Review from './Review';
 import DarkbloomCostForm from './DarkbloomCostForm';
 import TxnStatus from './TxnStatus';
+import AmazonPayments from './AmazonPayments';
+import CardTies, { type TieData } from './CardTies';
 import type { Txn } from './txnTypes';
 
 type Acct = {
@@ -37,6 +40,7 @@ const dollarsToCents = (v: string) => (v.trim() === '' ? null : Math.round(Numbe
 export default function BankPage() {
   const [ov, setOv] = useState<Overview | null>(null);
   const [off, setOff] = useState(false);
+  const [tieData, setTieData] = useState<TieData>({ ties: [], removed: [] });
   const [txns, setTxns] = useState<Txn[]>([]);
   const [token, setToken] = useState('');
   const [msg, setMsg] = useState('');
@@ -65,6 +69,8 @@ export default function BankPage() {
     const r = await api<Overview>('/api/books/bank');
     if (!r.ok) { setOff(true); return; }
     setOv(r.data);
+    const ct = await api<TieData>('/api/books/bank/card-ties');
+    if (ct.ok) setTieData(ct.data);
     const q = new URLSearchParams({ limit: '200', ...(fAcct ? { accountId: fAcct } : {}), ...(fStatus ? { status: fStatus } : {}), ...(hidePersonal ? { hidePersonal: '1' } : {}), ...(hidePending ? { hidePending: '1' } : {}) });
     const t = await api<Txn[]>(`/api/books/bank/transactions?${q}`);
     if (t.ok) setTxns(t.data as unknown as Txn[]);
@@ -197,6 +203,7 @@ export default function BankPage() {
         <h2 className="text-sm font-medium text-white">Accounts</h2>
         <Table head={['Account', 'Kind', 'Last 4', 'Balance', 'Card', 'Ledger account', 'Open / suggested', '']} rows={shownAccts.map(a => [
           <div key="n"><div>{a.name}{a.closedOn && <span className="ml-2 text-xs text-gray-400 border border-gray-600 rounded px-1">Closed {a.closedOn}</span>}</div><div className="text-xs text-gray-500">{a.orgName ?? a.provider}{a.bankName && a.bankName !== a.name ? ` · ${a.bankName}` : ''}</div>
+            {tieBlockShown(a, tieData) ? <CardTies accountId={a.id} data={tieData} cards={ov.cards} ownCardIds={new Set(ov.accounts.map(x => x.creditCardId).filter((x): x is number => x != null))} onChanged={load} /> : null}
             {a.closedOn && a.leftoverMessage && <div className="text-xs text-amber-300">{a.leftoverMessage}{a.ledgerAccountId || a.creditCardId ? <> <button className="underline" onClick={() => writeOff(a)}>write off</button></> : null}</div>}
             {a.closedOn && !!a.postCloseRows && <div className="text-xs text-amber-300">{a.postCloseRows} row{a.postCloseRows === 1 ? '' : 's'} after the close, left for review</div>}</div>,
           a.kind,
@@ -221,6 +228,8 @@ export default function BankPage() {
         <label className="text-xs text-gray-400 inline-flex items-center gap-2">Upload OFX / QFX (up to 25 MB):
           <input type="file" accept=".ofx,.qfx,.xml" onChange={e => { upload(e.target.files?.[0] ?? null); e.target.value = ''; }} /></label>
       </div>
+
+      <AmazonPayments onChanged={load} />
 
       <div className="flex gap-3 text-sm border-b border-gray-800 pb-1">
         <button className={tab === 'txns' ? 'text-white' : 'text-gray-500'} onClick={() => setTab('txns')}>Transactions</button>
