@@ -366,10 +366,11 @@ async function runMatchingInner(userId: number) {
   // Receipt photos' TOTALs on open resell orders (photo OCR, lib/receiptParse.ts): a charge of a whole receipt is split.
   const receipts = await loadReceiptTotals(userId, new Set(orders.filter(o => !o.cancelled && !taken.has(o.id)).map(o => o.id)));
   const events = await new PrismaStore().eventDates([...new Set(returnRows.map(r => r.orderId))]);
+  const cancelRefunded = new Map((await prisma.bankMatch.groupBy({ by: ['refId'], where: { userId, kind: { in: CANCEL_REFUND_KINDS }, refId: { in: [...new Set(returnRows.map(r => r.orderId))] } }, _sum: { amountCents: true } })).map(g => [g.refId, g._sum.amountCents ?? 0]));
   const returns: MatchReturn[] = returnRows.map(r => ({
     id: r.id, orderId: r.orderId, cardId: r.order.cardId, refundCents: cents(r.refundAmount ?? 0),
     refundedDate: events.get(r.orderId)?.get(`refunded:${r.id}`) ?? (r.refundedAt ? laDay(r.refundedAt) : null),
-    linkedCents: refunded.get(r.id) ?? 0,
+    linkedCents: (refunded.get(r.id) ?? 0) + (cancelRefunded.get(r.orderId) ?? 0), // a cancelled order's own refund links use up its return too
   }));
   const takenReturnIds = new Set(returns.filter(r => (r.linkedCents ?? 0) >= r.refundCents).map(r => r.id));
   // Open cashback receivables per order: what the order carries less what bank links already cleared.
@@ -1223,6 +1224,9 @@ async function assertReturnRoom(userId: number, returnId: number, cents: number)
   if (!r) throw new HttpError(404, 'return not found');
   const left = await refundLeft(userId, r);
   if (left != null && cents > left) throw new HttpError(409, `that's more than what is left of the refund (${Math.max(left, 0)} cents)`);
+  // A cancelled order's refunds, of either kind, never exceed what was charged to it.
+  const o = await prisma.order.findFirst({ where: { id: r.orderId, userId }, select: { cancelled: true } });
+  if (o?.cancelled && await prisma.bankMatch.count({ where: { userId, refId: r.orderId, kind: { in: CANCEL_CHARGE_KINDS } } })) await assertCancelRefundRoom(userId, r.orderId, cents);
 }
 
 /** Replace a row's links in one transaction and keep its status in step. Link sums must equal the row's amount. */

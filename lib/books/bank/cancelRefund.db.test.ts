@@ -252,3 +252,20 @@ test('the room for a cancel refund counts an order_refund already linked to the 
     }
   }
 });
+
+test('a return of a cancelled order cannot be refunded again on top of its cancel refund (accept and link with returnId)', async () => {
+  const w = await world();
+  const o = await w.order();
+  const ret = await prisma.orderReturn.create({ data: { orderId: o.id, itemName: 'made up item', status: 'refunded', refundAmount: 50, refundedAt: new Date('2027-02-14T20:00:00Z') } });
+  const c = await w.row(-5000, '2027-02-03', 'ACME STORE PURCHASE');
+  await w.link(c.id, 'order_charge', o.id, 5000);
+  const first = await w.row(5000, '2027-02-15', 'ACME STORE REFUND');
+  await w.link(first.id, 'order_cancel_refund', o.id, 5000);
+  const second = await w.row(5000, '2027-02-20', 'ACME STORE REFUND');
+  await bank.runMatching(w.user);
+  assert.notEqual(await w.status(second.id), 'suggested'); // the matcher no longer offers the used-up return
+  await rejects(bank.applyMatchAction(w.user, second.id, { action: 'link', orderId: o.id, returnId: ret.id }), 409, /more than what is left/);
+  await prisma.bankTransaction.update({ where: { id: second.id }, data: { matchStatus: 'suggested', suggestion: JSON.stringify({ kind: 'refund', returns: [{ returnId: ret.id, orderId: o.id, partial: false }] }) } });
+  await rejects(bank.applyMatchAction(w.user, second.id, { action: 'accept', returnId: ret.id }), 409, /more than what is left/);
+  assert.deepEqual(await w.kinds(second.id), []);
+});
