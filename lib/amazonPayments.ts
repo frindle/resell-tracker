@@ -118,6 +118,6 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
       seen.add(key); rows.push(row);
     });
   });
-  if (misordered) return { rows: [], reason: 'layout', skipped: skipped + rows.length, unsigned };
+  if (misordered) return { rows: [], reason: 'layout', skipped: skipped + unsigned + rows.length, unsigned: 0 }; // a misread layout: nothing is kept, so a sign is not the issue
   return { rows, reason: rows.length ? null : 'no-rows', skipped, unsigned };
 }

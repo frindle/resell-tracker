@@ -59,7 +59,7 @@ test('a sign-in page gives no rows and the reason sign-in; the navbar form of a 
 
 test('order number or amount before the first card of a day: nothing is kept, reason layout', () => {
   const orderFirst = page(`<div>November 20, 2026</div><div>Order #111-0000000-0000001</div>${row('1111', '-$40.00', '111-0000000-0000002')}`);
-  assert.deepEqual(parseAmazonPayments(orderFirst, NOW), { rows: [], reason: 'layout', skipped: 1 });
+  assert.deepEqual(parseAmazonPayments(orderFirst, NOW), { rows: [], reason: 'layout', skipped: 1, unsigned: 0 });
   const amountFirst = 'November 20, 2026\n-$40.00\nVisa ending in 1111\nOrder #111-0000000-0000001\n-$25.00\nVisa ending in 1111\nOrder #111-0000000-0000002\n';
   assert.equal(parseAmazonPayments(amountFirst, NOW).reason, 'layout');
   assert.equal(parseAmazonPayments(amountFirst, NOW).rows.length, 0);
