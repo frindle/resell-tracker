@@ -224,11 +224,48 @@ test('an order a rule ignores is never listed as uncharged or offered a split', 
   assert.equal(of(auditLinks(base({ txns: [a, b], orders: [o] })), 'split_charge').length, 0);
 });
 
-test('a small row does not fit an order that is already charged but for a few cents', () => {
-  const o = order({ cost: 100, subtotalAmount: 100, taxAmount: null }), t = matched(-9990, { postedDate: '2027-02-06' });
-  const small = txn({ amountCents: -500, postedDate: '2027-02-08' });
-  const fs = auditLinks(base({ txns: [t, small], orders: [o], links: [link(t.id, 'order_charge', o.id, 9990)] }));
-  assert.equal(of(fs, 'unexplained').length, 1);
+test('the second shipment of a tax-unknown order fits its remaining window; a row past it is still unexplained', () => {
+  const o = order({ cost: 100, subtotalAmount: 100, taxAmount: null }), t = matched(-5400, { postedDate: '2027-02-06' });
+  const l = [link(t.id, 'order_charge', o.id, 5400)];
+  const second = txn({ amountCents: -5400, postedDate: '2027-03-01' });
+  assert.equal(of(auditLinks(base({ txns: [t, second], orders: [o], links: l })), 'unexplained').length, 0);
+  const past = txn({ amountCents: -6000, postedDate: '2027-03-01' });
+  assert.equal(of(auditLinks(base({ txns: [t, past], orders: [o], links: l })), 'unexplained').length, 1);
+});
+
+test('a payout shortfall link is not part of the link sum', () => {
+  const t = matched(10000, { accountId: 3 });
+  const accounts = [{ id: 3, name: 'Checking', last4: null, creditCardId: null, ledgerAccountId: 5, hidden: false }];
+  const fs = auditLinks(base({ txns: [t], accounts, links: [link(t.id, 'payout', 0, 10000), link(t.id, 'payout_shortfall', 0, 500)] }));
+  assert.equal(of(fs, 'integrity').length, 0);
+});
+
+test('a duplicate ignored by the dedupe pass is not a hidden fit; a user-ignored row is', () => {
+  const o = order();
+  const dup = matched(-10000, { matchStatus: 'ignored' }), mine = matched(-10000, { matchStatus: 'ignored' });
+  assert.equal(of(auditLinks(base({ txns: [dup], orders: [o], links: [{ ...link(dup.id, 'ignore', 0, 10000), matchedBy: 'dedupe' }] })), 'hidden_fit').length, 0);
+  assert.equal(of(auditLinks(base({ txns: [mine], orders: [o], links: [link(mine.id, 'ignore', 0, 10000)] })), 'hidden_fit').length, 1);
+});
+
+test('a charge that fits an order a rule ignores is not unexplained', () => {
+  const o = order({ ignoredByRule: true, orderDate: '2027-02-27' }), t = txn({ amountCents: -10000, postedDate: '2027-03-01' });
+  assert.equal(of(auditLinks(base({ txns: [t], orders: [o] })), 'unexplained').length, 0);
+});
+
+test('a split across pooled feeds is not offered when a later row fails the link guard', () => {
+  const accounts = [
+    { id: 1, name: 'Feed one', last4: '1111', creditCardId: 1, ledgerAccountId: null, hidden: false },
+    { id: 4, name: 'Feed two', last4: '1111', creditCardId: 2, ledgerAccountId: null, hidden: false },
+  ];
+  const cardLastFours = new Map([[1, new Set(['9999'])], [2, new Set(['1111'])]]);
+  const o = order({ cardId: 1 }), a = txn({ amountCents: -6000 }), b = txn({ amountCents: -4000, accountId: 4, postedDate: '2027-02-09' });
+  const fs = auditLinks(base({ accounts, cardLastFours, txns: [a, b], orders: [o] }));
+  assert.equal(of(fs, 'split_charge', 'rows').length, 0);
+});
+
+test('a fresh order with a pending charge is not listed (inside the posting window)', () => {
+  const o = order({ orderDate: '2027-03-28' }), p = txn({ amountCents: -10000, pending: true, postedDate: '2027-03-29' });
+  assert.equal(of(auditLinks(base({ txns: [p], orders: [o] })), 'uncharged_imported').length, 0);
 });
 
 test('three rows across two feeds of one card that add up to the order are a suggested split, not a miss', () => {

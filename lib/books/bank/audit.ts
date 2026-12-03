@@ -14,7 +14,7 @@ export type AuditKind =
 export type Severity = 'problem' | 'check';
 
 export type AuditTxn = { id: number; accountId: number; postedDate: string; amountCents: number; description: string; matchStatus: string; pending: boolean };
-export type AuditLink = { txnId: number; kind: string; refId: number; amountCents: number };
+export type AuditLink = { txnId: number; kind: string; refId: number; amountCents: number; matchedBy?: string | null };
 export type AuditAccount = { id: number; name: string; last4: string | null; creditCardId: number | null; ledgerAccountId: number | null; hidden: boolean };
 export type AuditOrder = MatchOrder & { /** Kept out of the books by a rule (e.g. a Darkbloom purchase): never suggested a charge. */ ignoredByRule?: boolean; /** Units on the order (sum of its group lines); 0 when it has none. */ units: number; item?: string | null };
 export type AuditReturn = { id: number; orderId: number; status: string; refundCents: number };
@@ -144,8 +144,6 @@ export function auditLinks(inp: AuditInput): Finding[] {
   const fits = (o: AuditOrder, amt: number): boolean => {
     const r = remainingChargeCents(o);
     if (r.min <= FIT_TOL) return false;
-    // Part of the order is already charged: only the amount still unlinked can fit, with no tax allowance on top.
-    if ((o.linkedCents ?? 0) > 0) return Math.abs(amt - r.min) <= FIT_TOL;
     return r.exact ? Math.abs(amt - r.min) <= FIT_TOL : amt >= r.min - FIT_TOL && amt <= r.max + FIT_TOL;
   };
   const exactFit = (o: AuditOrder, amt: number) => { const r = remainingChargeCents(o); return r.min > 0 && Math.abs(amt - r.min) <= FIT_TOL; };
@@ -159,7 +157,8 @@ export function auditLinks(inp: AuditInput): Finding[] {
     if (t.matchStatus === 'matched' && ls.length === 0) add({ kind: 'integrity', code: 'matched_no_links', severity: 'problem', txnIds: [t.id], reason: 'The row says matched but has no links.', actions: [{ label: 'Reset the row', steps: [resetStep(t.id)] }] });
     if (isOpen(t) && ls.length > 0) add({ kind: 'integrity', code: 'open_with_links', severity: 'problem', txnIds: [t.id], reason: 'The row is open but still holds links.', actions: [{ label: 'Reset the row', steps: [resetStep(t.id)] }] });
     if (ls.length > 0) {
-      const sum = ls.reduce((s, l) => s + l.amountCents, 0);
+      // A payout shortfall link sits on top of the row amount, not inside it (dedupe.ts linksOffAmount).
+      const sum = ls.filter(l => l.kind !== 'payout_shortfall').reduce((s, l) => s + l.amountCents, 0);
       if (sum !== abs) add({ kind: 'integrity', code: sum > abs ? 'links_exceed_row' : 'links_short', severity: 'problem', txnIds: [t.id], reason: sum > abs ? 'Its links add up to more than the row.' : 'Its links add up to less than the row.', actions: [{ label: 'Reset the row', steps: [resetStep(t.id)] }] });
     }
     for (const l of ls) {
@@ -212,7 +211,8 @@ export function auditLinks(inp: AuditInput): Finding[] {
   for (const t of inp.txns) {
     if (t.amountCents >= 0 || t.pending || t.matchStatus === 'unmatched' || t.matchStatus === 'suggested') continue;
     const ls = linksByTxn.get(t.id) ?? [];
-    if (ls.length === 0 || !ls.every(l => HIDING_KINDS.has(l.kind) && (l.kind !== 'personal' || l.refId === 0))) continue;
+    // A duplicate the dedupe pass ignored is not a hidden charge: linking it would count the charge twice.
+    if (ls.length === 0 || ls.some(l => l.matchedBy === 'dedupe') || !ls.every(l => HIDING_KINDS.has(l.kind) && (l.kind !== 'personal' || l.refId === 0))) continue;
     const c = cardOfTxn(t);
     if (c == null) continue;
     const amt = -t.amountCents;
@@ -239,11 +239,11 @@ export function auditLinks(inp: AuditInput): Finding[] {
   // Split charges: 2+ open rows on one account adding up to one order.
   const inGroup = new Set<number>();
   for (const rows of byCard.values()) {
-    const accountId = rows[0].accountId;
     for (const o of orders) {
-      if (!orderHasNoCharge(o) || !onCard(o, accountId)) continue;
+      if (!orderHasNoCharge(o) || o.cardId == null) continue;
       const r = remainingChargeCents(o);
-      const cand = rows.filter(t => inWindow(o, t) && plausible(o, t) && -t.amountCents < r.min - FIT_TOL).slice(0, MAX_SPLIT_ROWS);
+      // Every row must pass the link guard on its own account: pooled rows can sit on accounts the order's card does not own.
+      const cand = rows.filter(t => onCard(o, t.accountId) && inWindow(o, t) && plausible(o, t) && -t.amountCents < r.min - FIT_TOL).slice(0, MAX_SPLIT_ROWS);
       for (const set of sub(cand, 2, 3)) {
         const sum = set.reduce((s, t) => s - t.amountCents, 0);
         if (Math.abs(sum - r.min) > FIT_TOL) continue;
@@ -352,23 +352,23 @@ export function auditLinks(inp: AuditInput): Finding[] {
     add({ kind: 'refund_unlinked', code: 'return_no_link', severity: 'check', orderIds: [o.id], returnIds: [r.id], reason: `The return on ${tag(o)} is marked refunded but no bank credit is linked to it.` });
   }
 
-  // ---- an order whose only candidate charge is still pending is waiting, not missing ----
-  const pendingDebits = inp.txns.filter(t => t.pending && t.amountCents < 0);
-  for (const o of orders) {
-    if (!orderHasNoCharge(o) || out.some(f => f.orderIds.includes(o.id))) continue;
-    const pool = pendingDebits.filter(t => onCard(o, t.accountId) && inWindow(o, t) && plausible(o, t));
-    const r = remainingChargeCents(o);
-    const hit = sub(pool, 1, 3).find(set => { const sum = set.reduce((x, t) => x - t.amountCents, 0); return o.linkedCents ? Math.abs(sum - r.min) <= FIT_TOL : fits(o, sum); });
-    if (hit) add({ kind: 'uncharged_imported', code: 'pending', severity: 'check', orderIds: [o.id], reason: `${tag(o)} has a pending charge: wait for it to post.` });
-  }
-
   // ---- uncharged orders whose card is imported ----
   const named = new Set(out.flatMap(f => f.orderIds));
   const unch = findUncharged(
     orders.filter(o => !named.has(o.id)).map(o => ({ ...o, item: o.item ?? null })),
     chargedBy, inp.feedStart, inp.goLive, today,
   );
+  // An order whose only candidate charge is still pending is waiting, not missing (same gates as the list: window, go-live, feed start).
+  const pendingDebits = inp.txns.filter(t => t.pending && t.amountCents < 0);
+  const orderOf = new Map(orders.map(o => [o.id, o]));
+  const isPending = (o: AuditOrder) => {
+    if (!orderHasNoCharge(o)) return false;
+    const pool = pendingDebits.filter(t => onCard(o, t.accountId) && inWindow(o, t) && plausible(o, t));
+    return sub(pool, 1, 3).some(set => fits(o, set.reduce((x, t) => x - t.amountCents, 0)));
+  };
   for (const u of unch.rows) {
+    const po = orderOf.get(u.orderId);
+    if (po && isPending(po)) { add({ kind: 'uncharged_imported', code: 'pending', severity: 'check', orderIds: [u.orderId], reason: `order #${u.orderId} has a pending charge: wait for it to post.` }); continue; }
     add({ kind: 'uncharged_imported', code: u.status, severity: 'check', orderIds: [u.orderId],
       reason: u.status === 'none' ? `order #${u.orderId} has no card charge, though its card is imported.` : `order #${u.orderId} is charged short of its amount.` });
   }
@@ -392,7 +392,7 @@ export function auditLinks(inp: AuditInput): Finding[] {
     if (!shop) continue;
     const amt = -t.amountCents;
     // Any order at all that the amount fits, in a wide window: the matcher or the owner can place it.
-    const wide = orders.some(o => !o.cancelled && fits(o, amt) && (d => d >= WIDE_MIN_DAYS && d <= WIDE_MAX_DAYS)(dayDiff(dayOf(o), t.postedDate)));
+    const wide = allOrders.some(o => !o.cancelled && fits(o, amt) && (d => d >= WIDE_MIN_DAYS && d <= WIDE_MAX_DAYS)(dayDiff(dayOf(o), t.postedDate)));
     if (wide) continue;
     const reversed = credits.some(x => x.accountId === t.accountId && x.amountCents === amt && Math.abs(dayDiff(t.postedDate, x.postedDate)) <= REVERSAL_DAYS);
     if (reversed) continue;

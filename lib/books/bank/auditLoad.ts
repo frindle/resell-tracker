@@ -12,7 +12,7 @@ const orderDayOf = (d: Date) => (isDateOnlyOrderDate(d) ? formatOrderDateIso(d) 
 export async function loadAuditInput(userId: number): Promise<AuditInput> {
   const [txns, links, accounts, orders, returns, cards, goLive] = await Promise.all([
     prisma.bankTransaction.findMany({ where: { userId }, select: { id: true, bankAccountId: true, postedDate: true, amountCents: true, description: true, matchStatus: true, pending: true } }),
-    prisma.bankMatch.findMany({ where: { userId }, select: { txnId: true, kind: true, refId: true, amountCents: true } }),
+    prisma.bankMatch.findMany({ where: { userId }, select: { txnId: true, kind: true, refId: true, amountCents: true, matchedBy: true } }),
     prisma.bankAccount.findMany({ where: { userId }, select: { id: true, name: true, last4: true, creditCardId: true, ledgerAccountId: true, hidden: true } }),
     prisma.order.findMany({
       where: { userId },
