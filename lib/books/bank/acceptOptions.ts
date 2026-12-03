@@ -10,7 +10,9 @@ export type Suggestion =
   | { kind: 'cashback'; portal: boolean; options: { aggregate: boolean; partial?: boolean; units: { orderId: number; cents: number }[] }[] }
   | { kind: 'deposit'; buyerId: number | null; aliased: boolean; options: { how: string; parts: { orderId: number; cents: number }[]; totalCents: number; shortfallCents: number; bonusCents?: number }[] }
   /** A charge that names another order than the one its amount fits: nothing to accept (no buttons). */
-  | { kind: 'named_order'; orderId: number | null; number: string; fitOrderId: number; linked?: boolean };
+  | { kind: 'named_order'; orderId: number | null; number: string; fitOrderId: number; linked?: boolean }
+  /** Like an earlier row the user marked Personal (`txnId`): accepting links this one Personal. */
+  | { kind: 'personal_like'; txnId: number; count: number };
 
 export type AcceptOption = { key: string; label: string; body: Record<string, unknown> };
 
@@ -84,6 +86,8 @@ export function acceptOptions(sg: Suggestion | null | undefined, fmt: (cents: nu
       return sg.options.length > 1
         ? sg.options.map((o, i) => ({ key: `d${i}`, label: depositLabel(o.parts.map(p => p.orderId), sg.options.map(x => x.parts.map(p => p.orderId))) + bonusText(o.bonusCents, fmt), body: { action: 'accept', orderIds: o.parts.map(p => p.orderId) } }))
         : [{ key: 'one', label: `Accept ${sg.options[0].parts.length} order${sg.options[0].parts.length === 1 ? '' : 's'}${bonusText(sg.options[0].bonusCents, fmt)}`, body: plain }];
+    case 'personal_like':
+      return [{ key: 'one', label: 'Accept as personal', body: plain }];
     case 'transfer': case 'pair': case 'card_payment':
       return [{ key: 'one', label: 'Accept', body: plain }];
     default:

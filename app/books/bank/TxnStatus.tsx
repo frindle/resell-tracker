@@ -18,6 +18,7 @@ export default function TxnStatus({ t }: { t: Txn }) {
       {sg?.kind === 'card_payment' && <div className="text-xs text-gray-500">card payment to {cardText(t, sg.accountId)} {sg.before ? "(before that card's imported history)" : '(its payment row was not found)'}</div>}
       {sg?.kind === 'card_side' && <div className="text-xs text-amber-400">looks like the card side of the card payment on row #{sg.paymentTxnId}: linking it Personal or elsewhere would count the money twice; Undo that payment first, then pair the two as a transfer</div>}
       {sg?.kind === 'pair' && <div className="text-xs text-gray-500">charge and refund with {peerText(t, sg.txnId)}</div>}
+      {sg?.kind === 'personal_like' && <div className="text-xs text-gray-500">Personal, like t#{sg.txnId}</div>}
       {sg?.kind === 'order' && <div className="text-xs text-gray-500">order{sg.orderIds.length > 1 ? 's' : ''}: {sg.orderIds.map(o => `#${o}`).join(', ')}{sg.late ? ' (charged late: exact amount, 8-21 days after the order)' : ''}</div>}
       {sg?.kind === 'darkbloom_cost' && <div className="text-xs text-gray-500">Darkbloom purchase{sg.orderIds.length > 1 ? 's' : ''}: {sg.orderIds.map(o => `#${o}`).join(', ')} (links as a Darkbloom cost)</div>}
       {sg?.kind === 'personal_order' && <div className="text-xs text-gray-500">Personal: blocked order{sg.orderIds.length > 1 ? 's' : ''} {sg.orderIds.map((o, i) => `#${sg.numbers?.[i] ?? o}`).join(', ')}</div>}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { trackingFlagChange, bigSkyKnows, orderTrackings } from './bigskyTrackingFlag.ts';
+import { trackingFlagChange, bigSkyKnows, orderTrackings, allTrackingsKnown } from './bigskyTrackingFlag.ts';
 
 // Two UPS packages on one order; BigSky was sent only the first.
 const FIRST = '1ZX000000000000011';
