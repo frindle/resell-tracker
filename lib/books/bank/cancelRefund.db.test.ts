@@ -98,12 +98,12 @@ test('a cancelled order with no linked charge is not refused as a cancel refund 
 });
 
 test('unmarking a Darkbloom purchase releases its cost refund link and the reversal it posted', async () => {
-  const w = await world({ auto: true });
+  const w = await world();
   const o = await w.order({ blockedAddressPattern: 'fake street', ignoredByRule: true });
   const charge = await w.row(-5000, '2027-02-03', 'ACME STORE PURCHASE');
   await w.link(charge.id, 'darkbloom_cost', o.id, 5000);
   const credit = await w.row(5000, '2027-02-20', 'ACME STORE REFUND');
-  await bank.runMatching(w.user);
+  await bank.applyMatchAction(w.user, credit.id, { action: 'link', orderId: o.id });
   assert.deepEqual(await w.kinds(credit.id), ['darkbloom_cost_refund']);
   const posted = async () => (await prisma.journalEntry.findMany({ where: { userId: w.user, source: 'bank', reversedAt: null }, include: { lines: true } })).filter(e => e.sourceKey === `bank:${credit.id}`).length;
   assert.equal(await posted(), 1);
