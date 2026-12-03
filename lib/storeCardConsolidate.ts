@@ -64,7 +64,7 @@ export async function consolidateStoreCards(db: Db, opts: { apply: boolean }): P
       if (cents(o.cashbackAmount) !== f.beforeCents) report.alreadyDiffered.push({ id: o.id, storedCents: cents(o.cashbackAmount), computedCents: f.beforeCents });
       if (f.bonusConflict) { s.bonusChanged++; report.bonusConflicts.push({ id: o.id, oldPercent: f.oldBonus!, newPercent: f.newBonus ?? 0 }); }
       else if (f.bonusSet) s.bonusSet++;
-      else if (f.newBonus != null) s.bonusKept++;
+      else if ((f.newBonus ?? 0) > 0) s.bonusKept++;
       if (f.delayedSet) s.delayedSet++;
       s.moved++;
       if (o.locked) { s.lockedMoved++; report.lockedMoved++; }

@@ -8,8 +8,11 @@ export const isRetiredStoreCard = (id: number | null | undefined) => id != null 
 
 /** The card columns to write for `cardId` on an existing order. `orderDate` is the date the save will store. */
 export async function cardWriteFor(userId: number | null, orderId: number, cardId: number | null, orderDate?: Date):
-  Promise<{ ok: true; data: { cardId: number | null; noRushBonusPercent?: number | null; delayedShipping?: true } } | { ok: false; error: string }> {
+  Promise<{ ok: true; data: { cardId?: number | null; noRushBonusPercent?: number | null; delayedShipping?: true } } | { ok: false; error: string }> {
   if (!isRetiredStoreCard(cardId)) return { ok: true, data: { cardId } };
+  // Saving an order that already sits on this retired card (the migration refused it) keeps it as it is: no card write.
+  const current = await prisma.order.findFirst({ where: { id: orderId, userId }, select: { cardId: true } });
+  if (current?.cardId === cardId) return { ok: true, data: {} };
   const [order, cards] = await Promise.all([
     prisma.order.findFirst({ where: { id: orderId, userId }, select: { orderDate: true, cost: true, shippingCost: true, insuranceCost: true, noRushBonusPercent: true, delayedShipping: true } }),
     prisma.creditCard.findMany({ where: { userId, id: { in: [STORE_CARD_ID, ...STORE_CARD_RETIRED_IDS] } }, select: { id: true, rewardsRate: true, excludeShippingFromCashback: true, rateHistory: { select: { effectiveFrom: true, rewardsRate: true, basePointsPerDollar: true } } } }),
@@ -17,4 +20,23 @@ export async function cardWriteFor(userId: number | null, orderId: number, cardI
   if (!order) return { ok: false, error: 'order not found' };
   const f = foldStoreOrder({ ...order, orderDate: orderDate ?? order.orderDate, cardId: cardId! }, new Map(cards.map(c => [c.id, c])));
   return f.ok ? { ok: true, data: f.data } : { ok: false, error: 'This card record has been merged into the Amazon Store Card.' };
+}
+
+const RETIRED_MSG = 'This card record has been merged into the Amazon Store Card.';
+
+/** POST /api/orders: a new order may not name a retired record. Returns the 400 message, else null. */
+export const postCardError = (rawCardId: unknown): string | null =>
+  isRetiredStoreCard(rawCardId ? parseInt(String(rawCardId)) : null) ? RETIRED_MSG : null;
+
+/** PUT /api/orders/[id]: the card columns the form save writes (the full form always sends the card). */
+export const putCardWrite = (userId: number | null, orderId: number, rawCardId: unknown, orderDate: Date) =>
+  cardWriteFor(userId, orderId, rawCardId ? parseInt(String(rawCardId)) : null, orderDate);
+
+/** PATCH /api/orders/[id]: coerces data.cardId to Int|null and applies cardWriteFor's columns in place. Returns an error message, else null. */
+export async function patchCardWrite(userId: number | null, orderId: number, data: Record<string, unknown>): Promise<string | null> {
+  data.cardId = data.cardId == null || data.cardId === '' ? null : parseInt(data.cardId as string);
+  const w = await cardWriteFor(userId, orderId, data.cardId as number | null);
+  if (!w.ok) return w.error;
+  Object.assign(data, w.data);
+  return null;
 }

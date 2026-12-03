@@ -1,4 +1,4 @@
-import { isRetiredStoreCard } from '@/lib/storeCardWrite';
+import { postCardError } from '@/lib/storeCardWrite';
 import { reportRouteFailure } from '@/lib/escalationFailures';
 import { poolPhotosForOrders } from '@/lib/poolPhotosForOrders';
 import { prisma } from '@/lib/db';
@@ -128,7 +128,8 @@ export async function POST(req: NextRequest) {
   const typedReward = parseAmountNullable(body.memberReward);
   const memberReward = typedReward
     ?? costcoReward({ platform: body.platform, cost: parseAmount(body.cost) }, await rewardRate(userId ?? null));
-  if (isRetiredStoreCard(body.cardId ? parseInt(body.cardId) : null)) return Response.json({ error: 'This card record has been merged into the Amazon Store Card.' }, { status: 400 });
+  const retiredCardError = postCardError(body.cardId);
+  if (retiredCardError) return Response.json({ error: retiredCardError }, { status: 400 });
   const order = await prisma.order.create({
     data: {
       userId: userId ?? null,

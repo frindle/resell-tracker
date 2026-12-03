@@ -2,7 +2,7 @@
 // the caller's query (retiredAt: null), so a store card folded into one record resolves to that record alone.
 import { computeCashback } from './cashback.ts';
 import { ratesOn, type CardWithRates } from './cardRates.ts';
-import { STORE_CARD_ID, STORE_CARD_RETIRED_IDS, isStoreCardFamily } from './storeCard.ts';
+import { STORE_CARD_ID, STORE_CARD_RETIRED_IDS, isStoreCardFamily, stackedBonus } from './storeCard.ts';
 import { foldStoreOrder, type FoldCard } from './storeCardFold.ts';
 
 export type PickerCard = CardWithRates & { id: number; last4: string | null; excludeShippingFromCashback: boolean; lastFours: { last4: string }[] };
@@ -102,8 +102,18 @@ export function makeCardPicker(cards: PickerCard[], log: (m: string) => void = (
     }
     const swapped = swapped0;
     const cardId = swapped ? swapTo : existing.cardId ?? resolveCardId(r);
-    const cashbackAmount = swapped && !cashbackTyped ? cashbackFor(r, cardId) : existing.cashbackAmount !== 0 ? existing.cashbackAmount : cashbackFor(r, cardId);
-    return { cardId, cashbackAmount, bonus: bonusFields(r, cardId, existing), swapped };
+    const bonus = bonusFields(r, cardId, existing);
+    let cashbackAmount: number;
+    if (swapped && !cashbackTyped) cashbackAmount = cashbackFor(r, cardId);
+    else if (existing.cashbackAmount !== 0) cashbackAmount = existing.cashbackAmount;
+    else if (cardId === STORE_CARD_ID && existing.cardId === STORE_CARD_ID) {
+      // Filled from 0 on card 1: figure it from the order's own fields (its stored bonus), not the scraped row alone, which carries no bonus on a plain re-sync.
+      const card = byId.get(STORE_CARD_ID);
+      const rate = card ? ratesOn(card, r.orderDate).rewardsRate : null;
+      const stackBonus = bonus.noRushBonusPercent ?? (existing.delayedShipping ? stackedBonus(STORE_CARD_ID, existing.noRushBonusPercent) : 0);
+      cashbackAmount = !card || !rate ? 0 : computeCashback(existing.cost || r.cost, existing.shippingCost, existing.insuranceCost, rate, card.excludeShippingFromCashback, stackBonus);
+    } else cashbackAmount = cashbackFor(r, cardId);
+    return { cardId, cashbackAmount, bonus, swapped };
   }
 
   return { resolveCardId, bonusFor, cashbackFor, mayWriteBonus, bonusFields, resync };

@@ -21,7 +21,8 @@ const { loadLearned } = await import('./books/cardTiesLoad.ts');
 const { listPickerCards, bankPickerCards } = await import('./cardPickers.ts');
 const { STATS_MILES_SELECT } = await import('./statsSelect.ts');
 const { calcMiles } = await import('./analytics.ts');
-const { cardWriteFor } = await import('./storeCardWrite.ts');
+const { cardWriteFor, postCardError, putCardWrite, patchCardWrite } = await import('./storeCardWrite.ts');
+const { loadImportCards } = await import('./importCardLoad.ts');
 const { checkStoreCards } = await import('./storeCardCheck.ts');
 const { compareOrder } = await import('./amazonCompare.ts');
 const { editedCashback } = await import('./storeCard.ts');
@@ -246,17 +247,16 @@ test('dashboard miles through the real query shape: a moved order keeps its 6x',
   assert.equal(calcMiles(rows[0] as never), 600); // 100 x (5 + 1), not 500
 });
 
+// An order already differing before the move: card 20 (8%) with a stored 11.00 (the bonus counted twice). No write path may touch its cashback.
+const mkDiffered = (userId: number, name: string) => prisma.order.create({ data: { userId, platform: 'Acme', orderNumber: `T-${name}-diff-${++n}`, orderDate: new Date('2026-11-05T20:00:00Z'), cost: 100, cardId: 20, cashbackAmount: 11, noRushBonusPercent: 3, delayedShipping: true } });
+
 // ---- replay: re-syncs and saves after (and before) the migration never change card, bonus, delayedShipping or cashback ----
-const family = async (userId: number) => new Map((await prisma.creditCard.findMany({ where: { userId, id: { in: [1, 3, 4, 20] } }, include: { rateHistory: true } })).map(c => [c.id, c]));
 async function resyncOnce(userId: number, orderId: number, rowExtra: Record<string, unknown>, opts: { replace?: boolean } = {}) {
-  const fam = await family(userId);
-  const active = (await prisma.creditCard.findMany({ where: { userId, retiredAt: null }, include: { lastFours: true, rateHistory: true } }));
-  const retired = (await prisma.creditCard.findMany({ where: { userId, id: { in: [3, 4, 20] } }, include: { lastFours: true, rateHistory: true } }));
-  const picker = makeCardPicker(active, undefined, retired);
+  const { picker, familyCards } = await loadImportCards(prisma, userId); // the import route's own card loading
   const existing = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
   const r = { orderDate: '2026-11-05', cost: existing.cost, shippingCost: 0, paymentLast4: '4242', ...rowExtra } as never;
   const swapTo = opts.replace && existing.cardId != null ? picker.resolveCardId(r) : null;
-  const f = picker.resync(existing, r, swapTo, false, fam);
+  const f = picker.resync(existing, r, swapTo, false, familyCards);
   await prisma.order.update({ where: { id: orderId }, data: { cardId: f.cardId, cashbackAmount: f.cashbackAmount, ...f.bonus } });
 }
 const money = async (id: number) => { const o = await prisma.order.findUniqueOrThrow({ where: { id } }); return [o.cardId, o.noRushBonusPercent, o.delayedShipping, o.cashbackAmount]; };
@@ -272,13 +272,14 @@ const VARIANTS: [string, Record<string, unknown>, { replace?: boolean }][] = [
 
 test('replay after the migration: no re-sync, order-form save or card re-check changes a moved order', async () => {
   const { userId, orders } = await world('replay');
+  const g = await mkDiffered(userId, 'replay');
   await consolidateStoreCards(prisma as never, { apply: true });
-  for (const k of ['a', 'b', 'c', 'd', 'e'] as const) {
-    const id = orders[k].id, settled = await money(id);
+  for (const k of ['a', 'b', 'c', 'd', 'e', 'g'] as const) {
+    const id = k === 'g' ? g.id : orders[k].id, settled = await money(id);
     for (const [name, row, opts] of VARIANTS) { await resyncOnce(userId, id, row, opts); assert.deepEqual(await money(id), settled, `${k}: ${name}`); }
     // the order form save: the cashback it computes for card 1 at the stored bonus equals the stored one (except the one that already differed)
     const o = await prisma.order.findUniqueOrThrow({ where: { id } });
-    assert.equal(editedCashback({ cost: o.cost, shipping: 0, insurance: 0, rate: 5, excludeShipping: false, cardId: 1, delayedShipping: o.delayedShipping, noRushBonusPercent: o.noRushBonusPercent }), o.cashbackAmount, `${k}: form save`);
+    if (k !== 'g') assert.equal(editedCashback({ cost: o.cost, shipping: 0, insurance: 0, rate: 5, excludeShipping: false, cardId: 1, delayedShipping: o.delayedShipping, noRushBonusPercent: o.noRushBonusPercent }), o.cashbackAmount, `${k}: form save`);
     assert.deepEqual((await cardWriteFor(userId, id, 1)).ok && (await cardWriteFor(userId, id, 1)), { ok: true, data: { cardId: 1 } });
     // the card re-check from a page scrape (PR 316)
     const bonus = o.noRushBonusPercent ?? 0;
@@ -293,12 +294,13 @@ test('replay after the migration: no re-sync, order-form save or card re-check c
 test('replay on an UNmigrated order (deploy before --apply): the re-sync ends it on card 1 with the implied bonus, cashback unchanged', async () => {
   for (const [name, row, opts] of VARIANTS) {
     const { userId, orders } = await world(`gap-${name}`);
-    const todo = [orders.a, orders.c, orders.d, orders.e];
+    const g = await mkDiffered(userId, `gap-${name}`);
+    const todo = [orders.a, orders.c, orders.d, orders.e, g];
     for (const ord of todo) {
       const stored = (await money(ord.id))[3];
       await resyncOnce(userId, ord.id, row, opts);
       const [cardId, bonus, delayed, cb] = await money(ord.id);
-      const implied = { [orders.a.id]: 1, [orders.c.id]: 2, [orders.d.id]: 3, [orders.e.id]: 2 }[ord.id];
+      const implied = { [orders.a.id]: 1, [orders.c.id]: 2, [orders.d.id]: 3, [orders.e.id]: 2, [g.id]: 3 }[ord.id];
       assert.deepEqual([cardId, bonus, delayed, cb], [1, implied, true, stored], `${name} order ${ord.id}`);
     }
   }
@@ -331,4 +333,73 @@ test('writes naming a retired record become card 1 plus the bonus; the check scr
   await prisma.order.update({ where: { id: orders.f.id }, data: { cashbackAmount: 1, delayedShipping: true } });
   assert.deepEqual((await checkStoreCards(prisma as never)).differing.map(d => d.id), [orders.f.id]);
   assert.equal((await checkStoreCards(prisma as never, [orders.f.id])).baselineStillDiffering, 1);
+});
+
+test('P1: a migrated card-1 order with stored cashback 0 and a stored bonus, re-synced by a row with no rate or bonus, is filled at card 1 plus its own bonus', async () => {
+  const { userId } = await world('fill0');
+  const o = await prisma.order.create({ data: { userId, platform: 'Acme', orderNumber: `T-fill0-${++n}`, orderDate: new Date('2026-11-05T20:00:00Z'), cost: 100, cardId: 4, cashbackAmount: 0 } });
+  await consolidateStoreCards(prisma as never, { apply: true });
+  assert.deepEqual(await money(o.id), [1, 2, true, 0]);
+  await resyncOnce(userId, o.id, {}); // no rate, no bonus: what amazonIngest normally sends
+  assert.deepEqual(await money(o.id), [1, 2, true, 7]); // not 5
+  await resyncOnce(userId, o.id, {});
+  assert.deepEqual(await money(o.id), [1, 2, true, 7]);
+});
+
+test('P2: a sibling at card 1\'s own rate folds to bonus 0 (not null), and a later scraped bonus is not written', async () => {
+  const { userId } = await world('zero');
+  await prisma.creditCard.update({ where: { id: 3 }, data: { rewardsRate: 5 } });
+  const o = await prisma.order.create({ data: { userId, platform: 'Acme', orderNumber: `T-zero-${++n}`, orderDate: new Date('2026-11-05T20:00:00Z'), cost: 100, cardId: 3, cashbackAmount: 5 } });
+  const rep = await consolidateStoreCards(prisma as never, { apply: true });
+  assert.equal(rep.aborted, null);
+  assert.deepEqual(await money(o.id), [1, 0, false, 5]);
+  await resyncOnce(userId, o.id, { paymentRatePercent: 7, noRushBonusPercent: 2 });
+  assert.deepEqual(await money(o.id), [1, 0, false, 5]);
+  const { picker } = await loadImportCards(prisma, userId);
+  assert.equal(picker.mayWriteBonus(1, 0), false);
+});
+
+test('P3: saving an order that sits on a retired card (migration refused it) with that same card is ok and writes no card; another retired card still folds', async () => {
+  const { userId, orders } = await world('same');
+  await prisma.creditCard.update({ where: { id: 3 }, data: { rewardsRate: 4 } });
+  const rep = await consolidateStoreCards(prisma as never, { apply: true });
+  assert.deepEqual(rep.refused.map(r => r.id), [orders.a.id, orders.b.id]);
+  assert.deepEqual(await cardWriteFor(userId, orders.a.id, 3), { ok: true, data: {} });
+  assert.equal((await cardWriteFor(userId, orders.a.id, 4)).ok, false); // a different retired card still errors on the refused order
+  const data: Record<string, unknown> = { cardId: '3' };
+  assert.equal(await patchCardWrite(userId, orders.a.id, data), null);
+  assert.equal(data.cardId, 3); // left as the order has it
+});
+
+test('route wiring: POST names a retired card -> 400 message; PUT and PATCH fold it; the import loads only active cards and resyncs through the picker', async () => {
+  const { userId, orders } = await world('wiring');
+  assert.match(postCardError('4')!, /merged into the Amazon Store Card/);
+  assert.match(postCardError(20)!, /merged/);
+  assert.equal(postCardError('1'), null);
+  assert.equal(postCardError(''), null);
+  assert.equal(postCardError(undefined), null);
+  // PUT: the form save sends the card as a string
+  assert.deepEqual(await putCardWrite(userId, orders.c.id, '4', new Date('2026-11-05T20:00:00Z')), { ok: true, data: { cardId: 1, noRushBonusPercent: 2, delayedShipping: true } });
+  assert.deepEqual(await putCardWrite(userId, orders.f.id, '', new Date('2026-11-05T20:00:00Z')), { ok: true, data: { cardId: null } });
+  // PATCH mutates the data in place
+  const patch: Record<string, unknown> = { cardId: '20', other: 1 };
+  assert.equal(await patchCardWrite(userId, orders.d.id, patch), null);
+  assert.deepEqual(patch, { cardId: 1, other: 1 }); // card 20 already holds its bonus 3: only the card changes
+  const unassign: Record<string, unknown> = { cardId: '' };
+  assert.equal(await patchCardWrite(userId, orders.f.id, unassign), null);
+  assert.equal(unassign.cardId, null);
+  assert.match((await patchCardWrite(9999999, orders.c.id, { cardId: '4' }))!, /not found/);
+  // import: after the retire, only card 1 is a candidate; before it, retired records are still read for the extra
+  const before = await loadImportCards(prisma, userId);
+  assert.deepEqual(before.userCards.map(c => c.id).sort(), [1, 3, 4, 20]);
+  await consolidateStoreCards(prisma as never, { apply: true });
+  const after = await loadImportCards(prisma, userId);
+  assert.deepEqual(after.userCards.map(c => c.id), [1]);
+  assert.deepEqual(after.retiredCards.map(c => c.id).sort(), [3, 4, 20]);
+  assert.deepEqual([...after.familyCards.keys()].sort(), [1, 3, 4, 20]);
+  assert.equal(after.picker.resolveCardId({ orderDate: '2026-11-05', cost: 1, shippingCost: 0, paymentLast4: '4242', paymentRatePercent: 7 }), 1);
+  // the import update writes what resync returns (cashback, bonus, card)
+  await prisma.order.update({ where: { id: orders.c.id }, data: { cashbackAmount: 0 } });
+  await resyncOnce(userId, orders.c.id, { paymentRatePercent: 7 });
+  assert.deepEqual(await money(orders.c.id), [1, 2, true, 3.5]);
 });

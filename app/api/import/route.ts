@@ -11,10 +11,7 @@ import { resyncCommitmentSources } from '@/lib/importResyncRun';
 import { alertCouldNotLink } from '@/lib/fillFailureRun';
 import { fillGroups } from '@/lib/groupFillRun';
 import { captureDeliveryPhoto } from '@/lib/deliveryPhoto';
-import { computeCashback } from '@/lib/cashback';
-import { makeCardPicker } from '@/lib/importCard';
-import { STORE_CARD_RETIRED_IDS, isStoreCardFamily } from '@/lib/storeCard';
-import type { FoldCard } from '@/lib/storeCardFold';
+import { loadImportCards } from '@/lib/importCardLoad';
 import { resolveOrderSyncFields, parseUserEditedFields } from '@/lib/orderFieldSync';
 import { isPlaceholderDescription, isReplaceableDescription } from '@/lib/gapFill';
 import { cancelledOrderMoney } from '@/lib/orderNotes';
@@ -259,29 +256,8 @@ async function importOrders(req: NextRequest) {
   // the scraped payment-method line (paymentLast4) matches exactly one of
   // the user's saved cards. Cards without last4 set are ignored. If two
   // cards share the same last 4 digits, neither auto-assigns (ambiguous).
-  const userCards = await prisma.creditCard.findMany({
-    where: { userId: userId ?? null, retiredAt: null }, // a retired card is never picked or matched
-    select: { 
-      id: true, 
-      last4: true, 
-      rewardsRate: true, 
-      excludeShippingFromCashback: true,
-      rateHistory: { select: { effectiveFrom: true, rewardsRate: true, basePointsPerDollar: true } },
-      lastFours: {
-        select: {
-          last4: true
-        }
-      }
-    },
-  });
-  
-  // The retired store-card records are never picked, only read for the extra their rate held (a still-unmigrated order, an explicit old id).
-  const retiredCards = await prisma.creditCard.findMany({
-    where: { userId: userId ?? null, id: { in: STORE_CARD_RETIRED_IDS } },
-    select: { id: true, last4: true, rewardsRate: true, excludeShippingFromCashback: true, rateHistory: { select: { effectiveFrom: true, rewardsRate: true, basePointsPerDollar: true } }, lastFours: { select: { last4: true } } },
-  });
-  const familyCards = new Map<number, FoldCard>([...userCards, ...retiredCards].filter(c => isStoreCardFamily(c.id)).map(c => [c.id, c]));
-  const picker = makeCardPicker(userCards, m => console.log(`[import] ${m}`), retiredCards);
+  // Active cards only (a retired one is never picked or matched); the retired store-card records are only read for the extra their rate held.
+  const { picker, familyCards } = await loadImportCards(prisma, userId ?? null, m => console.log(`[import] ${m}`));
   const resolveCardId = (r: ImportRow) => picker.resolveCardId(r);
   const resolveCashback = (r: ImportRow, cardId: number | null) => picker.cashbackFor(r, cardId);
 
