@@ -7,6 +7,7 @@ import { PrismaStore } from '../prismaStore.ts';
 import { applyDesired, type ReconcileResult } from '../reconcile.ts';
 import { desiredBankEntries, accountRef, type BankAcctForBooks } from '../bankPostings.ts';
 import { reconcileMonth, recOk, type RecResult, type RecPurchase, type RecTransferLeg, type RecCancelled } from '../bankReconcile.ts';
+import { CANCEL_REFUND_KINDS, returnOrderIds } from './cancelRefundLoad.ts';
 import { lastDayOfMonth } from '../dates.ts';
 import { cents } from '../money.ts';
 import { checkDueForMonth } from './closed.ts';
@@ -83,11 +84,19 @@ export async function reconcileGrid(userId: number, month: string, goLive: strin
     }
     const cancelled: RecCancelled[] = [];
     if (a.creditCardId != null) {
-      const ids = [...new Set(links.filter(l => l.kind === 'order_charge' || l.kind === 'order_cancel_refund').map(l => l.refId))];
+      // Refunds count from every account on the same card (the matcher links them that way), and as any credit link to the order:
+      // order_cancel_refund, darkbloom_cost_refund, or an old order_refund (its refId is a return of the order).
+      const sibs = accts.filter(x => x.creditCardId === a.creditCardId).map(x => x.id);
+      const sibRows = new Map((await prisma.bankTransaction.findMany({ where: { userId, bankAccountId: { in: sibs } }, select: { id: true, postedDate: true } })).map(r => [r.id, r]));
+      const credits = await prisma.bankMatch.findMany({ where: { userId, txnId: { in: [...sibRows.keys()] }, kind: { in: [...CANCEL_REFUND_KINDS, 'order_refund'] } } });
+      const retOrder = await returnOrderIds(userId, [...new Set(links.filter(l => l.kind === 'order_charge').map(l => l.refId))]);
+      const refundsOf = credits.map(l => ({ orderId: l.kind === 'order_refund' ? retOrder.get(l.refId) : l.refId, postedDate: sibRows.get(l.txnId)?.postedDate, cents: l.amountCents }));
+      const ids = [...new Set([...links.filter(l => l.kind === 'order_charge').map(l => l.refId), ...refundsOf.flatMap(r => r.orderId != null ? [r.orderId] : [])])];
       const orders = ids.length ? await prisma.order.findMany({ where: { userId, id: { in: ids }, cancelled: true }, select: { id: true, orderDate: true } }) : [];
       for (const o of orders) {
-        const pick = (kind: string) => links.filter(l => l.kind === kind && l.refId === o.id).flatMap(l => { const r = rowById.get(l.txnId); return r ? [{ postedDate: r.postedDate, cents: l.amountCents }] : []; });
-        cancelled.push({ orderId: o.id, day: orderDay(o.orderDate), charges: pick('order_charge'), refunds: pick('order_cancel_refund') });
+        const charges = links.filter(l => l.kind === 'order_charge' && l.refId === o.id).flatMap(l => { const r = rowById.get(l.txnId); return r ? [{ postedDate: r.postedDate, cents: l.amountCents }] : []; });
+        const refunds = refundsOf.filter(r => r.orderId === o.id && r.postedDate != null).map(r => ({ postedDate: r.postedDate!, cents: r.cents }));
+        cancelled.push({ orderId: o.id, day: orderDay(o.orderDate), charges, refunds });
       }
     }
     const transfers: RecTransferLeg[] = [];

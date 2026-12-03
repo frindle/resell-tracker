@@ -14,6 +14,8 @@ execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 
 
 const { prisma, upsertSetting } = await import('../../db.ts');
 const bank = await import('./service.ts');
+const { reconcileGrid, lockGate } = await import('./posting.ts');
+const { loadCancelledCharges } = await import('./cancelRefundLoad.ts');
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -36,7 +38,13 @@ async function world(opts: { auto?: boolean; goLive?: string } = {}) {
   };
   const status = async (id: number) => (await prisma.bankTransaction.findUniqueOrThrow({ where: { id } })).matchStatus;
   const kinds = async (txnId: number) => (await prisma.bankMatch.findMany({ where: { txnId } })).map(l => l.kind);
-  return { user, order, row, link, status, kinds };
+  // A second feed account on the same card, and a statement balance of 0 at a month end (so a month ties when nothing is owed).
+  const acct2 = () => prisma.bankAccount.create({ data: { userId: user, provider: 'ofx', providerAccountId: `ofx2:${user}`, name: 'Card 2', creditCardId: card.id, ledgerAccountId: la.id } });
+  const zeroAt = (accountId: number, date: string, balanceCents = 0) => prisma.statementBalance.upsert({ where: { bankAccountId_date_source: { bankAccountId: accountId, date, source: 'test' } }, create: { bankAccountId: accountId, date, balanceCents, source: 'test' }, update: { balanceCents } });
+  const rowOn = (accountId: number, cents: number, day: string, description: string) => prisma.bankTransaction.create({ data: {
+    userId: user, bankAccountId: accountId, providerTxnId: `r${n++}`, source: 'ofx', postedDate: day, amountCents: cents, description, pending: false,
+  } });
+  return { user, order, row, rowOn, acct, acct2, zeroAt, link, status, kinds };
 }
 const rejects = (p: Promise<unknown>, status: number, re?: RegExp) => assert.rejects(p, (e: Error & { status?: number }) => e.status === status && (!re || re.test(e.message)));
 
@@ -89,12 +97,110 @@ test('accepting a suggested cancel refund also checks the room left', async () =
   await rejects(bank.applyMatchAction(w.user, credit.id, { action: 'accept', orderId: o.id }), 409, /more than what is left/);
 });
 
-test('a cancelled order with no linked charge is not refused as a cancel refund (the old path)', async () => {
+test('a cancelled order with no linked charge links its credit the old way (as a return refund), not as a cancel refund', async () => {
   const w = await world();
   const o = await w.order();
+  await prisma.orderReturn.create({ data: { orderId: o.id, itemName: 'made up item', status: 'refunded', refundAmount: 50, refundedAt: new Date('2027-02-08T20:00:00Z') } });
   const credit = await w.row(5000, '2027-02-20', 'ACME STORE REFUND');
-  await bank.applyMatchAction(w.user, credit.id, { action: 'link', orderId: o.id }).catch((e: Error) => assert.doesNotMatch(e.message, /no linked charge/));
-  assert.ok(!(await w.kinds(credit.id)).includes('order_cancel_refund'));
+  await bank.applyMatchAction(w.user, credit.id, { action: 'link', orderId: o.id }); // must succeed
+  assert.deepEqual(await w.kinds(credit.id), ['order_refund']);
+  assert.equal(await w.status(credit.id), 'matched');
+});
+
+test('the reconcile grid counts a cancelled order\'s refund: no refund_due / refund_overdue, the month is not blocked', async () => {
+  const w = await world();
+  const o = await w.order();
+  const charge = await w.row(-5000, '2027-02-03', 'ACME STORE PURCHASE');
+  await w.link(charge.id, 'order_charge', o.id, 5000);
+  await w.zeroAt(w.acct.id, '2027-03-31', -5000); // the statement still owes the charge (a cancelled order's charge posts nothing to the books)
+  const items = async () => (await reconcileGrid(w.user, '2027-03', '2027-01-01')).flatMap(r => r.items.map(i => i.kind));
+  assert.deepEqual(await items(), ['refund_overdue']); // control: unrefunded, past the wait
+  assert.equal((await lockGate(w.user, '2027-03', '2027-01-01')).ok, false);
+  const credit = await w.row(5000, '2027-02-20', 'ACME STORE REFUND');
+  await w.link(credit.id, 'order_cancel_refund', o.id, 5000);
+  await w.zeroAt(w.acct.id, '2027-03-31'); // the refund cleared it
+  assert.deepEqual(await items(), []);
+  assert.equal((await lockGate(w.user, '2027-03', '2027-01-01')).ok, true);
+});
+
+test('the grid counts a refund on another feed account of the same card, like the matcher does', async () => {
+  const w = await world();
+  const a2 = await w.acct2();
+  const o = await w.order();
+  const charge = await w.row(-5000, '2027-02-03', 'ACME STORE PURCHASE');
+  await w.link(charge.id, 'order_charge', o.id, 5000);
+  const credit = await w.rowOn(a2.id, 5000, '2027-02-20', 'ACME STORE REFUND');
+  await w.link(credit.id, 'order_cancel_refund', o.id, 5000);
+  await w.zeroAt(w.acct.id, '2027-03-31'); await w.zeroAt(a2.id, '2027-03-31');
+  const grid = await reconcileGrid(w.user, '2027-03', '2027-01-01');
+  assert.deepEqual(grid.flatMap(r => r.items.map(i => i.kind)), []);
+  assert.equal((await lockGate(w.user, '2027-03', '2027-01-01')).ok, true);
+});
+
+test('a credit linked before this change as a return refund (order_refund) counts as the cancelled order\'s refund', async () => {
+  const w = await world();
+  const o = await w.order();
+  const ret = await prisma.orderReturn.create({ data: { orderId: o.id, itemName: 'made up item', status: 'refunded', refundAmount: 50, refundedAt: new Date('2027-02-08T20:00:00Z') } });
+  const charge = await w.row(-5000, '2027-02-03', 'ACME STORE PURCHASE');
+  await w.link(charge.id, 'order_charge', o.id, 5000);
+  const credit = await w.row(5000, '2027-02-20', 'ACME STORE REFUND');
+  await w.link(credit.id, 'order_refund', ret.id, 5000);
+  await w.zeroAt(w.acct.id, '2027-03-31');
+  assert.deepEqual((await reconcileGrid(w.user, '2027-03', '2027-01-01')).flatMap(r => r.items.map(i => i.kind)), []);
+  assert.equal((await loadCancelledCharges(w.user)).find(c => c.orderId === o.id)?.refundedCents, 5000); // so the Shortfalls list drops it too
+});
+
+test('accepting a stale cancel-refund suggestion is refused, and the kind follows the order now', async () => {
+  const w = await world();
+  const o = await w.order();
+  const charge = await w.row(-5000, '2027-02-03', 'ACME STORE PURCHASE');
+  await w.link(charge.id, 'order_charge', o.id, 5000);
+  const credit = await w.row(5000, '2027-02-20', 'ACME STORE REFUND');
+  await bank.runMatching(w.user);
+  assert.equal(await w.status(credit.id), 'suggested');
+  await prisma.order.update({ where: { id: o.id }, data: { cancelled: false } }); // the cancel was undone since
+  await rejects(bank.applyMatchAction(w.user, credit.id, { action: 'accept', orderId: o.id }), 409, /stale/);
+  assert.deepEqual(await w.kinds(credit.id), []);
+  assert.equal(await w.status(credit.id), 'suggested');
+  // Marked a Darkbloom purchase since: the refund takes the Darkbloom kind (it posts the reversal), not the stored one.
+  await prisma.order.update({ where: { id: o.id }, data: { cancelled: true } });
+  await prisma.bankMatch.updateMany({ where: { txnId: charge.id }, data: { kind: 'darkbloom_cost' } });
+  await bank.applyMatchAction(w.user, credit.id, { action: 'accept', orderId: o.id });
+  assert.deepEqual(await w.kinds(credit.id), ['darkbloom_cost_refund']);
+});
+
+test('undoing the charge of a cancelled order is refused while its refund is linked; undo the refund first (Darkbloom reversal and opening entry stay intact)', async () => {
+  const live = async (userId: number, txnId: number) => (await prisma.journalEntry.findMany({ where: { userId, source: 'bank', reversedAt: null } })).filter(e => e.sourceKey.startsWith(`bank:${txnId}`)).length;
+  // Darkbloom cost: the refund posts a one-sided reversal.
+  const d = await world();
+  const od = await d.order({ blockedAddressPattern: 'fake street', ignoredByRule: true });
+  const dcharge = await d.row(-5000, '2027-02-03', 'ACME STORE PURCHASE');
+  await d.link(dcharge.id, 'darkbloom_cost', od.id, 5000);
+  const dcredit = await d.row(5000, '2027-02-20', 'ACME STORE REFUND');
+  await bank.applyMatchAction(d.user, dcredit.id, { action: 'link', orderId: od.id });
+  assert.equal(await live(d.user, dcredit.id), 1);
+  await rejects(bank.applyMatchAction(d.user, dcharge.id, { action: 'reset' }), 409, /undo the refund first/);
+  assert.deepEqual(await d.kinds(dcharge.id), ['darkbloom_cost']);
+  assert.equal(await live(d.user, dcredit.id), 1);
+  await bank.applyMatchAction(d.user, dcredit.id, { action: 'reset' });
+  assert.equal(await live(d.user, dcredit.id), 0);
+  await bank.applyMatchAction(d.user, dcharge.id, { action: 'reset' });
+  assert.deepEqual(await d.kinds(dcharge.id), []);
+  // Before go-live: the refund posts the :opening pair.
+  const p = await world({ goLive: '2027-02-10' });
+  const op = await p.order();
+  const pcharge = await p.row(-5000, '2027-02-12', 'ACME STORE PURCHASE');
+  await p.link(pcharge.id, 'order_charge', op.id, 5000);
+  const pcredit = await p.row(5000, '2027-02-20', 'ACME STORE REFUND');
+  await bank.applyMatchAction(p.user, pcredit.id, { action: 'link', orderId: op.id });
+  assert.equal(await live(p.user, pcredit.id), 1);
+  await rejects(bank.applyMatchAction(p.user, pcharge.id, { action: 'reset' }), 409, /undo the refund first/);
+  assert.deepEqual(await p.kinds(pcharge.id), ['order_charge']);
+  assert.equal(await live(p.user, pcredit.id), 1);
+  await bank.applyMatchAction(p.user, pcredit.id, { action: 'reset' });
+  assert.equal(await live(p.user, pcredit.id), 0);
+  await bank.applyMatchAction(p.user, pcharge.id, { action: 'reset' });
+  assert.deepEqual(await p.kinds(pcharge.id), []);
 });
 
 test('unmarking a Darkbloom purchase releases its cost refund link and the reversal it posted', async () => {

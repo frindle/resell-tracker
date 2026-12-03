@@ -761,6 +761,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
     const abs = Math.abs(t.amountCents);
     const open = (x: { matchStatus: string }) => x.matchStatus === 'unmatched' || x.matchStatus === 'suggested';
     if (act.action === 'reset') {
+      await assertNoDependentRefund(userId, t.id);
       // A ledger entry this tracker posted for the row is voided first; if that fails nothing is undone, so Undo can be pressed again.
       const rel = await releaseEntry(t.id, ledger ?? envDeps());
       if (!rel.ok) throw new HttpError(rel.status, rel.error);
@@ -903,9 +904,14 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         const offered = (s as unknown as Extract<Suggestion, { kind: 'cancel_refund' }>).orders;
         const pick = act.action === 'accept' ? (act.orderId != null ? offered.find(o => o.orderId === act.orderId) : offered.length === 1 ? offered[0] : undefined) : undefined;
         if (!pick) throw new HttpError(400, 'choose one of the suggested orders');
-        if (pick.darkbloom && !isMapped(t.account)) throw new HttpError(409, 'this account is not in your books; map it first');
+        // The suggestion can be stale: the order must still be cancelled and charged, and the kind follows its links now.
+        const now = await prisma.order.findFirst({ where: { id: pick.orderId, userId }, select: { cancelled: true } });
+        const heldNow = now?.cancelled ? await prisma.bankMatch.findMany({ where: { userId, refId: pick.orderId, kind: { in: CANCEL_CHARGE_KINDS } }, select: { kind: true } }) : [];
+        if (!heldNow.length) throw new HttpError(409, 'that suggestion is stale: the order is no longer a cancelled, charged order');
+        const darkbloomNow = heldNow.some(h => h.kind === 'darkbloom_cost');
+        if (darkbloomNow && !isMapped(t.account)) throw new HttpError(409, 'this account is not in your books; map it first');
         await assertCancelRefundRoom(userId, pick.orderId, abs);
-        await writeLinks(t.id, userId, [{ txnId: t.id, kind: cancelRefundKind(pick.darkbloom), refId: pick.orderId, amountCents: abs }], 'matched');
+        await writeLinks(t.id, userId, [{ txnId: t.id, kind: cancelRefundKind(darkbloomNow), refId: pick.orderId, amountCents: abs }], 'matched');
       } else if (s.kind === 'cashback' && s.options?.length) {
         const opts = s.options;
         const ids = act.action === 'accept' ? act.orderIds : undefined;
@@ -1231,6 +1237,20 @@ export async function writeLinks(txnId: number, userId: number, links: Link[], s
     ...links.map(l => prisma.bankMatch.create({ data: { userId, txnId: l.txnId, kind: l.kind, refId: l.refId, amountCents: l.amountCents, note: l.note ?? note ?? null, matchedBy } })),
     ...rows.map(r => prisma.bankTransaction.update({ where: { id: r.id }, data: { matchStatus: status, suggestion: null } })),
   ]);
+}
+
+/**
+ * A charge of a cancelled order cannot be undone while that would leave its refund links with less charged than refunded: undo the refund first
+ * (like the room check on linking). Refusing keeps the refund's postings (the Darkbloom reversal, the pre-go-live opening pair) from being orphaned.
+ * Checked before the ledger entry is released, so a refusal undoes nothing.
+ */
+async function assertNoDependentRefund(userId: number, txnId: number) {
+  const mine = await prisma.bankMatch.findMany({ where: { userId, txnId, kind: { in: CANCEL_CHARGE_KINDS } } });
+  for (const orderId of new Set(mine.map(l => l.refId))) {
+    const sum = async (kinds: string[], exclude?: number) => (await prisma.bankMatch.aggregate({ where: { userId, refId: orderId, kind: { in: kinds }, ...(exclude != null ? { txnId: { not: exclude } } : {}) }, _sum: { amountCents: true } }))._sum.amountCents ?? 0;
+    const credited = await sum(CANCEL_REFUND_KINDS);
+    if (credited > 0 && credited > await sum(CANCEL_CHARGE_KINDS, txnId)) throw new HttpError(409, 'this charge has a refund linked on its cancelled order; undo the refund first');
+  }
 }
 
 /**
