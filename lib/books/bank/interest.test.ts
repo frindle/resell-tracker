@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { interestAccountKey, interestBusiness, interestAutoPicks, interestAccountIds, INTEREST_TEXT } from './interest.ts';
 import { desiredBankEntries } from '../bankPostings.ts';
 import { CHART_BY_KEY } from '../chart.ts';
+import type { LineInput } from '../types.ts';
 
 test('the business picks the interest income account; unknown or unset falls back to shared', () => {
   assert.equal(interestAccountKey('resell'), 'interest_resell');
@@ -59,8 +60,8 @@ test('auto picks: skipped on an unmapped account, a debit, a ruled / undone row,
 
 test('the entry hash reads the business and the account of each line (a change of either replaces the entry)', async () => {
   const { hashEntry } = await import('../desired.ts');
-  const line = (account: string | number, business?: string) => ({ account, amountCents: 100, ...(business ? { business } : {}) });
-  const e = (...lines: ReturnType<typeof line>[]) => ({ date: '2027-02-01', lines });
+  const line = (account: string | number, business?: 'resell' | 'darkbloom'): LineInput => ({ account, amountCents: 100, ...(business ? { business } : {}) });
+  const e = (...lines: LineInput[]) => ({ date: '2027-02-01', lines });
   assert.notEqual(hashEntry(e(line('interest_income', 'resell'))), hashEntry(e(line('interest_income', 'darkbloom'))));
   assert.notEqual(hashEntry(e(line('interest_income', 'resell'))), hashEntry(e(line('interest_income'))));
   assert.notEqual(hashEntry(e(line(70, 'resell'))), hashEntry(e(line(71, 'resell'))));
