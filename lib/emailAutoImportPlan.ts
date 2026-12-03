@@ -451,25 +451,28 @@ export type ReturnRefundPlan =
   | { kind: 'noop' }                                             // this email already acted
   | { kind: 'duplicate' }                                        // the order already has a refunded return for this item or amount: record nothing
   | { kind: 'mark'; id: number; notes: string }                  // an open return becomes refunded
-  | { kind: 'create' }                                           // no open or refunded return: a refunded one is made
+  | { kind: 'create' }                                           // a one-unit order with no live return: a refunded one is made
   | { kind: 'hold' };                                            // can't tell which return, or no amount
 
 const OPEN_RETURN = new Set(['requested', 'in_transit', 'received']);
 // Words that name no product: stop words, the placeholder names ("Walmart order"), pack and count words.
-const FILLER_WORDS = new Set(['the', 'and', 'for', 'with', 'by', 'of', 'an', 'to', 'in', 'on', 'from', 'deal', 'pack', 'set', 'new', 'item', 'items', 'order', 'walmart', 'more', 'count', 'pcs', 'piece', 'pieces', 'size', 'each']);
+const FILLER_WORDS = new Set(['the', 'and', 'for', 'with', 'by', 'of', 'an', 'to', 'in', 'on', 'from', 'deal', 'pack', 'set', 'new', 'item', 'items', 'order', 'walmart', 'more', 'count', 'pcs', 'piece', 'pieces', 'size', 'each', 'gen', 'generation']);
 // Words that tell two products of one line apart no better than a brand does.
 const COLOUR_WORDS = new Set(['black', 'white', 'silver', 'gray', 'grey', 'blue', 'red', 'green', 'pink', 'purple', 'gold', 'rose', 'yellow', 'orange', 'brown', 'beige', 'navy', 'teal', 'clear', 'midnight', 'starlight', 'graphite', 'charcoal', 'ivory', 'cream', 'tan', 'bronze', 'copper', 'multicolor']);
 const SIZE_WORDS = new Set(['small', 'medium', 'large', 'xs', 'xl', 'xxl', 'inch', 'inches', 'oz', 'ounce', 'ounces', 'lb', 'lbs', 'qt', 'quart', 'gal', 'gallon', 'ml', 'liter', 'mm', 'cm', 'gb', 'tb']);
-// A size or count: 40mm, 2qt, 64gb, 1500w, x2, 128.
-const MEASURE = /^x?\d+(?:\.\d+)?[a-z]{0,4}$/;
+// A size or count with its unit: 40mm, 2qt, 64gb, 1500w, x2. A bare number is kept: it is often the model (AirPods 4, Series 10).
+const MEASURE = /^(?:x\d+|\d+[a-z]{1,4})$/;
+// A generation: "2nd" is the "2" of "AirPods Pro 2".
+const ORDINAL = /^(\d+)(?:st|nd|rd|th)$/;
 const nameWords = (x: string | null | undefined): string[] =>
-  String(x ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 2 && !FILLER_WORDS.has(w) && !MEASURE.test(w));
+  String(x ?? '').toLowerCase().split(/[^a-z0-9]+/).map(w => w.replace(ORDINAL, '$1'))
+    .filter(w => (w.length >= 2 || /^\d$/.test(w)) && !FILLER_WORDS.has(w) && !MEASURE.test(w));
 
 /**
  * Whether two item names are one product. null: one side gives no name (missing, or only filler such as "Walmart order"),
  * so there is nothing to compare. Otherwise brand (the first word, when both names start with it), colour and size words
- * are set aside, and more than half of the shorter name's remaining words must be in the other. A name left with no
- * distinctive word can't be told apart: false, never a guess.
+ * are set aside, and every remaining word of the shorter name must be in the other (model numbers such as M2, 4 or 10
+ * count). A name left with no distinctive word can't be told apart: false, never a guess.
  */
 export function sameItemName(a: string | null | undefined, b: string | null | undefined): boolean | null {
   const wa = nameWords(a), wb = nameWords(b);
@@ -479,7 +482,7 @@ export function sameItemName(a: string | null | undefined, b: string | null | un
   const da = distinct(wa), db = distinct(wb);
   if (!da.size || !db.size) return false;
   const [small, big] = da.size <= db.size ? [da, db] : [db, da];
-  return [...small].filter(w => big.has(w)).length * 2 > small.size;
+  return [...small].every(w => big.has(w));
 }
 
 /**
@@ -491,10 +494,12 @@ export function sameItemName(a: string | null | undefined, b: string | null | un
  * don't settle it, since a return made by hand or by the BG sync carries the deal's name, not Walmart's. With none
  * open, a refunded return with this amount, when the refunded returns cover every unit, means the money is recorded
  * ("We received your return" and "Refund for your return" are two emails for one refund): nothing is written.
- * Anything else is held (a second return, or a different figure), and only an order with no return opens a
- * refunded one.
+ * The same amount is a duplicate only when, as well, the refunds recorded plus this one would come to more than the order
+ * cost (two $25 refunds on a $50 order are both real). Anything else is held (a second return, or a different figure).
+ * Only a one-unit order with no return (a cancelled one aside) opens a refunded one: a created return is one unit, and
+ * a rejected return still holds its units, so a new row would not be counted.
  */
-export function planReturnRefund(r: Pick<RefundEmail, 'messageId' | 'amount'> & { item?: string }, returns: readonly RefundableReturn[], units = 1): ReturnRefundPlan {
+export function planReturnRefund(r: Pick<RefundEmail, 'messageId' | 'amount'> & { item?: string }, returns: readonly RefundableReturn[], units = 1, cost: number | null = null): ReturnRefundPlan {
   const key = refundKey(r.messageId);
   if (returns.some(x => x.externalKey === key || x.notes?.includes(key))) return { kind: 'noop' };
   if (!(r.amount > 0)) return { kind: 'hold' };
@@ -510,11 +515,13 @@ export function planReturnRefund(r: Pick<RefundEmail, 'messageId' | 'amount'> & 
     if (!pick || sameItemName(pick.itemName, r.item) === false) return { kind: 'hold' };
     return { kind: 'mark', id: pick.id, notes: [pick.notes, key].filter(Boolean).join('\n') };
   }
-  if (!refunded.length) return { kind: 'create' };
-  // A duplicate only when the same amount is already recorded AND the refunded returns cover every unit: otherwise it may be a
-  // real second refund, which is held for a person and never deleted.
+  if (!refunded.length) return units === 1 && returns.every(x => x.status === 'cancelled') ? { kind: 'create' } : { kind: 'hold' };
+  // A duplicate only when the same amount is already recorded AND the refunded returns cover every unit AND the money recorded
+  // plus this would be more than the order cost: otherwise it may be a real second refund, which is held, never deleted.
   const covered = refunded.reduce((n, x) => n + (x.quantity ?? 1), 0) >= units;
-  return covered && refunded.some(sameAmount) ? { kind: 'duplicate' } : { kind: 'hold' };
+  const recorded = refunded.reduce((n, x) => n + (x.refundAmount ?? 0), 0);
+  const overCost = cost != null && cost > 0 && recorded + r.amount > cost + 0.005;
+  return covered && overCost && refunded.some(sameAmount) ? { kind: 'duplicate' } : { kind: 'hold' };
 }
 
 /** Pushover text for return refunds recorded from their email. Tracker ids and amounts, never order numbers or items. */

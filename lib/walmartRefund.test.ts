@@ -142,7 +142,18 @@ test('return refund: one open return is marked refunded and notes carry the key'
 
 test('return refund: no open return creates a refunded one', () => {
   assert.deepEqual(planReturnRefund(R, []), { kind: 'create' });
-  assert.deepEqual(planReturnRefund(R, [ret({ id: 5, status: 'rejected' })]), { kind: 'create' });
+  assert.deepEqual(planReturnRefund(R, [ret({ id: 5, status: 'cancelled' })]), { kind: 'create' }, 'a cancelled return holds nothing');
+});
+
+test('return refund: a rejected return still holds its units, so no new return is made: held', () => {
+  assert.deepEqual(planReturnRefund(R, [ret({ id: 5, status: 'rejected' })]), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund(R, [ret({ id: 5, status: 'cancelled' }), ret({ id: 6, status: 'rejected' })]), { kind: 'hold' });
+});
+
+test('return refund: a new return is one unit, so it is made only on a one-unit order; more units are held', () => {
+  assert.deepEqual(planReturnRefund({ ...R, amount: 150 }, [], 3), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund(R, [], 2), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund(R, [], 1), { kind: 'create' });
 });
 
 test('return refund: reading the same email again does nothing, after a create or after a mark', () => {
@@ -178,7 +189,7 @@ test('double refund: "received your return" then "Refund for your return" record
   const p1 = planReturnRefund(first, rows);
   assert.deepEqual(p1, { kind: 'create' });
   rows.push(ret({ id: 1, status: 'refunded', refundAmount: 24.5, externalKey: refundKey(first.messageId), itemName: 'Acme Desk Lamp' }));
-  assert.deepEqual(planReturnRefund(second, rows), { kind: 'duplicate' });
+  assert.deepEqual(planReturnRefund(second, rows, 1, 24.5), { kind: 'duplicate' });
   // The same item with another figure may be a real second refund: held for a person, never dropped.
   assert.deepEqual(planReturnRefund({ ...second, amount: 20, item: 'acme desk lamp' }, rows), { kind: 'hold' });
   assert.deepEqual(planReturnRefund({ ...second, amount: 9.99, item: 'Other Thing' }, rows), { kind: 'hold' });
@@ -217,7 +228,7 @@ test('partial cancel: a refund email\'s note says so, and only it stops a later 
   assert.equal(partialItemNoted(partialNoteLine('2026-11-23', 1, 'Acme Desk Lamp', 25), 'Acme Desk Lamp'), true);
 });
 
-test('same item name: brand, colour, size and filler words are set aside; most of the shorter name must match', () => {
+test('same item name: brand, colour, size and filler words are set aside; every word of the shorter name must match', () => {
   // One shared brand or colour word is not the same item.
   assert.equal(sameItemName('Apple Watch SE 40mm', 'Apple AirPods Pro 2'), false);
   assert.equal(sameItemName('Acme Kettle Black', 'Zephyr Desk Fan Black'), false);
@@ -234,9 +245,27 @@ test('same item name: brand, colour, size and filler words are set aside; most o
   assert.equal(sameItemName('Acme Black', 'Acme White'), false);
   // Only one distinctive word of three shared: not the same.
   assert.equal(sameItemName('Acme Desk Lamp Shade', 'Acme Floor Lamp Base'), false);
+  // Most words shared, one not: not the same.
+  assert.equal(sameItemName('Acme Desk Lamp Shade', 'Acme Desk Lamp Base'), false);
   // No name to compare.
   assert.equal(sameItemName('Walmart order item (x2)', 'Acme Kettle'), null);
   assert.equal(sameItemName(null, 'Acme Kettle'), null);
+});
+
+test('same item name: model numbers count, so one model is not another of the same line', () => {
+  assert.equal(sameItemName('Apple iPad Air 11-inch (M2) Wi-Fi 128GB', 'Apple iPad Pro 11-inch (M4) Wi-Fi 256GB'), false);
+  assert.equal(sameItemName('Apple AirPods Pro 2', 'Apple AirPods 4'), false);
+  assert.equal(sameItemName('Apple Watch Series 10 GPS 42mm', 'Apple Watch SE GPS 40mm'), false);
+  assert.equal(sameItemName('Apple Watch Series 10 GPS 42mm', 'Apple Watch Series 9 GPS 42mm'), false);
+  // Colour, size and measure are set aside even when only one side has them, or they differ.
+  assert.equal(sameItemName('Acme Kettle Black', 'Acme Electric Kettle 2qt'), true);
+  assert.equal(sameItemName('Acme Kettle, Large', 'Acme Electric Kettle'), true);
+  assert.equal(sameItemName('Acme Kettle 2qt', 'Acme Electric Kettle 3qt'), true);
+  // The same model, said another way or with more detail on one side: the same.
+  assert.equal(sameItemName('Apple AirPods Pro (2nd Generation)', 'Apple AirPods Pro 2'), true);
+  assert.equal(sameItemName('Apple AirPods Pro (2nd Generation)', 'Apple AirPods Pro (3rd Generation)'), false, 'the generation is the model');
+  assert.equal(sameItemName('Apple Watch Series 10 GPS 42mm Black', 'Apple Watch Series 10 42mm'), true);
+  assert.equal(sameItemName('Apple iPad Air M2', 'Apple iPad Air 11-inch (M2) Wi-Fi 128GB'), true);
 });
 
 test('a single open return is marked only by a refund naming the same item', () => {
@@ -272,22 +301,39 @@ test('a Walmart refund row stays a triage candidate when the plan holds it (noth
 test('second refund: same amount on an order with more units than refunded returns is held, not a duplicate', () => {
   const a = ret({ id: 1, status: 'refunded', refundAmount: 25, quantity: 1, itemName: 'Acme Desk Lamp' });
   const e = { messageId: '<refund-2@example.com>', amount: 25, item: 'Acme Desk Lamp' };
-  assert.deepEqual(planReturnRefund(e, [a], 2), { kind: 'hold' });
-  assert.deepEqual(planReturnRefund(e, [a], 1), { kind: 'duplicate' });
-  assert.deepEqual(planReturnRefund(e, [a, ret({ id: 2, status: 'refunded', refundAmount: 25, quantity: 1 })], 2), { kind: 'duplicate' });
-  // A refunded return that covers two units covers the order of two.
-  assert.deepEqual(planReturnRefund(e, [ret({ id: 1, status: 'refunded', refundAmount: 25, quantity: 2 })], 2), { kind: 'duplicate' });
+  assert.deepEqual(planReturnRefund(e, [a], 2, 50), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund(e, [a], 1, 25), { kind: 'duplicate' });
+  assert.deepEqual(planReturnRefund(e, [a, ret({ id: 2, status: 'refunded', refundAmount: 25, quantity: 1 })], 2, 50), { kind: 'duplicate' });
+  // A refunded return that covers two units covers the order of two (its $25 was the whole $25 order).
+  assert.deepEqual(planReturnRefund(e, [ret({ id: 1, status: 'refunded', refundAmount: 25, quantity: 2 })], 2, 25), { kind: 'duplicate' });
   // Different amount on a fully covered order: held.
-  assert.deepEqual(planReturnRefund({ ...e, amount: 30 }, [a], 1), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund({ ...e, amount: 30 }, [a], 1, 25), { kind: 'hold' });
+});
+
+test('second refund: the same amount is a duplicate only when the refunds recorded and this one exceed the order cost', () => {
+  const e = { messageId: '<refund-7@example.com>', amount: 25, item: 'Acme Desk Lamp' };
+  // Two $25 refunds on one 2-unit return of a $50 order: both real. Held, never deleted.
+  const both = ret({ id: 1, status: 'refunded', refundAmount: 25, quantity: 2 });
+  assert.deepEqual(planReturnRefund(e, [both], 2, 50), { kind: 'hold' });
+  // An unlinked $50 order (one unit) with a $25 refund recorded: a second $25 may be real.
+  const one = ret({ id: 1, status: 'refunded', refundAmount: 25, quantity: 1 });
+  assert.deepEqual(planReturnRefund(e, [one], 1, 50), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund(e, [one], 1, 49.99), { kind: 'duplicate' }, '$50 recorded on a $49.99 order: the same refund again');
+  assert.deepEqual(planReturnRefund(e, [one], 1, 49.996), { kind: 'hold' }, 'under half a cent over is not over');
+  // Past the cost but not every unit refunded: still held.
+  assert.deepEqual(planReturnRefund(e, [one], 2, 40), { kind: 'hold' });
+  // No cost to go on: never a duplicate.
+  assert.deepEqual(planReturnRefund(e, [one], 1), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund(e, [one], 1, 0), { kind: 'hold' });
 });
 
 test('duplicate amount tolerance: under half a cent is the same amount, a cent is not', () => {
   const a = ret({ id: 1, status: 'refunded', refundAmount: 25, quantity: 1 });
   const e = { messageId: '<refund-2@example.com>', amount: 25.004 };
-  assert.deepEqual(planReturnRefund(e, [a]), { kind: 'duplicate' });
-  assert.deepEqual(planReturnRefund({ ...e, amount: 25.006 }, [a]), { kind: 'hold' });
-  assert.deepEqual(planReturnRefund({ ...e, amount: 24.996 }, [a]), { kind: 'duplicate' });
-  assert.deepEqual(planReturnRefund({ ...e, amount: 24.99 }, [a]), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund(e, [a], 1, 25), { kind: 'duplicate' });
+  assert.deepEqual(planReturnRefund({ ...e, amount: 25.006 }, [a], 1, 25), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund({ ...e, amount: 24.996 }, [a], 1, 25), { kind: 'duplicate' });
+  assert.deepEqual(planReturnRefund({ ...e, amount: 24.99 }, [a], 1, 25), { kind: 'hold' });
   // The same tolerance picks among open returns.
   assert.deepEqual(planReturnRefund(e, [ret({ id: 3, refundAmount: 25.004 }), ret({ id: 4, refundAmount: 10 })]), { kind: 'mark', id: 3, notes: refundKey(e.messageId) });
 });
@@ -319,7 +365,8 @@ test('the open return picked must not name another item', () => {
   assert.deepEqual(planReturnRefund(e, [ret({ id: 3, refundAmount: 25, itemName: 'Zephyr Desk Fan' }), ret({ id: 4, refundAmount: 10 })]), { kind: 'hold' });
   // A name of filler words and counts only can't be compared, so it never blocks the mark; two names with other words are compared.
   assert.deepEqual(planReturnRefund({ ...e, item: 'Walmart order item (x2)' }, [ret({ id: 2, itemName: 'Acme Kettle' })]), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
-  assert.deepEqual(planReturnRefund({ ...e, item: 'Walmart item 128 (x12)' }, [ret({ id: 2, itemName: 'Acme Kettle' })]), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
+  // A bare number may be the model, so it is a name: compared, and here not the same.
+  assert.deepEqual(planReturnRefund({ ...e, item: 'Walmart item 128 (x12)' }, [ret({ id: 2, itemName: 'Acme Kettle' })]), { kind: 'hold' });
   assert.deepEqual(planReturnRefund({ ...e, item: 'The Deal Pack 2' }, [ret({ id: 2, itemName: 'The Fan Pack 2' })]), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
   assert.deepEqual(planReturnRefund({ ...e, item: 'Lamp Set' }, [ret({ id: 2, itemName: 'Fan Set' })]), { kind: 'hold' });
   // No name on either side: nothing to compare, the one open return is it.

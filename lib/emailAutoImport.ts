@@ -377,7 +377,7 @@ async function applyRefunds(refunds: RefundEmail[], held: HeldEmail[]): Promise<
     try {
       const rows = await prisma.order.findMany({
         where: { userId: r.userId, platform: 'Walmart', orderNumber: { not: null } },
-        select: { id: true, orderNumber: true, cancelled: true, itemDescription: true },
+        select: { id: true, orderNumber: true, cancelled: true, itemDescription: true, cost: true },
       });
       const o = rows.filter(x => digitsOf(x.orderNumber) === r.order).sort((a, b) => Number(a.cancelled) - Number(b.cancelled))[0];
       orderId = o?.id;
@@ -385,12 +385,12 @@ async function applyRefunds(refunds: RefundEmail[], held: HeldEmail[]): Promise<
         const returns = await prisma.orderReturn.findMany({
           where: { orderId: o.id }, select: { id: true, status: true, refundAmount: true, externalKey: true, notes: true, itemName: true, quantity: true }, orderBy: { id: 'asc' },
         });
-        // Units the order holds: its link lines, or one when it has none.
+        // Units the order holds: its link lines, or one when it has none. A new return is made only on a one-unit order.
         const lineQtys = [
           ...(await (await import('@/lib/orderReturns')).getReturnableLines(o.id)).filter(l => l.key !== 'order').map(l => l.quantity),
           ...(await prisma.orderBigSkyLink.findMany({ where: { orderId: o.id }, select: { quantity: true } })).map(l => l.quantity),
         ];
-        const plan = planReturnRefund(r, returns, lineQtys.length ? lineQtys.reduce((a, b) => a + b, 0) : 1);
+        const plan = planReturnRefund(r, returns, lineQtys.length ? lineQtys.reduce((a, b) => a + b, 0) : 1, o.cost);
         const at = r.date ? new Date(r.date) : new Date();
         // The sale price follows the returns through recalcAfterReturnChange (lib/orderReturns.ts): an order with no BFMR or
         // BG link, BigSky-linked or not, is zeroed only once its returns cover every unit.
@@ -445,9 +445,13 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
     }
     const notes: CancelNote[] = [];
     const reduceOn = cancelReduceOn((await getSetting(uid, CANCEL_REDUCE_KEY))?.value);
+    const select = { id: true, orderNumber: true, cost: true, cancelled: true, locked: true, itemDescription: true, notes: true, platform: true } as const;
     for (const email of list) {
       // A Walmart refund email only ever acts on a Walmart order.
-      const o = (email.refund ? walmartByNumber : byNumber).get(email.order);
+      const found = (email.refund ? walmartByNumber : byNumber).get(email.order);
+      // Read again for each email: an earlier email this run may have cancelled the order or noted a partial cancel, and the
+      // note is what stops its twin (the item-cancelled email and its refund email in one poll) cutting the links again.
+      const o = found ? (await prisma.order.findUnique({ where: { id: found.id }, select })) ?? undefined : undefined;
       // An undeliverable item that is all the order holds cancels the whole order; otherwise it is a partial cancel.
       const c: CancelEmail = email.undeliverable && !email.whole && undeliverableIsWholeOrder(email.item, o?.itemDescription) ? { ...email, whole: true } : email;
       const action = cancelAction(c, o);
