@@ -1,0 +1,58 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { interestAccountKey, interestBusiness, interestAutoPicks, INTEREST_TEXT } from './interest.ts';
+import { desiredBankEntries } from '../bankPostings.ts';
+import { CHART_BY_KEY } from '../chart.ts';
+
+test('the business picks the interest income account; unknown or unset falls back to shared', () => {
+  assert.equal(interestAccountKey('resell'), 'interest_resell');
+  assert.equal(interestAccountKey('darkbloom'), 'interest_darkbloom');
+  assert.equal(interestAccountKey('shared'), 'interest_income');
+  assert.equal(interestAccountKey(null), 'interest_income');
+  assert.equal(interestAccountKey('whatever'), 'interest_income');
+  assert.equal(interestBusiness(undefined), 'shared');
+  for (const k of ['interest_resell', 'interest_darkbloom', 'interest_income']) assert.match(CHART_BY_KEY.get(k)!.name, /Schedule B/);
+  assert.equal(CHART_BY_KEY.get('interest_resell')!.business, 'resell');
+  assert.equal(CHART_BY_KEY.get('interest_darkbloom')!.business, 'darkbloom');
+});
+
+const post = (business: string | null) => desiredBankEntries({
+  rows: [{ id: 1, accountId: 7, postedDate: '2027-02-01', amountCents: 1234, pending: false, description: 'Interest paid' }],
+  links: [{ txnId: 1, kind: 'interest', refId: 0, amountCents: 1234 }],
+  accounts: [{ id: 7, creditCardId: null, ledgerAccountId: 70, business }],
+  orderDays: new Map(), goLive: '2027-01-01',
+});
+
+test('an interest link posts to the account of the bank account business, with the line tagged to it', () => {
+  for (const [biz, key] of [['resell', 'interest_resell'], ['darkbloom', 'interest_darkbloom'], ['shared', 'interest_income'], [null, 'interest_income']] as const) {
+    const e = post(biz);
+    assert.equal(e.length, 1);
+    assert.deepEqual(e[0].lines.map(l => [l.account, l.amountCents]), [[70, 1234], [key, -1234]]);
+    assert.equal(e[0].lines[1].business, biz ?? 'shared');
+  }
+});
+
+test('changing the business changes the entry content, so the reconciler replaces it', async () => {
+  const { hashEntry } = await import('../desired.ts');
+  assert.notEqual(hashEntry(post('resell')[0]), hashEntry(post('darkbloom')[0]));
+  assert.notEqual(hashEntry(post('shared')[0]), hashEntry(post('resell')[0]));
+});
+
+test('interest text', () => {
+  for (const d of ['INTEREST PAID', 'Monthly Interest Payment', 'dividend credit', 'INT PYMT 0227', 'Int Pd']) assert.ok(INTEREST_TEXT.test(d), d);
+  for (const d of ['Interesting Books', 'PAYMENT THANK YOU', 'POINTS', 'international transfer']) assert.ok(!INTEREST_TEXT.test(d), d);
+});
+
+const t = (id: number, accountId: number, amountCents: number, description = 'Interest paid') => ({ id, accountId, amountCents, description });
+const opts = (o: Partial<Parameters<typeof interestAutoPicks>[1]> = {}) => ({ mappedIds: new Set([1]), skip: new Set<number>(), declinedAccountIds: new Set<number>(), ...o });
+
+test('auto picks: an interest credit on a mapped account', () => {
+  assert.deepEqual(interestAutoPicks([t(1, 1, 500), t(2, 1, 500, 'Coffee')], opts()), [1]);
+});
+test('auto picks: skipped on an unmapped account, a debit, a ruled / undone row, or a declined account', () => {
+  assert.deepEqual(interestAutoPicks([t(1, 2, 500)], opts()), []);
+  assert.deepEqual(interestAutoPicks([t(1, 1, -500)], opts()), []);
+  assert.deepEqual(interestAutoPicks([t(1, 1, 500)], opts({ skip: new Set([1]) })), []);
+  assert.deepEqual(interestAutoPicks([t(1, 1, 500)], opts({ declinedAccountIds: new Set([1]) })), []);
+  assert.deepEqual(interestAutoPicks([t(1, 1, 500)], opts({ declinedAccountIds: new Set([2]) })), [1]);
+});

@@ -14,6 +14,7 @@ import { isGiftCardOrder } from '../orderPostings.ts';
 import { isMapped, accountRef, parseCashbackNote, cashbackNote } from '../bankPostings.ts';
 import { labeller } from './accountLabel.ts';
 import { COST_CATEGORIES } from '../chart.ts';
+import { interestAutoPicks, interestAccountIds, interestBusiness, INTEREST_TEXT } from './interest.ts';
 import { MOVE_ACTIONS, isMove, moveRefusal, type MoveAction } from './moves.ts';
 import { darkbloomAutoPick, personalOrderAutoPick } from '../../darkbloomPurchase.ts';
 import { buildBankEntry, cleanCostInput, formRefusal, type CostInput } from './darkbloomCost.ts';
@@ -648,7 +649,26 @@ async function runMatchingInner(userId: number) {
       }
     }
   } catch (e) { console.error('[books] precedent failed:', e instanceof Error ? e.message : 'error'); }
-
+  // A credit on an interest-bearing account whose text says interest links as interest at once (matchedBy auto:interest; Undo sticks via
+  // noRule). Only a plain asset account counts: one with a ledger account, no card link and no card's last 4 (a card or loan credit
+  // such as an interest-charge reversal is not income). It runs after the transfer, precedent and every other step and takes no row
+  // that already has a suggestion or link of any kind. An account where the user has ever linked an interest-text credit as
+  // something else (Personal, ...) is left to the user.
+  try {
+    const assetIds = new Set((await prisma.ledgerAccount.findMany({ where: { userId, type: 'asset' }, select: { id: true } })).map(l => l.id));
+    const cardLast4 = new Set<string>();
+    for (const s4 of lastFours.values()) for (const l of s4) cardLast4.add(l);
+    const eligible = interestAccountIds(accts, cardLast4, assetIds);
+    const eligList = [...eligible];
+    const prior = eligList.length ? await prisma.bankMatch.findMany({ where: { userId, matchedBy: 'user', kind: { not: 'interest' }, txn: { bankAccountId: { in: eligList }, amountCents: { gt: 0 } } }, select: { txn: { select: { bankAccountId: true, description: true } } } }) : [];
+    const declined = new Set(prior.filter(p => INTEREST_TEXT.test(p.txn.description)).map(p => p.txn.bankAccountId));
+    const skip = new Set<number>([...noRule, ...ruled, ...cardSideIds, ...sug.keys()]);
+    for (const id of interestAutoPicks(txns, { mappedIds: eligible, skip, declinedAccountIds: declined })) {
+      const t = hitTxn.get(id);
+      if (!t) continue;
+      try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'interest', refId: 0, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:interest'); ruled.add(id); } catch { /* stays open */ }
+    }
+  } catch (e) { console.error('[books] interest auto-link failed:', e instanceof Error ? e.message : 'error'); }
   const ops = [];
   // Pending rows and posted copies left out above: no suggestion of their own.
   for (const t of allTxnRows) if ((t.pending || copies.has(t.id)) && (t.matchStatus !== 'unmatched' || t.suggestion != null)) ops.push(prisma.bankTransaction.update({ where: { id: t.id }, data: { matchStatus: 'unmatched', suggestion: null } }));
@@ -1475,6 +1495,23 @@ export function setAccountClosed(userId: number, accountId: number, closedOn: st
     await prisma.bankAccount.update({ where: { id: a.id }, data: { closedOn } });
     // Reopening puts the rows that were held out back in play; closing moves the cutoff.
     await runMatchingInner(userId);
+    return { ok: true };
+  });
+}
+
+/**
+ * Set which business a mapped bank account belongs to (resell | darkbloom | shared). It is stored on the account's ledger account,
+ * and decides which interest income account its interest credits post to. Posted interest moves to the right account at once.
+ */
+export function setAccountBusiness(userId: number, accountId: number, business: string) {
+  return exclusive(userId, async () => {
+    const a = await prisma.bankAccount.findFirst({ where: { id: accountId, userId } });
+    if (!a) throw new HttpError(404, 'not found');
+    if (a.ledgerAccountId == null) throw new HttpError(409, 'map this account to a ledger account first');
+    const biz = interestBusiness(business);
+    if (biz !== business) throw new HttpError(400, 'business must be resell, darkbloom or shared');
+    await prisma.ledgerAccount.update({ where: { id: a.ledgerAccountId }, data: { business: biz } });
+    await postAfterChange(userId); // the interest entries re-post to the right account (the old one is reversed)
     return { ok: true };
   });
 }

@@ -2,9 +2,9 @@ import { NextRequest } from 'next/server';
 import { withBooks } from '@/lib/books/api';
 import { prisma } from '@/lib/db';
 import { hideRefusal } from '@/lib/books/bank/hide';
-import { setAccountClosed, writeOffClosedBalance, HttpError } from '@/lib/books/bank/service';
+import { setAccountClosed, setAccountBusiness, writeOffClosedBalance, HttpError } from '@/lib/books/bank/service';
 
-/** Body: any of { creditCardId, ledgerAccountId, last4, name, hidden, closedOn } (null clears a link; closedOn is a YYYY-MM-DD day, or null to reopen; a day before the last posted row is refused). writeOff:true settles what a closed account still holds. hidden:true is refused (409) while the account is in the books. */
+/** Body: any of { creditCardId, ledgerAccountId, business (resell | darkbloom | shared; needs a mapped ledger account), last4, name, hidden, closedOn } (null clears a link; closedOn is a YYYY-MM-DD day, or null to reopen; a day before the last posted row is refused). writeOff:true settles what a closed account still holds. hidden:true is refused (409) while the account is in the books. */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   return withBooks(async userId => {
     const { id } = await params;
@@ -38,6 +38,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const refusal = hideRefusal(after);
     if (refusal) return Response.json({ error: refusal }, { status: 409 });
     await prisma.bankAccount.update({ where: { id: a.id }, data });
+    if ('business' in body) {
+      try { await setAccountBusiness(userId, a.id, String(body.business)); } catch (e) { if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status }); throw e; }
+    }
     return Response.json({ ok: true });
   });
 }

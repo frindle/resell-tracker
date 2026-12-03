@@ -29,7 +29,7 @@ export function moveRefusal(action: MoveAction, amountCents: number, mapped: boo
  * paying them from a books account moves that onto the account, so the two together say "paid from this account".
  */
 export const MOVE_ACCOUNT: Record<MoveAction, string> = {
-  darkbloom: 'darkbloom_balance', darkbloom_topup: 'owner_contributions', darkbloom_cost: 'due_to_owner', interest: 'interest_income',
+  darkbloom: 'darkbloom_balance', darkbloom_topup: 'owner_contributions', darkbloom_cost: 'due_to_owner', interest: 'interest_income', // the shared fallback; bankPostings picks interest_resell / interest_darkbloom by the bank account's business (interest.ts)
 };
 export const MOVE_MEMO: Record<MoveAction, string> = {
   darkbloom: 'Darkbloom payout', darkbloom_topup: 'Darkbloom top-up paid from this account', darkbloom_cost: 'Darkbloom cost paid from this account',

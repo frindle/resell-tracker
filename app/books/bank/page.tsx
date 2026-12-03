@@ -15,7 +15,7 @@ import type { Txn } from './txnTypes';
 
 type Acct = {
   id: number; name: string; bankName?: string; orgName: string | null; kind: string; last4: string | null; provider: string;
-  creditCardId: number | null; ledgerAccountId: number | null; balanceCents: number | null; balanceDate: string | null; hidden: boolean;
+  creditCardId: number | null; ledgerAccountId: number | null; business?: string | null; balanceCents: number | null; balanceDate: string | null; hidden: boolean;
   closedOn?: string | null; leftoverCents?: number | null; leftoverMessage?: string | null; postCloseRows?: number; lastPostedDate?: string | null;
   counts: Record<string, number>;
 };
@@ -195,7 +195,7 @@ export default function BankPage() {
 
       <div className="space-y-2">
         <h2 className="text-sm font-medium text-white">Accounts</h2>
-        <Table head={['Account', 'Kind', 'Last 4', 'Balance', 'Card', 'Ledger account', 'Open / suggested', '']} rows={shownAccts.map(a => [
+        <Table head={['Account', 'Kind', 'Last 4', 'Balance', 'Card', 'Ledger account', 'Business', 'Open / suggested', '']} rows={shownAccts.map(a => [
           <div key="n"><div>{a.name}{a.closedOn && <span className="ml-2 text-xs text-gray-400 border border-gray-600 rounded px-1">Closed {a.closedOn}</span>}</div><div className="text-xs text-gray-500">{a.orgName ?? a.provider}{a.bankName && a.bankName !== a.name ? ` · ${a.bankName}` : ''}</div>
             {a.closedOn && a.leftoverMessage && <div className="text-xs text-amber-300">{a.leftoverMessage}{a.ledgerAccountId || a.creditCardId ? <> <button className="underline" onClick={() => writeOff(a)}>write off</button></> : null}</div>}
             {a.closedOn && !!a.postCloseRows && <div className="text-xs text-amber-300">{a.postCloseRows} row{a.postCloseRows === 1 ? '' : 's'} after the close, left for review</div>}</div>,
@@ -208,6 +208,11 @@ export default function BankPage() {
           <select key="l" className="input" value={a.ledgerAccountId ?? ''} onChange={e => link(a.id, { ledgerAccountId: e.target.value ? Number(e.target.value) : null })}>
             <option value="">none</option>{ov.ledger.map(k => <option key={k.id} value={k.id}>{k.code} {k.name}{k.closedOn ? ' (closed)' : ''}</option>)}
           </select>,
+          a.ledgerAccountId
+            ? <select key="biz" className="input" title="Where this account's interest is credited" value={a.business ?? 'shared'} onChange={e => link(a.id, { business: e.target.value })}>
+              <option value="resell">Resell</option><option value="darkbloom">AI (Darkbloom)</option><option value="shared">Shared</option>
+            </select>
+            : <span key="biz" className="text-xs text-gray-500">-</span>,
           `${a.counts.unmatched ?? 0} / ${a.counts.suggested ?? 0}`,
           a.closedOn
             ? <button key="h" className="text-xs text-blue-400" onClick={() => reopen(a)}>Reopen</button>
