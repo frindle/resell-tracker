@@ -12,7 +12,7 @@ import { pickLabelPdfs, labelPdfMeta, type LabelPdfMeta } from './walmartLabelPd
 import { parseExpectedDelivery } from './expectedDelivery.ts';
 import { chooseEmailDate, emailDeliveredAt, type DateSource } from './orderedAt.ts';
 import { deliveryRecipient, extractEgiftDelivery, type EgiftDelivery } from './egiftDelivery.ts';
-import { parseOrderEmail, isOrderEmail, htmlToText, plainTextWithMarkup, emailAddresses, parseHeaderDate, orderNumberFromLinks, trackingFromLinks, carriesOrderTracking, itemFromImageAlts, type ExtraOrder, type CancelInfo, type DelayInfo, type EmailKind, type EmailPlatform, type ParsedOrderFields } from './emailParse.ts';
+import { parseOrderEmail, isOrderEmail, htmlToText, plainTextWithMarkup, emailAddresses, parseHeaderDate, orderNumberFromLinks, trackingFromLinks, carriesOrderTracking, itemFromImageAlts, type ExtraOrder, type CancelInfo, type RefundInfo, type DelayInfo, type EmailKind, type EmailPlatform, type ParsedOrderFields } from './emailParse.ts';
 
 // Gmail messages are identified by numeric IMAP UID, Cloudflare ones by the
 // worker's string key.
@@ -63,6 +63,7 @@ export type ParsedEmailOrder = {
   senders: string[]; // the retailer's address (routing fallback)
   rawSnippet: string; // first ~300 chars of plain text for display
   cancel?: CancelInfo; // cancellation emails: amount and whether the whole order went
+  refund?: RefundInfo; // Walmart refund emails: why, how much, whole order or not (lib/emailAutoImportPlan.ts acts on it)
   /** The merchant's expected delivery days (YYYY-MM-DD) from an Amazon / Walmart order or shipping email, or any delay notice. Read relative to `date`. */
   expected?: { start: string; end: string };
   delay?: DelayInfo; // delay notices: the new estimate when the email gives one
@@ -241,6 +242,7 @@ export async function parseRawOrderEmail(
     // The delivery link is a secret and this snippet goes to the browser: cut it out before slicing.
     rawSnippet: p.body.replace(EGIFT_URL_RE, '[eGift link]').replace(/\s+/g, ' ').trim().slice(0, 300),
     ...(p.cancel ? { cancel: p.cancel } : {}),
+    ...(p.refund ? { refund: p.refund } : {}),
     ...(p.delay ? { delay: p.delay } : {}),
     ...(expectedRange ? { expected: { start: expectedRange.start.toISOString().slice(0, 10), end: expectedRange.end.toISOString().slice(0, 10) } } : {}),
     ...(p.extraOrders?.length ? { extraOrders: p.extraOrders } : {}),
