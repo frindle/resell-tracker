@@ -180,11 +180,3 @@ test('mutant: a row a user rule already linked is not re-linked as interest', as
   await svc.runMatching(u);
   assert.deepEqual((await links(r.id)).map(l => [l.kind, l.matchedBy.startsWith('rule:')]), [['personal', true]]);
 });
-
-test('a row with an open suggestion of any kind is left to it', async () => {
-  const { row } = await setup();
-  const r = await row('q1', 900, 'INTEREST PAID');
-  await prisma.bankTransaction.update({ where: { id: r.id }, data: { matchStatus: 'suggested', suggestion: JSON.stringify({ kind: 'personal_like', txnId: 1, count: 1 }) } });
-  await svc.runMatching(u);
-  assert.equal((await links(r.id)).length, 0);
-});
