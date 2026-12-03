@@ -290,7 +290,7 @@ type PartialOrder = { id: number; orderNumber: string | null; cost: number; note
  * what stops a re-read email applying twice). The order's cost is left for a
  * person. Then the group side: BG is reduced, and BFMR cancelled only for a
  * whole reserve id that is this order's alone. Returns null when the email is
- * ambiguous (nothing changed), 'already' when this email was applied before.
+ * ambiguous (nothing changed), 'already' when this email, or its cancel/refund twin, was applied before.
  */
 async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, enabled: boolean): Promise<CancelNote | 'already' | null> {
   const [bg, bfmr, bigsky] = await Promise.all([
@@ -313,9 +313,13 @@ async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, 
   if (!c.date || Number.isNaN(when.getTime())) return null;
   const day = when.toISOString().slice(0, 10);
   // An undeliverable package's two emails differ in amount and maybe day: its note is matched without them.
-  const note = c.undeliverable ? undeliverableNoteLine(day, units, item) : partialNoteLine(day, units, item, c.amount);
-  // Per order line and item, not per email: the "item cancelled" email and the later refund email differ in day and amount.
-  if (partialItemNoted(o.notes, item) || (c.undeliverable ? undeliverableNoted(o.notes, units, item) : (o.notes ?? '').split('\n').some(l => l.trim() === note))) return 'already';
+  const note = c.undeliverable ? undeliverableNoteLine(day, units, item) : partialNoteLine(day, units, item, c.amount, !!c.refund);
+  // This email read again: its own note is there.
+  const repeat = c.undeliverable ? undeliverableNoted(o.notes, units, item) : (o.notes ?? '').split('\n').some(l => l.trim() === note);
+  // The "item cancelled" email and the later refund email are one cancel, and the refund email may give another day, amount or
+  // unit count. So a refund email for an item a partial cancel already took off changes nothing, and neither does a cancel email
+  // for an item a refund email took off (it may be that same cancel): a person looks. Two cancel emails are two cancels.
+  if (repeat || partialItemNoted(o.notes, item, !c.refund)) return 'already';
 
   // Read the BFMR side before the link is cut.
   let bfmrPlan: BfmrCancelPlan | undefined;
@@ -485,7 +489,8 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
           // Stays flagged either way: the order's cost is for a person to fix.
           const res = await applyPartialCancel(o, c, uid, reduceOn);
           if (res && res !== 'already') notes.push(res);
-          held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: res ? 'partial-cancel-applied' : 'partial-cancel' });
+          // 'already': this run reduced nothing, so the alert must not say the links were reduced.
+          held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: res && res !== 'already' ? 'partial-cancel-applied' : 'partial-cancel' });
           if (res && res !== 'already') refundAction = 'partial';
         } else {
           held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: action === 'cancel' || action === 'already-cancelled' ? 'no-matching-order' : action });

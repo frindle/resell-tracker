@@ -506,13 +506,14 @@ async function deliverRefund(orderNumber: string, text: string, opts: RefundOpts
 const alerted = async (): Promise<string[]> => JSON.parse((await prisma.setting.findFirst({ where: { userId: null, key: 'email_auto_import_alerted' } }))?.value ?? '[]');
 const RETURN_TEXT = (amount: number) => `We have received your return and processed your refund of $${amount.toFixed(2)}.`;
 const CANCEL_TEXT = (amount: number) => `Your item Acme Kettle was cancelled because it is out of stock. We have refunded $${amount.toFixed(2)} to your card.`;
-async function refundOrder(opts: { cost: number; salePrice?: number; commit?: { qty: number }; bigSkyQty?: number; cancelled?: boolean; platform?: string }) {
+// bigSkyQty: one BigSky link of that many units at dealPrice (default $10). linkPriced: the sale price is the one the links set (bgExpectedPayout = salePrice).
+async function refundOrder(opts: { cost: number; salePrice?: number; commit?: { qty: number }; bigSkyQty?: number; dealPrice?: number; linkPriced?: boolean; cancelled?: boolean; platform?: string }) {
   const n = ++orderSeq;
   const number = `2000999${String(n).padStart(9, '0')}`;
-  const o = await prisma.order.create({ data: { userId, platform: opts.platform ?? 'Walmart', orderNumber: number, orderDate: new Date('2026-11-01'), cost: opts.cost, salePrice: opts.salePrice ?? 0, itemDescription: 'Acme Kettle', cancelled: !!opts.cancelled, locked: false } });
+  const o = await prisma.order.create({ data: { userId, platform: opts.platform ?? 'Walmart', orderNumber: number, orderDate: new Date('2026-11-01'), cost: opts.cost, salePrice: opts.salePrice ?? 0, ...(opts.linkPriced ? { bgExpectedPayout: opts.salePrice ?? 0 } : {}), itemDescription: 'Acme Kettle', cancelled: !!opts.cancelled, locked: false } });
   if (opts.commit) { const c = await commitment(5); await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: c.row.id, quantity: opts.commit.qty } }); }
   if (opts.bigSkyQty) {
-    const b = await prisma.bigSkyCommitment.create({ data: { userId, commitmentId: `bs-${n}`, dealId: `bsd-${n}`, itemName: 'Acme Kettle', itemUpc: '000000000000', dealPrice: 10, commitmentAmount: 5, fulfilled: 0, commitmentsRemaining: 5, status: 'UNFULFILLED' } });
+    const b = await prisma.bigSkyCommitment.create({ data: { userId, commitmentId: `bs-${n}`, dealId: `bsd-${n}`, itemName: 'Acme Kettle', itemUpc: '000000000000', dealPrice: opts.dealPrice ?? 10, commitmentAmount: 5, fulfilled: 0, commitmentsRemaining: 5, status: 'UNFULFILLED' } });
     await prisma.orderBigSkyLink.create({ data: { orderId: o.id, commitmentId: b.id, quantity: opts.bigSkyQty } });
   }
   return { o, number };
@@ -579,6 +580,28 @@ test('7 a single open return for another item is not marked by this item\'s refu
   assert.equal((await prisma.orderReturn.findUniqueOrThrow({ where: { id: open.id } })).status, 'requested');
 });
 
+test('7 one shared brand or colour word is not the same item: the open return is not marked, the email is held', async () => {
+  await mode(false);
+  for (const [returned, refunded] of [['Apple Watch SE 40mm', 'Apple AirPods Pro 2'], ['Acme Kettle Black', 'Zephyr Desk Fan Black']]) {
+    const { o, number } = await refundOrder({ cost: 25 });
+    const open = await prisma.orderReturn.create({ data: { orderId: o.id, itemName: returned, quantity: 1, status: 'requested' } });
+    const r = await deliverRefund(number, RETURN_TEXT(25), { item: refunded });
+    assert.equal(r.stillInInbox, true, `${refunded} vs ${returned}: held, never deleted`);
+    const row = await prisma.orderReturn.findUniqueOrThrow({ where: { id: open.id } });
+    assert.deepEqual([row.status, row.refundAmount], ['requested', null], `${returned} is not marked by ${refunded}'s refund`);
+  }
+});
+
+test('7 an open return is not marked by a repeat of a refunded return\'s email when that refund has no amount', async () => {
+  await mode(false);
+  const { o, number } = await refundOrder({ cost: 50, commit: { qty: 2 } });
+  await prisma.orderReturn.create({ data: { orderId: o.id, itemName: 'Acme Kettle', quantity: 1, status: 'refunded', refundedAt: new Date('2026-11-20') } });
+  const open = await prisma.orderReturn.create({ data: { orderId: o.id, itemName: 'Acme Kettle', quantity: 1, status: 'requested' } });
+  const r = await deliverRefund(number, RETURN_TEXT(25), { item: 'Acme Kettle' });
+  assert.equal(r.stillInInbox, true, 'it may be the refunded return\'s own email: held');
+  assert.equal((await prisma.orderReturn.findUniqueOrThrow({ where: { id: open.id } })).status, 'requested');
+});
+
 test('7 a held refund is recorded as held for review: one alert, its id kept so it is not alerted again', async () => {
   await mode(false);
   const { o, number } = await refundOrder({ cost: 25 });
@@ -617,34 +640,68 @@ test('7 an open return is marked refunded by its own refund email', async () => 
   assert.deepEqual([row.status, row.refundAmount], ['refunded', 25]);
 });
 
-test('7 a BigSky-linked order keeps its sale price for the unit still sold, and its BigSky units count', async () => {
+test('7 marking an open return refunded recalculates the money: returnedCost takes the unit\'s cost, the sale price follows', async () => {
   await mode(false);
-  const { o, number } = await refundOrder({ cost: 50, salePrice: 80, bigSkyQty: 2 });
+  const { o, number } = await refundOrder({ cost: 25, salePrice: 40 });
+  // Recorded with no recalculation yet, as the BG or Amazon sync leaves a return before its refund.
+  const open = await prisma.orderReturn.create({ data: { orderId: o.id, itemName: 'Acme Kettle', quantity: 1, status: 'requested' } });
+  const r = await deliverRefund(number, RETURN_TEXT(25));
+  assert.equal(r.stillInInbox, false);
+  assert.equal((await prisma.orderReturn.findUniqueOrThrow({ where: { id: open.id } })).status, 'refunded');
+  const after = await prisma.order.findUniqueOrThrow({ where: { id: o.id } });
+  assert.deepEqual([after.returnedCost, after.salePrice], [25, 0], 'the refunded unit leaves the cost basis and the sale');
+});
+
+test('7 a BigSky-linked order loses the returned unit\'s sale: 1 of 2 back takes $80 to $40, and its BigSky units count', async () => {
+  await mode(false);
+  const { o, number } = await refundOrder({ cost: 50, salePrice: 80, bigSkyQty: 2, dealPrice: 40, linkPriced: true });
   const r = await deliverRefund(number, RETURN_TEXT(25));
   assert.equal(r.stillInInbox, false);
   assert.deepEqual((await returnsOf(o.id)).map(x => [x.status, x.refundAmount, x.quantity]), [['refunded', 25, 1]]);
-  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).salePrice, 80, 'one of two BigSky units returned: the sale price stays');
+  const after = await prisma.order.findUniqueOrThrow({ where: { id: o.id } });
+  assert.deepEqual([after.salePrice, after.bgExpectedPayout, after.returnedCost], [40, 40, 25], 'the unit still sold keeps its $40, the returned one\'s comes off');
   // A second refund of the same amount: the order has 2 BigSky units and 1 is refunded, so it may be the other unit's. Held.
   const second = await deliverRefund(number, RETURN_TEXT(25));
   assert.equal(second.stillInInbox, true, 'the BigSky units count: not a duplicate of the first');
   assert.equal((await returnsOf(o.id)).length, 1);
 });
 
-test('7 a BigSky-linked order whose returns cover every BigSky unit has sale price 0', async () => {
+test('7 a BigSky sale price follows its returns: 0 of 2 keeps $80, 1 of 2 is $40, 2 of 2 is 0, the return deleted brings $80 back', async () => {
   await mode(false);
-  const { o, number } = await refundOrder({ cost: 40, salePrice: 60, bigSkyQty: 1 });
+  const { o, number } = await refundOrder({ cost: 40, salePrice: 60, bigSkyQty: 1, dealPrice: 60, linkPriced: true });
   const r = await deliverRefund(number, RETURN_TEXT(40));
   assert.equal(r.stillInInbox, false);
-  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).salePrice, 0);
-  // Returns recorded by hand go through the same recalculation: 2 of 2 BigSky units back is 0, 1 of 2 keeps the price.
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).salePrice, 0, 'its one unit back: 0');
+  // Returns recorded by hand go through the same recalculation.
   const { recalcAfterReturnChange } = await import('./orderReturns.ts');
-  const two = await refundOrder({ cost: 50, salePrice: 80, bigSkyQty: 2 });
+  const two = await refundOrder({ cost: 50, salePrice: 80, bigSkyQty: 2, dealPrice: 40, linkPriced: true });
+  const price = async () => (await prisma.order.findUniqueOrThrow({ where: { id: two.o.id } })).salePrice;
+  await recalcAfterReturnChange(two.o.id);
+  assert.equal(await price(), 80, '0 of 2');
   const row = await prisma.orderReturn.create({ data: { orderId: two.o.id, itemName: 'Acme Kettle', quantity: 1, status: 'requested' } });
   await recalcAfterReturnChange(two.o.id);
-  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: two.o.id } })).salePrice, 80);
+  assert.equal(await price(), 40, '1 of 2');
+  // The total an unlink compares the price with is the netted one, so removing the last link still clears it.
+  assert.equal(await (await import('./bigskySalePriceRecalc.ts')).bigSkyLinkTotalFor(two.o.id), 40);
   await prisma.orderReturn.update({ where: { id: row.id }, data: { quantity: 2 } });
   await recalcAfterReturnChange(two.o.id);
-  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: two.o.id } })).salePrice, 0);
+  assert.equal(await price(), 0, '2 of 2');
+  await prisma.orderReturn.delete({ where: { id: row.id } });
+  await recalcAfterReturnChange(two.o.id);
+  assert.equal(await price(), 80, 'the return deleted: the sale is back');
+});
+
+test('7 a price typed over BigSky links is the person\'s: kept while a BigSky unit is still sold, 0 once every one is back', async () => {
+  await mode(false);
+  const { recalcAfterReturnChange } = await import('./orderReturns.ts');
+  // $80 typed over $10 links: BigSky pricing leaves it alone, so it can't be netted and put back. Only all units back zeroes it.
+  const { o } = await refundOrder({ cost: 50, salePrice: 80, bigSkyQty: 2 });
+  const row = await prisma.orderReturn.create({ data: { orderId: o.id, itemName: 'Acme Kettle', quantity: 1, status: 'requested' } });
+  await recalcAfterReturnChange(o.id);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).salePrice, 80);
+  await prisma.orderReturn.update({ where: { id: row.id }, data: { quantity: 2 } });
+  await recalcAfterReturnChange(o.id);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).salePrice, 0);
 });
 
 test('7 a fully returned unlinked order keeps sale price 0 (the refund is already in returnedCost)', async () => {
@@ -712,6 +769,40 @@ test('7 the refund email for an item already cancelled in part is not a second p
   assert.equal(bgEdits(r.requests).length, 0, 'no second BG edit');
   assert.equal(await count(c.row.id), bgCount);
   assert.equal(r.stillInInbox, true, 'held for a person, never deleted');
+});
+
+test('7 the cancel email after a refund email already cut the item is held, not a second cut', async () => {
+  await mode(true);
+  const c = await commitment(6);
+  const { o, number } = await order({ cost: 100, bg: [{ c: c.row, qty: 4 }] });
+  await deliverRefund(number, CANCEL_TEXT(25), { item: 'Acme Kettle', date: 'Mon, 23 Nov 2026 15:00:00 +0000' });
+  assert.deepEqual((await state(o.id)).bgLinks, [{ quantity: 3, commitmentId: c.row.id }], 'the refund email cuts the link');
+  const r = await deliver({ order: number, item: 'Acme Kettle', qty: 1, amount: 25, date: 'Tue, 24 Nov 2026 15:00:00 +0000' });
+  assert.deepEqual((await state(o.id)).bgLinks, [{ quantity: 3, commitmentId: c.row.id }], 'it may be that same cancel: no second cut');
+  assert.equal(bgEdits(r.requests).length, 0);
+  assert.equal(r.stillInInbox, true, 'held for a person');
+  assert.doesNotMatch(r.push, /its links are reduced/);
+});
+
+test('7 a second, distinct cancel email for the same item reduces the link again; only a repeat of the same email is held, as a plain partial cancel', async () => {
+  await mode(true);
+  const c = await commitment(6);
+  const { o, number } = await order({ cost: 100, bg: [{ c: c.row, qty: 4 }] });
+  await deliver({ order: number, item: 'Acme Kettle', qty: 1, amount: 25, date: 'Mon, 23 Nov 2026 15:00:00 +0000' });
+  assert.deepEqual((await state(o.id)).bgLinks, [{ quantity: 3, commitmentId: c.row.id }]);
+  const second = { order: number, item: 'Acme Kettle', qty: 1, amount: 25, date: 'Fri, 27 Nov 2026 15:00:00 +0000' };
+  const r = await deliver(second);
+  assert.deepEqual((await state(o.id)).bgLinks, [{ quantity: 2, commitmentId: c.row.id }], 'a real second cancel takes the link from 3 to 2');
+  assert.equal(await count(c.row.id), 4, 'and BG with it');
+  assert.match(r.push, /its links are reduced/);
+  // The 11-27 email again: nothing changes, and the alert does not say the links were reduced.
+  const again = await deliver(second);
+  assert.deepEqual((await state(o.id)).bgLinks, [{ quantity: 2, commitmentId: c.row.id }]);
+  assert.equal(bgEdits(again.requests).length, 0);
+  assert.equal(again.stillInInbox, true);
+  assert.doesNotMatch(again.push, /its links are reduced/);
+  assert.match(again.push, /some items cancelled: adjust the order and its links/);
+  assert.equal((await state(o.id)).notes.match(/Partial cancel/g)?.length, 2, 'one note per cancel email');
 });
 
 test('7 a refund goes on the live order when a cancelled order shares its number', async () => {

@@ -1,6 +1,7 @@
 // Pricing an order from its BigSky set-aside links (OrderBigSkyLink): the
 // order's salePrice and bgExpectedPayout become Σ dealPrice × quantity, like
-// BFMR reservation links and BG commitment links already do. Pure, so the
+// BFMR reservation links and BG commitment links already do, less the
+// order's returned units at the links' price per unit. Pure, so the
 // rules are testable; lib/bigskySalePriceRecalc.ts reads and writes the DB.
 //
 // Who owns the price instead:
@@ -31,19 +32,27 @@ export type BigSkyPriceDecision =
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const near = (a: number | null, b: number | null) => a != null && b != null && Math.abs(a - b) < 0.005;
 
-export function bigSkyLinkTotal(links: BigSkyLinkRow[]): number {
-  return round2(links.reduce((sum, l) => sum + l.dealPrice * l.quantity, 0));
+/**
+ * Σ dealPrice × quantity, less the returned units at the links' price per unit (returns are not tied to one BigSky
+ * link). Every unit returned: 0.
+ */
+export function bigSkyLinkTotal(links: BigSkyLinkRow[], returnedUnits = 0): number {
+  const total = links.reduce((sum, l) => sum + l.dealPrice * l.quantity, 0);
+  const units = links.reduce((n, l) => n + l.quantity, 0);
+  const back = Math.min(Math.max(0, returnedUnits), units);
+  return round2(back > 0 ? total * (units - back) / units : total);
 }
 
 /**
  * links: the order's links after the change. previousTotal: the link total
  * before an unlink, so removing the last link clears only the price the links
- * set (a price the user typed stays).
+ * set (a price the user typed stays). returnedUnits: the order's returned units
+ * (bigSkyLinkTotal), so the sale price follows returns.
  */
 export function decideBigSkySalePrice(
   order: BigSkyOrderState,
   links: BigSkyLinkRow[],
-  opts: { previousTotal?: number | null; respectLock?: boolean } = {},
+  opts: { previousTotal?: number | null; respectLock?: boolean; returnedUnits?: number } = {},
 ): BigSkyPriceDecision {
   if (order.salePriceSynced) return { action: 'skip', reason: 'paid' };
   if (order.cancelled) return { action: 'skip', reason: 'cancelled' };
@@ -61,7 +70,7 @@ export function decideBigSkySalePrice(
     return { action: 'write', salePrice, bgExpectedPayout };
   }
 
-  const total = bigSkyLinkTotal(links);
+  const total = bigSkyLinkTotal(links, opts.returnedUnits);
   if (near(order.salePrice, total) && near(order.bgExpectedPayout, total)) return { action: 'skip', reason: 'unchanged' };
   if (opts.respectLock && order.salePrice != null && !near(order.salePrice, order.bgExpectedPayout)) {
     return { action: 'skip', reason: 'user-price' };

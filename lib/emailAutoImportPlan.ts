@@ -455,20 +455,39 @@ export type ReturnRefundPlan =
   | { kind: 'hold' };                                            // can't tell which return, or no amount
 
 const OPEN_RETURN = new Set(['requested', 'in_transit', 'received']);
-const GENERIC_WORDS = new Set(['the', 'and', 'for', 'with', 'deal', 'pack', 'set', 'new', 'item', 'items', 'order', 'walmart']);
-const itemWords = (x: string | null | undefined): Set<string> =>
-  new Set(String(x ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !/^x?\d+$/.test(w) && !GENERIC_WORDS.has(w)));
-/** Two item names with no word in common name different items. A missing name never clashes: there is nothing to compare. */
-const itemsClash = (a: string | null | undefined, b: string | null | undefined): boolean => {
-  const wa = itemWords(a), wb = itemWords(b);
-  return wa.size > 0 && wb.size > 0 && ![...wa].some(w => wb.has(w));
-};
+// Words that name no product: stop words, the placeholder names ("Walmart order"), pack and count words.
+const FILLER_WORDS = new Set(['the', 'and', 'for', 'with', 'by', 'of', 'an', 'to', 'in', 'on', 'from', 'deal', 'pack', 'set', 'new', 'item', 'items', 'order', 'walmart', 'more', 'count', 'pcs', 'piece', 'pieces', 'size', 'each']);
+// Words that tell two products of one line apart no better than a brand does.
+const COLOUR_WORDS = new Set(['black', 'white', 'silver', 'gray', 'grey', 'blue', 'red', 'green', 'pink', 'purple', 'gold', 'rose', 'yellow', 'orange', 'brown', 'beige', 'navy', 'teal', 'clear', 'midnight', 'starlight', 'graphite', 'charcoal', 'ivory', 'cream', 'tan', 'bronze', 'copper', 'multicolor']);
+const SIZE_WORDS = new Set(['small', 'medium', 'large', 'xs', 'xl', 'xxl', 'inch', 'inches', 'oz', 'ounce', 'ounces', 'lb', 'lbs', 'qt', 'quart', 'gal', 'gallon', 'ml', 'liter', 'mm', 'cm', 'gb', 'tb']);
+// A size or count: 40mm, 2qt, 64gb, 1500w, x2, 128.
+const MEASURE = /^x?\d+(?:\.\d+)?[a-z]{0,4}$/;
+const nameWords = (x: string | null | undefined): string[] =>
+  String(x ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 2 && !FILLER_WORDS.has(w) && !MEASURE.test(w));
+
+/**
+ * Whether two item names are one product. null: one side gives no name (missing, or only filler such as "Walmart order"),
+ * so there is nothing to compare. Otherwise brand (the first word, when both names start with it), colour and size words
+ * are set aside, and more than half of the shorter name's remaining words must be in the other. A name left with no
+ * distinctive word can't be told apart: false, never a guess.
+ */
+export function sameItemName(a: string | null | undefined, b: string | null | undefined): boolean | null {
+  const wa = nameWords(a), wb = nameWords(b);
+  if (!wa.length || !wb.length) return null;
+  const brand = wa[0] === wb[0] ? wa[0] : null;
+  const distinct = (ws: string[]) => new Set(ws.filter(w => w !== brand && !COLOUR_WORDS.has(w) && !SIZE_WORDS.has(w)));
+  const da = distinct(wa), db = distinct(wb);
+  if (!da.size || !db.size) return false;
+  const [small, big] = da.size <= db.size ? [da, db] : [db, da];
+  return [...small].filter(w => big.has(w)).length * 2 > small.size;
+}
 
 /**
  * What a Walmart return-refund email does to its order's returns. One open return is marked refunded; two or more
- * open need the amount to match exactly one's recorded refund, else a person decides. The return picked must not
- * name another item. While a return is open, a refunded return with this same amount makes the email ambiguous (a
- * second email for that refund, or the open return's own refund of the same figure): a person decides. Item names
+ * open need the amount to match exactly one's recorded refund, else a person decides. When both name an item, the
+ * return picked must name the same one (sameItemName), else a person decides. While a return is open, a refunded
+ * return with this same amount, or with no amount, makes the email ambiguous (a second email for that refund, or the
+ * open return's own refund of the same figure): a person decides. Item names
  * don't settle it, since a return made by hand or by the BG sync carries the deal's name, not Walmart's. With none
  * open, a refunded return with this amount, when the refunded returns cover every unit, means the money is recorded
  * ("We received your return" and "Refund for your return" are two emails for one refund): nothing is written.
@@ -484,10 +503,11 @@ export function planReturnRefund(r: Pick<RefundEmail, 'messageId' | 'amount'> & 
   const refunded = returns.filter(x => x.status === 'refunded');
   if (open.length) {
     // Never a duplicate while a return is open: the email may be the open return's own refund of the same figure, and
-    // dropping it would lose that refund. Never a mark either: it may be a second email for the refunded one.
-    if (refunded.some(sameAmount)) return { kind: 'hold' };
+    // dropping it would lose that refund. Never a mark either: it may be a second email for the refunded one. A refunded
+    // return with no amount recorded may be that same refund too.
+    if (refunded.some(x => x.refundAmount == null || sameAmount(x))) return { kind: 'hold' };
     const pick = open.length === 1 ? open[0] : (() => { const m = open.filter(sameAmount); return m.length === 1 ? m[0] : null; })();
-    if (!pick || itemsClash(pick.itemName, r.item)) return { kind: 'hold' };
+    if (!pick || sameItemName(pick.itemName, r.item) === false) return { kind: 'hold' };
     return { kind: 'mark', id: pick.id, notes: [pick.notes, key].filter(Boolean).join('\n') };
   }
   if (!refunded.length) return { kind: 'create' };

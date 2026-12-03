@@ -184,10 +184,16 @@ export function planBfmrPartial(
   return planBfmrCancel({ id: order.id, orderNumber: order.orderNumber, cost: amount > 0 ? amount : null }, group);
 }
 
-/** The dated order note that records a partial cancel (also the marker that stops it applying twice). */
-export function partialNoteLine(day: string, units: number, item: string, amount: number): string {
+/** The note a Walmart refund email's partial cancel carries after its day, so a later cancel email can tell it apart. */
+const REFUND_MARK = ' (refund email)';
+
+/**
+ * The dated order note that records a partial cancel (also the marker that stops the same email applying twice).
+ * fromRefund: the cancel was read from a Walmart refund email, not the "item cancelled" email.
+ */
+export function partialNoteLine(day: string, units: number, item: string, amount: number, fromRefund = false): string {
   const name = item.replace(/\s+/g, ' ').trim().slice(0, 60);
-  return `Partial cancel ${day}: ${units}× ${name}${amount > 0 ? `, $${amount.toFixed(2)} cancelled` : ''}. Order cost not changed: fix it`;
+  return `Partial cancel ${day}${fromRefund ? REFUND_MARK : ''}: ${units}× ${name}${amount > 0 ? `, $${amount.toFixed(2)} cancelled` : ''}. Order cost not changed: fix it`;
 }
 
 const noteName = (item: string) => item.replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -205,14 +211,15 @@ export function undeliverableNoteLine(day: string, units: number, item: string):
  * Whether the order's notes already record a partial cancel of this item, whatever its day, amount or unit count:
  * the "item cancelled" email and the later refund email for the same item differ in day and amount, and may count
  * units differently ("Acme Kettle (x2)" cancelled, a refund naming "Acme Kettle" reads as 1 unit). They must reduce
- * the group link once; a real second partial cancel of the same item is held for a person.
+ * the group link once. fromRefundOnly: only notes a refund email left (partialNoteLine's fromRefund).
  */
-export function partialItemNoted(notes: string | null | undefined, item: string): boolean {
+export function partialItemNoted(notes: string | null | undefined, item: string, fromRefundOnly = false): boolean {
   const name = noteName(item);
   if (!name) return false;
   return String(notes ?? '').split('\n').some(l => {
     const t = l.trim();
     if (!t.startsWith('Partial cancel ')) return false;
+    if (fromRefundOnly && !t.includes(`${REFUND_MARK}: `)) return false;
     for (const m of t.matchAll(/: \d+× /g)) {
       const rest = t.slice((m.index ?? 0) + m[0].length);
       if (rest.startsWith(name) && /^(?:[,.]| undeliverable)/.test(rest.slice(name.length))) return true;

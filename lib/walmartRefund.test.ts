@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseOrderEmail, walmartRefundReason } from './emailParse.ts';
 import { partialNoteLine, partialItemNoted } from './cancelReducePlan.ts';
-import { planAutoImport, planReturnRefund, refundKey, refundLine, refundNoteText, cancelAction, type PlanContext, type RefundableReturn } from './emailAutoImportPlan.ts';
+import { planAutoImport, planReturnRefund, refundKey, refundLine, refundNoteText, cancelAction, sameItemName, type PlanContext, type RefundableReturn } from './emailAutoImportPlan.ts';
 import { dataUnused } from './inboxTriage.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 
@@ -133,7 +133,7 @@ const R = { messageId: '<refund-1@example.com>', amount: 24.5 };
 
 test('return refund: one open return is marked refunded and notes carry the key', () => {
   for (const status of ['requested', 'in_transit', 'received']) {
-    const p = planReturnRefund(R, [ret({ id: 3, status }), ret({ id: 4, status: 'refunded' })]);
+    const p = planReturnRefund(R, [ret({ id: 3, status }), ret({ id: 4, status: 'refunded', refundAmount: 10 })]);
     assert.deepEqual(p, { kind: 'mark', id: 3, notes: refundKey(R.messageId) });
   }
   const withNotes = planReturnRefund(R, [ret({ id: 3, notes: 'label printed' })]);
@@ -207,6 +207,54 @@ test('partial cancel: the item-cancelled email and the later refund email are on
   assert.equal(partialItemNoted(null, 'Acme Desk Lamp'), false);
 });
 
+test('partial cancel: a refund email\'s note says so, and only it stops a later cancel email for the item', () => {
+  const fromRefund = partialNoteLine('2026-11-12', 1, 'Acme Desk Lamp', 24.5, true);
+  assert.equal(fromRefund, 'Partial cancel 2026-11-12 (refund email): 1× Acme Desk Lamp, $24.50 cancelled. Order cost not changed: fix it');
+  assert.equal(partialItemNoted(fromRefund, 'Acme Desk Lamp'), true, 'a refund email after it is the same cancel');
+  assert.equal(partialItemNoted(fromRefund, 'Acme Desk Lamp', true), true, 'a cancel email after it may be the same cancel');
+  // A cancel email's note: a second, distinct cancel email for the item is a real second cancel.
+  assert.equal(partialItemNoted(partialNoteLine('2026-11-23', 1, 'Acme Desk Lamp', 25), 'Acme Desk Lamp', true), false);
+  assert.equal(partialItemNoted(partialNoteLine('2026-11-23', 1, 'Acme Desk Lamp', 25), 'Acme Desk Lamp'), true);
+});
+
+test('same item name: brand, colour, size and filler words are set aside; most of the shorter name must match', () => {
+  // One shared brand or colour word is not the same item.
+  assert.equal(sameItemName('Apple Watch SE 40mm', 'Apple AirPods Pro 2'), false);
+  assert.equal(sameItemName('Acme Kettle Black', 'Zephyr Desk Fan Black'), false);
+  assert.equal(sameItemName('Acme Kettle Black', 'Acme Desk Fan Black'), false);
+  assert.equal(sameItemName('Acme Desk Lamp', 'Acme Desk Fan'), false, 'the brand is no match');
+  assert.equal(sameItemName('Acme Lamp Midnight Black', 'Acme Fan Midnight Black'), false, 'colours are no match');
+  assert.equal(sameItemName('Acme Lamp, Large, 12 inch', 'Acme Fan, Large, 12 inch'), false, 'sizes are no match');
+  assert.equal(sameItemName('Acme Lamp 2qt 1500w', 'Acme Fan 2qt 1500w'), false, 'measures are no match');
+  // Word order, sizes, counts and the deal label's filler don't matter.
+  assert.equal(sameItemName('Acme Electric Kettle 2qt', 'Acme 2qt Kettle, Electric'), true);
+  assert.equal(sameItemName('Acme Kettle deal', 'Acme Kettle 2qt (x2)'), true);
+  // A name left with nothing distinctive can't be told apart: not the same.
+  assert.equal(sameItemName('Apple', 'Apple Watch'), false);
+  assert.equal(sameItemName('Acme Black', 'Acme White'), false);
+  // Only one distinctive word of three shared: not the same.
+  assert.equal(sameItemName('Acme Desk Lamp Shade', 'Acme Floor Lamp Base'), false);
+  // No name to compare.
+  assert.equal(sameItemName('Walmart order item (x2)', 'Acme Kettle'), null);
+  assert.equal(sameItemName(null, 'Acme Kettle'), null);
+});
+
+test('a single open return is marked only by a refund naming the same item', () => {
+  const e = { messageId: '<refund-9@example.com>', amount: 25, item: 'Apple AirPods Pro 2' };
+  const mark = (id: number) => ({ kind: 'mark', id, notes: refundKey(e.messageId) });
+  assert.deepEqual(planReturnRefund(e, [ret({ id: 2, itemName: 'Apple Watch SE 40mm' })]), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund({ ...e, item: 'Zephyr Desk Fan Black' }, [ret({ id: 2, itemName: 'Acme Kettle Black' })]), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund({ ...e, item: 'Acme 2qt Kettle, Electric' }, [ret({ id: 2, itemName: 'Acme Electric Kettle 2qt' })]), mark(2));
+});
+
+test('an open return and a refunded return with no amount: held, never marked (the email may be that refund\'s)', () => {
+  const e = { messageId: '<refund-10@example.com>', amount: 25, item: 'Acme Desk Lamp' };
+  const open = ret({ id: 2, itemName: 'Acme Desk Lamp' });
+  assert.deepEqual(planReturnRefund(e, [ret({ id: 1, status: 'refunded', itemName: 'Acme Desk Lamp' }), open], 2), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund(e, [ret({ id: 1, status: 'refunded', refundAmount: 30, itemName: 'Acme Desk Lamp' }), open], 2),
+    { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
+});
+
 test('refund note text: tracker ids and the amount only', () => {
   const t = refundNoteText([{ orderId: 7, amount: 24.5, created: true }, { orderId: 8, amount: 5, created: false }]);
   assert.equal(t, 'Walmart return refund of $24.50 recorded as a new return for order #7.\nWalmart return refund of $5.00 marked on the open return for order #8.');
@@ -264,12 +312,12 @@ test('no double refund, no lost refund: a refunded return with this amount and a
 
 test('the open return picked must not name another item', () => {
   const e = { messageId: '<refund-3@example.com>', amount: 25, item: 'Acme Kettle 2qt (x2)' };
-  // The deal label and Walmart's product title share a word: the same item.
+  // The deal label and Walmart's product title match once brand, size and count are set aside: the same item.
   assert.deepEqual(planReturnRefund(e, [ret({ id: 2, itemName: 'Acme Kettle deal' })]), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
   // No word in common: another item. A person decides.
   assert.deepEqual(planReturnRefund(e, [ret({ id: 2, itemName: 'Zephyr Desk Fan' })]), { kind: 'hold' });
   assert.deepEqual(planReturnRefund(e, [ret({ id: 3, refundAmount: 25, itemName: 'Zephyr Desk Fan' }), ret({ id: 4, refundAmount: 10 })]), { kind: 'hold' });
-  // A name of generic words and counts only can't be compared, so it never clashes; two names sharing only those do.
+  // A name of filler words and counts only can't be compared, so it never blocks the mark; two names with other words are compared.
   assert.deepEqual(planReturnRefund({ ...e, item: 'Walmart order item (x2)' }, [ret({ id: 2, itemName: 'Acme Kettle' })]), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
   assert.deepEqual(planReturnRefund({ ...e, item: 'Walmart item 128 (x12)' }, [ret({ id: 2, itemName: 'Acme Kettle' })]), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
   assert.deepEqual(planReturnRefund({ ...e, item: 'The Deal Pack 2' }, [ret({ id: 2, itemName: 'The Fan Pack 2' })]), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
