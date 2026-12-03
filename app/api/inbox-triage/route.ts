@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
       if (row.status !== 'failed') return bad('Only a failed row can be retried');
       await prisma.inboxTriage.update({
         where: { id },
-        data: { status: 'retry', jobId: null, error: null, category: null, recommend: null, reason: null, ingestKind: null, fields: null, ruleFromDomain: null, ruleSubject: null },
+        data: { status: 'retry', jobId: null, error: null, category: null, recommend: null, reason: null, ingestKind: null, fields: null, answeredBy: null, ruleFromDomain: null, ruleSubject: null },
       });
       return Response.json({ ok: true });
     }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { promptJobsEnv, submitPromptJob, getPromptJob } from './promptJobs.ts';
+import { promptJobsEnv, submitPromptJob, getPromptJob, answeredBy } from './promptJobs.ts';
 
 const env = { url: 'http://queue.example.com:8080/', token: 'tok-123' };
 const req = { app: 'resell', ref: 'triage:abc', system: 'Be brief.', text: 'SECRET BODY', json: true as const, max_tokens: 600 };
@@ -37,7 +37,7 @@ test('get reads the job and maps its fields', async () => {
   const job = await getPromptJob(env, 'job-1', fetchFn);
   assert.equal(calls[0].url, 'http://queue.example.com:8080/api/prompt-jobs/job-1');
   assert.equal((calls[0].init.headers as Record<string, string>).Authorization, 'Bearer tok-123');
-  assert.deepEqual(job, { id: 'job-1', status: 'done', lane: 'fast', model: 'local-1', result: { category: 'other' }, error: null });
+  assert.deepEqual(job, { id: 'job-1', status: 'done', lane: 'fast', model: 'local-1', result: { category: 'other' }, error: null, escalated: false, escalation: null });
 });
 
 test('get maps a failed job and an unknown status', async () => {
@@ -78,4 +78,44 @@ test('promptJobsEnv is null unless both env vars are set', () => {
     if (saved.url === undefined) delete process.env.DIGEST_QUEUE_URL; else process.env.DIGEST_QUEUE_URL = saved.url;
     if (saved.token === undefined) delete process.env.QUEUE_PROMPT_TOKEN; else process.env.QUEUE_PROMPT_TOKEN = saved.token;
   }
+});
+
+const fb = { ...req, fallback: 'paid' as const, required: ['category', 'recommend', 'reason'], escalate_if: { key: 'recommend', in: ['review'] } };
+
+test('submit carries the fallback fields in the body', async () => {
+  const { fetchFn, calls } = stub(202, { id: 'job-1', status: 'pending' });
+  await submitPromptJob(env, fb, fetchFn);
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), fb);
+});
+
+test('a 403 paid_not_allowed resubmits once without the fallback fields', async () => {
+  const calls: Record<string, unknown>[] = [];
+  const fetchFn = (async (_u: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    calls.push(body);
+    return calls.length === 1 ? new Response(JSON.stringify({ error: 'paid_not_allowed' }), { status: 403 }) : new Response(JSON.stringify({ id: 'j2', status: 'pending' }), { status: 202 });
+  }) as typeof fetch;
+  assert.deepEqual(await submitPromptJob(env, fb, fetchFn), { id: 'j2', status: 'pending' });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], req);
+});
+
+test('a second 403 or a different 403 is not retried further', async () => {
+  const a = stub(403, { error: 'paid_not_allowed' });
+  await assert.rejects(submitPromptJob(env, fb, a.fetchFn), { status: 403 });
+  assert.equal(a.calls.length, 2);
+  const b = stub(403, { error: 'bad_token' });
+  await assert.rejects(submitPromptJob(env, fb, b.fetchFn), { status: 403 });
+  assert.equal(b.calls.length, 1);
+});
+
+test('get reads escalated/escalation and tolerates them missing', async () => {
+  const used = await getPromptJob(env, 'j', stub(200, { id: 'j', status: 'done', lane: 'anthropic', model: 'claude-sonnet-5-5', result: {}, escalated: true, escalation: 'used' }).fetchFn);
+  assert.equal(used.escalated, true);
+  assert.equal(used.escalation, 'used');
+  assert.equal(answeredBy(used), 'paid');
+  const old = await getPromptJob(env, 'j', stub(200, { id: 'j', status: 'done', result: {} }).fetchFn);
+  assert.equal(old.escalated, false);
+  assert.equal(old.escalation, null);
+  assert.equal(answeredBy(old), 'local');
 });
