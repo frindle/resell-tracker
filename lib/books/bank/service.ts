@@ -762,7 +762,7 @@ async function postAfterChange(userId: number) {
  */
 export async function applyMatchAction(userId: number, txnId: number, act: MatchAction, ledger?: LedgerDeps) {
   return exclusive(userId, async () => {
-    const t = await prisma.bankTransaction.findFirst({ where: { id: txnId, userId }, include: { account: { select: { id: true, creditCardId: true, ledgerAccountId: true } } } });
+    const t = await prisma.bankTransaction.findFirst({ where: { id: txnId, userId }, include: { account: { select: { id: true, creditCardId: true, last4: true, ledgerAccountId: true } } } });
     if (!t) throw new HttpError(404, 'not found');
     const abs = Math.abs(t.amountCents);
     const open = (x: { matchStatus: string }) => x.matchStatus === 'unmatched' || x.matchStatus === 'suggested';

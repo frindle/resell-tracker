@@ -46,6 +46,8 @@ export type DigestCounts = {
   /** Inbox triage: ignore = auto-dismissed that day, ingest = auto-queued for a parser that day, review = all still undecided. found is their sum (lib/inboxTriage.ts). */
   /** BG payout watcher (lib/bgPayoutWatch.ts): alert lines (start "ALERT ") and routine notes. */
   payout?: { lines: string[]; notes?: string[]; alert: boolean };
+  /** Bank-link audit (lib/books/bank/audit.ts): open unexplained charges and other problems, counts only. Nothing is said when both are 0. */
+  bankAudit?: { unexplained: number; problems: number };
   triage?: { found: number; ignore: number; ingest: number; review: number };
 };
 
@@ -86,6 +88,9 @@ export function buildDigestLines(c: DigestCounts): { lines: string[]; needsYou: 
   for (const l of c.actions ? buildActionLines(c.actions) : []) (l.startsWith(ALERT_PREFIX) ? alerts : reviewLines).push(l);
   if (c.pastShipBy > 0) alerts.push(`${ALERT_PREFIX}${plural(c.pastShipBy, 'order')} past the ship-by date with no tracking.`);
   alerts.push(...(c.payout?.lines ?? []));
+  if (c.bankAudit && (c.bankAudit.unexplained > 0 || c.bankAudit.problems > 0)) {
+    alerts.push(`${ALERT_PREFIX}Bank audit: ${plural(c.bankAudit.unexplained, 'unexplained charge')}, ${plural(c.bankAudit.problems, 'link problem')}.`);
+  }
   const triage = c.triage ? triageDigestLine(c.triage) : null;
 
   // Routine parts, in the order they matter, packed into at most two lines (review lines count as routine).
