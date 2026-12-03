@@ -4,6 +4,7 @@ import { resetRanges, type ResetItem, type ResetOrder } from './resetLines.ts';
 import { watchLines, parseWatchState } from './bgPayoutWatch.ts';
 import { gated } from './primaryFlag.ts';
 import { classifyActionOrders, ACTION_WINDOW_DAYS, type ActionGroups, type ActionOrder, type ActionDelivery } from './orderActions.ts';
+import { auditCountsFor } from './books/bank/auditLoad.ts';
 import { openDepositShortfalls } from './books/payoutReview.ts';
 import { loadDeliveryVsReceived } from './deliveryVsReceivedDb';
 import { OPEN_RETURN_STATUSES } from './returnStatus.ts';
@@ -163,12 +164,14 @@ export async function runDigestLines(now: Date = new Date()): Promise<void> {
     const actions = await actionGroupsFor(now, ownerId).catch(e => { console.warn('[digest-lines] action query failed:', String(e).slice(0, 160)); return undefined; });
     // BG payout watcher lines, from the state the payout step saved; a failed read costs only these lines.
     const payout = await payoutDigestLines(now).catch(() => undefined);
+    // Bank-link audit counts for the owner; a failed audit costs only its line.
+    const bankAudit = ownerId == null ? undefined : await auditCountsFor(ownerId).then(c => ({ unexplained: c.unexplained, problems: c.problems })).catch(e => { console.warn('[digest-lines] bank audit failed:', String(e).slice(0, 160)); return undefined; });
     for (const back of daysToPost(now)) {
       const { day, start, end } = dayWindow(now, back);
       const counts = await countsFor(start, end, now, ownerId);
       // A failed reset query costs the reset lines, not the day's counts.
       const orders = await resetOrdersFor(day, ownerId).catch(e => { console.warn('[digest-lines] reset query failed:', String(e).slice(0, 160)); return null; });
-      const { lines, needsYou } = buildDigestLines({ ...counts, ...(payout ? { payout } : {}), ...(orders ? { resets: { day, orders } } : {}), ...(actions ? { actions } : {}) });
+      const { lines, needsYou } = buildDigestLines({ ...counts, ...(payout ? { payout } : {}), ...(bankAudit ? { bankAudit } : {}), ...(orders ? { resets: { day, orders } } : {}), ...(actions ? { actions } : {}) });
       const r = await postDigestLines(day, lines, needsYou);
       if (r.result === 'failed') console.warn(`[digest-lines] ${day} not sent: ${r.status ?? 'no response'} ${r.error ?? ''}`.trim());
       if (r.result === 'skipped') break; // queue lacks the route or its key; try again next tick

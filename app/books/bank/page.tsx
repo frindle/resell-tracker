@@ -9,6 +9,7 @@ import Shortfalls from './Shortfalls';
 import Payees from './Payees';
 import Merchants, { type MerchantGroup } from './Merchants';
 import RowActions from './RowActions';
+import NeedsLook from './NeedsLook';
 import Review from './Review';
 import DarkbloomCostForm from './DarkbloomCostForm';
 import TxnStatus from './TxnStatus';
@@ -230,6 +231,7 @@ export default function BankPage() {
       </div>
 
       <AmazonPayments onChanged={load} />
+      <NeedsLook onChanged={load} />
 
       <div className="flex gap-3 text-sm border-b border-gray-800 pb-1">
         <button className={tab === 'txns' ? 'text-white' : 'text-gray-500'} onClick={() => setTab('txns')}>Transactions</button>
