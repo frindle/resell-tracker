@@ -226,3 +226,11 @@ test('DIGEST_LINK_BASE adds link fields only when it is a bare http(s) origin', 
   }
   assert.deepEqual(digestLinkFields('http://h//'), {});
 });
+
+test('the bank audit adds one alert line with counts only, and nothing when both are 0', () => {
+  assert.deepEqual(buildDigestLines({ ...none, bankAudit: { unexplained: 0, problems: 0 } }), { lines: ['No new orders.'], needsYou: false });
+  const { lines, needsYou } = buildDigestLines({ ...none, bankAudit: { unexplained: 2, problems: 1 } });
+  assert.equal(lines.filter(l => l.includes('Bank audit')).length, 1);
+  assert.ok(lines.includes('ALERT Bank audit: 2 unexplained charges, 1 link problem.'));
+  assert.equal(needsYou, true);
+});
