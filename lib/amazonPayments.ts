@@ -18,7 +18,10 @@ export type PaymentsParse = { rows: PaymentRow[]; reason: PaymentsReason | null;
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const ORDER_RE = /\b(\d{3}-\d{7}-\d{7})\b/g;
 const DATE_RE = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:,\s*(\d{4}))?\b/g;
-const CARD_RE = /ending\s+in\s+(\d{4})\b|\*{2,}\s*(\d{4})\b/gi;
+// "Visa ending in 1234", "ending in ****1234", "Visa ****1234", "Visa x1234", "Visa •••• 1234"; a text copy keeps these as typed.
+const CARD_RE = /ending\s+in\s*[*•·x.…]{0,8}\s*(\d{4})\b|(?:[*•·]\s*){2,}(\d{4})\b/gi;
+// A copied row of a payment that is not on a card ("Gift Card" / "Amazon Gift Card Balance" on its own line) ends the row before it.
+const NONCARD_RE = /^[ \t]*(?:Amazon\s+)?Gift\s+Card(?:\s+Balance)?[ \t]*$/gim;
 const AMOUNT_RE = /([+\-−])?\s*\$\s*([\d,]+\.\d{2})/;
 
 const CHECKPOINT_RE = /enter the characters you see|type the characters you see|not a robot|are you a human|i am human|verify you(?:'|’)re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|validatecaptcha/i;
@@ -64,7 +67,8 @@ export function paymentsBlock(text: string, html = ''): 'checkpoint' | 'sign-in'
 export function parseAmazonPayments(page: string, now: Date = new Date()): PaymentsParse {
   // A tag name followed by a space, "/" or ">": bounded per "<", so a page of "<a<a<a..." stays linear.
   const isHtml = /<\/?[a-z][a-z0-9]*[\s/>]/i.test(page);
-  const text = isHtml ? htmlToText(page) : page;
+  // A select-all copy: CRLF line ends and no-break spaces.
+  const text = isHtml ? htmlToText(page) : page.replace(/\r\n?/g, '\n').replace(/[\u00a0\u2007\u202f]/g, ' ');
   const block = paymentsBlock(text, isHtml ? page : '');
   if (block) return { rows: [], reason: block, skipped: 0 };
 
@@ -74,7 +78,7 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
     // A heading is a line that is only the date.
     const ls = text.lastIndexOf('\n', m.index!) + 1;
     const le = text.indexOf('\n', m.index!); const line = text.slice(ls, le < 0 ? text.length : le).trim();
-    if (line.replace(/[,.]/g, '') !== m[0].replace(/[,.]/g, '').trim()) continue;
+    if (line.replace(/^(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?\.?,?\s+/i, '').replace(/[,.]/g, '') !== m[0].replace(/[,.]/g, '').trim()) continue;
     heads.push({ at: ls, end: m.index! + m[0].length, iso: dateIso(m[1], Number(m[2]), m[3] ? Number(m[3]) : null, now) });
   }
   const rows: PaymentRow[] = [];
@@ -82,11 +86,14 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
   let skipped = 0, misordered = false;
   heads.forEach((h, i) => {
     const sec = text.slice(h.end, i + 1 < heads.length ? heads[i + 1].at : text.length);
-    const starts = [...sec.matchAll(CARD_RE)];
+    const cardStarts = [...sec.matchAll(CARD_RE)];
+    // Cut points: every card marker, plus non-card payment lines (their text belongs to no row we keep).
+    const starts = [...cardStarts, ...sec.matchAll(NONCARD_RE)].sort((a, b) => a.index! - b.index!);
     // Rows are cut at each card. If an order number or an amount sits before the day's first card, the page puts those
     // fields ahead of the card, and every cut would pair one row's card and amount with the next row's order.
     if (starts.length && (new RegExp(ORDER_RE.source).test(sec.slice(0, starts[0].index!)) || AMOUNT_RE.test(sec.slice(0, starts[0].index!)))) misordered = true;
     starts.forEach((c, j) => {
+      if (c[1] == null && c[2] == null) return; // a non-card cut
       const seg = sec.slice(c.index!, j + 1 < starts.length ? starts[j + 1].index! : sec.length);
       const orders = [...new Set([...seg.matchAll(ORDER_RE)].map(o => o[1]))];
       const amt = seg.match(AMOUNT_RE);
@@ -95,7 +102,7 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
       if (!(cents > 0)) { skipped++; return; }
       const row: PaymentRow = {
         orderNumber: orders[0], chargedAt: h.iso, amountCents: cents, cardLast4: c[1] ?? c[2],
-        status: /refund/i.test(seg) ? 'refunded' : 'charged',
+        status: /refund/i.test(seg) || amt[1] === '+' ? 'refunded' : 'charged',
       };
       const key = [row.orderNumber, row.chargedAt, row.amountCents, row.cardLast4, row.status].join('|');
       if (seen.has(key)) return; // the same row twice (matches the table's unique key)

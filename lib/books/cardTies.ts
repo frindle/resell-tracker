@@ -1,0 +1,73 @@
+// Learned card-to-account ties. A tracker card with no bank account of its own (an additional, virtual or replacement
+// number) is paid by account A when the user confirmed at least MIN_LINKS order_charge links putting its orders onto A's
+// rows and never onto another account. Pure and deterministic; the database side is cardTiesLoad.ts.
+import type { CardLastFours } from './match.ts';
+
+export const MIN_LINKS = 2;
+export const TIES_SETTING = 'bank_card_ties';
+
+/** One user-confirmed order_charge link: an order on `cardId` linked to a bank row of `accountId`. */
+export type TieLink = { cardId: number; accountId: number };
+export type Tie = { cardId: number; accountId: number; links: number; source: 'learned' | 'manual' };
+/** Owner overrides: `remove` hides a learned tie for a card; `add` forces a card onto an account. */
+export type TieOverrides = { remove: number[]; add: { cardId: number; accountId: number }[] };
+
+/** Cards that already have a bank account of their own; they are never tied. */
+export function learnTies(links: readonly TieLink[], ownCardIds: ReadonlySet<number>): Tie[] {
+  const per = new Map<number, Map<number, number>>(); // card -> account -> links
+  for (const l of links) {
+    if (ownCardIds.has(l.cardId)) continue;
+    const m = per.get(l.cardId) ?? per.set(l.cardId, new Map()).get(l.cardId)!;
+    m.set(l.accountId, (m.get(l.accountId) ?? 0) + 1);
+  }
+  const out: Tie[] = [];
+  for (const [cardId, m] of per) {
+    if (m.size !== 1) continue; // confirmed links on two accounts: not one card account
+    const [accountId, n] = [...m][0];
+    if (n >= MIN_LINKS) out.push({ cardId, accountId, links: n, source: 'learned' });
+  }
+  return out.sort((a, b) => a.cardId - b.cardId);
+}
+
+export function parseOverrides(raw: string | null | undefined): TieOverrides {
+  try {
+    const j = JSON.parse(raw ?? '') as Partial<TieOverrides>;
+    const int = (x: unknown): x is number => Number.isInteger(x);
+    return {
+      remove: Array.isArray(j.remove) ? j.remove.filter(int) : [],
+      add: Array.isArray(j.add) ? j.add.filter(a => a && int(a.cardId) && int(a.accountId)).map(a => ({ cardId: a.cardId, accountId: a.accountId })) : [],
+    };
+  } catch { return { remove: [], add: [] }; }
+}
+
+/** Learned ties less the removed ones, then the by-hand ones (a by-hand tie replaces a learned one for its card). */
+export function effectiveTies(learned: readonly Tie[], o: TieOverrides, ownCardIds: ReadonlySet<number>): Tie[] {
+  const byCard = new Map<number, Tie>();
+  for (const t of learned) if (!o.remove.includes(t.cardId)) byCard.set(t.cardId, t);
+  for (const a of o.add) {
+    if (ownCardIds.has(a.cardId)) continue;
+    byCard.set(a.cardId, { cardId: a.cardId, accountId: a.accountId, links: byCard.get(a.cardId)?.accountId === a.accountId ? byCard.get(a.cardId)!.links : 0, source: 'manual' });
+  }
+  return [...byCard.values()].sort((a, b) => a.cardId - b.cardId);
+}
+
+/** The marker put in a card's last-4 set meaning "paid by this bank account" (match.ts sameCard reads it). */
+export const tieToken = (accountId: number) => `@acct:${accountId}`;
+
+/** CardLastFours for the order matchers: each tied card also counts as the tied account's card. Input is not changed. */
+export function withTies(lastFours: CardLastFours, ties: readonly Pick<Tie, 'cardId' | 'accountId'>[]): CardLastFours {
+  const out: CardLastFours = new Map([...lastFours].map(([k, v]) => [k, new Set(v)]));
+  for (const t of ties) (out.get(t.cardId) ?? out.set(t.cardId, new Set()).get(t.cardId)!).add(tieToken(t.accountId));
+  return out;
+}
+
+/** Last4s a bank account stands for: its own, its card's, and those of every card tied to it. */
+export function accountLast4s(
+  a: { id: number; last4: string | null; creditCardId: number | null }, lastFours: CardLastFours, ties: readonly Pick<Tie, 'cardId' | 'accountId'>[],
+): string[] {
+  const s = new Set<string>();
+  if (a.last4) s.add(a.last4);
+  if (a.creditCardId != null) for (const x of lastFours.get(a.creditCardId) ?? []) s.add(x);
+  for (const t of ties) if (t.accountId === a.id) for (const x of lastFours.get(t.cardId) ?? []) if (/^\d{4}$/.test(x)) s.add(x);
+  return [...s];
+}

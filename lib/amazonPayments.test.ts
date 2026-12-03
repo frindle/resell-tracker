@@ -83,3 +83,34 @@ test('plain text works as well as HTML, and an empty list says no-rows', () => {
   assert.equal(p.rows[0].amountCents, 1234);
   assert.equal(parseAmazonPayments('<html><body>Your Payments</body></html>', NOW).reason, 'no-rows');
 });
+
+// A select-all copy of the page is plain text, one field per line.
+const COPY = [
+  'Your Payments', 'Transactions', 'Page 1 of 2', '', 'Monday, November 23, 2026',
+  'Amazon Visa ending in 1111', '-$40.00', 'AMZN Mktp US', 'Order # 111-0000000-0000001',
+  'Amazon Gift Card Balance', '-$5.00', 'Order # 111-0000000-0000009',
+  'Visa ending in ****2222', '+$15.00', 'Refund: Order #111-0000000-0000004',
+  'November 22, 2026', 'Mastercard ending in 3333', '-$1,200.00', 'Order #111-0000000-0000002', 'Next page',
+].join('\r\n');
+
+test('plain text copy: weekday heading, CRLF, spaced order number, gift card row, masked card, refund', () => {
+  const p = parseAmazonPayments(COPY, NOW);
+  assert.equal(p.reason, null);
+  assert.deepEqual(p.rows, [
+    { orderNumber: '111-0000000-0000001', chargedAt: '2026-11-23', amountCents: 4000, cardLast4: '1111', status: 'charged' },
+    { orderNumber: '111-0000000-0000004', chargedAt: '2026-11-23', amountCents: 1500, cardLast4: '2222', status: 'refunded' },
+    { orderNumber: '111-0000000-0000002', chargedAt: '2026-11-22', amountCents: 120000, cardLast4: '3333', status: 'charged' },
+  ]);
+});
+
+test('a refund shown only by a plus sign is a refund; no-break spaces are tolerated', () => {
+  const p = parseAmazonPayments('November 23, 2026\nVisa\u00a0ending\u00a0in 1111\n+$9.00\nOrder #111-0000000-0000007', NOW);
+  assert.deepEqual(p.rows.map(r => [r.status, r.amountCents]), [['refunded', 900]]);
+});
+
+test('pasting page 2 after page 1 gives rows whose keys add up and repeat-paste adds nothing', () => {
+  const key = (r: { orderNumber: string; chargedAt: string; amountCents: number; cardLast4: string; status: string }) => [r.orderNumber, r.chargedAt, r.amountCents, r.cardLast4, r.status].join('|');
+  const p1 = parseAmazonPayments('November 23, 2026\nVisa ending in 1111\n-$4.00\nOrder #111-0000000-0000001', NOW).rows;
+  const p2 = parseAmazonPayments('November 22, 2026\nVisa ending in 1111\n-$5.00\nOrder #111-0000000-0000002', NOW).rows;
+  assert.equal(new Set([...p1, ...p2, ...p1].map(key)).size, 2);
+});

@@ -3,6 +3,7 @@
 import { prisma } from '../../db';
 import { matchAmazonCharges, unusedCharges } from '../../amazonPaymentMatch.ts';
 import type { MatchTxn, MatchAccount, CardLastFours } from '../match.ts';
+import { accountLast4s, type Tie } from '../cardTies.ts';
 
 export type AmazonPick = { txnId: number; orderId: number; amountCents: number };
 
@@ -12,7 +13,7 @@ export type AmazonPick = { txnId: number; orderId: number; amountCents: number }
  * coveredOrders: orders whose charges are all linked already; they get nothing more.
  */
 export async function amazonPaymentPicks(
-  userId: number, txns: readonly MatchTxn[], accounts: readonly MatchAccount[], lastFours: CardLastFours, coveredOrders: ReadonlySet<number>,
+  userId: number, txns: readonly MatchTxn[], accounts: readonly MatchAccount[], lastFours: CardLastFours, coveredOrders: ReadonlySet<number>, ties: readonly Tie[] = [],
 ): Promise<AmazonPick[]> {
   if (!txns.length) return [];
   const charges = await prisma.amazonCharge.findMany({ where: { userId, status: 'charged' } });
@@ -35,7 +36,7 @@ export async function amazonPaymentPicks(
   const last4sOf = (accountId: number): string[] => {
     const a = acctById.get(accountId);
     if (!a) return [];
-    return [...new Set([...(a.last4 ? [a.last4] : []), ...(a.creditCardId != null ? [...(lastFours.get(a.creditCardId) ?? [])] : [])])];
+    return accountLast4s(a, lastFours, ties); // its own and its card's, plus those of cards tied to it (lib/books/cardTies.ts)
   };
   const bank = txns.map(t => ({ id: t.id, postedDate: t.postedDate, amountCents: t.amountCents, description: t.description, last4s: last4sOf(t.accountId) }));
   const byId = new Map(usable.map(c => [c.id, c]));

@@ -39,6 +39,8 @@ import { loadPayoutOrders, loadGroupPayments } from './payoutOrders.ts';
 import { learnAlias, loadAliases, listAliases, setAlias } from './payouts.ts';
 import { shortNote, parseShort } from '../payoutReview.ts';
 import type { BankAcctIn, BankTxnIn, FeedError } from './types.ts';
+import { loadTies } from '../cardTiesLoad.ts';
+import { withTies } from '../cardTies.ts';
 
 const REQ_LOG_KEY = 'bank.simplefin.requests';
 
@@ -359,7 +361,10 @@ async function runMatchingInner(userId: number) {
     costIsTotal: costIsChargeTotal(o.platform, o.sourceUrl),
     linkedCents: personalLinked.get(o.id) ?? 0,
   }));
-  const lastFours: CardLastFours = new Map(cards.map(c => [c.id, new Set([...(c.last4 ? [c.last4] : []), ...c.lastFours.map(l => l.last4)])]));
+  const plainLastFours: CardLastFours = new Map(cards.map(c => [c.id, new Set([...(c.last4 ? [c.last4] : []), ...c.lastFours.map(l => l.last4)])]));
+  // Cards with no account of their own that the owner's confirmed links show are paid by one account (lib/books/cardTies.ts).
+  const ties = await loadTies(userId);
+  const lastFours = withTies(plainLastFours, ties);
   const taken = new Set(orders.filter(orderCovered).map(o => o.id));
   // Receipt photos' TOTALs on open resell orders (photo OCR, lib/receiptParse.ts): a charge of a whole receipt is split.
   const receipts = await loadReceiptTotals(userId, new Set(orders.filter(o => !o.cancelled && !taken.has(o.id)).map(o => o.id)));
@@ -575,7 +580,7 @@ async function runMatchingInner(userId: number) {
   // later, unique both ways, links to that order. Only open rows are considered, so a manual link is never overwritten.
   try {
     const open = txns.filter(t => !ruled.has(t.id) && !noRule.has(t.id));
-    for (const p of await amazonPaymentPicks(userId, open, accts as MatchAccount[], lastFours, taken)) {
+    for (const p of await amazonPaymentPicks(userId, open, accts as MatchAccount[], plainLastFours, taken, ties)) {
       const t = hitTxn.get(p.txnId);
       if (!t || ruled.has(t.id)) continue;
       try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_charge', refId: p.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:amazon_payment'); sug.delete(t.id); ruled.add(t.id); } catch { /* stays suggested */ }

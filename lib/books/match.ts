@@ -262,7 +262,8 @@ export function costIsChargeTotal(platform: string, sourceUrl: string | null | u
 }
 
 function sameCard(a: MatchAccount, cardId: number, cardLastFours: CardLastFours): boolean {
-  return a.creditCardId === cardId || (a.last4 != null && (cardLastFours.get(cardId)?.has(a.last4) ?? false));
+  // "@acct:<id>" is a learned tie: the card has no account of its own and this account pays it (lib/books/cardTies.ts).
+  return a.creditCardId === cardId || (a.last4 != null && (cardLastFours.get(cardId)?.has(a.last4) ?? false)) || (cardLastFours.get(cardId)?.has(`@acct:${a.id}`) ?? false);
 }
 
 /** What is still to be charged for this order: its expected amount less the charges already linked to it. */
