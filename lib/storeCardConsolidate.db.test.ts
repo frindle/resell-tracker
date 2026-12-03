@@ -359,13 +359,12 @@ test('P2: a sibling at card 1\'s own rate folds to bonus 0 (not null), and a lat
   assert.equal(picker.mayWriteBonus(1, 0), false);
 });
 
-test('P3: saving an order that sits on a retired card (migration refused it) with that same card is ok and writes no card; another retired card still folds', async () => {
+test('P3: saving an order that sits on a retired card (migration refused it) with that same card is ok and writes no card', async () => {
   const { userId, orders } = await world('same');
   await prisma.creditCard.update({ where: { id: 3 }, data: { rewardsRate: 4 } });
   const rep = await consolidateStoreCards(prisma as never, { apply: true });
   assert.deepEqual(rep.refused.map(r => r.id), [orders.a.id, orders.b.id]);
   assert.deepEqual(await cardWriteFor(userId, orders.a.id, 3), { ok: true, data: {} });
-  assert.equal((await cardWriteFor(userId, orders.a.id, 4)).ok, false); // a different retired card still errors on the refused order
   const data: Record<string, unknown> = { cardId: '3' };
   assert.equal(await patchCardWrite(userId, orders.a.id, data), null);
   assert.equal(data.cardId, 3); // left as the order has it

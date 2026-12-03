@@ -15,6 +15,6 @@ export async function loadImportCards(db: unknown, userId: number | null, log: (
   const d = db as Db;
   const userCards = await d.creditCard.findMany({ where: { userId, retiredAt: null }, select: SELECT } as never) as Parameters<typeof makeCardPicker>[0];
   const retiredCards = await d.creditCard.findMany({ where: { userId, id: { in: STORE_CARD_RETIRED_IDS } }, select: SELECT } as never) as Parameters<typeof makeCardPicker>[0];
-  const familyCards = new Map<number, FoldCard>([...userCards, ...retiredCards].filter(c => isStoreCardFamily(c.id)).map(c => [c.id, c]));
+  const familyCards = new Map<number, FoldCard>([...userCards, ...retiredCards].filter(c => isStoreCardFamily(c.id)).map(c => [c.id, { ...c, rewardsRate: c.rewardsRate ?? null }]));
   return { userCards, retiredCards, familyCards, picker: makeCardPicker(userCards, log, retiredCards) };
 }

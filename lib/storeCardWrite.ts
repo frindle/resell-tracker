@@ -10,16 +10,17 @@ export const isRetiredStoreCard = (id: number | null | undefined) => id != null 
 export async function cardWriteFor(userId: number | null, orderId: number, cardId: number | null, orderDate?: Date):
   Promise<{ ok: true; data: { cardId?: number | null; noRushBonusPercent?: number | null; delayedShipping?: true } } | { ok: false; error: string }> {
   if (!isRetiredStoreCard(cardId)) return { ok: true, data: { cardId } };
-  // Saving an order that already sits on this retired card (the migration refused it) keeps it as it is: no card write.
-  const current = await prisma.order.findFirst({ where: { id: orderId, userId }, select: { cardId: true } });
-  if (current?.cardId === cardId) return { ok: true, data: {} };
   const [order, cards] = await Promise.all([
     prisma.order.findFirst({ where: { id: orderId, userId }, select: { orderDate: true, cost: true, shippingCost: true, insuranceCost: true, noRushBonusPercent: true, delayedShipping: true } }),
     prisma.creditCard.findMany({ where: { userId, id: { in: [STORE_CARD_ID, ...STORE_CARD_RETIRED_IDS] } }, select: { id: true, rewardsRate: true, excludeShippingFromCashback: true, rateHistory: { select: { effectiveFrom: true, rewardsRate: true, basePointsPerDollar: true } } } }),
   ]);
   if (!order) return { ok: false, error: 'order not found' };
   const f = foldStoreOrder({ ...order, orderDate: orderDate ?? order.orderDate, cardId: cardId! }, new Map(cards.map(c => [c.id, c])));
-  return f.ok ? { ok: true, data: f.data } : { ok: false, error: 'This card record has been merged into the Amazon Store Card.' };
+  if (f.ok) return { ok: true, data: f.data };
+  // An order the migration refused stays on its retired card: saving it with that same card is not an error, and writes no card.
+  const current = await prisma.order.findFirst({ where: { id: orderId, userId }, select: { cardId: true } });
+  if (current?.cardId === cardId) return { ok: true, data: {} };
+  return { ok: false, error: 'This card record has been merged into the Amazon Store Card.' };
 }
 
 const RETIRED_MSG = 'This card record has been merged into the Amazon Store Card.';
