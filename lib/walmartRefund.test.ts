@@ -310,7 +310,7 @@ test('second refund: same amount on an order with more units than refunded retur
   assert.deepEqual(planReturnRefund({ ...e, amount: 30 }, [a], 1, 25), { kind: 'hold' });
 });
 
-test('second refund: the same amount is a duplicate only when the refunds recorded and this one exceed the order cost', () => {
+test('second refund: the same amount is a duplicate only when the refunds recorded and this one exceed the order cost by more than a dollar', () => {
   const e = { messageId: '<refund-7@example.com>', amount: 25, item: 'Acme Desk Lamp' };
   // Two $25 refunds on one 2-unit return of a $50 order: both real. Held, never deleted.
   const both = ret({ id: 1, status: 'refunded', refundAmount: 25, quantity: 2 });
@@ -318,8 +318,12 @@ test('second refund: the same amount is a duplicate only when the refunds record
   // An unlinked $50 order (one unit) with a $25 refund recorded: a second $25 may be real.
   const one = ret({ id: 1, status: 'refunded', refundAmount: 25, quantity: 1 });
   assert.deepEqual(planReturnRefund(e, [one], 1, 50), { kind: 'hold' });
-  assert.deepEqual(planReturnRefund(e, [one], 1, 49.99), { kind: 'duplicate' }, '$50 recorded on a $49.99 order: the same refund again');
-  assert.deepEqual(planReturnRefund(e, [one], 1, 49.996), { kind: 'hold' }, 'under half a cent over is not over');
+  assert.deepEqual(planReturnRefund(e, [one], 1, 48.99), { kind: 'duplicate' }, '$50 recorded on a $48.99 order: the same refund again');
+  assert.deepEqual(planReturnRefund(e, [one], 1, 49), { kind: 'hold' }, 'a dollar over is not more than a dollar over');
+  assert.deepEqual(planReturnRefund(e, [one], 1, 49.99), { kind: 'hold' }, 'a cent over may be tax rounding on a real refund');
+  // Tax rounded per unit: two real $25.01 refunds on a $50.01 order. The second is held, never deleted.
+  const taxed = ret({ id: 1, status: 'refunded', refundAmount: 25.01, quantity: 1 });
+  assert.deepEqual(planReturnRefund({ ...e, amount: 25.01 }, [taxed], 1, 50.01), { kind: 'hold' });
   // Past the cost but not every unit refunded: still held.
   assert.deepEqual(planReturnRefund(e, [one], 2, 40), { kind: 'hold' });
   // No cost to go on: never a duplicate.

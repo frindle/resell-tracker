@@ -550,6 +550,19 @@ test('7 two $25 refund emails in one poll on an unlinked $50 order: the first is
   assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).returnedCost, 25);
 });
 
+test('7 two real $25.01 refunds on a $50.01 order (tax rounded per unit) in one poll: the second is held, never deleted', async () => {
+  await mode(false);
+  const { o, number } = await refundOrder({ cost: 50.01 });
+  const r = await deliverTogether([refundMail(number, RETURN_TEXT(25.01)), refundMail(number, RETURN_TEXT(25.01))]);
+  assert.deepEqual((await returnsOf(o.id)).map(x => [x.status, x.refundAmount]), [['refunded', 25.01]]);
+  assert.deepEqual([...r.stillInInbox].sort(), [false, true], 'a cent past the cost is not a duplicate: it stays for a person');
+  // And the same again from the inbox on the next poll is still held, not deleted.
+  const again = await deliverTogether([]);
+  assert.deepEqual(r.ids.map(id => inbox.has(id)).sort(), [false, true]);
+  assert.equal(again.ids.length, 0);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).returnedCost, 25.01);
+});
+
 test('7 a refund email on an order whose return was rejected is held: no new row for the clamp to drop', async () => {
   await mode(false);
   const { o, number } = await refundOrder({ cost: 25 });

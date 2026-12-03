@@ -499,6 +499,10 @@ export function sameItemName(a: string | null | undefined, b: string | null | un
  * Only a one-unit order with no return (a cancelled one aside) opens a refunded one: a created return is one unit, and
  * a rejected return still holds its units, so a new row would not be counted.
  */
+/** Dollars (costs and refunds are dollar amounts) a same-amount refund must put the order past its cost before it is a duplicate:
+ *  tax rounded per unit can put real refunds a few cents over the cost, and a real refund must never be deleted. */
+export const DUPLICATE_OVER_COST_MARGIN = 1.0;
+
 export function planReturnRefund(r: Pick<RefundEmail, 'messageId' | 'amount'> & { item?: string }, returns: readonly RefundableReturn[], units = 1, cost: number | null = null): ReturnRefundPlan {
   const key = refundKey(r.messageId);
   if (returns.some(x => x.externalKey === key || x.notes?.includes(key))) return { kind: 'noop' };
@@ -517,10 +521,10 @@ export function planReturnRefund(r: Pick<RefundEmail, 'messageId' | 'amount'> & 
   }
   if (!refunded.length) return units === 1 && returns.every(x => x.status === 'cancelled') ? { kind: 'create' } : { kind: 'hold' };
   // A duplicate only when the same amount is already recorded AND the refunded returns cover every unit AND the money recorded
-  // plus this would be more than the order cost: otherwise it may be a real second refund, which is held, never deleted.
+  // plus this would be more than a dollar past the order cost: otherwise it may be a real second refund, held, never deleted.
   const covered = refunded.reduce((n, x) => n + (x.quantity ?? 1), 0) >= units;
   const recorded = refunded.reduce((n, x) => n + (x.refundAmount ?? 0), 0);
-  const overCost = cost != null && cost > 0 && recorded + r.amount > cost + 0.005;
+  const overCost = cost != null && cost > 0 && recorded + r.amount > cost + DUPLICATE_OVER_COST_MARGIN;
   return covered && overCost && refunded.some(sameAmount) ? { kind: 'duplicate' } : { kind: 'hold' };
 }
 
