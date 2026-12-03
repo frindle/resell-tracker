@@ -6,7 +6,8 @@ import { orderDay } from '../../formatOrderDate.ts';
 import { PrismaStore } from '../prismaStore.ts';
 import { applyDesired, type ReconcileResult } from '../reconcile.ts';
 import { desiredBankEntries, accountRef, type BankAcctForBooks } from '../bankPostings.ts';
-import { reconcileMonth, recOk, type RecResult, type RecPurchase, type RecTransferLeg } from '../bankReconcile.ts';
+import { reconcileMonth, recOk, type RecResult, type RecPurchase, type RecTransferLeg, type RecCancelled } from '../bankReconcile.ts';
+import { CANCEL_REFUND_KINDS, returnOrderIds } from './cancelRefundLoad.ts';
 import { lastDayOfMonth } from '../dates.ts';
 import { cents } from '../money.ts';
 import { checkDueForMonth } from './closed.ts';
@@ -24,7 +25,7 @@ export async function reconcileBankRows(userId: number, goLive: string, now: Dat
   const [rows, accounts, orders] = await Promise.all([
     prisma.bankTransaction.findMany({ where: { userId, id: { in: [...new Set([...txnIds, ...partnerIds])] } } }),
     prisma.bankAccount.findMany({ where: { userId }, select: { id: true, creditCardId: true, ledgerAccountId: true } }),
-    prisma.order.findMany({ where: { userId, id: { in: [...new Set(links.filter(l => l.kind === 'order_charge').map(l => l.refId))] } }, select: { id: true, orderDate: true } }),
+    prisma.order.findMany({ where: { userId, id: { in: [...new Set(links.filter(l => l.kind === 'order_charge' || l.kind === 'order_cancel_refund').map(l => l.refId))] } }, select: { id: true, orderDate: true } }),
   ]);
   const desired = desiredBankEntries({
     rows: rows.map(r => ({ id: r.id, accountId: r.bankAccountId, postedDate: r.postedDate, amountCents: r.amountCents, pending: r.pending, description: r.description })),
@@ -81,6 +82,23 @@ export async function reconcileGrid(userId: number, month: string, goLive: strin
         if (p && r) p.charges.push({ postedDate: r.postedDate, cents: l.amountCents });
       }
     }
+    const cancelled: RecCancelled[] = [];
+    if (a.creditCardId != null) {
+      // Refunds count from every account on the same card (the matcher links them that way), and as any credit link to the order:
+      // order_cancel_refund, darkbloom_cost_refund, or an old order_refund (its refId is a return of the order).
+      const sibs = accts.filter(x => x.creditCardId === a.creditCardId).map(x => x.id);
+      const sibRows = new Map((await prisma.bankTransaction.findMany({ where: { userId, bankAccountId: { in: sibs } }, select: { id: true, postedDate: true } })).map(r => [r.id, r]));
+      const credits = await prisma.bankMatch.findMany({ where: { userId, txnId: { in: [...sibRows.keys()] }, kind: { in: [...CANCEL_REFUND_KINDS, 'order_refund'] } } });
+      const retOrder = await returnOrderIds(userId, [...new Set(links.filter(l => l.kind === 'order_charge').map(l => l.refId))]);
+      const refundsOf = credits.map(l => ({ orderId: l.kind === 'order_refund' ? retOrder.get(l.refId) : l.refId, postedDate: sibRows.get(l.txnId)?.postedDate, cents: l.amountCents }));
+      const ids = [...new Set([...links.filter(l => l.kind === 'order_charge').map(l => l.refId), ...refundsOf.flatMap(r => r.orderId != null ? [r.orderId] : [])])];
+      const orders = ids.length ? await prisma.order.findMany({ where: { userId, id: { in: ids }, cancelled: true }, select: { id: true, orderDate: true } }) : [];
+      for (const o of orders) {
+        const charges = links.filter(l => l.kind === 'order_charge' && l.refId === o.id).flatMap(l => { const r = rowById.get(l.txnId); return r ? [{ postedDate: r.postedDate, cents: l.amountCents }] : []; });
+        const refunds = refundsOf.filter(r => r.orderId === o.id && r.postedDate != null).map(r => ({ postedDate: r.postedDate!, cents: r.cents }));
+        cancelled.push({ orderId: o.id, day: orderDay(o.orderDate), charges, refunds });
+      }
+    }
     const transfers: RecTransferLeg[] = [];
     if (posting) {
       for (const l of links) {
@@ -94,7 +112,7 @@ export async function reconcileGrid(userId: number, month: string, goLive: strin
       accountId: a.id, month, monthEnd, goLive,
       statements: a.balances.map(b => ({ date: b.date, balanceCents: b.balanceCents, source: b.source })),
       rows: rows.map(r => ({ id: r.id, postedDate: r.postedDate, amountCents: r.amountCents, pending: r.pending, matchStatus: r.matchStatus, description: r.description })),
-      booksCents, purchases, transfers,
+      booksCents, purchases, transfers, cancelled,
     });
     const openRows = rec.items.filter(i => i.kind === 'open_row').length;
     out.push({ ...rec, accountName: label(a), kind: a.kind, openRows });

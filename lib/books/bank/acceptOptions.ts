@@ -7,6 +7,7 @@ export type Suggestion =
   | { kind: 'receipt_split'; orderId: number; orderCents: number; personalCents: number; certain: boolean; from: 'total' | 'warehouse' }
   | { kind: 'refund'; returns: { returnId: number; orderId: number; partial?: boolean }[] }
   | { kind: 'pair'; txnId: number }
+  | { kind: 'cancel_refund'; orders: { orderId: number; darkbloom: boolean }[] }
   | { kind: 'cashback'; portal: boolean; options: { aggregate: boolean; partial?: boolean; units: { orderId: number; cents: number }[] }[] }
   | { kind: 'deposit'; buyerId: number | null; aliased: boolean; options: { how: string; parts: { orderId: number; cents: number }[]; totalCents: number; shortfallCents: number; bonusCents?: number }[] }
   /** A charge that names another order than the one its amount fits: nothing to accept (no buttons). */
@@ -71,6 +72,10 @@ export function acceptOptions(sg: Suggestion | null | undefined, fmt: (cents: nu
       return sg.returns.length > 1
         ? sg.returns.map(r => ({ key: `r${r.returnId}`, label: `Accept return #${r.returnId}`, body: { action: 'accept', returnId: r.returnId } }))
         : [{ key: 'one', label: `Accept return #${sg.returns[0].returnId}`, body: plain }];
+    case 'cancel_refund':
+      return sg.orders.length > 1
+        ? sg.orders.map(o => ({ key: `o${o.orderId}`, label: `Accept refund of cancelled #${o.orderId}`, body: { action: 'accept', orderId: o.orderId } }))
+        : [{ key: 'one', label: `Accept refund of cancelled #${sg.orders[0].orderId}`, body: plain }];
     case 'cashback':
       // A suggestion can carry no options (the one-to-one pass gave its payment to another deposit): nothing to accept.
       if (!sg.options?.length) return [];

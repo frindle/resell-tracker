@@ -10,9 +10,10 @@ type Aging = { buyerId: number | null; buyer: string | null; totalCents: number;
 type Known = Brief & { saleCents: number; shortCents: number };
 type Dbm = { months: { month: string; earnedCents: number; receivedCents: number; pieces: number; owedCents: number }[]; balanceCents: number };
 type Uncharged = { rows: { orderId: number; orderNumber: string | null; orderDate: string; cardName: string; item: string | null; expectedCents: number; chargedCents: number; status: 'none' | 'short' }[]; unlinked: number };
+type CancelledNoRefund = { orderId: number; orderNumber: string | null; platform: string; chargedCents: number; lastChargeDate: string; daysSince: number; darkbloom: boolean };
 type BfmrEmail = { day: string; emailCents: number; trackerCents: number; diffCents: number; orders: { orderId: number; emailCents: number | null; trackerCents: number | null }[] };
 type PaidCheck = { orderId: number; orderNumber: string | null; platform: string | null; item: string | null; buyer: string | null; trackerCents: number | null; groupCents: number; diffCents: number; payments: { group: string | null; paidDay: string; cents: number }[] };
-type Data = { bfmrEmail: BfmrEmail[]; paidCheck: PaidCheck[]; deposits: Deposit[]; aging: Aging[]; agingPreFeed: Aging[]; known: Known[]; uncharged: Uncharged; darkbloom: Dbm };
+type Data = { bfmrEmail: BfmrEmail[]; paidCheck: PaidCheck[]; deposits: Deposit[]; aging: Aging[]; agingPreFeed: Aging[]; known: Known[]; uncharged: Uncharged; cancelledNoRefund: CancelledNoRefund[]; darkbloom: Dbm };
 
 /** The Shortfalls tab: deposits that paid less than the orders were owed, orders waiting too long, known short payouts, Darkbloom. */
 export default function Shortfalls({ onChanged }: { onChanged: () => void }) {
@@ -87,6 +88,17 @@ export default function Shortfalls({ onChanged }: { onChanged: () => void }) {
             <Link key="o" href={`/orders/${u.orderId}`} className="text-blue-400">{u.orderNumber ? `#${u.orderNumber}` : `#${u.orderId}`}</Link>,
             u.orderDate, u.cardName, u.item ?? '-', money(u.expectedCents), money(u.chargedCents),
             <span key="s" className="text-amber-300">{u.status === 'none' ? 'No charge' : 'Short'}</span>,
+          ])} />
+        )}
+      </div>
+
+      <div className="space-y-2">
+        <h2 className="text-sm font-medium text-white">Cancelled but charged, no refund yet</h2>
+        <p className="text-xs text-gray-500">Cancelled orders whose card charge you linked, with no refund credit linked 10 or more days after the charge. Link the credit when it arrives (the matcher offers it on the same card, from the same merchant, for the same amount); until then the card statement is ahead of the books by this amount.</p>
+        {d.cancelledNoRefund.length === 0 ? <div className="text-xs text-gray-500">None.</div> : (
+          <Table head={['Order', 'Last charge', 'Days', 'Charged']} rows={d.cancelledNoRefund.map(c => [
+            <Link key="o" href={`/orders/${c.orderId}`} className="text-blue-400">{c.orderNumber ? `#${c.orderNumber}` : `#${c.orderId}`}</Link>,
+            c.lastChargeDate, String(c.daysSince), <span key="a" className="text-amber-300">{money(c.chargedCents)}{c.darkbloom ? ' (Darkbloom)' : ''}</span>,
           ])} />
         )}
       </div>
