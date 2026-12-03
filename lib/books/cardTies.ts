@@ -57,6 +57,24 @@ export function effectiveTies(learned: readonly Tie[], o: TieOverrides, ownCardI
   return [...byCard.values()].sort((a, b) => a.cardId - b.cardId);
 }
 
+/** What the card-ties route returns: the ties in force, and each removed learned tie with the account it was learned on. */
+export type TieView = { ties: Tie[]; removed: { cardId: number; accountId: number }[] };
+
+/** The accounts table shows the ties block under an account with a card or a last 4, a tie, or a removed tie to restore. */
+export function tieBlockShown(a: { id: number; creditCardId: number | null; last4: string | null }, v: TieView): boolean {
+  return a.creditCardId != null || !!a.last4 || v.ties.some(t => t.accountId === a.id) || v.removed.some(r => r.accountId === a.id);
+}
+
+/** Under one account: its ties, the cards it can take by hand, and the removed ties learned on it whose card is still free. */
+export function tiesUnder<C extends { id: number }>(accountId: number, v: TieView, cards: readonly C[], ownCardIds: ReadonlySet<number>) {
+  const taken = new Set(v.ties.map(t => t.cardId));
+  return {
+    mine: v.ties.filter(t => t.accountId === accountId),
+    addable: cards.filter(c => !ownCardIds.has(c.id) && !taken.has(c.id)),
+    restorable: v.removed.filter(r => r.accountId === accountId && !taken.has(r.cardId)).map(r => r.cardId),
+  };
+}
+
 /** The marker put in a card's last-4 set meaning "paid by this bank account" (match.ts sameCard reads it). */
 export const tieToken = (accountId: number) => `@acct:${accountId}`;
 

@@ -1,6 +1,6 @@
 // Database side of the learned card-to-account ties (pure part: cardTies.ts).
 import { prisma, getSetting, upsertSetting } from '../db';
-import { learnTies, effectiveTies, parseOverrides, linkCardOk, TIES_SETTING, type Tie, type TieOverrides } from './cardTies.ts';
+import { learnTies, effectiveTies, parseOverrides, linkCardOk, TIES_SETTING, type Tie, type TieOverrides, type TieView } from './cardTies.ts';
 
 export async function loadOverrides(userId: number): Promise<TieOverrides> {
   return parseOverrides((await getSetting(userId, TIES_SETTING))?.value);
@@ -28,6 +28,12 @@ export async function loadLearned(userId: number): Promise<{ learned: Tie[]; own
 export async function loadTies(userId: number): Promise<Tie[]> {
   const [{ learned, ownCardIds }, o] = await Promise.all([loadLearned(userId), loadOverrides(userId)]);
   return effectiveTies(learned, o, ownCardIds);
+}
+
+/** The card-ties route's view: the ties in force and the removed learned ones, each with the account it was learned on. */
+export async function loadTieView(userId: number): Promise<TieView> {
+  const [{ learned, ownCardIds }, o] = await Promise.all([loadLearned(userId), loadOverrides(userId)]);
+  return { ties: effectiveTies(learned, o, ownCardIds), removed: learned.filter(t => o.remove.includes(t.cardId)).map(t => ({ cardId: t.cardId, accountId: t.accountId })) };
 }
 
 /** The manual link guard for one order on one bank account: loads the account's last 4, the ties and the order card's last-4 set. */

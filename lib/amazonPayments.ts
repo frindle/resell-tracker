@@ -13,7 +13,7 @@ export type PaymentRow = { orderNumber: string; chargedAt: string; amountCents: 
  * layout: an order number or amount comes before the first card of a day, so rows would pair the wrong fields (nothing kept).
  */
 export type PaymentsReason = 'checkpoint' | 'sign-in' | 'no-rows' | 'layout';
-export type PaymentsParse = { rows: PaymentRow[]; reason: PaymentsReason | null; skipped: number; unsigned: number };
+export type PaymentsParse = { rows: PaymentRow[]; reason: PaymentsReason | null; skipped: number; unsigned: number; unreadCard: number };
 
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 // Physical orders (111-1234567-1234567) and digital ones (D01-1234567-1234567).
@@ -64,7 +64,8 @@ export function paymentsBlock(text: string, html = ''): 'checkpoint' | 'sign-in'
 /**
  * Rows from the page. Under each date heading, a row starts at its card marker and runs to the next one; it needs exactly
  * one order number, an amount and the card. A row naming several orders (one charge for many) cannot be attributed to
- * one order, so it is counted in `skipped`; an amount with no sign (and no "Refund") is counted in `unsigned`. "Refund" in the row text makes it a refund; the amount is stored positive.
+ * one order, so it is counted in `skipped`; an amount with no sign (and no "Refund") is counted in `unsigned`; a day with
+ * an order or amount but no card marker (a card shown as "Mastercard 2222") is counted in `unreadCard`, one per order. "Refund" in the row text makes it a refund; the amount is stored positive.
  */
 export function parseAmazonPayments(page: string, now: Date = new Date()): PaymentsParse {
   // A tag name followed by a space, "/" or ">": bounded per "<", so a page of "<a<a<a..." stays linear.
@@ -72,7 +73,7 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
   // A select-all copy: CRLF line ends and no-break spaces.
   const text = isHtml ? htmlToText(page) : page.replace(/\r\n?/g, '\n').replace(/[\u00a0\u2007\u202f]/g, ' ');
   const block = paymentsBlock(text, isHtml ? page : '');
-  if (block) return { rows: [], reason: block, skipped: 0, unsigned: 0 };
+  if (block) return { rows: [], reason: block, skipped: 0, unsigned: 0, unreadCard: 0 };
 
   // Split into sections at each date heading.
   const heads: { at: number; end: number; iso: string | null }[] = [];
@@ -85,7 +86,7 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
   }
   const rows: PaymentRow[] = [];
   const seen = new Set<string>();
-  let skipped = 0, unsigned = 0, misordered = false;
+  let skipped = 0, unsigned = 0, unreadCard = 0, misordered = false;
   heads.forEach((h, i) => {
     const sec = text.slice(h.end, i + 1 < heads.length ? heads[i + 1].at : text.length);
     const cardStarts = [...sec.matchAll(CARD_RE)];
@@ -94,6 +95,11 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
     // Rows are cut at each card. If an order number or an amount sits before the day's first card, the page puts those
     // fields ahead of the card, and every cut would pair one row's card and amount with the next row's order.
     if (starts.length && (new RegExp(ORDER_RE.source).test(sec.slice(0, starts[0].index!)) || AMOUNT_RE.test(sec.slice(0, starts[0].index!)))) misordered = true;
+    // No card marker and no non-card line all day: its orders and amounts belong to a card we cannot read. Counted, not lost.
+    if (!starts.length) {
+      const n = new Set([...sec.matchAll(ORDER_RE)].map(o => o[1])).size;
+      if (n || AMOUNT_RE.test(sec)) unreadCard += Math.max(n, 1);
+    }
     starts.forEach((c, j) => {
       if (c[1] == null && c[2] == null) return; // a non-card cut
       const seg = sec.slice(c.index!, j + 1 < starts.length ? starts[j + 1].index! : sec.length);
@@ -118,6 +124,6 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
       seen.add(key); rows.push(row);
     });
   });
-  if (misordered) return { rows: [], reason: 'layout', skipped: skipped + unsigned + rows.length, unsigned: 0 }; // a misread layout: nothing is kept, so a sign is not the issue
-  return { rows, reason: rows.length ? null : 'no-rows', skipped, unsigned };
+  if (misordered) return { rows: [], reason: 'layout', skipped: skipped + unsigned + unreadCard + rows.length, unsigned: 0, unreadCard: 0 }; // a misread layout: nothing is kept, so a sign or a card is not the issue
+  return { rows, reason: rows.length ? null : 'no-rows', skipped, unsigned, unreadCard };
 }

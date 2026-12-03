@@ -13,6 +13,7 @@ execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 
 
 const { prisma } = await import('../../db.ts');
 const svc = await import('./service.ts');
+const { recordPaymentsPage } = await import('../../amazonPaymentsCapture.ts');
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -72,4 +73,43 @@ test('a same-amount digital (D01) charge on the same card keeps a tracked order 
   await prisma.amazonCharge.create({ data: c('D01-0000000-0000001') }); // digital order, not a tracked order
   await svc.runMatching(userId);
   assert.equal(await prisma.bankMatch.count({ where: { userId, txnId: row.id, matchedBy: 'auto:amazon_payment' } }), 0); // two charges fit: ambiguous
+});
+
+// An Amazon order paid in full by a hand link, a spare stored charge of another amount on it, an open order, and a bank row
+// that fits only the spare charge. Returns how many links that row got.
+async function spareChargeLinks(name: string, orderHasCard: boolean): Promise<number> {
+  const userId = (await prisma.user.create({ data: { name } })).id;
+  const card = await prisma.creditCard.create({ data: { userId, name: 'Fake card', last4: '1111' } });
+  const acct = await prisma.bankAccount.create({ data: { userId, provider: 'ofx', providerAccountId: `ofx:${name}`, name: 'Card', last4: '1111', creditCardId: card.id } });
+  const mk = (n: string, cost: number) => prisma.order.create({ data: { userId, platform: 'Amazon', orderNumber: n, orderDate: new Date('2026-11-18T20:00:00Z'), cost, cardId: orderHasCard ? card.id : null } });
+  const paid = await mk('111-0000000-0000021', 25);
+  await mk('111-0000000-0000022', 50); // open, so the pass has an order to link
+  let k = 0;
+  const row = (cents: number) => prisma.bankTransaction.create({ data: { userId, bankAccountId: acct.id, providerTxnId: `${name}${++k}`, source: 'ofx', postedDate: '2026-11-21', amountCents: cents, description: 'AMAZON MKTPLACE PMTS' } });
+  const hand = await row(-2500);
+  await prisma.bankMatch.create({ data: { userId, txnId: hand.id, kind: 'order_charge', refId: paid.id, amountCents: 2500, matchedBy: 'user' } });
+  await prisma.bankTransaction.update({ where: { id: hand.id }, data: { matchStatus: 'matched' } });
+  const spare = await row(-1000);
+  const c = (orderNumber: string, amountCents: number) => ({ userId, orderNumber, chargedAt: '2026-11-20', amountCents, cardLast4: '1111', status: 'charged' });
+  await prisma.amazonCharge.createMany({ data: [c('111-0000000-0000021', 2500), c('111-0000000-0000021', 1000), c('111-0000000-0000022', 5000)] });
+  await svc.runMatching(userId);
+  return prisma.bankMatch.count({ where: { userId, txnId: spare.id } });
+}
+
+test('an order paid in full gets no second link from a spare stored charge', async () => {
+  assert.equal(await spareChargeLinks('amzpay-covered', true), 0);
+});
+
+test('an order with no card that is paid in full counts as covered: a spare charge does not link to it', async () => {
+  assert.equal(await spareChargeLinks('amzpay-covered-nocard', false), 0);
+});
+
+test('a pasted page reports unsigned and unread-card rows, with rows stored and with none', async () => {
+  const userId = (await prisma.user.create({ data: { name: 'amzpay-capture' } })).id;
+  const now = new Date('2026-12-01T12:00:00Z');
+  const good = 'November 20, 2026\nVisa ending in 1111\n-$40.00\nOrder #111-0000000-0000031\n';
+  const unsigned = 'November 21, 2026\nVisa ending in 1111\n$9.00\nOrder #111-0000000-0000032\n';
+  const unread = 'November 22, 2026\nMastercard 2222\n-$25.00\nOrder #111-0000000-0000033\n';
+  assert.deepEqual(await recordPaymentsPage(userId, good + unsigned + unread, now), { rows: 1, added: 1, skipped: 0, unsigned: 1, unreadCard: 1, reason: null });
+  assert.deepEqual(await recordPaymentsPage(userId, unsigned + unread, now), { rows: 0, added: 0, skipped: 0, unsigned: 1, unreadCard: 1, reason: 'no-rows' });
 });

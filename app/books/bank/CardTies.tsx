@@ -2,10 +2,10 @@
 
 import { useState } from 'react';
 import { api } from '../ui';
+import { tiesUnder, type TieView } from '@/lib/books/cardTies';
 
-export type CardTie = { cardId: number; accountId: number; links: number; source: 'learned' | 'manual' };
 export type TieCard = { id: number; name: string; last4: string | null };
-export type TieData = { ties: CardTie[]; removed: { cardId: number; accountId: number }[] };
+export type TieData = TieView;
 
 /** Under an account: "Also pays for: <cards> (learned from N links)", with remove, restore and add by hand. */
 export default function CardTies({ accountId, data, cards, ownCardIds, onChanged }: {
@@ -18,10 +18,7 @@ export default function CardTies({ accountId, data, cards, ownCardIds, onChanged
     const r = await api<{ error?: string }>('/api/books/bank/card-ties', 'POST', body);
     setMsg(r.ok ? '' : `Failed: ${r.data.error}`); onChanged();
   };
-  const mine = data.ties.filter(t => t.accountId === accountId);
-  const taken = new Set(data.ties.map(t => t.cardId));
-  const addable = cards.filter(c => !ownCardIds.has(c.id) && !taken.has(c.id));
-  const restorable = data.removed.filter(r => r.accountId === accountId && !taken.has(r.cardId)).map(r => r.cardId);
+  const { mine, addable, restorable } = tiesUnder(accountId, data, cards, ownCardIds);
   if (!mine.length && !addable.length && !restorable.length) return null;
   return (
     <div className="text-xs text-gray-400">

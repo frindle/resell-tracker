@@ -1,7 +1,7 @@
 // Learned card-to-account ties and their effect on the matchers. Invented ids, numbers and amounts only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { learnTies, effectiveTies, parseOverrides, withTies, accountLast4s, applyTieAction, linkCardOk } from './cardTies.ts';
+import { learnTies, effectiveTies, parseOverrides, withTies, accountLast4s, applyTieAction, linkCardOk, tieBlockShown, tiesUnder } from './cardTies.ts';
 import { suggestCharges, type MatchAccount, type MatchOrder, type MatchTxn, type CardLastFours } from './match.ts';
 import { matchAmazonCharges } from '../amazonPaymentMatch.ts';
 
@@ -125,4 +125,16 @@ test('a manual link on a tied card is allowed; on another card of a card-bearing
   assert.equal(linkCardOk({ id: 6, creditCardId: 1 }, 1, []), true);
   assert.equal(linkCardOk({ id: 6, creditCardId: null }, 4, []), true);
   assert.equal(linkCardOk({ id: 6, creditCardId: 1 }, null, []), true);
+});
+
+test('a removed tie on a bare account still shows under that account, and is offered for restore there only', () => {
+  const v = { ties: [], removed: [{ cardId: 3, accountId: 8 }] };
+  assert.equal(tieBlockShown({ id: 8, creditCardId: null, last4: null }, v), true); // no card, no last 4: shown for the restore
+  assert.equal(tieBlockShown({ id: 9, creditCardId: null, last4: null }, v), false);
+  const cards = [{ id: 3 }, { id: 4 }];
+  assert.deepEqual(tiesUnder(8, v, cards, none).restorable, [3]);
+  assert.deepEqual(tiesUnder(6, v, cards, none).restorable, []); // learned on account 8, not offered under 6
+  const retied = { ties: [{ cardId: 3, accountId: 6, links: 0, source: 'manual' as const }], removed: v.removed };
+  assert.deepEqual(tiesUnder(8, retied, cards, none).restorable, []); // tied by hand elsewhere: nothing to restore
+  assert.deepEqual(tiesUnder(6, retied, cards, new Set([4])), { mine: retied.ties, addable: [], restorable: [] });
 });

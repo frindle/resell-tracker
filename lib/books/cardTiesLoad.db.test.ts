@@ -12,7 +12,8 @@ process.env.DATABASE_URL = `file:${path.join(dir, 'test.db')}`;
 execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 'pipe' });
 
 const { prisma } = await import('../db.ts');
-const { loadLearned, orderCardOkForAccount } = await import('./cardTiesLoad.ts');
+const { loadLearned, orderCardOkForAccount, loadTieView, loadOverrides, saveOverrides } = await import('./cardTiesLoad.ts');
+const { applyTieAction, tieBlockShown, tiesUnder } = await import('./cardTies.ts');
 const svc = await import('./bank/service.ts');
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
@@ -65,4 +66,15 @@ test('manual link guard: the same last 4 on another card record is allowed; a di
   assert.equal(await prisma.bankMatch.count({ where: { txnId: t2.id } }), 2);
   await assert.rejects(svc.applyMatchAction(userId, t3.id, { action: 'link', orderId: oC.id }), /different card/);
   await assert.rejects(svc.applyMatchAction(userId, t3.id, { action: 'split', parts: [{ cents: 600, kind: 'order', orderId: oC.id }, { cents: 400, kind: 'personal' }] }), /different card/);
+});
+
+test('a learned tie removed from a bare account comes back in the route view with that account, and can be restored there', async () => {
+  const { userId, card, acct, order, row, link } = await setup('c'); // acct: no card, no last 4
+  for (let i = 0; i < 2; i++) await link((await row()).id, (await order(card.id)).id, 'user');
+  assert.deepEqual(await loadTieView(userId), { ties: [{ cardId: card.id, accountId: acct.id, links: 2, source: 'learned' }], removed: [] });
+  await saveOverrides(userId, applyTieAction(await loadOverrides(userId), 'remove', card.id));
+  const v = await loadTieView(userId);
+  assert.deepEqual(v, { ties: [], removed: [{ cardId: card.id, accountId: acct.id }] });
+  assert.equal(tieBlockShown({ id: acct.id, creditCardId: null, last4: null }, v), true);
+  assert.deepEqual(tiesUnder(acct.id, v, [card], new Set()).restorable, [card.id]);
 });

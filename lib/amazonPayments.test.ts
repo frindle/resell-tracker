@@ -46,23 +46,42 @@ test('a heading without a year is the latest such day not after now', () => {
 
 test('a checkpoint page gives no rows and the reason checkpoint, even with order text on it', () => {
   const html = page(`<h4>Enter the characters you see below</h4><div>Sorry, we just need to make sure you're not a robot.</div><div>November 20, 2026</div>${row('1111', '-$40.00', '111-0000000-0000001')}`);
-  assert.deepEqual(parseAmazonPayments(html, NOW), { rows: [], reason: 'checkpoint', skipped: 0, unsigned: 0 });
+  assert.deepEqual(parseAmazonPayments(html, NOW), { rows: [], reason: 'checkpoint', skipped: 0, unsigned: 0, unreadCard: 0 });
   assert.equal(parseAmazonPayments('<form action="/errors/validateCaptcha"></form>', NOW).reason, 'checkpoint');
 });
 
 test('a sign-in page gives no rows and the reason sign-in; the navbar form of a signed-in page does not', () => {
   const login = '<html><body><input id="ap_email" name="email"><input id="ap_password"></body></html>';
-  assert.deepEqual(parseAmazonPayments(login, NOW), { rows: [], reason: 'sign-in', skipped: 0, unsigned: 0 });
+  assert.deepEqual(parseAmazonPayments(login, NOW), { rows: [], reason: 'sign-in', skipped: 0, unsigned: 0, unreadCard: 0 });
   const ok = parseAmazonPayments(page(`<div>November 20, 2026</div>${row('1111', '-$40.00', '111-0000000-0000001')}`), NOW);
   assert.equal(ok.rows.length, 1);
 });
 
 test('order number or amount before the first card of a day: nothing is kept, reason layout', () => {
   const orderFirst = page(`<div>November 20, 2026</div><div>Order #111-0000000-0000001</div>${row('1111', '-$40.00', '111-0000000-0000002')}`);
-  assert.deepEqual(parseAmazonPayments(orderFirst, NOW), { rows: [], reason: 'layout', skipped: 1, unsigned: 0 });
+  assert.deepEqual(parseAmazonPayments(orderFirst, NOW), { rows: [], reason: 'layout', skipped: 1, unsigned: 0, unreadCard: 0 });
   const amountFirst = 'November 20, 2026\n-$40.00\nVisa ending in 1111\nOrder #111-0000000-0000001\n-$25.00\nVisa ending in 1111\nOrder #111-0000000-0000002\n';
   assert.equal(parseAmazonPayments(amountFirst, NOW).reason, 'layout');
   assert.equal(parseAmazonPayments(amountFirst, NOW).rows.length, 0);
+});
+
+test('a misread layout keeps nothing: unsigned and unread-card rows are counted in skipped, not under their own reasons', () => {
+  const t = 'November 20, 2026\nOrder #111-0000000-0000001\nVisa ending in 1111\n-$40.00\nOrder #111-0000000-0000002\n'
+    + 'November 21, 2026\nVisa ending in 1111\n$9.00\nOrder #111-0000000-0000003\n'
+    + 'November 22, 2026\nMastercard 2222\n-$25.00\nOrder #111-0000000-0000004\n';
+  assert.deepEqual(parseAmazonPayments(t, NOW), { rows: [], reason: 'layout', skipped: 3, unsigned: 0, unreadCard: 0 });
+});
+
+test('a day whose card line is not a card marker ("Mastercard 2222"): its order is counted in unreadCard, not lost', () => {
+  const p = parseAmazonPayments('November 20, 2026\nVisa ending in 1111\n-$40.00\nOrder #111-0000000-0000001\nNovember 19, 2026\nMastercard 2222\n-$25.00\nOrder #111-0000000-0000002\n', NOW);
+  assert.deepEqual(p.rows.map(r => r.orderNumber), ['111-0000000-0000001']);
+  assert.deepEqual([p.skipped, p.unsigned, p.unreadCard, p.reason], [0, 0, 1, null]);
+  // two such rows that day count two; a paste of only those says no-rows and still counts them
+  const q = parseAmazonPayments('November 19, 2026\nMastercard 2222\n-$25.00\nOrder #111-0000000-0000002\nMastercard 2222\n-$5.00\nOrder #111-0000000-0000003\n', NOW);
+  assert.deepEqual([q.rows.length, q.unreadCard, q.reason], [0, 2, 'no-rows']);
+  // an amount with no order still counts once; a gift-card-only day is not a card row and counts nothing
+  assert.equal(parseAmazonPayments('November 19, 2026\nMastercard 2222\n-$25.00\n', NOW).unreadCard, 1);
+  assert.equal(parseAmazonPayments('November 19, 2026\nGift Card Balance\n-$5.00\nOrder #111-0000000-0000003\n', NOW).unreadCard, 0);
 });
 
 test('entities decode once: &amp;#36; stays text, &#36; is a dollar sign', () => {

@@ -1,17 +1,14 @@
 import { NextRequest } from 'next/server';
 import { withBooks } from '@/lib/books/api';
 import { prisma } from '@/lib/db';
-import { effectiveTies, applyTieAction, type TieAction, type TieOverrides } from '@/lib/books/cardTies';
-import { loadLearned, loadOverrides, saveOverrides } from '@/lib/books/cardTiesLoad';
+import { applyTieAction, type TieAction, type TieOverrides } from '@/lib/books/cardTies';
+import { loadTieView, loadOverrides, saveOverrides } from '@/lib/books/cardTiesLoad';
 
 export const dynamic = 'force-dynamic';
 
 /** Cards that are also paid by a bank account: learned from confirmed links, less removed, plus those added by hand. */
 export async function GET() {
-  return withBooks(async userId => {
-    const [{ learned, ownCardIds }, o] = await Promise.all([loadLearned(userId), loadOverrides(userId)]);
-    return Response.json({ ties: effectiveTies(learned, o, ownCardIds), removed: learned.filter(t => o.remove.includes(t.cardId)).map(t => ({ cardId: t.cardId, accountId: t.accountId })) });
-  });
+  return withBooks(async userId => Response.json(await loadTieView(userId)));
 }
 
 /** `{ action: 'remove' | 'restore' | 'add' | 'unadd', cardId, accountId? }`. Removing hides a learned tie; add makes one by hand. */
