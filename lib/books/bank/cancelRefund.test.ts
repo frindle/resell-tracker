@@ -144,7 +144,7 @@ test('reconcile: only charges and refunds on or before the month end and on or a
   assert.deepEqual([r.items[0].kind, r.items[0].effectCents], ['refund_due', 5000]);
   // a charge or refund from before go-live is carried by the opening
   assert.equal(recCancelled({ cancelled: [canc({ day: '2026-01-05', charges: [{ postedDate: '2025-12-30', cents: 5000 }] })] }, 0).items.length, 0);
-  const ref = recCancelled({ cancelled: [canc({ day: '2026-01-05', charges: [{ postedDate: '2026-01-06', cents: 5000 }], refunds: [{ postedDate: '2025-12-31', cents: 5000 }] })] }, -5000);
+  const ref = recCancelled({ monthEnd: '2026-01-20', cancelled: [canc({ day: '2026-01-05', charges: [{ postedDate: '2026-01-06', cents: 5000 }], refunds: [{ postedDate: '2025-12-31', cents: 5000 }] })] }, -5000);
   assert.equal(ref.items[0].effectCents, 5000);
   // a cancelled order dated before go-live is never listed
   assert.equal(recCancelled({ cancelled: [canc({ day: '2025-12-20' })] }, 0).items.length, 0);
