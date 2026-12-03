@@ -313,7 +313,7 @@ async function importOrders(req: NextRequest) {
             skipAddressBlock: true,
             ignoredByRule: blockedPattern != null,
             blockedAddressPattern: blockedPattern,
-            ...(picker.bonusFor(r, resolvedCardId) != null ? { delayedShipping: true, noRushBonusPercent: picker.bonusFor(r, resolvedCardId) } : {}),
+            ...picker.bonusFields(r, resolvedCardId),
           },
         });
       })
@@ -409,7 +409,7 @@ async function importOrders(req: NextRequest) {
             // A cancelled order keeps its zeroed money (out of P&L) and gets no tracking; the real total goes into its notes.
             ...(existing.cancelled === true ? { ...cancelledOrderMoney(existing, r.cost), trackingNumbers: undefined } : {}),
             // A re-sync never rewrites an existing order's bonus: only a store-card order with the field still empty gets it.
-            ...(picker.mayWriteBonus(resolvedCardId, existing.noRushBonusPercent) && picker.bonusFor(r, resolvedCardId) != null ? { delayedShipping: true, noRushBonusPercent: picker.bonusFor(r, resolvedCardId) } : {}),
+            ...picker.bonusFields(r, resolvedCardId, existing),
           },
         });
       })

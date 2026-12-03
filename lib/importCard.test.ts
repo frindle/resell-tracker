@@ -45,3 +45,12 @@ test('before the retire, card 1 still wins over its siblings on the same last4',
   const p = makeCardPicker([card(1, 5), card(3, 6), card(4, 7), card(20, 8)]);
   assert.equal(p.resolveCardId({ ...row, paymentLast4: '4242', paymentRatePercent: 8, noRushBonusPercent: 3 }), 1);
 });
+
+test('bonusFields: a new store-card order takes the bonus with delayedShipping; a re-sync only fills an empty store-card field', () => {
+  const p = makeCardPicker([card(1, 5), card(9, 2, '1111')]);
+  const r = { ...row, paymentLast4: '4242', paymentRatePercent: 7, noRushBonusPercent: 2 };
+  assert.deepEqual(p.bonusFields(r, 1), { delayedShipping: true, noRushBonusPercent: 2 });
+  assert.deepEqual(p.bonusFields(r, 1, { noRushBonusPercent: null }), { delayedShipping: true, noRushBonusPercent: 2 });
+  assert.deepEqual(p.bonusFields(r, 1, { noRushBonusPercent: 1 }), {});
+  assert.deepEqual(p.bonusFields({ ...row, paymentLast4: '1111', paymentRatePercent: 5 }, 9, { noRushBonusPercent: null }), {});
+});

@@ -1,10 +1,9 @@
 'use client';
 
-import { stackedBonus } from '@/lib/storeCard';
+import { editedCashback } from '@/lib/storeCard';
 import { savePendingCards } from '@/lib/pendingCardSave';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { computeCashback } from '@/lib/cashback';
 import { ratesOn, dayKey, type RateEntry } from '@/lib/cardRates';
 import { orderPnl } from '@/lib/orderPnl';
 import { COSTCO_REWARD_DEFAULT_RATE, COSTCO_REWARD_RATE_KEY, costcoReward, isCostco, parseRewardRate } from '@/lib/costcoReward';
@@ -206,8 +205,8 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
     const cost = parseAmt(form.cost) - returnedCost;
     const shipping = parseAmt(form.shippingCost);
     const insurance = parseAmt(form.insuranceCost);
-    const bonusPercent = initialData?.delayedShipping ? stackedBonus(card.id, initialData?.noRushBonusPercent) : 0; // a retired sibling's rate already includes it
-    const cb = computeCashback(cost, shipping, insurance, rates.rewardsRate, card.excludeShippingFromCashback, bonusPercent);
+    // A retired store-card sibling's rate already includes the bonus (lib/storeCard.ts); every other card stacks it.
+    const cb = editedCashback({ cost, shipping, insurance, rate: rates.rewardsRate, excludeShipping: card.excludeShippingFromCashback, cardId: card.id, delayedShipping: !!initialData?.delayedShipping, noRushBonusPercent: initialData?.noRushBonusPercent });
     const cbStr = cb.toFixed(2);
     set('cashbackAmount', cbStr);
     if (initialData && Math.abs(cb - (initialData.cashbackAmount ?? 0)) > 0.01) {

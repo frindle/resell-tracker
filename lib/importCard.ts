@@ -56,5 +56,12 @@ export function makeCardPicker(cards: PickerCard[], log: (m: string) => void = (
     return cardId === STORE_CARD_ID && existingBonus == null;
   }
 
-  return { resolveCardId, bonusFor, cashbackFor, mayWriteBonus };
+  /** The order columns an import writes for the bonus: a new order takes the scraped or inferred one; a re-sync only fills an empty store-card field. */
+  function bonusFields(r: PickRow, cardId: number | null, existing?: { noRushBonusPercent: number | null }): { delayedShipping?: true; noRushBonusPercent?: number } {
+    const b = bonusFor(r, cardId);
+    if (b == null || (existing && !mayWriteBonus(cardId, existing.noRushBonusPercent))) return {};
+    return { delayedShipping: true, noRushBonusPercent: b };
+  }
+
+  return { resolveCardId, bonusFor, cashbackFor, mayWriteBonus, bonusFields };
 }
