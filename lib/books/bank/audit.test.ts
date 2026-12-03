@@ -198,3 +198,53 @@ test('a dismissal hides a finding only until its data changes; every finding off
   assert.notEqual(changed.fingerprint, f.fingerprint);
   assert.equal(applyDismissals([changed], new Map([[f.key, f.fingerprint]])).length, 1);
 });
+
+const twoRecords = (): Partial<AuditInput> => ({
+  accounts: [
+    { id: 1, name: 'Card one', last4: '1111', creditCardId: 1, ledgerAccountId: null, hidden: false },
+    { id: 2, name: 'Card two', last4: '2222', creditCardId: 2, ledgerAccountId: null, hidden: false },
+    { id: 3, name: 'Card one, other feed', last4: '1111', creditCardId: null, ledgerAccountId: null, hidden: false },
+  ],
+  cardLastFours: new Map([[1, new Set(['1111'])], [2, new Set(['2222'])], [3, new Set(['1111'])]]),
+  feedStart: new Map([[1, '2027-01-01'], [2, '2027-01-01'], [3, '2027-01-01']]),
+});
+
+test('cross card: another card record with the same last4 is the same card, a different last4 is still flagged', () => {
+  const o = order({ cardId: 3 }), t = matched(-10000, { accountId: 1 });
+  const l = [link(t.id, 'order_charge', o.id, 10000)];
+  assert.equal(of(auditLinks(base({ ...twoRecords(), txns: [t], orders: [o], links: l })), 'cross_card').length, 0);
+  const t2 = matched(-10000, { accountId: 2 });
+  assert.equal(of(auditLinks(base({ ...twoRecords(), txns: [t2], orders: [o], links: [link(t2.id, 'order_charge', o.id, 10000)] })), 'cross_card').length, 1);
+});
+
+test('an order a rule ignores is never listed as uncharged or offered a split', () => {
+  const o = order({ ignoredByRule: true });
+  assert.equal(of(auditLinks(base({ orders: [o] })), 'uncharged_imported').length, 0);
+  const a = txn({ amountCents: -6000 }), b = txn({ amountCents: -4000, postedDate: '2027-02-09' });
+  assert.equal(of(auditLinks(base({ txns: [a, b], orders: [o] })), 'split_charge').length, 0);
+});
+
+test('a small row does not fit an order that is already charged but for a few cents', () => {
+  const o = order({ cost: 100, subtotalAmount: 100, taxAmount: null }), t = matched(-9990, { postedDate: '2027-02-06' });
+  const small = txn({ amountCents: -500, postedDate: '2027-02-08' });
+  const fs = auditLinks(base({ txns: [t, small], orders: [o], links: [link(t.id, 'order_charge', o.id, 9990)] }));
+  assert.equal(of(fs, 'unexplained').length, 1);
+});
+
+test('three rows across two feeds of one card that add up to the order are a suggested split, not a miss', () => {
+  const o = order({ cost: 893.97, subtotalAmount: 893.97, taxAmount: 0 });
+  const a = txn({ amountCents: -29700 }), b = txn({ amountCents: -29997, accountId: 3, postedDate: '2027-02-08' }), c = txn({ amountCents: -29700, postedDate: '2027-02-09' });
+  const fs = auditLinks(base({ ...twoRecords(), txns: [a, b, c], orders: [o] }));
+  const f = of(fs, 'split_charge', 'rows');
+  assert.equal(f.length, 1);
+  assert.equal(f[0].txnIds.length, 3);
+  assert.equal(of(fs, 'uncharged_imported').length, 0);
+});
+
+test('an order whose only candidate is pending is waiting, not missing', () => {
+  const o = order(), p = txn({ amountCents: -10000, pending: true });
+  const fs = auditLinks(base({ txns: [p], orders: [o] }));
+  const u = of(fs, 'uncharged_imported');
+  assert.deepEqual(u.map(f => f.code), ['pending']);
+  assert.match(u[0].reason, /wait/);
+});

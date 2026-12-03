@@ -16,7 +16,7 @@ export type Severity = 'problem' | 'check';
 export type AuditTxn = { id: number; accountId: number; postedDate: string; amountCents: number; description: string; matchStatus: string; pending: boolean };
 export type AuditLink = { txnId: number; kind: string; refId: number; amountCents: number };
 export type AuditAccount = { id: number; name: string; last4: string | null; creditCardId: number | null; ledgerAccountId: number | null; hidden: boolean };
-export type AuditOrder = MatchOrder & { /** Units on the order (sum of its group lines); 0 when it has none. */ units: number; item?: string | null };
+export type AuditOrder = MatchOrder & { /** Kept out of the books by a rule (e.g. a Darkbloom purchase): never suggested a charge. */ ignoredByRule?: boolean; /** Units on the order (sum of its group lines); 0 when it has none. */ units: number; item?: string | null };
 export type AuditReturn = { id: number; orderId: number; status: string; refundCents: number };
 
 export type AuditInput = {
@@ -90,8 +90,10 @@ export function auditLinks(inp: AuditInput): Finding[] {
     chargedBy.set(l.refId, (chargedBy.get(l.refId) ?? 0) + l.amountCents);
     chargeRows.set(l.refId, (chargeRows.get(l.refId) ?? 0) + 1);
   }
-  const orders: AuditOrder[] = inp.orders.map(o => ({ ...o, linkedCents: chargedBy.get(o.id) ?? 0 }));
-  const orderById = new Map(orders.map(o => [o.id, o]));
+  const allOrders: AuditOrder[] = inp.orders.map(o => ({ ...o, linkedCents: chargedBy.get(o.id) ?? 0 }));
+  const orderById = new Map(allOrders.map(o => [o.id, o]));
+  // Suggestions and misses never involve an order a rule ignores.
+  const orders = allOrders.filter(o => !o.ignoredByRule);
   const refundedBy = new Map<number, number>(); // return id -> linked refund cents
   for (const l of inp.links) if (l.kind === 'order_refund') refundedBy.set(l.refId, (refundedBy.get(l.refId) ?? 0) + l.amountCents);
 
@@ -102,6 +104,11 @@ export function auditLinks(inp: AuditInput): Finding[] {
     return null;
   };
   const cardOfTxn = (t: AuditTxn) => cardOf(acctById.get(t.accountId));
+  // match.ts sameCard: the account's card link, or its last4 among the card's last fours. Card records sharing a last4 are one card here.
+  const onCard = (o: AuditOrder, accountId: number): boolean => {
+    const a = acctById.get(accountId);
+    return !!a && o.cardId != null && (a.creditCardId === o.cardId || (a.last4 != null && (cardLastFours.get(o.cardId)?.has(a.last4) ?? false)));
+  };
   const dayOf = (o: AuditOrder) => o.day ?? o.orderDate;
   const isOpen = (t: AuditTxn) => t.matchStatus === 'unmatched' || t.matchStatus === 'suggested';
   const tag = (o: AuditOrder) => `order #${o.id}`;
@@ -136,7 +143,9 @@ export function auditLinks(inp: AuditInput): Finding[] {
 
   const fits = (o: AuditOrder, amt: number): boolean => {
     const r = remainingChargeCents(o);
-    if (r.min <= 0) return false;
+    if (r.min <= FIT_TOL) return false;
+    // Part of the order is already charged: only the amount still unlinked can fit, with no tax allowance on top.
+    if ((o.linkedCents ?? 0) > 0) return Math.abs(amt - r.min) <= FIT_TOL;
     return r.exact ? Math.abs(amt - r.min) <= FIT_TOL : amt >= r.min - FIT_TOL && amt <= r.max + FIT_TOL;
   };
   const exactFit = (o: AuditOrder, amt: number) => { const r = remainingChargeCents(o); return r.min > 0 && Math.abs(amt - r.min) <= FIT_TOL; };
@@ -171,7 +180,7 @@ export function auditLinks(inp: AuditInput): Finding[] {
   }
 
   // ---- cancelled but charged, over-charged ----
-  for (const o of orders) {
+  for (const o of allOrders) {
     const charged = chargedBy.get(o.id) ?? 0;
     if (charged <= 0) continue;
     const holders = inp.links.filter(l => l.kind === 'order_charge' && l.refId === o.id).map(l => l.txnId);
@@ -192,7 +201,7 @@ export function auditLinks(inp: AuditInput): Finding[] {
     const t = txnById.get(l.txnId), o = orderById.get(l.refId);
     if (!t || !o || o.cardId == null) continue;
     const c = cardOfTxn(t);
-    if (c != null && c !== o.cardId) {
+    if (c != null && !onCard(o, t.accountId)) {
       add({ kind: 'cross_card', code: 'cross_card', severity: 'check', txnIds: [t.id], orderIds: [o.id], reason: `The charge is on a different card than ${tag(o)}.`,
         actions: [{ label: 'Set the order to the charged card', steps: [cardStep(o.id, c)] }] });
     }
@@ -207,7 +216,7 @@ export function auditLinks(inp: AuditInput): Finding[] {
     const c = cardOfTxn(t);
     if (c == null) continue;
     const amt = -t.amountCents;
-    const cands = orders.filter(o => orderHasNoCharge(o) && o.cardId === c && inWindow(o, t) && plausible(o, t) && fits(o, amt));
+    const cands = orders.filter(o => orderHasNoCharge(o) && onCard(o, t.accountId) && inWindow(o, t) && plausible(o, t) && fits(o, amt));
     const exact = cands.filter(o => exactFit(o, amt));
     const pick = exact.length > 0 ? exact : cands.length === 1 ? cands : [];
     for (const o of pick) {
@@ -222,17 +231,20 @@ export function auditLinks(inp: AuditInput): Finding[] {
   const explained = new Set<number>();
   const byAccount = new Map<number, AuditTxn[]>();
   for (const t of openDebits) (byAccount.get(t.accountId) ?? byAccount.set(t.accountId, []).get(t.accountId)!).push(t);
+  // Open rows by physical card (accounts of one card, or card records sharing a last4, pool together): a split shipment can post on either.
+  const cardKey = (accountId: number) => { const a = acctById.get(accountId); return a?.last4 != null ? `l${a.last4}` : a?.creditCardId != null ? `c${a.creditCardId}` : null; };
+  const byCard = new Map<string, AuditTxn[]>();
+  for (const t of openDebits) { const k = cardKey(t.accountId); if (k) (byCard.get(k) ?? byCard.set(k, []).get(k)!).push(t); }
 
   // Split charges: 2+ open rows on one account adding up to one order.
   const inGroup = new Set<number>();
-  for (const [accountId, rows] of byAccount) {
-    const c = cardOf(acctById.get(accountId));
-    if (c == null) continue;
+  for (const rows of byCard.values()) {
+    const accountId = rows[0].accountId;
     for (const o of orders) {
-      if (!orderHasNoCharge(o) || o.cardId !== c) continue;
+      if (!orderHasNoCharge(o) || !onCard(o, accountId)) continue;
       const r = remainingChargeCents(o);
       const cand = rows.filter(t => inWindow(o, t) && plausible(o, t) && -t.amountCents < r.min - FIT_TOL).slice(0, MAX_SPLIT_ROWS);
-      for (const set of sub(cand, 2, 4)) {
+      for (const set of sub(cand, 2, 3)) {
         const sum = set.reduce((s, t) => s - t.amountCents, 0);
         if (Math.abs(sum - r.min) > FIT_TOL) continue;
         const days = set.map(t => t.postedDate).sort();
@@ -252,7 +264,7 @@ export function auditLinks(inp: AuditInput): Finding[] {
     for (const t of rows) {
       if (inGroup.has(t.id)) continue;
       for (const o of orders) {
-        if (o.cardId !== c || !orderHasNoCharge(o) || (o.linkedCents ?? 0) !== 0 || o.units < 2 || !inWindow(o, t) || !plausible(o, t)) continue;
+        if (!onCard(o, accountId) || !orderHasNoCharge(o) || (o.linkedCents ?? 0) !== 0 || o.units < 2 || !inWindow(o, t) || !plausible(o, t)) continue;
         const e = expectedChargeCents(o);
         if (!e.exact) continue;
         for (let k = 1; k < o.units; k++) {
@@ -272,10 +284,10 @@ export function auditLinks(inp: AuditInput): Finding[] {
     const c = cardOfTxn(t);
     if (c == null) continue;
     const amt = -t.amountCents;
-    const sameFit = orders.some(o => !o.cancelled && o.cardId === c && inWindow(o, t) && plausible(o, t) && fits(o, amt));
+    const sameFit = orders.some(o => !o.cancelled && onCard(o, t.accountId) && inWindow(o, t) && plausible(o, t) && fits(o, amt));
     if (!sameFit) {
       for (const o of orders) {
-        if (o.cancelled || o.cardId == null || o.cardId === c || !inWindow(o, t) || !plausible(o, t) || !exactFit(o, amt)) continue;
+        if (o.cancelled || o.cardId == null || onCard(o, t.accountId) || !inWindow(o, t) || !plausible(o, t) || !exactFit(o, amt)) continue;
         explained.add(t.id);
         add({ kind: 'cross_card_fit', code: 'cross_card_fit', severity: 'check', txnIds: [t.id], orderIds: [o.id],
           reason: `This debit fits ${tag(o)} exactly, but that order is on another card.`,
@@ -283,7 +295,7 @@ export function auditLinks(inp: AuditInput): Finding[] {
       }
     }
     for (const o of orders) {
-      if (o.cancelled || o.cardId !== c || !orderCovered(o) || !inWindow(o, t) || !plausible(o, t)) continue;
+      if (o.cancelled || !onCard(o, t.accountId) || !orderCovered(o) || !inWindow(o, t) || !plausible(o, t)) continue;
       const e = expectedChargeCents(o);
       if (Math.abs(amt - e.min) > FIT_TOL) continue;
       explained.add(t.id);
@@ -297,7 +309,7 @@ export function auditLinks(inp: AuditInput): Finding[] {
     const c = cardOfTxn(t);
     if (c == null || explained.has(t.id)) continue;
     const amt = -t.amountCents;
-    const cand = orders.filter(o => orderHasNoCharge(o) && o.cardId === c && inWindow(o, t) && plausible(o, t) && remainingChargeCents(o).min < amt);
+    const cand = orders.filter(o => orderHasNoCharge(o) && onCard(o, t.accountId) && inWindow(o, t) && plausible(o, t) && remainingChargeCents(o).min < amt);
     outer: for (let i = 0; i < cand.length; i++) for (let j = i + 1; j < cand.length; j++) {
       const a = remainingChargeCents(cand[i]), b = remainingChargeCents(cand[j]);
       if (Math.abs(a.min + b.min - amt) > FIT_TOL) continue;
@@ -319,7 +331,7 @@ export function auditLinks(inp: AuditInput): Finding[] {
     if (c == null) continue;
     const amt = t.amountCents;
     for (const o of orders) {
-      if (o.cardId !== c) continue;
+      if (!onCard(o, t.accountId)) continue;
       const charged = o.linkedCents ?? 0;
       const rs = refundedReturnsOf(o);
       const matchesCharge = charged > 0 && Math.abs(charged - amt) <= FIT_TOL;
@@ -338,6 +350,16 @@ export function auditLinks(inp: AuditInput): Finding[] {
     const o = orderById.get(r.orderId);
     if (!o || creditCovered.has(o.id)) continue;
     add({ kind: 'refund_unlinked', code: 'return_no_link', severity: 'check', orderIds: [o.id], returnIds: [r.id], reason: `The return on ${tag(o)} is marked refunded but no bank credit is linked to it.` });
+  }
+
+  // ---- an order whose only candidate charge is still pending is waiting, not missing ----
+  const pendingDebits = inp.txns.filter(t => t.pending && t.amountCents < 0);
+  for (const o of orders) {
+    if (!orderHasNoCharge(o) || out.some(f => f.orderIds.includes(o.id))) continue;
+    const pool = pendingDebits.filter(t => onCard(o, t.accountId) && inWindow(o, t) && plausible(o, t));
+    const r = remainingChargeCents(o);
+    const hit = sub(pool, 1, 3).find(set => { const sum = set.reduce((x, t) => x - t.amountCents, 0); return o.linkedCents ? Math.abs(sum - r.min) <= FIT_TOL : fits(o, sum); });
+    if (hit) add({ kind: 'uncharged_imported', code: 'pending', severity: 'check', orderIds: [o.id], reason: `${tag(o)} has a pending charge: wait for it to post.` });
   }
 
   // ---- uncharged orders whose card is imported ----

@@ -39,7 +39,7 @@ export async function loadAuditInput(userId: number): Promise<AuditInput> {
     orders: orders.map(o => ({
       id: o.id, platform: o.platform, orderNumber: o.orderNumber, orderDate: formatOrderDateIso(o.orderDate), day: orderDayOf(o.orderDate), cardId: o.cardId,
       cost: o.cost, shippingCost: o.shippingCost, insuranceCost: o.insuranceCost, taxAmount: o.taxAmount, subtotalAmount: o.subtotalAmount,
-      cancelled: o.cancelled, costIsTotal: costIsChargeTotal(o.platform, o.sourceUrl), item: o.itemDescription,
+      cancelled: o.cancelled, ignoredByRule: o.ignoredByRule, costIsTotal: costIsChargeTotal(o.platform, o.sourceUrl), item: o.itemDescription,
       units: [...o.bfmrLinks, ...o.commitmentLinks, ...o.bigSkyLinks].reduce((s, l) => s + l.quantity, 0),
     })),
     returns: returns.map(r => ({ id: r.id, orderId: r.orderId, status: r.status, refundCents: r.refundAmount == null ? 0 : cents(r.refundAmount) })),

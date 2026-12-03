@@ -285,6 +285,20 @@ test('a card charge is refused for an order on another card', async () => {
   await assert.rejects(svc.applyMatchAction(u3, t.id, { action: 'link', orderId: o.id }), /different card/);
 });
 
+test('the card guard compares last4: another record of the same physical card links, a different last4 is refused', async () => {
+  const { row } = await setup3();
+  const a = await prisma.creditCard.create({ data: { userId: u3, name: 'Rec A', last4: '4444' } });
+  const b = await prisma.creditCard.create({ data: { userId: u3, name: 'Rec B', last4: '4444' } });
+  const other = await prisma.creditCard.create({ data: { userId: u3, name: 'Rec C', last4: '5555' } });
+  const acct = await prisma.bankAccount.create({ data: { userId: u3, provider: 'ofx', providerAccountId: 'ofx:g1', name: 'Rec A acct', kind: 'credit', creditCardId: a.id } });
+  const mkOrder = (cardId: number) => prisma.order.create({ data: { userId: u3, platform: 'Acme', orderDate: new Date('2027-02-05T20:00:00Z'), cost: 20, cardId } });
+  const ob = await mkOrder(b.id), oc = await mkOrder(other.id);
+  const t = await row(acct.id, 'g1', -2000);
+  await assert.rejects(svc.applyMatchAction(u3, t.id, { action: 'link', orderId: oc.id }), /different card/);
+  await svc.applyMatchAction(u3, t.id, { action: 'link', orderId: ob.id });
+  assert.equal((await prisma.bankMatch.findFirstOrThrow({ where: { txnId: t.id } })).refId, ob.id);
+});
+
 test('a refund can arrive in parts: two credits fill a return, a third is refused', async () => {
   const { mapped, row } = await setup3();
   const o = await prisma.order.create({ data: { userId: u3, platform: 'Acme', orderNumber: 'MADEUP-200', orderDate: new Date('2027-02-01T20:00:00Z'), cost: 45 } });
