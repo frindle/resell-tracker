@@ -1,3 +1,4 @@
+import { STATS_MILES_SELECT } from '@/lib/statsSelect';
 import { reportRouteFailure } from '@/lib/escalationFailures';
 import { PNL_ORDER_WHERE } from '@/lib/pnlFilter';
 import { prisma } from '@/lib/db';
@@ -14,7 +15,7 @@ const PERIODS: PeriodKey[] = [
 
 const SELECT = {
   salePrice: true, bgShortPaid: true, cost: true, shippingCost: true, insuranceCost: true, returnedCost: true, cashbackAmount: true, portalCashback: true, amexOfferDollars: true, memberReward: true, amexOfferPoints: true, orderDate: true, platform: true,
-  card: { select: { milesProgram: true, basePointsPerDollar: true, rateHistory: { select: { effectiveFrom: true, rewardsRate: true, basePointsPerDollar: true } }, merchantRates: { select: { merchant: true, pointsPerDollar: true } } } },
+  ...STATS_MILES_SELECT,
   giftCards: true,
 };
 

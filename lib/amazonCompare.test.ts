@@ -17,6 +17,12 @@ const stored = (o: Partial<ExistingOrder> = {}): ExistingOrder => ({
 });
 const ctx = { savedCardLast4s: new Set(['1234']) };
 
+test('a store-card order moved onto card 1 (5% plus its bonus) is not flagged as being on the wrong card', () => {
+  const a = compareOrder(page({ paymentRatePercent: 6, noRushBonusPercent: 1 }), stored({ cardId: 1, cardLast4s: ['1234'], noRushBonusPercent: 1 }), ctx);
+  assert.equal(a.action, 'unchanged');
+  assert.equal(a.discrepancies.length, 0);
+  assert.equal(a.changes.length, 0);
+});
 test('create when not stored', () => {
   assert.equal(compareOrder(page(), null, ctx).action, 'create');
 });

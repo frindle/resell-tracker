@@ -1,3 +1,4 @@
+import { STATS_MILES_SELECT } from '@/lib/statsSelect';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import Link from 'next/link';
@@ -18,7 +19,7 @@ function fmt(n: number) {
 
 const SELECT = {
   salePrice: true, cost: true, shippingCost: true, insuranceCost: true, returnedCost: true, cashbackAmount: true, portalCashback: true, amexOfferDollars: true, memberReward: true, amexOfferPoints: true, orderDate: true, platform: true,
-  card: { select: { milesProgram: true, basePointsPerDollar: true, rateHistory: { select: { effectiveFrom: true, rewardsRate: true, basePointsPerDollar: true } }, merchantRates: { select: { merchant: true, pointsPerDollar: true } } } },
+  ...STATS_MILES_SELECT,
   giftCards: { select: { value: true, ccSubmittedAt: true } },
 };
 

@@ -56,6 +56,11 @@ jobs:
         env:
           DATABASE_URL: file:./ci.db
 
+      - name: Store card consolidation DB tests
+        run: npm run test:store-card-db
+        env:
+          DATABASE_URL: file:./ci.db
+
       - name: Books DB tests
         run: npm run test:books-db
 

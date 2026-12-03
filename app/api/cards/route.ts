@@ -2,6 +2,7 @@ import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { NextRequest } from 'next/server';
+import { listPickerCards } from '@/lib/cardPickers';
 import { setCurrentRate } from '@/lib/cardRateStore';
 
 function spendPeriodStart(card: { spendYearType: string; spendYearResetMMDD: string | null }): Date {
@@ -17,18 +18,12 @@ function spendPeriodStart(card: { spendYearType: string; spendYearResetMMDD: str
   return new Date(now.getFullYear(), 0, 1);
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
   const userId = await getSessionUserId();
-  const cards = await prisma.creditCard.findMany({
-    where: userId ? { userId } : { userId: null },
-    orderBy: { name: 'asc' },
-    include: { 
-      merchantRates: { orderBy: { merchant: 'asc' } },
-      rateHistory: { orderBy: { effectiveFrom: 'desc' } },
-      lastFours: true // Include additional last-4s
-    },
-  });
+  // An order still on a retired card keeps it in its own picker (?include=<card id>), shown as retired.
+  const keep = parseInt(new URL(req.url).searchParams.get('include') ?? '');
+  const cards = await listPickerCards(userId, keep);
 
   const spends = await Promise.all(cards.map(async (card) => {
     const periodStart = spendPeriodStart(card);

@@ -9,6 +9,7 @@ import { planTitleSave } from '@/lib/orderTitleEdit';
 import { cleanSubtotal } from '@/lib/costcoReward';
 import { syncMemberReward } from '@/lib/memberRewardSync';
 import { movePhotosToPool } from '@/lib/unassignedMove';
+import { putCardWrite, patchCardWrite } from '@/lib/storeCardWrite';
 import { FILES_DIR, UNASSIGNED_DIR } from '@/lib/unassignedPhotos';
 import { NextRequest } from 'next/server';
 
@@ -114,6 +115,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     ...(typedReward != null ? { memberReward: typedReward } : {}),
     ...(fieldsChanged ? { userEditedFields: JSON.stringify(titlePlan.editedFields) } : {}),
   };
+  const cardWrite = await putCardWrite(userId ?? null, parseInt(id), body.cardId, orderDate);
+  if (!cardWrite.ok) return Response.json({ error: cardWrite.error }, { status: 400 });
   const order = await prisma.order.update({
     where: { id: parseInt(id), userId: userId ?? null },
     data: {
@@ -126,7 +129,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       insuranceCost: parseAmount(body.insuranceCost),
       salePrice: parseAmountNullable(body.salePrice),
       buyerId: body.buyerId ? parseInt(body.buyerId) : null,
-      cardId: body.cardId ? parseInt(body.cardId) : null,
+      ...cardWrite.data,
       cashbackAmount: parseAmount(body.cashbackAmount),
       portalCashback: parseAmountNullable(body.portalCashback),
       amexOfferDollars: parseAmountNullable(body.amexOfferDollars),
@@ -277,7 +280,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // cardId is a Prisma Int? relation — coerce a numeric string to int and treat
   // null/'' as unassign, so the raw body value never reaches Prisma as a string.
   if ('cardId' in data) {
-    data.cardId = data.cardId == null || data.cardId === '' ? null : parseInt(data.cardId as string);
+    const cardError = await patchCardWrite(userId ?? null, parseInt(id), data);
+    if (cardError) return Response.json({ error: cardError }, { status: 400 });
   }
   // buyerId is likewise a nullable Int (BFMR Buyer group); null/'' unassigns.
   if ('buyerId' in data) {
