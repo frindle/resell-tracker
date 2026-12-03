@@ -202,17 +202,22 @@ export function undeliverableNoteLine(day: string, units: number, item: string):
 }
 
 /**
- * Whether the order's notes already record a partial cancel of these units of this item, whatever its day or amount:
- * the "item cancelled" email and the later refund email for the same item differ in both, and must reduce the group
- * link once.
+ * Whether the order's notes already record a partial cancel of this item, whatever its day, amount or unit count:
+ * the "item cancelled" email and the later refund email for the same item differ in day and amount, and may count
+ * units differently ("Acme Kettle (x2)" cancelled, a refund naming "Acme Kettle" reads as 1 unit). They must reduce
+ * the group link once; a real second partial cancel of the same item is held for a person.
  */
-export function partialItemNoted(notes: string | null | undefined, units: number, item: string): boolean {
-  const head = `: ${units}× ${noteName(item)}`;
+export function partialItemNoted(notes: string | null | undefined, item: string): boolean {
+  const name = noteName(item);
+  if (!name) return false;
   return String(notes ?? '').split('\n').some(l => {
     const t = l.trim();
     if (!t.startsWith('Partial cancel ')) return false;
-    const i = t.indexOf(head);
-    return i > 0 && /^(?:[,.]| undeliverable)/.test(t.slice(i + head.length));
+    for (const m of t.matchAll(/: \d+× /g)) {
+      const rest = t.slice((m.index ?? 0) + m[0].length);
+      if (rest.startsWith(name) && /^(?:[,.]| undeliverable)/.test(rest.slice(name.length))) return true;
+    }
+    return false;
   });
 }
 

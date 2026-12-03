@@ -34,7 +34,6 @@ import { repriceCommitmentOrders, previewCommitmentReprice, notifyPriceChange, w
 import { loopbackPost } from '@/lib/autoSync';
 import { applyWalmartReturnLabels } from '@/lib/walmartReturnLabelDb';
 import { queueAmazonReturnLabelFetches } from '@/lib/amazonReturnLabelDb';
-import { isFullyReturned } from '@/lib/returnStatus';
 import { applyAmazonReturnEvents, deleteUndeliverableReturns, defaultDeps as returnDeps } from '@/lib/amazonReturnEventDb';
 import { ingestEgiftEmails, sweepEgiftScrapes } from '@/lib/egiftIngestDb';
 import { recordRemittanceEmails } from '@/lib/remittanceRun';
@@ -316,7 +315,7 @@ async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, 
   // An undeliverable package's two emails differ in amount and maybe day: its note is matched without them.
   const note = c.undeliverable ? undeliverableNoteLine(day, units, item) : partialNoteLine(day, units, item, c.amount);
   // Per order line and item, not per email: the "item cancelled" email and the later refund email differ in day and amount.
-  if (partialItemNoted(o.notes, units, item) || (c.undeliverable ? undeliverableNoted(o.notes, units, item) : (o.notes ?? '').split('\n').some(l => l.trim() === note))) return 'already';
+  if (partialItemNoted(o.notes, item) || (c.undeliverable ? undeliverableNoted(o.notes, units, item) : (o.notes ?? '').split('\n').some(l => l.trim() === note))) return 'already';
 
   // Read the BFMR side before the link is cut.
   let bfmrPlan: BfmrCancelPlan | undefined;
@@ -367,14 +366,14 @@ async function dropUndeliverableReturns(orderId: number, orderNumber: string | n
  */
 async function applyRefunds(refunds: RefundEmail[], held: HeldEmail[]): Promise<string[]> {
   const done: string[] = [];
-  const notes = new Map<number, { orderId: number; amount: number; created: boolean; salePriceKept: boolean }[]>();
+  const notes = new Map<number, { orderId: number; amount: number; created: boolean }[]>();
   for (const r of refunds) {
     let action: RefundAction = 'held';
     let orderId: number | undefined;
     try {
       const rows = await prisma.order.findMany({
         where: { userId: r.userId, platform: 'Walmart', orderNumber: { not: null } },
-        select: { id: true, orderNumber: true, cancelled: true, itemDescription: true, salePrice: true },
+        select: { id: true, orderNumber: true, cancelled: true, itemDescription: true },
       });
       const o = rows.filter(x => digitsOf(x.orderNumber) === r.order).sort((a, b) => Number(a.cancelled) - Number(b.cancelled))[0];
       orderId = o?.id;
@@ -389,35 +388,22 @@ async function applyRefunds(refunds: RefundEmail[], held: HeldEmail[]): Promise<
         ];
         const plan = planReturnRefund(r, returns, lineQtys.length ? lineQtys.reduce((a, b) => a + b, 0) : 1);
         const at = r.date ? new Date(r.date) : new Date();
-        // The sale price of an order with no group links is zeroed by the return recalculation (lib/orderReturns.ts), and
-        // deleting the return does not bring it back. A refund email never changes it: it is put back, and the note says so.
-        const keepSalePrice = async (): Promise<boolean> => {
-          const [bfmr, commit, bigSky] = await Promise.all([
-            prisma.orderBfmrLink.count({ where: { orderId: o.id } }), prisma.orderCommitmentLink.count({ where: { orderId: o.id } }), prisma.orderBigSkyLink.count({ where: { orderId: o.id } }),
-          ]);
-          if (bfmr || commit || bigSky || !o.salePrice) return false;
-          // An order whose returns cover every unit keeps a sale price of 0 (lib/orderReturns.ts): the refund already sits in returnedCost.
-          const after = await prisma.orderReturn.findMany({ where: { orderId: o.id }, select: { quantity: true, status: true } });
-          if (isFullyReturned(after, lineQtys)) return false;
-          const n = await prisma.order.updateMany({ where: { id: o.id, salePrice: 0 }, data: { salePrice: o.salePrice } });
-          return n.count > 0;
-        };
+        // The sale price follows the returns through recalcAfterReturnChange (lib/orderReturns.ts): an order with no BFMR or
+        // BG link, BigSky-linked or not, is zeroed only once its returns cover every unit.
         if (plan.kind === 'noop' || plan.kind === 'duplicate') {
           action = 'duplicate';
           done.push(r.id);
         } else if (plan.kind === 'mark') {
           await returnDeps.update(plan.id, { status: 'refunded', refundAmount: r.amount, refundedAt: at, notes: plan.notes });
           await returnDeps.changed(o.id);
-          const kept = await keepSalePrice();
-          notes.set(r.userId, [...(notes.get(r.userId) ?? []), { orderId: o.id, amount: r.amount, created: false, salePriceKept: kept }]);
+          notes.set(r.userId, [...(notes.get(r.userId) ?? []), { orderId: o.id, amount: r.amount, created: false }]);
           action = 'return_refunded';
           done.push(r.id);
         } else if (plan.kind === 'create' && (await (await import('@/lib/orderReturns')).getReturnableLines(o.id)).length <= 1) {
           // An order with several lines: the return would not sit on one of them and would write nothing off, so a person places it.
           await returnDeps.create(o.id, refundKey(r.messageId), r.item || (isUselessDescription(o.itemDescription) ? 'Walmart order' : String(o.itemDescription)), { status: 'refunded', refundAmount: r.amount, refundedAt: at, quantity: 1, source: 'email' });
           await returnDeps.changed(o.id);
-          const kept = await keepSalePrice();
-          notes.set(r.userId, [...(notes.get(r.userId) ?? []), { orderId: o.id, amount: r.amount, created: true, salePriceKept: kept }]);
+          notes.set(r.userId, [...(notes.get(r.userId) ?? []), { orderId: o.id, amount: r.amount, created: true }]);
           action = 'return_created';
           done.push(r.id);
         }

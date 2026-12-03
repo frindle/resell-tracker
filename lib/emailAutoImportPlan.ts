@@ -455,17 +455,25 @@ export type ReturnRefundPlan =
   | { kind: 'hold' };                                            // can't tell which return, or no amount
 
 const OPEN_RETURN = new Set(['requested', 'in_transit', 'received']);
-const sameItem = (a: string | null | undefined, b: string | null | undefined): boolean => {
-  const n = (x: string | null | undefined) => String(x ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  return !!n(a) && n(a) === n(b);
+const GENERIC_WORDS = new Set(['the', 'and', 'for', 'with', 'deal', 'pack', 'set', 'new', 'item', 'items', 'order', 'walmart']);
+const itemWords = (x: string | null | undefined): Set<string> =>
+  new Set(String(x ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !/^x?\d+$/.test(w) && !GENERIC_WORDS.has(w)));
+/** Two item names with no word in common name different items. A missing name never clashes: there is nothing to compare. */
+const itemsClash = (a: string | null | undefined, b: string | null | undefined): boolean => {
+  const wa = itemWords(a), wb = itemWords(b);
+  return wa.size > 0 && wb.size > 0 && ![...wa].some(w => wb.has(w));
 };
 
 /**
  * What a Walmart return-refund email does to its order's returns. One open return is marked refunded; two or more
- * open need the amount to match exactly one's recorded refund, else a person decides. With none open, a refunded
- * return that already covers this amount or item means the money is recorded ("We received your return" and
- * "Refund for your return" are two emails for one refund): nothing is written. A refunded return that covers
- * neither is held (a second return, or a different figure), and only an order with no return opens a refunded one.
+ * open need the amount to match exactly one's recorded refund, else a person decides. The return picked must not
+ * name another item. While a return is open, a refunded return with this same amount makes the email ambiguous (a
+ * second email for that refund, or the open return's own refund of the same figure): a person decides. Item names
+ * don't settle it, since a return made by hand or by the BG sync carries the deal's name, not Walmart's. With none
+ * open, a refunded return with this amount, when the refunded returns cover every unit, means the money is recorded
+ * ("We received your return" and "Refund for your return" are two emails for one refund): nothing is written.
+ * Anything else is held (a second return, or a different figure), and only an order with no return opens a
+ * refunded one.
  */
 export function planReturnRefund(r: Pick<RefundEmail, 'messageId' | 'amount'> & { item?: string }, returns: readonly RefundableReturn[], units = 1): ReturnRefundPlan {
   const key = refundKey(r.messageId);
@@ -475,12 +483,12 @@ export function planReturnRefund(r: Pick<RefundEmail, 'messageId' | 'amount'> & 
   const open = returns.filter(x => OPEN_RETURN.has(x.status));
   const refunded = returns.filter(x => x.status === 'refunded');
   if (open.length) {
-    // A refunded return that already has this amount and item is this email's refund (a second email for it), not a refund of
-    // the open one. If an open return expects the very same amount the two can't be told apart: a person decides.
-    const twin = refunded.some(x => sameAmount(x) && (!r.item || !x.itemName || sameItem(x.itemName, r.item)));
-    if (twin) return open.some(sameAmount) ? { kind: 'hold' } : { kind: 'duplicate' };
+    // Never a duplicate while a return is open: the email may be the open return's own refund of the same figure, and
+    // dropping it would lose that refund. Never a mark either: it may be a second email for the refunded one.
+    if (refunded.some(sameAmount)) return { kind: 'hold' };
     const pick = open.length === 1 ? open[0] : (() => { const m = open.filter(sameAmount); return m.length === 1 ? m[0] : null; })();
-    return pick ? { kind: 'mark', id: pick.id, notes: [pick.notes, key].filter(Boolean).join('\n') } : { kind: 'hold' };
+    if (!pick || itemsClash(pick.itemName, r.item)) return { kind: 'hold' };
+    return { kind: 'mark', id: pick.id, notes: [pick.notes, key].filter(Boolean).join('\n') };
   }
   if (!refunded.length) return { kind: 'create' };
   // A duplicate only when the same amount is already recorded AND the refunded returns cover every unit: otherwise it may be a
@@ -490,6 +498,6 @@ export function planReturnRefund(r: Pick<RefundEmail, 'messageId' | 'amount'> & 
 }
 
 /** Pushover text for return refunds recorded from their email. Tracker ids and amounts, never order numbers or items. */
-export function refundNoteText(notes: readonly { orderId: number; amount: number; created: boolean; salePriceKept: boolean }[]): string {
-  return notes.map(n => `Walmart return refund of $${n.amount.toFixed(2)} ${n.created ? 'recorded as a new return' : 'marked on the open return'} for order #${n.orderId}.${n.salePriceKept ? " The order's sale price is left as it was: check it." : ''}`).join('\n');
+export function refundNoteText(notes: readonly { orderId: number; amount: number; created: boolean }[]): string {
+  return notes.map(n => `Walmart return refund of $${n.amount.toFixed(2)} ${n.created ? 'recorded as a new return' : 'marked on the open return'} for order #${n.orderId}.`).join('\n');
 }

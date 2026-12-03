@@ -186,24 +186,30 @@ test('double refund: "received your return" then "Refund for your return" record
   assert.deepEqual(planReturnRefund(second, [ret({ id: 4, status: 'refunded' })]), { kind: 'hold' });
 });
 
-test('partial cancel: the item-cancelled email and the later refund email are one cancel (per item, not per day or amount)', () => {
+test('partial cancel: the item-cancelled email and the later refund email are one cancel (per item, not per day, amount or units)', () => {
   const notes = partialNoteLine('2026-11-10', 1, 'Acme Desk Lamp', 0);
-  assert.equal(partialItemNoted(notes, 1, 'Acme Desk Lamp'), true);
+  assert.equal(partialItemNoted(notes, 'Acme Desk Lamp'), true);
   // The refund email: another day, an amount.
   assert.notEqual(partialNoteLine('2026-11-12', 1, 'Acme Desk Lamp', 24.5), notes);
-  assert.equal(partialItemNoted(`other\n${notes}`, 1, 'Acme Desk Lamp'), true);
-  assert.equal(partialItemNoted(partialNoteLine('2026-11-12', 1, 'Acme Desk Lamp', 24.5), 1, 'Acme Desk Lamp'), true);
-  // Another item, other units, or a longer name that merely starts the same, is a different cancel.
-  assert.equal(partialItemNoted(notes, 1, 'Acme Desk Mat'), false);
-  assert.equal(partialItemNoted(notes, 2, 'Acme Desk Lamp'), false);
-  assert.equal(partialItemNoted(partialNoteLine('2026-11-10', 1, 'Acme Desk Lamp Deluxe', 0), 1, 'Acme Desk Lamp'), false);
-  assert.equal(partialItemNoted(null, 1, 'Acme Desk Lamp'), false);
+  assert.equal(partialItemNoted(`other\n${notes}`, 'Acme Desk Lamp'), true);
+  assert.equal(partialItemNoted(partialNoteLine('2026-11-12', 1, 'Acme Desk Lamp', 24.5), 'Acme Desk Lamp'), true);
+  // "Acme Desk Lamp (x2)" cancelled notes 2 units; the refund naming "Acme Desk Lamp" reads as 1: still the same cancel.
+  assert.equal(partialItemNoted(partialNoteLine('2026-11-10', 2, 'Acme Desk Lamp', 49), 'Acme Desk Lamp'), true);
+  assert.equal(partialItemNoted(partialNoteLine('2026-11-10', 12, 'Acme Desk Lamp', 0), 'Acme Desk Lamp'), true);
+  assert.equal(partialItemNoted('Partial cancel 2026-11-10: 3× Acme Desk Lamp undeliverable. Order cost not changed: fix it', 'Acme Desk Lamp'), true);
+  // Another item, or a longer name that merely starts the same, is a different cancel.
+  assert.equal(partialItemNoted(notes, 'Acme Desk Mat'), false);
+  assert.equal(partialItemNoted(partialNoteLine('2026-11-10', 1, 'Acme Desk Lamp Deluxe', 0), 'Acme Desk Lamp'), false);
+  assert.equal(partialItemNoted(partialNoteLine('2026-11-10', 2, 'Acme Desk Lamp Deluxe', 0), 'Acme Desk Lamp'), false);
+  // A note that is not a partial cancel, or no name at all, is never a match.
+  assert.equal(partialItemNoted('Called them: 2× Acme Desk Lamp, ok', 'Acme Desk Lamp'), false);
+  assert.equal(partialItemNoted(notes, '  '), false);
+  assert.equal(partialItemNoted(null, 'Acme Desk Lamp'), false);
 });
 
-test('refund note text: tracker ids and the amount only, with the sale-price caution', () => {
-  const t = refundNoteText([{ orderId: 7, amount: 24.5, created: true, salePriceKept: true }, { orderId: 8, amount: 5, created: false, salePriceKept: false }]);
-  assert.match(t, /^Walmart return refund of \$24\.50 recorded as a new return for order #7\. The order's sale price is left as it was: check it\.\n/);
-  assert.match(t, /\$5\.00 marked on the open return for order #8\.$/);
+test('refund note text: tracker ids and the amount only', () => {
+  const t = refundNoteText([{ orderId: 7, amount: 24.5, created: true }, { orderId: 8, amount: 5, created: false }]);
+  assert.equal(t, 'Walmart return refund of $24.50 recorded as a new return for order #7.\nWalmart return refund of $5.00 marked on the open return for order #8.');
 });
 
 test('refund log line: a duplicate is its own action', () => {
@@ -238,17 +244,39 @@ test('duplicate amount tolerance: under half a cent is the same amount, a cent i
   assert.deepEqual(planReturnRefund(e, [ret({ id: 3, refundAmount: 25.004 }), ret({ id: 4, refundAmount: 10 })]), { kind: 'mark', id: 3, notes: refundKey(e.messageId) });
 });
 
-test('no double refund: a refunded return with this amount and item makes the email its duplicate, not a refund of the open one', () => {
+test('no double refund, no lost refund: a refunded return with this amount and an open return is held, never a duplicate or a mark', () => {
   const a = ret({ id: 1, status: 'refunded', refundAmount: 25, itemName: 'Acme Desk Lamp' });
   const b = ret({ id: 2, status: 'requested', itemName: 'Acme Desk Lamp' });
   const e = { messageId: '<refund-2@example.com>', amount: 25, item: 'Acme Desk Lamp' };
-  assert.deepEqual(planReturnRefund(e, [a, b], 2), { kind: 'duplicate' });
-  assert.deepEqual(planReturnRefund({ ...e, item: undefined }, [a, b], 2), { kind: 'duplicate' });
-  // Another figure or another item is a refund of the open return.
-  assert.deepEqual(planReturnRefund({ ...e, amount: 30 }, [a, b], 2), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
-  assert.deepEqual(planReturnRefund({ ...e, item: 'Other Thing' }, [a, b], 2), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
+  // 2 units, A refunded $25, B open with no expected amount: this may be B's own $25 refund. Dropping it would lose it.
+  assert.deepEqual(planReturnRefund(e, [a, b], 2), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund({ ...e, item: undefined }, [a, b], 2), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund(e, [a, ret({ id: 2, itemName: null })], 2), { kind: 'hold' });
+  // ... it may also be a repeat of A's email whose item is named differently from A's deal label: marking B would refund twice.
+  const deal = ret({ id: 1, status: 'refunded', refundAmount: 25, itemName: 'Acme Kettle deal' });
+  assert.deepEqual(planReturnRefund({ ...e, item: 'Acme Kettle 2qt' }, [deal, ret({ id: 2, itemName: 'Acme Kettle deal' })], 2), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund({ ...e, item: 'Other Thing' }, [a, b], 2), { kind: 'hold' });
   // The open return expects this very amount: can't be told apart, so a person decides.
   assert.deepEqual(planReturnRefund(e, [a, ret({ id: 2, refundAmount: 25 })], 2), { kind: 'hold' });
+  // Another figure is a refund of the open return.
+  assert.deepEqual(planReturnRefund({ ...e, amount: 30 }, [a, b], 2), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
+});
+
+test('the open return picked must not name another item', () => {
+  const e = { messageId: '<refund-3@example.com>', amount: 25, item: 'Acme Kettle 2qt (x2)' };
+  // The deal label and Walmart's product title share a word: the same item.
+  assert.deepEqual(planReturnRefund(e, [ret({ id: 2, itemName: 'Acme Kettle deal' })]), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
+  // No word in common: another item. A person decides.
+  assert.deepEqual(planReturnRefund(e, [ret({ id: 2, itemName: 'Zephyr Desk Fan' })]), { kind: 'hold' });
+  assert.deepEqual(planReturnRefund(e, [ret({ id: 3, refundAmount: 25, itemName: 'Zephyr Desk Fan' }), ret({ id: 4, refundAmount: 10 })]), { kind: 'hold' });
+  // A name of generic words and counts only can't be compared, so it never clashes; two names sharing only those do.
+  assert.deepEqual(planReturnRefund({ ...e, item: 'Walmart order item (x2)' }, [ret({ id: 2, itemName: 'Acme Kettle' })]), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
+  assert.deepEqual(planReturnRefund({ ...e, item: 'Walmart item 128 (x12)' }, [ret({ id: 2, itemName: 'Acme Kettle' })]), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
+  assert.deepEqual(planReturnRefund({ ...e, item: 'The Deal Pack 2' }, [ret({ id: 2, itemName: 'The Fan Pack 2' })]), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
+  assert.deepEqual(planReturnRefund({ ...e, item: 'Lamp Set' }, [ret({ id: 2, itemName: 'Fan Set' })]), { kind: 'hold' });
+  // No name on either side: nothing to compare, the one open return is it.
+  assert.deepEqual(planReturnRefund({ ...e, item: undefined }, [ret({ id: 2, itemName: 'Zephyr Desk Fan' })]), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
+  assert.deepEqual(planReturnRefund(e, [ret({ id: 2, itemName: null })]), { kind: 'mark', id: 2, notes: refundKey(e.messageId) });
 });
 
 test('plan: an unknown-reason refund for a KNOWN order is held, not cancelled or recorded', () => {

@@ -244,9 +244,14 @@ export async function recalcAfterReturnChange(orderId: number) {
   // refund on the cost side. The retired whole-order flow overwrote salePrice
   // for exactly this reason; zero it instead, since returnedCost now carries
   // the money. Deleting the return does not restore the old figure.
+  // A BigSky-linked order counts its BigSky units: it keeps its sale price
+  // until every one of them is returned (BigSky pricing does not net returns).
   if (bfmrCount === 0 && commitCount === 0) {
-    const returns = await prisma.orderReturn.findMany({ where: { orderId }, select: { quantity: true, status: true } });
-    if (isFullyReturned(returns, [])) {
+    const [returns, bigSky] = await Promise.all([
+      prisma.orderReturn.findMany({ where: { orderId }, select: { quantity: true, status: true } }),
+      prisma.orderBigSkyLink.findMany({ where: { orderId }, select: { quantity: true } }),
+    ]);
+    if (isFullyReturned(returns, bigSky.map(l => l.quantity))) {
       await prisma.order.updateMany({ where: { id: orderId, locked: false, salePrice: { not: 0 } }, data: { salePrice: 0 } });
     }
   }
