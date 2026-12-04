@@ -146,17 +146,33 @@ export default function SyncStatusIndicator() {
   // reports what it said and refreshes the list.
   const runAction = async (id: number, action: 'retry' | 'cancel') => {
     setBusy(prev => new Set(prev).add(id));
-    let msg = '';
+    setActionMsg(prev => ({ ...prev, [id]: action === 'retry' ? 'Retrying...' : 'Cancelling...' }));
+    const put = (m: string) => setActionMsg(prev => ({ ...prev, [id]: m }));
     try {
       const res = await fetch(`/api/extension/commands/${id}/${action}`, { method: 'POST' });
-      const body = await res.json().catch(() => ({})) as { error?: string; action?: string };
-      if (!res.ok) msg = body.error ?? `HTTP ${res.status}`;
-      else msg = action === 'cancel' ? 'Cancelled' : body.action === 'already-queued' ? 'Already queued for the sidecar' : 'Queued for the sidecar';
-      await load().catch(() => {});
+      const body = await res.json().catch(() => ({})) as { error?: string; action?: string; id?: number };
+      if (!res.ok) {
+        put(`${action === 'retry' ? 'Retry' : 'Cancel'} refused: ${body.error ?? `HTTP ${res.status}`}`);
+      } else if (action === 'cancel') {
+        put('Cancelled');
+      } else {
+        const row = commands.find(c => c.id === id);
+        const worker = row && retryTarget(row.type) === 'sidecar' ? 'the sidecar' : row && retryTarget(row.type) ? 'the browser extension' : 'a worker';
+        put(`${body.action === 'already-queued' ? 'Already queued for' : 'Queued for'} ${worker} (#${body.id ?? '?'})`);
+        // If the worker fails the new row straight away, say so next to the button.
+        if (body.id && body.id !== id) {
+          await new Promise(r => setTimeout(r, 3000));
+          const rows = await load().catch(() => null);
+          const again = rows?.find(c => c.id === body.id);
+          if (again?.status === 'failed') put(`Failed again: ${summarizeResult(again.result) ?? 'no detail'}`);
+        } else {
+          await load().catch(() => {});
+        }
+      }
+      if (action === 'cancel') await load().catch(() => {});
     } catch {
-      msg = 'Request failed';
+      put('Request failed (network error)');
     }
-    setActionMsg(prev => ({ ...prev, [id]: msg }));
     setBusy(prev => { const n = new Set(prev); n.delete(id); return n; });
   };
 
