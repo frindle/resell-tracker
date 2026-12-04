@@ -115,3 +115,12 @@ export function goHref(o: { url: string; src?: string; merchant?: string; catego
 export function clickUrlBody(o: Pick<PortalOption, 'merchant' | 'portal'>, clickUrl: string): { merchant: string; portal: string; clickUrl: string } {
   return { merchant: o.merchant, portal: o.portal, clickUrl };
 }
+
+const SRC_LABELS: Record<string, string> = { bfmr: 'BFMR', bg: 'BuyingGroup', bigsky: 'BigSky', cok: 'Cash Out Kings' };
+
+/** "<label> deal." text for a /go src, or null when there is none to show. `ext` is a direct merchant visit from the extension banner, not a deal. */
+export function srcDealLabel(src: string): string | null {
+  const s = src.toLowerCase();
+  if (!s || s === 'ext') return null;
+  return `${Object.hasOwn(SRC_LABELS, s) ? SRC_LABELS[s] : src} deal.`;
+}

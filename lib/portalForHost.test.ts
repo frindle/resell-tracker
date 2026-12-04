@@ -13,7 +13,7 @@ test('best is the highest cash rate, with a go link and the newest update', () =
   const r = bestForHost('www.bestbuy.com', rows);
   assert.equal(r?.merchant, 'Best Buy');
   assert.deepEqual(r?.best, { portal: 'Rebates', rate: '4%', clickUrl: null });
-  assert.equal(r?.goUrl, '/go?url=https%3A%2F%2Fwww.bestbuy.com%2F&merchant=Best+Buy');
+  assert.equal(r?.goUrl, '/go?url=https%3A%2F%2Fwww.bestbuy.com%2F&src=ext&merchant=Best+Buy');
   assert.equal(r?.asOf, '2026-12-03T00:00:00.000Z');
 });
 

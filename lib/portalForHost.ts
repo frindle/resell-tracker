@@ -35,7 +35,7 @@ export function bestForHost(
   return {
     merchant: best.merchant,
     best: { portal: best.portal, rate: best.rate, clickUrl: best.clickUrl },
-    goUrl: goHref({ url: `https://${host}/`, merchant: best.merchant }),
+    goUrl: goHref({ url: `https://${host}/`, src: 'ext', merchant: best.merchant }),
     asOf: times.length ? new Date(Math.max(...times)).toISOString() : null,
   };
 }

@@ -6,9 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { cleanUrl, hostOf, httpHref, isHttpUrl } from '@/lib/linkClean';
 import { ageLabel, isRateStale, rateAgeDays } from '@/lib/portalRefresh';
-import { clickUrlBody, merchantForHost, portalOptions, type PortalOption, type PortalRateRow } from '@/lib/portalPicker';
-
-const SRC_LABEL: Record<string, string> = { bfmr: 'BFMR', bg: 'BuyingGroup', bigsky: 'BigSky', cok: 'Cash Out Kings' };
+import { clickUrlBody, merchantForHost, srcDealLabel, portalOptions, type PortalOption, type PortalRateRow } from '@/lib/portalPicker';
 
 type Params = { url: string; src: string; merchant: string; category: string; value: number | null };
 
@@ -110,7 +108,7 @@ export default function GoPage() {
       <div>
         <h1 className="text-2xl font-bold">Open deal link</h1>
         <p className="text-gray-400 text-sm mt-1 break-words">
-          {p.src && <span>{Object.hasOwn(SRC_LABEL, p.src) ? SRC_LABEL[p.src] : p.src} deal. </span>}
+          {srcDealLabel(p.src) && <span>{srcDealLabel(p.src)} </span>}
           {host && <span>Goes to <span className="text-gray-200">{host}</span>.</span>}
         </p>
       </div>
