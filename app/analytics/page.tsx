@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { centsPerPoint, type PeriodKey } from '@/lib/analytics';
 import { mergeBloomMonthly, type BloomPart } from '@/lib/analyticsBloom';
+import { OWED_COLUMNS, type OwedByGroup, type OwedCell, type OwedColumn } from '@/lib/owedByGroup';
 
 const PERIOD_LABELS: Record<PeriodKey, string> = {
   current_month:   'This Month',
@@ -67,6 +69,62 @@ function StatCard({ label, value, prior, accent }: { label: string; value: numbe
           <span className="text-gray-600 text-xs">(prior: {fmt(prior)})</span>
         )}
       </div>
+    </div>
+  );
+}
+
+const OWED_LABELS: Record<OwedColumn | 'total', string> = {
+  received: 'Received by group', delivered: 'Delivered', transit: 'In transit', overdue: 'Overdue', partial: 'Partly paid', total: 'Total',
+};
+
+function OwedCellView({ cell, bold }: { cell: OwedCell; bold?: boolean }) {
+  if (!cell.count) return <span className="text-gray-700">—</span>;
+  return (
+    <span className={bold ? 'font-medium text-white' : 'text-gray-300'}>
+      {cell.count} · {fmtExact(cell.amount)}
+      {cell.noAmount > 0 && <span className="block text-[10px] text-amber-500">{cell.noAmount} with no amount</span>}
+    </span>
+  );
+}
+
+// What each buying group still owes, over every open order (not the period buttons). Same status logic as the Orders badges.
+function OwedPanel({ owed }: { owed: OwedByGroup | null | 'failed' }) {
+  if (owed === 'failed') return <p className="text-xs text-amber-400">Owed by group could not be loaded.</p>;
+  if (!owed) return <p className="text-xs text-gray-500">Loading owed by group…</p>;
+  if (!owed.rows.length && !owed.short.count) return null;
+  return (
+    <div className="rounded-lg border border-gray-800 overflow-hidden">
+      <div className="px-4 py-2 bg-gray-900 flex items-baseline justify-between gap-2">
+        <p className="text-gray-300 text-sm font-medium">Owed by group <span className="text-gray-500 text-xs font-normal">all open orders, not the period</span></p>
+        <Link href="/orders?status=pending,overdue,partial" className="text-xs text-blue-400 hover:underline">Open orders</Link>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-gray-400 text-xs uppercase">
+            <tr>
+              <th className="px-4 py-2 text-left">Group</th>
+              {[...OWED_COLUMNS, 'total' as const].map(c => <th key={c} className="px-3 py-2 text-right whitespace-nowrap">{OWED_LABELS[c]}</th>)}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-800">
+            {owed.rows.map(r => (
+              <tr key={r.group} className="hover:bg-gray-900/40">
+                <td className="px-4 py-1.5 text-gray-300 whitespace-nowrap">{r.group}</td>
+                {OWED_COLUMNS.map(c => <td key={c} className="px-3 py-1.5 text-right whitespace-nowrap"><OwedCellView cell={r[c]} /></td>)}
+                <td className="px-3 py-1.5 text-right whitespace-nowrap"><OwedCellView cell={r.total} bold /></td>
+              </tr>
+            ))}
+            <tr className="bg-gray-900/60">
+              <td className="px-4 py-1.5 font-medium text-white">All groups</td>
+              {OWED_COLUMNS.map(c => <td key={c} className="px-3 py-1.5 text-right whitespace-nowrap"><OwedCellView cell={owed.totals[c]} /></td>)}
+              <td className="px-3 py-1.5 text-right whitespace-nowrap"><OwedCellView cell={owed.totals.total} bold /></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      {owed.short.count > 0 && (
+        <p className="px-4 py-2 text-xs text-gray-500">{owed.short.count} short-paid order{owed.short.count === 1 ? '' : 's'} ({fmtExact(owed.short.amount)} paid short) are finished and not counted as owed.</p>
+      )}
     </div>
   );
 }
@@ -148,6 +206,7 @@ export default function AnalyticsPage() {
   const [data, setData] = useState<{ periods: PeriodResult[]; monthly: MonthBucket[]; bloomPossible?: boolean; storedInvoiceCount?: number } | null>(null);
   const [bloom, setBloom] = useState<BloomPart | null>(null);
   const [bloomFailed, setBloomFailed] = useState(false);
+  const [owed, setOwed] = useState<OwedByGroup | null | 'failed'>(null);
   const [loading, setLoading] = useState(true);
   const [activePeriod, setActivePeriod] = useState<PeriodKey>('current_month');
 
@@ -156,6 +215,10 @@ export default function AnalyticsPage() {
       .then(r => r.json())
       .then(setData)
       .finally(() => setLoading(false));
+    fetch('/api/analytics/owed')
+      .then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
+      .then(setOwed)
+      .catch(() => setOwed('failed'));
     fetch('/api/analytics/bloom')
       .then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
       .then(setBloom)
@@ -179,6 +242,8 @@ export default function AnalyticsPage() {
         <p className="text-gray-400 text-sm mt-1">All figures include cashback. Profit = Sale − Cost − Shipping + Cashback − loan interest and fees (counted on the date they post).</p>
         <p className="text-gray-500 text-xs mt-1">Cost/pt = what the points cost after resale and cashback (−Profit ÷ points earned), in cents. Negative means the spend made money, so the points were free.</p>
       </div>
+
+      <OwedPanel owed={owed} />
 
       {/* Period selector */}
       <div className="flex flex-wrap gap-2">
