@@ -10,7 +10,8 @@ import {
   type OrderForBooks, desiredOrderEntries, orderDay, eventsReached, bestEventDate, nextCashbackStamp,
 } from './orderPostings.ts';
 
-export type ReconcileResult = { posted: number; reversed: number; errors: string[] };
+/** postedKeys: the sourceKey of every entry posted this run (one order can post order:N:purchase, :sale and :paid). */
+export type ReconcileResult = { posted: number; reversed: number; errors: string[]; postedKeys?: string[] };
 
 export async function applyDesired(
   store: BooksStore,
@@ -19,7 +20,7 @@ export async function applyDesired(
   scope: { prefix: string; only?: string[] },
   now: Date,
 ): Promise<ReconcileResult> {
-  const res: ReconcileResult = { posted: 0, reversed: 0, errors: [] };
+  const res: ReconcileResult = { posted: 0, reversed: 0, errors: [], postedKeys: [] };
   const want = new Map(desired.filter(d => d.lines.some(l => l.amountCents !== 0)).map(d => [d.sourceKey, d]));
   const live = await store.livePosted(userId, scope.prefix);
   const only = scope.only ? new Set(scope.only) : null;
@@ -54,6 +55,7 @@ export async function applyDesired(
       });
       res.reversed += n.rev;
       res.posted += n.pst;
+      if (n.pst > 0) res.postedKeys!.push(key);
     } catch (e) {
       res.errors.push(`${key}: ${e instanceof Error ? e.message : String(e)}`);
     }
