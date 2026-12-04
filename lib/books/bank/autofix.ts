@@ -175,10 +175,11 @@ export const notCardPayment = (description: string) => {
  */
 export function transferAutoPicks(pairs: TransferPair[], txns: MatchTxn[], accounts: MatchAccount[], history: PastTransfer[], noRule: Set<number>): TransferPair[] {
   const byId = new Map(txns.map(t => [t.id, t]));
-  const text = (s: string) => { const n = normDesc(s); return /[a-z]{3}/.test(n) ? n : null; };
+  const text = (s: string) => { const n = normDesc(readable(s)); return /[a-z]{3}/.test(n) ? n : null; };
   return pairs.filter(p => {
     const d = byId.get(p.aId), c = byId.get(p.bId);
     if (!d || !c || noRule.has(d.id) || noRule.has(c.id) || d.matchStatus === 'matched' || c.matchStatus === 'matched') return false;
+    if (hasOddDigits(d.description) || hasOddDigits(c.description)) return false;
     const da = accounts.find(a => a.id === d.accountId), ca = accounts.find(a => a.id === c.accountId);
     if (ca?.creditCardId != null || da?.creditCardId != null) return false;
     const elsewhere = (same: (h: PastTransfer) => boolean) => history.some(h => same(h) && !((h.kind ?? 'transfer') === 'transfer' && h.creditAccountId === c.accountId));

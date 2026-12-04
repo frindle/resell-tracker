@@ -559,6 +559,10 @@ test('transfers: round 10: an earlier link of the debit text to anywhere else re
   assert.equal(go(mk('TRANSFER TO ３３３３', 'DEPOSIT'), []), 1);
   assert.equal(go(mk('TRANSFER TO 33\u200b33', 'DEPOSIT'), []), 1);
   assert.equal(go(mk('TRANSFER TO ٣٣٣٣', 'DEPOSIT'), []), 0);
+  // on the history path too: a digit outside 0-9 on either row refuses; texts are read after NFKC and format characters
+  assert.equal(go(mk('ONLINE XFER ٩١'), [learned('ONLINE XFER 12', 3)]), 0);
+  assert.equal(go(mk('ONLINE XFER 91', 'DEPOSIT ٧'), [learned('ONLINE XFER 12', 3)]), 0);
+  assert.equal(go(mk('ＯＮＬＩＮＥ XFER 91'), [learned('ONLINE XFER 12', 3)]), 1);
 });
 
 test('card payments: round 10: the card step links only rows still open there (cardStepOpen)', () => {
