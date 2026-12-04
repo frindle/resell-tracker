@@ -54,14 +54,37 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --ignore-scripts
-      # Existing code is not linted clean, so pull requests lint only the files they change.
-      # Pushes to main only report.
+      # Existing code is not linted clean. Pull requests fail only when a changed file has MORE eslint errors than it had
+      # on the base commit (old errors in a touched file never block). Pushes to main only report.
       - name: eslint
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [ "${{ github.event_name }}" = pull_request ]; then
-            git diff --name-only --diff-filter=d "${{ github.event.pull_request.base.sha }}" HEAD -- '*.ts' '*.tsx' '*.js' '*.mjs' ':!sidecar' > changed.txt
-            [ -s changed.txt ] || { echo "no lintable changes"; exit 0; }
-            xargs npx eslint --no-warn-ignored < changed.txt
-          else
+          if [ "${{ github.event_name }}" != pull_request ]; then
             npx eslint . || echo "::warning::eslint findings on main (report only)"
+            exit 0
           fi
+          git diff --name-only --diff-filter=d "$BASE" HEAD -- '*.ts' '*.tsx' '*.js' '*.mjs' ':!sidecar' > changed.txt
+          [ -s changed.txt ] || { echo "no lintable changes"; exit 0; }
+          xargs -d '\n' npx eslint --no-warn-ignored -f json < changed.txt > head.json || true
+          while IFS= read -r f; do git cat-file -e "$BASE:$f" 2>/dev/null && printf '%s\n' "$f"; done < changed.txt > existed.txt
+          echo '[]' > base.json
+          if [ -s existed.txt ]; then
+            xargs -d '\n' git checkout "$BASE" -- < existed.txt
+            xargs -d '\n' npx eslint --no-warn-ignored -f json < existed.txt > base.json || true
+            git checkout HEAD -- .
+          fi
+          node -e '
+            const fs = require("fs");
+            const count = f => Object.fromEntries(JSON.parse(fs.readFileSync(f, "utf8")).map(r => [r.filePath, r]));
+            const head = count("head.json"), base = count("base.json");
+            let worse = 0;
+            for (const [file, r] of Object.entries(head)) {
+              const was = base[file] ? base[file].errorCount : 0;
+              if (r.errorCount <= was) { if (r.errorCount) console.log(`ok (no new errors): ${file} ${r.errorCount} (base ${was})`); continue; }
+              worse++;
+              console.log(`::error file=${file}::eslint errors ${was} -> ${r.errorCount}`);
+              for (const m of r.messages.filter(m => m.severity === 2)) console.log(`  ${file}:${m.line} ${m.ruleId} ${m.message}`);
+            }
+            process.exit(worse ? 1 : 0);
+          '
