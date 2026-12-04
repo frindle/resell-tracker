@@ -1,0 +1,47 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { bfmrTrackingDeadline, deadlineToFill } from './deliveryDeadline.ts';
+
+const D = (s: string) => new Date(`${s}T00:00:00Z`);
+const bfmr = (td: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ tracking_deadline: td, order_deadline: 1765600000, ...extra });
+
+test('BG: the commitment expiry day', () => {
+  assert.deepEqual(deadlineToFill(null, { bg: [D('2026-12-13')] }), D('2026-12-13'));
+});
+
+test('BigSky: the commitment deal expiration', () => {
+  assert.deepEqual(deadlineToFill(null, { bigsky: [D('2026-12-20')] }), D('2026-12-20'));
+});
+
+test('BFMR: tracking_deadline "MM/DD/YYYY HH:MM:SS" is that calendar day', () => {
+  assert.deepEqual(deadlineToFill(null, { bfmrRaw: [bfmr('12/05/2026 23:59:59')] }), D('2026-12-05'));
+  assert.deepEqual(bfmrTrackingDeadline(bfmr('01/02/2027 00:00:00')), D('2027-01-02'));
+});
+
+test('BFMR: order_deadline (a number) is ignored; a bad or absent tracking_deadline gives nothing', () => {
+  assert.equal(bfmrTrackingDeadline(JSON.stringify({ order_deadline: 1765600000 })), null);
+  for (const bad of ['', 'soon', '2026-12-05', '13/45/2026 00:00:00', '02/30/2026 00:00:00', 1765600000, null, {}]) {
+    assert.equal(bfmrTrackingDeadline(bfmr(bad)), null, JSON.stringify(bad));
+  }
+  assert.equal(bfmrTrackingDeadline('not json'), null);
+  assert.equal(bfmrTrackingDeadline(null), null);
+  assert.equal(bfmrTrackingDeadline(undefined), null);
+  assert.equal(deadlineToFill(null, { bfmrRaw: [bfmr('nope'), null] }), null);
+});
+
+test('several linked commitments: the earliest deadline wins, across groups', () => {
+  assert.deepEqual(
+    deadlineToFill(null, { bg: [D('2026-12-13'), null], bigsky: [D('2026-12-09')], bfmrRaw: [bfmr('12/20/2026 10:00:00')] }),
+    D('2026-12-09'),
+  );
+  assert.deepEqual(deadlineToFill(null, { bg: [D('2026-12-13')], bfmrRaw: [bfmr('12/01/2026 10:00:00')] }), D('2026-12-01'));
+});
+
+test('a deadline already on the order is never overwritten', () => {
+  assert.equal(deadlineToFill(D('2026-12-30'), { bg: [D('2026-12-01')] }), null);
+});
+
+test('nothing linked or no dates: nothing to fill', () => {
+  assert.equal(deadlineToFill(null, {}), null);
+  assert.equal(deadlineToFill(null, { bg: [null, undefined], bigsky: [] }), null);
+});

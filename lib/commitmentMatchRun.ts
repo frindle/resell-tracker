@@ -5,6 +5,7 @@ import { recalcBfmrSalePrice } from '@/lib/bfmrSalePrice';
 import { expectedLinkValue } from '@/lib/bfmrLinkValue';
 import { syncOrderFromLinks } from '@/lib/linkedItemsSync';
 import { matchOrdersWith, type MatchRunResult, type MatchStore } from '@/lib/commitmentMatchCore';
+import { fillDeadlineFromLinks } from '@/lib/deliveryDeadlineDb';
 import { orderAsins, bfmrModelNumber } from '@/lib/commitmentMatchIds';
 
 // Runs lib/commitmentMatch.ts for orders the current import CREATED, or whose
@@ -93,6 +94,8 @@ export async function matchOrdersToCommitments(
         });
         await recalcBfmrSalePrice(orderId, { respectLock: true });
       }
+      // The group's ship-by day, only when the order has none yet.
+      await fillDeadlineFromLinks(orderId);
       // keepItem: the order's own item name stays; only a blank buyer is filled.
       await syncOrderFromLinks(orderId, { keepItem: true });
       // Links to commitments BG voided hold nothing; the new link takes their place. Last, so a failure

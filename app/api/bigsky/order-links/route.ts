@@ -5,6 +5,7 @@ import { bigSkyLinkTotalFor, recalcBigSkySalePrice } from '@/lib/bigskySalePrice
 import { exceedsCapacity, offerableCommitments, planLinkChange, unitsFreeForOrder } from '@/lib/bigskyOrderLinks';
 import { withKeyedLock } from '@/lib/keyedLock';
 import { NextRequest } from 'next/server';
+import { fillDeadlineFromLinks } from '@/lib/deliveryDeadlineDb';
 import { syncOrderFromLinks } from '@/lib/linkedItemsSync';
 
 export const dynamic = 'force-dynamic';
@@ -156,6 +157,7 @@ export async function POST(req: NextRequest) {
       prisma.bigSkyCommitment.update({ where: { id: old.commitmentId }, data: { autoLinkDismissedAt: new Date() } }),
     ]))[0]
     : await upsert;
+  await fillDeadlineFromLinks(orderId);
   const price = await recalcBigSkySalePrice(orderId, { previousTotal });
   await syncOrderFromLinks(orderId);
   return Response.json({ id: link.id, quantity: link.quantity, salePrice: price.salePrice, salePriceKept: price.skipped ?? null });

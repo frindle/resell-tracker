@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/db';
 import { gated } from '@/lib/primaryFlag';
 import { matchOrdersToCommitments, LIVE_COMMITMENT } from '@/lib/commitmentMatchRun';
+import { backfillDeadlines } from '@/lib/deliveryDeadlineDb';
 import { changedLines as changed } from '@/lib/commitmentMatchIds';
 
 // Re-runs the commitment matcher over recent orders that still have no group link (a link to a BG
@@ -41,6 +42,9 @@ async function runSweep(): Promise<void> {
     if (u.userId == null) continue;
     try {
       const r = await sweepRecentOrders(u.userId);
+      // Idempotent: fills blank ship-by days on open linked orders (older links never got one).
+      const filled = await backfillDeadlines(u.userId);
+      if (filled) console.log(`[commitment-sweep] user=${u.userId} filled ${filled} ship-by deadline(s)`);
       if (r.linked) console.log(`[commitment-sweep] user=${u.userId} checked=${r.checked} linked=${r.linked}`);
     } catch (e) {
       console.warn('[commitment-sweep] failed:', String(e).slice(0, 160));
