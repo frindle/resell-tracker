@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import ExpiryRiskBadge, { useExpiryRisks } from '@/components/ExpiryRiskBadge';
 
 type Commitment = {
   id: number;
@@ -73,6 +74,7 @@ export default function CommitmentsPage() {
   const [syncError, setSyncError] = useState('');
   const [syncResult, setSyncResult] = useState('');
   const [filter, setFilter] = useState<'all' | 'active' | 'short' | 'unfilled' | 'filled'>('active');
+  const risks = useExpiryRisks('buyinggroup');
 
   async function load() {
     setLoading(true);
@@ -239,6 +241,7 @@ export default function CommitmentsPage() {
                       Expires {fmtDate(c.expiryDay)}
                       {daysLeft != null && <span className="ml-1">({daysLeft}d)</span>}
                     </span>
+                    <ExpiryRiskBadge risk={risks.get(c.id)} />
                     <span className="text-gray-400">
                       {fmtCurrency(c.price)} ea
                       {c.commission > 0 && <> + {fmtCurrency(c.commission)} commission = {fmtCurrency(c.price + c.commission)} payout</>}

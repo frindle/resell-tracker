@@ -2,6 +2,8 @@ import { prisma, getSetting, upsertSetting } from './db';
 import { sendPushover } from './pushover';
 import { OPEN_RETURN_STATUSES } from '@/lib/returnStatus';
 import { gated } from './primaryFlag.ts';
+import { loadCommitmentRisks } from './commitmentExpiryRiskDb.ts';
+import { riskPushLines, type CommitmentRisk } from './commitmentExpiryRisk.ts';
 
 // Daily Pushover digest of orders approaching (or past) their group
 // delivery deadline that still haven't shipped. The Ships-By badge on
@@ -72,7 +74,17 @@ export async function runDeadlineCheck(): Promise<void> {
     const t = o.deliveryDeadline!.getTime();
     return t <= nearCutoff; // includes overdue
   });
-  if (actionable.length === 0 && staleReturns.length === 0) return;
+  // Open commitments and reservations that will miss their group deadline, per user.
+  const riskByUser = new Map<number | null, CommitmentRisk[]>();
+  try {
+    for (const u of await prisma.user.findMany({ select: { id: true } })) {
+      const risks = await loadCommitmentRisks(u.id, new Date(now));
+      if (risks.length) riskByUser.set(u.id, risks);
+    }
+  } catch (e) {
+    console.error('[deadline-reminder] commitment risk query failed:', e);
+  }
+  if (actionable.length === 0 && staleReturns.length === 0 && riskByUser.size === 0) return;
 
   // One digest per user per local day.
   const byUser = new Map<number | null, typeof actionable>();
@@ -85,10 +97,11 @@ export async function runDeadlineCheck(): Promise<void> {
   }
 
   const today = localDateStr();
-  const userIds = new Set([...byUser.keys(), ...staleByUser.keys()]);
+  const userIds = new Set([...byUser.keys(), ...staleByUser.keys(), ...riskByUser.keys()]);
   for (const userId of userIds) {
     const list = byUser.get(userId) ?? [];
     const stale = staleByUser.get(userId) ?? [];
+    const atRisk = riskByUser.get(userId) ?? [];
     try {
       const lastSent = await getSetting(userId, 'deadline_reminder_sent_on');
       if (lastSent?.value === today) continue;
@@ -114,10 +127,13 @@ export async function runDeadlineCheck(): Promise<void> {
       }
       if (stale.length > 5) lines.push(`…and ${stale.length - 5} more stale returns`);
 
+      lines.push(...riskPushLines(atRisk));
+
       const titleParts: string[] = [];
       if (overdue.length) titleParts.push(`${overdue.length} overdue`);
       if (near.length) titleParts.push(`${near.length} due within ${NEAR_DAYS}d`);
       if (stale.length) titleParts.push(`${stale.length} refund(s) missing`);
+      if (atRisk.length) titleParts.push(`${atRisk.length} commitment(s) at risk`);
       await sendPushover(
         userKey.value,
         appToken.value,
