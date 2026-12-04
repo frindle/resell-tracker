@@ -64,16 +64,16 @@ async function run(userId: number): Promise<{ linked: number; unplaced: number }
         await recalcBigSkySalePrice(l.orderId, { respectLock: true });
         await syncOrderFromLinks(l.orderId, { keepItem: true });
         linked++;
-        console.log(`[bigsky-track-link] order ${l.orderId}: linked commitment row ${l.commitmentId} x${l.quantity} by tracking`);
+        console.log('[bigsky-track-link] linked by tracking:', l.orderId, l.commitmentId, l.quantity);
       });
     } catch (e) {
-      console.warn(`[bigsky-track-link] order ${l.orderId} failed:`, String(e).slice(0, 160));
+      console.warn('[bigsky-track-link] order failed:', l.orderId, String(e).slice(0, 160));
     }
   }
   if (plan.unplaced.length) {
     const unplaced = plan.unplaced.map(u => ({ orderId: u.orderId, reason: u.reason }));
     await alertCouldNotLink(userId, { linked, unplaced, lines: [] });
   }
-  console.log(`[bigsky-track-link] user=${userId} linked=${linked} unplaced=${plan.unplaced.length}`);
+  console.log('[bigsky-track-link] done:', userId, linked, plan.unplaced.length);
   return { linked, unplaced: plan.unplaced.length };
 }
