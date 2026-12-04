@@ -33,6 +33,9 @@ test('learned card: two hand links of this exact text from this account: suggest
     assert.equal(q?.learned ?? false, false, JSON.stringify(learned));
     assert.equal(q ? cardPaymentAuto(q) : false, false, JSON.stringify(learned));
   }
+  // a text the owner linked by hand to two cards is no rule at all: neither card is offered, not even as a suggestion
+  for (const other of [hand(3, undefined, { cardAccountId: 3 }), hand(3, undefined, { cardAccountId: 3, byHand: false })])
+    assert.equal(run([pay(10, '2027-02-10', 'ONLINE PMT 8841 ACME')], { learned: [hand(1), hand(2), other] }).get(10), undefined, JSON.stringify(other));
 });
 
 test('rule 6: a learned text never pays a card the debit does not name: another card\'s last four, other digits, another bank account', () => {
