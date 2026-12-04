@@ -15,6 +15,8 @@ import { isMapped, accountRef, parseCashbackNote, cashbackNote } from '../bankPo
 import { labeller } from './accountLabel.ts';
 import { COST_CATEGORIES } from '../chart.ts';
 import { MOVE_ACTIONS, isMove, moveRefusal, type MoveAction } from './moves.ts';
+import { planInterest, INTEREST_COST_CATEGORY } from './interest.ts';
+import { loadInterestAccounts } from './interestLoad.ts';
 import { darkbloomAutoPick, personalOrderAutoPick } from '../../darkbloomPurchase.ts';
 import { buildBankEntry, cleanCostInput, formRefusal, type CostInput } from './darkbloomCost.ts';
 import { envDeps, type Deps as LedgerDeps } from '../../darkbloomPurchaseService.ts';
@@ -445,6 +447,26 @@ async function runMatchingInner(userId: number) {
       await prisma.matchRule.update({ where: { id: h.ruleId }, data: { hits: { increment: 1 } } });
     } catch (e) { console.error('[books] rule', h.ruleId, 'failed on row', t.id, e instanceof Error ? e.message : 'error'); }
   }
+  // Interest rows follow the account's interest setting (interest.ts), written exactly as a click on the row would: interest income,
+  // Personal, or (a card's interest charge) a cost entry. A row a rule took, one the user undid, and `ask` accounts are left alone.
+  try {
+    const openRows = txns.filter(t => !ruled.has(t.id) && !noRule.has(t.id) && !cardSideIds.has(t.id));
+    for (const p of planInterest(openRows, await loadInterestAccounts(userId, [...new Set(openRows.map(t => t.accountId))]))) {
+      const t = hitTxn.get(p.txnId)!, abs = Math.abs(t.amountCents), by = 'auto:interest';
+      try {
+        if (p.action === 'personal') await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'personal', refId: 0, amountCents: abs }], 'matched', undefined, by);
+        else if (p.action === 'interest') {
+          if (moveRefusal('interest', t.amountCents, mappedIds.has(t.bankAccountId))) continue;
+          await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'interest', refId: 0, amountCents: abs }], 'matched', undefined, by);
+        } else {
+          const cost = await createCostFromRow(userId, t.id, { category: INTEREST_COST_CATEGORY, business: 'shared' });
+          await linkCost(userId, t.id, cost.id, abs, by);
+          costMade = true;
+        }
+        sug.delete(t.id); ruled.add(t.id);
+      } catch (e) { console.error('[books] interest failed on row', t.id, e instanceof Error ? e.message : 'error'); }
+    }
+  } catch (e) { console.error('[books] interest step failed:', e instanceof Error ? e.message : 'error'); }
   if (costMade) await reconcileInner(userId, new Date()); // a cost entry posts whether or not bank posting is on
 
   // Receivables a credit cleared in this run: each credit was worked out alone against the same ones, so two credits must not clear one.

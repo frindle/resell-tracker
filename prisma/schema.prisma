@@ -1220,6 +1220,7 @@ model BankAccount {
   balanceCents      Int?
   balanceDate       String?           // 'YYYY-MM-DD'
   hidden            Boolean           @default(false) // out of the lists, review and matching; only for an account that is not in the books
+  interestMode      String?           // business | personal | ask: where this account's interest rows go; null = decided from earlier rows and the mapping (bank/interest.ts)
   closedOn          String?           // 'YYYY-MM-DD': the bank closed it. History, links and postings stay; checks skip later months; rows after it are flagged
   createdAt         DateTime          @default(now())
   transactions      BankTransaction[]
