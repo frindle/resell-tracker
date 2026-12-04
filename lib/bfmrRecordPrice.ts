@@ -122,7 +122,16 @@ export async function applyBfmrRecordPrices(scope: { userId: number } | { orderI
   for (const o of [...email.keys()]) if ((res.units.get(o)?.size ?? 0) > 1) email.delete(o);
   const inScope = 'orderIds' in scope ? new Set(scope.orderIds) : null;
   const paid = paidCentsByOrder(email, res.byOrder, inScope);
-  for (const [o, c] of splitRest(res.boxes, email, res)) if (!inScope || inScope.has(o)) paid.set(o, c);
+  // The others split what is left after each emailed order's price AS IT WILL BE: its email when that is a valid raise, else its pre-raise price
+  // (a short email reverts a raised price), so the package's orders still add up to its payment.
+  const emailed = [...new Set(res.boxes.filter(b => b.orders.some(o => email.has(o))).flatMap(b => b.orders.filter(o => email.has(o))))];
+  const priceNow = new Map<number, number>(email);
+  for (const o of (await Promise.all(chunks(emailed).map(ids => prisma.order.findMany({ where: { id: { in: ids } }, select: { id: true, bgPaidAmount: true, bgExpectedPayout: true } })))).flat()) {
+    if (o.bgPaidAmount == null) continue;
+    const ref = preRaiseCents(o.bgPaidAmount, o.bgExpectedPayout);
+    priceNow.set(o.id, recordRaise(ref, email.get(o.id)) ?? ref);
+  }
+  for (const [o, c] of splitRest(res.boxes, priceNow, res)) if (!inScope || inScope.has(o)) paid.set(o, c);
   if (paid.size === 0) return 0;
   const boxes = res.boxes.map(b => b.orders).filter(b => b.some(o => paid.has(o)));
   const boxOrders = [...new Set(boxes.flat())];

@@ -383,6 +383,20 @@ test('the result does not depend on the order of sync and email', async () => {
     ['recordRemittance, sync, sync', async t => { await t.emailRr(); await t.sync(); await t.sync(); }, want],
     ['sync, recordRemittance, recordRemittance again', async t => { await t.sync(); await t.emailRr(); await t.emailRr(); }, want],
   ];
+  // An email below A's price: A goes back to 578.00 and B and C split the package total minus that, so the three add up to 4118.00.
+  const shortFlows: [string, (t: Awaited<ReturnType<typeof threeOrders>>) => Promise<void>][] = [
+    ['short email: sync, email, sync', async t => { await t.sync(); await t.w.pay('PS', [[t.os[0].id, 57700]]); await t.sync(); }],
+    ['short email: email, sync', async t => { await t.w.pay('PS', [[t.os[0].id, 57700]]); await t.sync(); }],
+    ['short email: sync, email, sync, sync', async t => { await t.sync(); await t.w.pay('PS', [[t.os[0].id, 57700]]); await t.sync(); await t.sync(); }],
+  ];
+  for (const [i, [label, run]] of shortFlows.entries()) {
+    const t = await threeOrders(`q${i}`, `1ZBOX-Q${i}`);
+    await run(t);
+    await t.sync();
+    const got = await t.cents();
+    assert.equal(got[0], 57800, `${label}: A is back at its pre-raise price`);
+    assert.equal(got.reduce((a, c) => a + c, 0), 411800, `${label}: A+B+C is exactly 4118.00`);
+  }
   for (const [i, [label, run, expected]] of flows.entries()) {
     const t = await threeOrders(`o${i}`, `1ZBOX-O${i}`);
     await run(t);
