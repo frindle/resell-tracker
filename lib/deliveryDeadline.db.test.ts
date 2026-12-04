@@ -37,10 +37,10 @@ before(async () => { uid = (await prisma.user.create({ data: { name: 'deadline-t
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
 
 test('the auto-matcher fills the blank deadline from the BG commitment it links', async () => {
-  const o = await mk({ itemDescription: 'Acme Kettle Steel' });
+  const o = await mk({ itemDescription: 'Acme Kettle Steel', cost: 20 });
   const c = await bgCommit(day('2026-12-13'));
   const r = await matchOrdersToCommitments(uid, [o.id], new Map(), Date.parse('2026-11-19T20:00:00Z'), new Map(), false);
-  assert.equal(r.linked, 1);
+  assert.equal(r.linked, 1, JSON.stringify(r.lines));
   assert.equal(await prisma.orderCommitmentLink.count({ where: { orderId: o.id, commitmentId: c.id } }), 1);
   assert.deepEqual((await get(o.id)).deliveryDeadline, day('2026-12-13'));
 });
