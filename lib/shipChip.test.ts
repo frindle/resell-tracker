@@ -54,3 +54,34 @@ test('shipped sources', () => {
   assert.equal(isShippedSource('amazon-page'), false);
   assert.equal(isShippedSource(null), false);
 });
+
+import { orderStage, type StageInput } from './shipChip.ts';
+
+const none: StageInput = { cancelled: false, processed: false, received: false, delivered: false, hasTracking: false, shippedSignal: false };
+const st = (o: Partial<StageInput>) => orderStage({ ...none, ...o });
+
+test('each stage', () => {
+  assert.equal(st({}), 'pending_shipment');
+  assert.equal(st({ shippedSignal: true }), 'shipped_no_tracking');
+  assert.equal(st({ hasTracking: true }), 'shipped');
+  assert.equal(st({ delivered: true }), 'delivered');
+  assert.equal(st({ received: true }), 'received');
+  assert.equal(st({ processed: true }), 'processed');
+});
+
+test('precedence: processed > received > delivered > shipped > shipped, no tracking > pending', () => {
+  const all = { processed: true, received: true, delivered: true, hasTracking: true, shippedSignal: true };
+  assert.equal(st(all), 'processed');
+  assert.equal(st({ ...all, processed: false }), 'received');
+  assert.equal(st({ ...all, processed: false, received: false }), 'delivered');
+  assert.equal(st({ ...all, processed: false, received: false, delivered: false }), 'shipped');
+  assert.equal(st({ shippedSignal: true, hasTracking: false }), 'shipped_no_tracking');
+});
+
+test('cancelled: plain unless delivery or group evidence exists, then an alert', () => {
+  assert.equal(st({ cancelled: true }), 'cancelled');
+  assert.equal(st({ cancelled: true, hasTracking: true, shippedSignal: true }), 'cancelled');
+  assert.equal(st({ cancelled: true, delivered: true }), 'cancelled_delivered');
+  assert.equal(st({ cancelled: true, received: true }), 'cancelled_delivered');
+  assert.equal(st({ cancelled: true, processed: true }), 'cancelled_delivered');
+});

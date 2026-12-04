@@ -26,7 +26,7 @@ import type { PendingLookup } from '@/lib/pendingLookups';
 import DeliveryBadge from '@/components/DeliveryBadge';
 import type { DeliveryDisplay } from '@/lib/deliveryVsReceived';
 import { commandTarget, commandWorker } from '@/lib/commandWorker';
-import { shipChip, isShippedSource } from '@/lib/shipChip';
+import { shipChip, isShippedSource, orderStage } from '@/lib/shipChip';
 import { summarizeBulk, type BulkItemResult } from '@/lib/bulkResult';
 
 /** The tracker's own order number (the id in /orders/<id>), typed as "1056" or "#1056". */
@@ -248,12 +248,33 @@ const CHIP_TONE: Record<'normal' | 'near' | 'overdue' | 'neutral' | 'alert', str
   alert: 'bg-amber-900/50 text-amber-300',
 };
 
+/** The group shows the order received: BFMR flag / status, or the group's own receipt (BG fulfilled, BigSky scans). */
+function groupReceived(o: Order): boolean {
+  const s = o.bfmrStatus;
+  return o.delivery?.receivedOk === true || s === 'received' || s === 'pkg_received' || s === 'pkg received' || (o.bfmrReceived && !s);
+}
+
 function StatusBadges({ o }: { o: Order }) {
+  const hasTracking = !!o.trackingNumbers || (o.bfmrLinks ?? []).some(l => l.trackingNumber != null);
+  const stage = orderStage({
+    cancelled: o.cancelled,
+    processed: o.bfmrStatus === 'processed' || (o.bgCredited && !o.salePriceSynced) || ['paid', 'short', 'partial'].includes(paymentStatus(o)),
+    received: groupReceived(o),
+    delivered: o.delivery?.deliveredOk === true,
+    hasTracking,
+    shippedSignal: isShippedSource(o.expectedDeliverySource),
+  });
+  if (stage === 'cancelled_delivered') return (
+    <div className="flex flex-col gap-0.5 items-center">
+      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Cancelled</span>
+      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-amber-900/50 text-amber-300" title="This order is cancelled but it was delivered or the group has it">Cancelled but delivered</span>
+    </div>
+  );
   if (o.cancelled) return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Cancelled</span>;
   // One status tag per row: until the group has the item the delivery badge is the status, so a plain "Pending" is dropped.
   const chip = shipChip({
     group: showNoTracking(o) && !pastDelivery(o),
-    hasTracking: !!o.trackingNumbers || (o.bfmrLinks ?? []).some(l => l.trackingNumber != null),
+    hasTracking: hasTracking || stage === 'delivered' || stage === 'received' || stage === 'processed',
     received: o.bfmrReceived === true,
     shippedSignal: isShippedSource(o.expectedDeliverySource),
     deliveryDeadline: o.deliveryDeadline,
