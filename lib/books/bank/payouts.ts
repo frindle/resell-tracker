@@ -4,7 +4,7 @@ import { prisma } from '../../db';
 import { payeeToken, genericPayee } from '../match.ts';
 import { openDepositShortfalls, openOrderShortfalls, type DepositShortfall, type PayoutLink } from '../payoutReview.ts';
 import { cents } from '../money.ts';
-import { depositGraceOver } from '../../depositGrace.ts';
+import { depositGraceOver, endOfLaDay } from '../../depositGrace.ts';
 import { lastDayOfMonth } from '../dates.ts';
 
 /**
@@ -58,7 +58,7 @@ async function loadLinksAndOwed(now: Date, userId?: number): Promise<{ rows: Lin
   const owed = new Map<number, number>(), pending = new Set<number>();
   const latest = new Map<number, number>(); // ms the group last paid the order
   const bump = (id: number, ms: number) => { if (Number.isFinite(ms) && ms > (latest.get(id) ?? 0)) latest.set(id, ms); };
-  for (const r of paidRows) bump(r.orderId, Date.parse(`${r.payment.paidDate}T23:59:59Z`)); // a day alone: the clock starts at its end
+  for (const r of paidRows) bump(r.orderId, endOfLaDay(r.payment.paidDate)); // an LA paid day alone: the clock starts when that day ends
   for (const o of orders) {
     const v = o.bgPaidAmount ?? o.salePrice;
     if (v != null) owed.set(o.id, cents(v));

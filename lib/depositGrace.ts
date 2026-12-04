@@ -9,8 +9,9 @@ const DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', 
 const weekend = (ms: number): boolean => { const w = WEEKDAY.format(new Date(ms)); return w === 'Sat' || w === 'Sun'; };
 
 /** The instant a 'YYYY-MM-DD' paid day ends in LA (a date alone has no time, so the clock starts when that day is over). */
-function endOfLaDay(day: string): number {
+export function endOfLaDay(day: string): number {
   let t = Date.parse(`${day}T12:00:00Z`); // 04:00-05:00 on that LA day, on an hour boundary
+  if (!Number.isFinite(t)) return NaN;
   while (DAY.format(new Date(t)) === day) t += HOUR;
   return t;
 }

@@ -74,6 +74,7 @@ test('deposit grace: a paid day alone counts from its end; no paid time or an ol
   assert.equal(depositGraceOver('2027-01-13', la('2027-01-15T23:59:00')), false); // Wednesday paid
   assert.equal(depositGraceOver('2027-01-13', la('2027-01-16T00:00:00')), true);
   assert.equal(depositGraceOver(null, la('2027-01-13T00:00:00')), true);
+  assert.equal(depositGraceOver('not-a-day', la('2027-01-13T00:00:00')), true); // a bad stored day never throws
   assert.equal(depositGraceOver(la('2026-11-01T00:00:00'), la('2027-01-13T00:00:00')), true);
 });
 
