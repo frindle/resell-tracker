@@ -566,10 +566,10 @@ async function runMatchingInner(userId: number) {
       if (past) return past;
       const userLinks = await prisma.bankMatch.findMany({
         where: { userId, kind: 'transfer', OR: [{ matchedBy: 'user' }, { matchedBy: { startsWith: 'rule:' } }], txn: { amountCents: { lt: 0 } } },
-        select: { refId: true, txn: { select: { bankAccountId: true, description: true } } },
+        select: { refId: true, matchedBy: true, txn: { select: { id: true, bankAccountId: true, description: true } } },
       });
       const credits = new Map((await prisma.bankTransaction.findMany({ where: { userId, id: { in: userLinks.map(l => l.refId) } }, select: { id: true, bankAccountId: true, description: true } })).map(r => [r.id, r]));
-      return past = userLinks.flatMap(l => { const c = credits.get(l.refId); return c ? [{ debitAccountId: l.txn.bankAccountId, creditAccountId: c.bankAccountId, debitDesc: l.txn.description, creditDesc: c.description }] : []; });
+      return past = userLinks.flatMap(l => { const c = credits.get(l.refId); return c ? [{ debitAccountId: l.txn.bankAccountId, creditAccountId: c.bankAccountId, debitDesc: l.txn.description, creditDesc: c.description, byHand: l.matchedBy === 'user', debitId: l.txn.id }] : []; });
     };
     const pairs = uniqueTransferPairs(txns, accts as MatchAccount[]).filter(p => !ruled.has(p.aId) && !ruled.has(p.bId) && sug.get(p.aId)?.kind === 'transfer' && sug.get(p.bId)?.kind === 'transfer');
     if (pairs.length) {
@@ -667,10 +667,11 @@ async function runMatchingInner(userId: number) {
     }
   }
   // A debit that pays a card whose own payment row is not imported: suggested as a card payment, linked at once only when
-  // learned from the user's own earlier link and dated before that card's history. Whether or not autoMatch is on.
+  // learned from the owner's own hand links (this exact text from this bank account, LEARN_MIN times, one card) and dated
+  // before that card's history. Whether or not autoMatch is on.
   try {
     const cpRows = txns.filter(t => t.amountCents < 0 && !sug.has(t.id) && !noRule.has(t.id) && !ruled.has(t.id));
-    for (const [id, pick] of await loadCardPaymentPicks(userId, cpRows)) {
+    for (const [id, pick] of await loadCardPaymentPicks(userId, cpRows, plainLastFours)) {
       const t = hitTxn.get(id);
       if (!t) continue;
       if (cardPaymentAuto(pick)) {

@@ -18,12 +18,51 @@ test('normDesc: lowercase, digits dropped, punctuation runs to one space', () =>
   assert.equal(normDesc('  To ZEPHYR-CARD  #1234 / pmt '), 'to zephyr card pmt');
 });
 
-test('learned card: suggested, before the card history, and auto-accepted', () => {
-  const m = run([pay(10, '2027-02-10', 'ONLINE PMT 8841 ACME')], { learned: [{ description: 'online pmt 1234 acme', cardAccountId: 2 }] });
+test('learned card: two hand links of this exact text from this account: suggested, before the card history, and auto-accepted', () => {
+  const hand = (id: number, description = 'ONLINE PMT 8841 ACME', o: Partial<CpLearned> = {}): CpLearned => ({ description, cardAccountId: 2, accountId: 1, byHand: true, id, ...o });
+  const m = run([pay(10, '2027-02-10', 'ONLINE PMT 8841 ACME')], { learned: [hand(1), hand(2, 'online pmt 8841-acme')] });
   const p = m.get(10)!;
   assert.deepEqual(p.suggestion, { kind: 'card_payment', accountId: 2, before: true });
   assert.equal(p.learned, true);
   assert.equal(cardPaymentAuto(p), true);
+  // not learned, a suggestion at most: other digits, once by hand, links a rule made, another bank account, or a link to another card too
+  for (const learned of [[hand(1, 'ONLINE PMT 1234 ACME'), hand(2, 'ONLINE PMT 1234 ACME')], [hand(1)], [hand(1), hand(1)],
+    [hand(1, undefined, { byHand: false }), hand(2, undefined, { byHand: false })], [hand(1, undefined, { accountId: 4 }), hand(2, undefined, { accountId: 4 })],
+    [hand(1), hand(2), hand(3, undefined, { cardAccountId: 3, byHand: false })], [{ description: 'ONLINE PMT 8841 ACME', cardAccountId: 2 }, { description: 'ONLINE PMT 8841 ACME', cardAccountId: 2 }]]) {
+    const q = run([pay(10, '2027-02-10', 'ONLINE PMT 8841 ACME')], { learned }).get(10);
+    assert.equal(q?.learned ?? false, false, JSON.stringify(learned));
+    assert.equal(q ? cardPaymentAuto(q) : false, false, JSON.stringify(learned));
+  }
+});
+
+test('rule 6: a learned text never pays a card the debit does not name: another card\'s last four, other digits, another bank account', () => {
+  const accts: CpAccount[] = [...accounts.map(a => (a.id === 2 ? { ...a, last4: '4242' } : a.id === 3 ? { ...a, last4: '5555' } : a)), { id: 4, creditCardId: null, names: ['Savings'] }];
+  const hand = (id: number, description: string, accountId = 1): CpLearned => ({ description, cardAccountId: 2, accountId, byHand: true, id });
+  const learned = [hand(1, 'ONLINE PAYMENT TO CARD 4242'), hand(2, 'ONLINE PAYMENT TO CARD 4242')];
+  const go = (description: string, o: { accountId?: number; learned?: CpLearned[]; cardLastFours?: Map<number, Set<string>>; accounts?: CpAccount[] } = {}) =>
+    suggestCardPayments({ rows: [pay(10, '2027-02-10', description, -45600, o.accountId ?? 1)], accounts: o.accounts ?? accts, cardRows: cardRows('2027-03-01'), learned: o.learned ?? learned, cardLastFours: o.cardLastFours }).get(10);
+  const p = go('ONLINE PAYMENT TO CARD 4242')!;
+  assert.equal(p.learned, true);
+  assert.equal(cardPaymentAuto(p), true);
+  // the old bug: "TO CARD 5555" read as the 4242 text with its digits gone; now no card 2 at all, it names card 3
+  assert.equal(go('ONLINE PAYMENT TO CARD 5555')?.suggestion.accountId === 2, false);
+  assert.equal(go('ONLINE PAYMENT TO CARD 5555') ? cardPaymentAuto(go('ONLINE PAYMENT TO CARD 5555')!) : false, false);
+  // a card's number known only from the card (cardLastFours), not an account's last4
+  const plain = accounts.map(a => ({ ...a }));
+  assert.equal(go('ONLINE PAYMENT TO CARD 5555', { accounts: plain, cardLastFours: new Map([[8, new Set(['5555'])]]) }), undefined);
+  // a number no card has: the learned text was another, so a suggestion at most
+  const q = go('ONLINE PAYMENT TO CARD 9090');
+  assert.equal(q ? cardPaymentAuto(q) : false, false);
+  // the same text from another bank account
+  const r = go('ONLINE PAYMENT TO CARD 4242', { accountId: 4 });
+  assert.equal(r ? cardPaymentAuto(r) : false, false);
+  // learned on another account: "ONLINE PAYMENT" taught on account 4 says nothing about account 1
+  const s = go('ONLINE PAYMENT', { learned: [hand(1, 'ONLINE PAYMENT', 4), hand(2, 'ONLINE PAYMENT', 4)] });
+  assert.equal(s ? cardPaymentAuto(s) : false, false);
+  const s2 = go('ONLINE PAYMENT', { learned: [hand(1, 'ONLINE PAYMENT'), hand(2, 'ONLINE PAYMENT')] })!;
+  assert.equal(cardPaymentAuto(s2), true);
+  // a learned text carrying another card's last four never pays this card
+  assert.equal(go('ONLINE PAYMENT 5555', { learned: [hand(1, 'ONLINE PAYMENT 5555'), hand(2, 'ONLINE PAYMENT 5555')] }), undefined);
 });
 
 test('learned but not before the card history: suggestion only', () => {
