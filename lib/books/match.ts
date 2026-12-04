@@ -402,6 +402,11 @@ export function costcoWarehouseOf(description: string): string | null {
   return description.match(/\bcostco\s+whse\s*#?\s*(\d{4})\b/i)?.[1] ?? null;
 }
 
+/** A charge that names only the shop: "Costco", "COSTCO WHOLESALE" (no warehouse number, not gas or the website). */
+export function isBareCostco(description: string): boolean {
+  return /^\s*costco(\s+wholesale)?\s*$/i.test(description);
+}
+
 /** Days a warehouse charge posts after its receipt when no TOTAL was read (they post the next day). */
 export const WAREHOUSE_CHARGE_MAX_DAYS = 3;
 
@@ -414,6 +419,7 @@ export const WAREHOUSE_CHARGE_MAX_DAYS = 3;
  *    order and no other open row fits its receipt: it then links without asking.
  *  - 'warehouse': no TOTAL was read. A "COSTCO WHSE #NNNN" charge from the warehouse in the order's receipt number, on
  *    its card, 0-3 days after the receipt's day. Offered, never certain (the trip may have been two receipts).
+ *    A charge whose description is only "Costco" (isBareCostco) fits a receipt from any warehouse, same card and window.
  * Orders in `takenOrderIds` are skipped; a row gets one order, the nearest in days, then the lowest id.
  */
 export function suggestReceiptCharges(
@@ -449,10 +455,11 @@ export function suggestReceiptCharges(
       }
     } else {
       const wh = costcoWarehouseOf(t.description);
-      if (!wh) continue;
+      // A bare "Costco" row has no warehouse: any open Costco warehouse receipt on the same card in the window fits.
+      if (!wh && !isBareCostco(t.description)) continue;
       for (const o of orders) {
         const rc = costcoReceiptNumber(o.orderNumber);
-        if (rc?.warehouse === wh && usable(o)) consider(o, rc.day, WAREHOUSE_CHARGE_MAX_DAYS);
+        if (rc && (!wh || rc.warehouse === wh) && usable(o)) consider(o, rc.day, WAREHOUSE_CHARGE_MAX_DAYS);
       }
     }
   }
