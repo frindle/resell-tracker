@@ -1,0 +1,254 @@
+// Cross-checks of what the groups' APIs say against what the tracker holds, as "Needs a look" findings (the same Finding the
+// bank-link audit returns, dismissed the same way). Pure over loaded rows; the loader is lib/books/bank/groupChecksLoad.ts.
+// Everything here reads data the group syncs already stored (raw JSON and columns), so a finding exists as soon as a sync
+// has written the figures, with no page open and no extra call to a group. Report only: nothing here changes an order.
+import { createHash } from 'node:crypto';
+import type { Finding, AuditAction, Severity } from './books/bank/audit.ts';
+import type { PaidMismatch } from './books/bank/paidCheck.ts';
+
+/** The kind every finding here carries (the bank audit's own kinds are a closed union; the UI and counts only read `severity`). */
+export const GROUP_KIND = 'group_check' as unknown as Finding['kind'];
+
+export type CheckOrder = {
+  id: number; cancelled: boolean; locked: boolean;
+  /** The order is marked paid (salePriceSynced). */
+  paid: boolean;
+  trackingSubmittedToBg: boolean;
+  hasTracking: boolean;
+  /** Any OrderReturn row. */
+  hasReturn: boolean;
+};
+
+export type CheckBfmr = {
+  id: number; status: string; qty: number;
+  /** The stored /my-tracker record. */
+  raw: Record<string, unknown> | null;
+  /** Units of this reservation we submitted tracking for (BfmrSubmittedShipment). */
+  submittedQty: number;
+  links: { orderId: number; quantity: number }[];
+};
+
+export type CheckCommitment = {
+  id: number; commitmentId: string; dealTitle: string; count: number; fulfilled: number; status: string;
+  expiryDay: Date | null;
+  raw: Record<string, unknown> | null;
+  links: { orderId: number; quantity: number }[];
+};
+
+export type GroupChecksInput = {
+  orders: CheckOrder[];
+  bfmr: CheckBfmr[];
+  commitments: CheckCommitment[];
+  paid: PaidMismatch[];
+  now: Date;
+};
+
+const DAY_MS = 86_400_000;
+export const TRACKING_NEAR_MS = 2 * DAY_MS;
+const money = (cents: number) => `${cents < 0 ? '-' : ''}$${(Math.abs(cents) / 100).toFixed(2)}`;
+const num = (v: unknown): number | null => { const n = typeof v === 'number' ? v : parseFloat(String(v ?? '')); return Number.isFinite(n) ? n : null; };
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+const DISMISS = (key: string): AuditAction => ({ label: 'Mark reviewed', dismiss: true, steps: [{ method: 'POST', url: '/api/books/bank/audit/dismiss', body: { key } }] });
+
+function make(code: string, ref: string, severity: Severity, orderIds: number[], reason: string, facts: (string | number | null)[]): Finding {
+  const ids = [...new Set(orderIds)].sort((a, b) => a - b);
+  const key = `${GROUP_KIND}:${code}:${ref}:o${ids.join('.')}`;
+  return {
+    kind: GROUP_KIND, code, severity, key,
+    // A dismissal holds only while the figures it rested on are unchanged.
+    fingerprint: createHash('sha1').update(facts.join('|')).digest('hex').slice(0, 16),
+    txnIds: [], orderIds: ids, returnIds: [], accountIds: [], reason, actions: [DISMISS(key)],
+  };
+}
+
+// ---- 1. what the tracker holds as paid against what the groups' payments name ----
+
+export function paidFindings(paid: readonly PaidMismatch[]): Finding[] {
+  return paid.map(m => {
+    const days = [...new Set(m.payments.map(p => p.paidDay))].join(', ');
+    const t = m.trackerCents == null ? 'the tracker has it unpaid' : `the tracker has ${money(m.trackerCents)} paid`;
+    return make('paid_mismatch', `p${m.orderId}`, 'problem', [m.orderId],
+      `Paid amount differs: ${t}, the group payments name ${money(m.groupCents)} (${m.diffCents >= 0 ? '+' : ''}${money(m.diffCents)}), paid ${days}.`,
+      [m.trackerCents, m.groupCents, days]);
+  });
+}
+
+// ---- 2. BFMR: units received (and rejected) against units we shipped ----
+
+/** A raw `issue_with_item.rejected_items`: a list, or a count. */
+export function rejectedCount(raw: Record<string, unknown> | null): number {
+  const issue = raw?.issue_with_item;
+  if (!issue || typeof issue !== 'object') return 0;
+  const r = (issue as Record<string, unknown>).rejected_items;
+  if (Array.isArray(r)) return r.length;
+  const n = num(r);
+  return n != null && n > 0 ? Math.floor(n) : 0;
+}
+
+/** Status of a processed or paid reservation: the group has finished counting the units. */
+const FINISHED = new Set(['processed', 'paid', 'payment_sent', 'complete', 'completed']);
+
+export function receivedFindings(input: GroupChecksInput): Finding[] {
+  const order = new Map(input.orders.map(o => [o.id, o]));
+  const out: Finding[] = [];
+  for (const r of input.bfmr) {
+    const status = r.status.toLowerCase();
+    if (status === 'cancelled' || status === 'returned' || status === 'set_aside' || status === 'closed') continue;
+    const live = r.links.filter(l => { const o = order.get(l.orderId); return o != null && !o.cancelled; });
+    if (live.length === 0) continue;
+    const orderIds = live.map(l => l.orderId);
+    const linked = live.reduce((n, l) => n + l.quantity, 0);
+    const shipped = Math.min(r.submittedQty > 0 ? r.submittedQty : linked, r.qty > 0 ? r.qty : Infinity);
+    const received = num(r.raw?.qty_received);
+    const rejected = rejectedCount(r.raw);
+    const parts: string[] = [];
+    let severity: Severity = 'check';
+    if (received != null && FINISHED.has(status) && received < shipped) {
+      parts.push(`BFMR counted ${received} of ${shipped} shipped (we linked ${linked})`);
+      severity = 'problem';
+    }
+    // A return already open on every order is the person's handling of it.
+    if (rejected > 0 && !live.every(l => order.get(l.orderId)?.hasReturn)) {
+      parts.push(`${plural(rejected, 'item')} rejected`);
+      severity = 'problem';
+    }
+    if (!parts.length) continue;
+    out.push(make('bfmr_received', `r${r.id}`, severity, orderIds, `BFMR ${status}: ${parts.join('; ')}.`, [received, shipped, linked, rejected, status]));
+  }
+  return out;
+}
+
+// ---- 3. BuyingGroup: fulfilled / count / status against the units we linked ----
+
+const OPEN_STATUSES = new Set(['ACTIVE', 'PARTIALLY FULFILLED']);
+
+export function commitmentFindings(input: GroupChecksInput): Finding[] {
+  const order = new Map(input.orders.map(o => [o.id, o]));
+  const out: Finding[] = [];
+  for (const c of input.commitments) {
+    const status = c.status.toUpperCase();
+    const live = c.links.filter(l => { const o = order.get(l.orderId); return o != null && !o.cancelled; });
+    if (live.length === 0) continue;
+    const orderIds = live.map(l => l.orderId);
+    const linked = live.reduce((n, l) => n + l.quantity, 0);
+    const shipped = Math.min(count(c), live.filter(l => { const o = order.get(l.orderId)!; return o.hasTracking || o.trackingSubmittedToBg; }).reduce((n, l) => n + l.quantity, 0));
+    const unpaid = live.filter(l => !order.get(l.orderId)!.paid);
+    const unpaidUnits = unpaid.reduce((n, l) => n + l.quantity, 0);
+    const where = `${c.commitmentId} ${status.toLowerCase()}`;
+    if (!OPEN_STATUSES.has(status)) {
+      // The group is done with it. Units it did not count are units nobody will pay for.
+      if (c.fulfilled < shipped && unpaid.length > 0) {
+        out.push(make('commitment_short', `c${c.id}`, 'problem', unpaid.map(l => l.orderId),
+          `BuyingGroup ${where}: it counts ${c.fulfilled} of ${c.count} fulfilled, we shipped ${shipped} (linked ${linked}); ${plural(unpaidUnits, 'unit')} on unpaid orders.`,
+          [status, c.count, c.fulfilled, shipped, linked, unpaidUnits]));
+      } else if (c.fulfilled < shipped) {
+        out.push(make('commitment_short', `c${c.id}`, 'check', orderIds,
+          `BuyingGroup ${where}: it counts ${c.fulfilled} of ${c.count} fulfilled, we shipped ${shipped} (linked ${linked}).`,
+          [status, c.count, c.fulfilled, shipped, linked, 0]));
+      } else if (unpaid.length > 0 && status !== 'FULFILLED') {
+        out.push(make('commitment_closed_unpaid', `c${c.id}`, 'problem', unpaid.map(l => l.orderId),
+          `BuyingGroup ${where} with ${plural(unpaidUnits, 'unit')} still on unpaid orders (it counts ${c.fulfilled} of ${c.count} fulfilled).`,
+          [status, c.count, c.fulfilled, unpaidUnits]));
+      }
+      continue;
+    }
+    // Still open: units short only matter once the commitment is past its day.
+    const pastDay = c.expiryDay != null && input.now.getTime() > c.expiryDay.getTime() + 3 * DAY_MS;
+    if (pastDay && c.fulfilled < shipped) {
+      out.push(make('commitment_short', `c${c.id}`, 'check', orderIds,
+        `BuyingGroup ${where}, past its expiry day: it counts ${c.fulfilled} of ${c.count} fulfilled, we shipped ${shipped} (linked ${linked}).`,
+        [status, c.count, c.fulfilled, shipped, linked, 0]));
+    }
+  }
+  return out;
+}
+const count = (c: CheckCommitment) => (c.count > 0 ? c.count : Infinity);
+
+// ---- 4. BuyingGroup: tracking has to be linked before its deadline ----
+
+/** BG's "MM-DD-YYYY, HH:MM:SS" (Pacific, read as UTC: within a few hours is near enough for a 2 day warning). */
+export function parseBgStamp(s: unknown): Date | null {
+  const m = String(s ?? '').match(/^(\d{2})-(\d{2})-(\d{4})(?:,?\s+(\d{2}):(\d{2}):(\d{2}))?$/);
+  if (!m) return null;
+  const d = new Date(`${m[3]}-${m[1]}-${m[2]}T${m[4] ?? '00'}:${m[5] ?? '00'}:${m[6] ?? '00'}Z`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** tracking_link_state values that say there is nothing left to do (only NOT_REQUIRED and EXPIRED are documented; the rest is a guess, and is also covered by our own tracking flag). */
+const LINK_DONE = /^(NOT_REQUIRED|LINKED|COMPLETE|COMPLETED|DONE|SUBMITTED)$/;
+
+export function trackingFindings(input: GroupChecksInput): Finding[] {
+  const order = new Map(input.orders.map(o => [o.id, o]));
+  const out: Finding[] = [];
+  for (const c of input.commitments) {
+    if (c.raw?.tracking_linked_required !== true) continue;
+    const status = c.status.toUpperCase();
+    if (!OPEN_STATUSES.has(status) || c.fulfilled >= c.count) continue;
+    const state = String(c.raw.tracking_link_state ?? '').toUpperCase();
+    if (LINK_DONE.test(state)) continue;
+    const expiry = parseBgStamp(c.raw.tracking_link_expiry_date);
+    const live = c.links.filter(l => { const o = order.get(l.orderId); return o != null && !o.cancelled; });
+    const notSent = live.filter(l => { const o = order.get(l.orderId)!; return o.hasTracking && !o.trackingSubmittedToBg; });
+    const msLeft = expiry ? expiry.getTime() - input.now.getTime() : null;
+    const near = msLeft != null && msLeft <= TRACKING_NEAR_MS;
+    // Not expired, not near, and nothing of ours is waiting to be submitted: BG may simply be waiting on units we have not shipped.
+    if (state !== 'EXPIRED' && !near && notSent.length === 0) continue;
+    const when = expiry ? `, deadline ${expiry.toISOString().slice(0, 16).replace('T', ' ')}${msLeft! < 0 ? ' (passed)' : ''}` : '';
+    const mine = notSent.length ? `; ${plural(notSent.length, 'linked order')} with tracking not submitted to BG` : '';
+    out.push(make('tracking_link', `c${c.id}`, state === 'EXPIRED' || near ? 'problem' : 'check', live.map(l => l.orderId),
+      `BuyingGroup ${c.commitmentId} needs tracking linked: state ${state || 'unknown'}${when}; it counts ${c.fulfilled} of ${c.count} fulfilled${mine}.`,
+      [state, expiry?.toISOString() ?? null, c.fulfilled, c.count, notSent.length]));
+  }
+  return out;
+}
+
+// ---- 5. BFMR says cancelled / returned / set aside, the order does not ----
+
+export function statusFindings(input: GroupChecksInput): Finding[] {
+  const order = new Map(input.orders.map(o => [o.id, o]));
+  const byOrder = new Map<number, CheckBfmr[]>();
+  for (const r of input.bfmr) for (const l of r.links) (byOrder.get(l.orderId) ?? byOrder.set(l.orderId, []).get(l.orderId)!).push(r);
+  const out: Finding[] = [];
+  for (const [orderId, rs] of byOrder) {
+    const o = order.get(orderId);
+    if (!o || o.cancelled) continue;
+    const st = (r: CheckBfmr) => r.status.toLowerCase();
+    // Cancelled on BFMR only means the order is cancelled when no other line of it is still live.
+    const cancelled = rs.filter(r => st(r) === 'cancelled');
+    if (cancelled.length === rs.length && !input.commitments.some(c => c.links.some(l => l.orderId === orderId))) {
+      out.push(make('bfmr_cancelled', `o${orderId}`, 'check', [orderId],
+        `BFMR cancelled ${plural(cancelled.length, 'reservation')} (${cancelled.reduce((n, r) => n + r.qty, 0)} units) on this order, but the order is not marked cancelled.`,
+        [cancelled.map(r => `${r.id}:${r.qty}`).sort().join(',')]));
+    }
+    const away = rs.filter(r => st(r) === 'returned' || st(r) === 'set_aside');
+    if (away.length && !o.hasReturn) {
+      const what = [...new Set(away.map(st))].join(' / ').replace('_', ' ');
+      out.push(make('bfmr_returned', `o${orderId}`, 'check', [orderId],
+        `BFMR has ${plural(away.length, 'reservation')} ${what} (${away.reduce((n, r) => n + r.qty, 0)} units) on this order, but the order has no return recorded.`,
+        [away.map(r => `${r.id}:${st(r)}:${r.qty}`).sort().join(',')]));
+    }
+  }
+  return out;
+}
+
+/** Every finding, problems first. */
+export function groupFindings(input: GroupChecksInput): Finding[] {
+  const all = [...paidFindings(input.paid), ...receivedFindings(input), ...commitmentFindings(input), ...trackingFindings(input), ...statusFindings(input)];
+  const seen = new Set<string>();
+  return all.filter(f => !seen.has(f.key) && !!seen.add(f.key)).sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'problem' ? -1 : 1) || a.key.localeCompare(b.key));
+}
+
+// ---- the note sent when a sync turns one up ----
+
+const MAX_LISTED = 5;
+
+/** One note for the findings not told before (a finding told again only when its figures change), and the keys to remember. */
+export function planGroupPush(findings: readonly Finding[], told: ReadonlySet<string>): { text: string | null; keys: string[] } {
+  const fresh = findings.filter(f => !told.has(`${f.key}@${f.fingerprint}`));
+  if (!fresh.length) return { text: null, keys: [] };
+  const lines = fresh.slice(0, MAX_LISTED).map(f => `${f.orderIds.slice(0, 3).map(i => `#${i}`).join(', ')}: ${f.reason}`);
+  if (fresh.length > MAX_LISTED) lines.push(`and ${fresh.length - MAX_LISTED} more`);
+  const head = fresh.length === 1 ? '1 group check needs a look' : `${fresh.length} group checks need a look`;
+  return { text: `${head}\n${lines.join('\n')}`, keys: fresh.map(f => `${f.key}@${f.fingerprint}`) };
+}

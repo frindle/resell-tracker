@@ -1,6 +1,7 @@
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { syncBgCommitments } from '@/lib/bgCommitmentSync';
+import { alertGroupChecks } from '@/lib/groupChecksAlert';
 import { NextRequest } from 'next/server';
 
 export const dynamic = 'force-dynamic';
@@ -14,5 +15,8 @@ export async function POST(req: NextRequest) {
   const sessionUid = await getSessionUserId();
   const uid = resolveExtensionUserId(req, sessionUid);
   if (uid == null) return Response.json({ error: 'not authenticated' }, { status: 401 });
-  return syncBgCommitments(uid);
+  const res = await syncBgCommitments(uid);
+  // The checks read what the sync just stored; they never delay or change the sync's answer.
+  if (res.ok) void alertGroupChecks(uid);
+  return res;
 }

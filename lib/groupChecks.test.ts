@@ -1,0 +1,174 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  paidFindings, receivedFindings, commitmentFindings, trackingFindings, statusFindings, groupFindings, planGroupPush, rejectedCount, parseBgStamp,
+  type CheckOrder, type CheckBfmr, type CheckCommitment, type GroupChecksInput,
+} from './groupChecks.ts';
+
+const NOW = new Date('2026-12-04T12:00:00Z');
+const order = (id: number, o: Partial<CheckOrder> = {}): CheckOrder => ({ id, cancelled: false, locked: false, paid: false, trackingSubmittedToBg: false, hasTracking: true, hasReturn: false, ...o });
+const bfmr = (id: number, o: Partial<CheckBfmr> = {}): CheckBfmr => ({ id, status: 'processed', qty: 3, raw: { qty_received: 3 }, submittedQty: 3, links: [{ orderId: 1, quantity: 3 }], ...o });
+const cm = (id: number, o: Partial<CheckCommitment> = {}): CheckCommitment => ({
+  id, commitmentId: `CM-${id}`, dealTitle: 'Test Widget', count: 4, fulfilled: 4, status: 'FULFILLED', expiryDay: new Date('2026-11-01T00:00:00Z'), raw: {}, links: [{ orderId: 1, quantity: 4 }], ...o,
+});
+const input = (o: Partial<GroupChecksInput> = {}): GroupChecksInput => ({ orders: [order(1)], bfmr: [], commitments: [], paid: [], now: NOW, ...o });
+
+// 1. paid check
+test('paid mismatch becomes a problem with both numbers and the order', () => {
+  const [f] = paidFindings([{ orderId: 7, trackerCents: 10000, groupCents: 12500, diffCents: 2500, payments: [{ group: 'bfmr', paidDay: '2026-11-20', cents: 12500 }] }]);
+  assert.equal(f.severity, 'problem');
+  assert.deepEqual(f.orderIds, [7]);
+  assert.match(f.reason, /\$100\.00 paid/);
+  assert.match(f.reason, /\$125\.00/);
+  assert.match(f.reason, /2026-11-20/);
+  assert.equal(f.actions.at(-1)?.dismiss, true);
+});
+test('paid mismatch with the tracker unpaid says so; the dismissal fingerprint follows the numbers', () => {
+  const a = paidFindings([{ orderId: 7, trackerCents: null, groupCents: 500, diffCents: 500, payments: [{ group: 'bg', paidDay: '2026-11-20', cents: 500 }] }])[0];
+  const b = paidFindings([{ orderId: 7, trackerCents: null, groupCents: 600, diffCents: 600, payments: [{ group: 'bg', paidDay: '2026-11-20', cents: 600 }] }])[0];
+  assert.match(a.reason, /unpaid/);
+  assert.equal(a.key, b.key);
+  assert.notEqual(a.fingerprint, b.fingerprint);
+});
+
+// 2. BFMR received
+test('processed with fewer received than shipped is flagged with both numbers', () => {
+  const [f] = receivedFindings(input({ bfmr: [bfmr(10, { raw: { qty_received: 2 } })] }));
+  assert.equal(f.severity, 'problem');
+  assert.match(f.reason, /counted 2 of 3 shipped/);
+  assert.deepEqual(f.orderIds, [1]);
+});
+test('everything received and nothing rejected is quiet', () => {
+  assert.deepEqual(receivedFindings(input({ bfmr: [bfmr(10)] })), []);
+});
+test('a package still being counted (pkg received) is not short yet', () => {
+  assert.deepEqual(receivedFindings(input({ bfmr: [bfmr(10, { status: 'pkg received', raw: { qty_received: 1 } })] })), []);
+});
+test('rejected items flag even when the count matches; an open return on every order quiets it', () => {
+  const raw = { qty_received: 3, issue_with_item: { accepted_items: 2, rejected_items: [{ name: 'x' }] } };
+  const [f] = receivedFindings(input({ bfmr: [bfmr(10, { raw })] }));
+  assert.match(f.reason, /1 item rejected/);
+  assert.deepEqual(receivedFindings(input({ orders: [order(1, { hasReturn: true })], bfmr: [bfmr(10, { raw })] })), []);
+});
+test('shipped uses the submitted shipments, else the linked units, capped at the reservation qty', () => {
+  const lessShipped = receivedFindings(input({ bfmr: [bfmr(10, { submittedQty: 2, raw: { qty_received: 2 } })] }));
+  assert.deepEqual(lessShipped, []);
+  const noShipments = receivedFindings(input({ bfmr: [bfmr(10, { submittedQty: 0, raw: { qty_received: 1 } })] }));
+  assert.match(noShipments[0].reason, /1 of 3 shipped/);
+});
+test('a cancelled order or reservation is not checked', () => {
+  assert.deepEqual(receivedFindings(input({ orders: [order(1, { cancelled: true })], bfmr: [bfmr(10, { raw: { qty_received: 0 } })] })), []);
+  assert.deepEqual(receivedFindings(input({ bfmr: [bfmr(10, { status: 'cancelled', raw: { qty_received: 0 } })] })), []);
+});
+test('rejectedCount reads a list or a number', () => {
+  assert.equal(rejectedCount({ issue_with_item: { rejected_items: [1, 2] } }), 2);
+  assert.equal(rejectedCount({ issue_with_item: { rejected_items: '3' } }), 3);
+  assert.equal(rejectedCount({ issue_with_item: {} }), 0);
+  assert.equal(rejectedCount(null), 0);
+});
+
+// 3. commitments
+test('fulfilled below shipped on a closed commitment with unpaid orders is a problem', () => {
+  const [f] = commitmentFindings(input({ commitments: [cm(1, { fulfilled: 2, status: 'EXPIRED' })] }));
+  assert.equal(f.severity, 'problem');
+  assert.match(f.reason, /counts 2 of 4 fulfilled, we shipped 4/);
+  assert.match(f.reason, /4 units on unpaid orders/);
+});
+test('the same shortfall on paid orders is a check', () => {
+  const [f] = commitmentFindings(input({ orders: [order(1, { paid: true })], commitments: [cm(1, { fulfilled: 3, status: 'FULFILLED' })] }));
+  assert.equal(f.severity, 'check');
+});
+test('a voided commitment with unpaid linked orders is a problem even when nothing shipped', () => {
+  const [f] = commitmentFindings(input({ orders: [order(1, { hasTracking: false })], commitments: [cm(1, { fulfilled: 0, status: 'VOIDED' })] }));
+  assert.equal(f.code, 'commitment_closed_unpaid');
+  assert.equal(f.severity, 'problem');
+});
+test('fully fulfilled and an open commitment inside its day are quiet', () => {
+  assert.deepEqual(commitmentFindings(input({ commitments: [cm(1)] })), []);
+  assert.deepEqual(commitmentFindings(input({ commitments: [cm(1, { status: 'ACTIVE', fulfilled: 0, expiryDay: new Date('2026-12-30T00:00:00Z') })] })), []);
+});
+test('an open commitment well past its day with units short is a check', () => {
+  const [f] = commitmentFindings(input({ commitments: [cm(1, { status: 'ACTIVE', fulfilled: 1 })] }));
+  assert.equal(f.severity, 'check');
+});
+test('shipped counts only units on orders with tracking, never more than the committed count', () => {
+  const r = commitmentFindings(input({ orders: [order(1, { hasTracking: false })], commitments: [cm(1, { fulfilled: 0, status: 'FULFILLED', links: [{ orderId: 1, quantity: 4 }] })] }));
+  assert.deepEqual(r, []);
+});
+
+// 4. tracking link
+const trk = (o: Partial<CheckCommitment['raw'] & object> = {}) => ({ tracking_linked_required: true, tracking_link_state: 'PENDING', tracking_link_expiry_date: '12-20-2026, 23:59:59', ...o });
+test('tracking required and expired is a problem', () => {
+  const [f] = trackingFindings(input({ commitments: [cm(1, { status: 'ACTIVE', fulfilled: 1, raw: trk({ tracking_link_state: 'EXPIRED', tracking_link_expiry_date: '12-01-2026, 23:59:59' }) })] }));
+  assert.equal(f.severity, 'problem');
+  assert.match(f.reason, /state EXPIRED/);
+  assert.match(f.reason, /passed/);
+  assert.match(f.reason, /1 of 4 fulfilled/);
+});
+test('tracking required, not linked and the deadline within two days is a problem', () => {
+  const [f] = trackingFindings(input({ commitments: [cm(1, { status: 'ACTIVE', fulfilled: 0, raw: trk({ tracking_link_expiry_date: '12-05-2026, 23:59:59' }) })] }));
+  assert.equal(f.severity, 'problem');
+});
+test('tracking required, far deadline: quiet unless our tracking is waiting to be sent', () => {
+  assert.deepEqual(trackingFindings(input({ orders: [order(1, { trackingSubmittedToBg: true })], commitments: [cm(1, { status: 'ACTIVE', fulfilled: 0, raw: trk() })] })), []);
+  const [f] = trackingFindings(input({ commitments: [cm(1, { status: 'ACTIVE', fulfilled: 0, raw: trk() })] }));
+  assert.equal(f.severity, 'check');
+  assert.match(f.reason, /1 linked order with tracking not submitted/);
+});
+test('tracking not required, or already linked, or the commitment done, is quiet', () => {
+  const base = { status: 'ACTIVE', fulfilled: 0 };
+  assert.deepEqual(trackingFindings(input({ commitments: [cm(1, { ...base, raw: trk({ tracking_linked_required: false, tracking_link_state: 'NOT_REQUIRED' }) })] })), []);
+  assert.deepEqual(trackingFindings(input({ commitments: [cm(1, { ...base, raw: trk({ tracking_link_state: 'LINKED', tracking_link_expiry_date: '12-05-2026, 23:59:59' }) })] })), []);
+  assert.deepEqual(trackingFindings(input({ commitments: [cm(1, { status: 'FULFILLED', raw: trk({ tracking_link_state: 'EXPIRED' }) })] })), []);
+});
+test('parseBgStamp reads BG date strings', () => {
+  assert.equal(parseBgStamp('12-05-2026, 23:59:59')?.toISOString(), '2026-12-05T23:59:59.000Z');
+  assert.equal(parseBgStamp('12-05-2026')?.toISOString(), '2026-12-05T00:00:00.000Z');
+  assert.equal(parseBgStamp(null), null);
+  assert.equal(parseBgStamp('soon'), null);
+});
+
+// 5. BFMR status against the order
+test('every BFMR line cancelled on an order not marked cancelled is a check', () => {
+  const [f] = statusFindings(input({ bfmr: [bfmr(10, { status: 'cancelled' })] }));
+  assert.equal(f.code, 'bfmr_cancelled');
+  assert.match(f.reason, /3 units/);
+});
+test('one live line left on the order means it is not cancelled', () => {
+  assert.deepEqual(statusFindings(input({ bfmr: [bfmr(10, { status: 'cancelled' }), bfmr(11, { status: 'shipped' })] })), []);
+});
+test('returned or set aside without a return on the order is flagged; with one it is not', () => {
+  const [f] = statusFindings(input({ bfmr: [bfmr(10, { status: 'set_aside' })] }));
+  assert.equal(f.code, 'bfmr_returned');
+  assert.match(f.reason, /set aside/);
+  assert.deepEqual(statusFindings(input({ orders: [order(1, { hasReturn: true })], bfmr: [bfmr(10, { status: 'returned' })] })), []);
+});
+test('an order already cancelled is never flagged', () => {
+  assert.deepEqual(statusFindings(input({ orders: [order(1, { cancelled: true })], bfmr: [bfmr(10, { status: 'cancelled' })] })), []);
+});
+
+// all together + the push note
+test('groupFindings puts problems first and keeps keys unique', () => {
+  const all = groupFindings(input({
+    bfmr: [bfmr(10, { status: 'returned' }), bfmr(11, { raw: { qty_received: 1 }, links: [{ orderId: 1, quantity: 3 }] })],
+    paid: [{ orderId: 1, trackerCents: 1, groupCents: 2, diffCents: 1, payments: [{ group: 'bg', paidDay: '2026-11-01', cents: 2 }] }],
+  }));
+  assert.equal(all[0].severity, 'problem');
+  assert.equal(new Set(all.map(f => f.key)).size, all.length);
+  assert.ok(all.every(f => f.kind === 'group_check'));
+});
+test('the push note tells each finding once and again only when its figures change', () => {
+  const fs = paidFindings([{ orderId: 7, trackerCents: 100, groupCents: 200, diffCents: 100, payments: [{ group: 'bg', paidDay: '2026-11-01', cents: 200 }] }]);
+  const first = planGroupPush(fs, new Set());
+  assert.match(first.text!, /1 group check needs a look\n#7: /);
+  assert.equal(planGroupPush(fs, new Set(first.keys)).text, null);
+  const changed = paidFindings([{ orderId: 7, trackerCents: 100, groupCents: 300, diffCents: 200, payments: [{ group: 'bg', paidDay: '2026-11-01', cents: 300 }] }]);
+  assert.ok(planGroupPush(changed, new Set(first.keys)).text);
+});
+test('the push note lists at most five and counts the rest', () => {
+  const many = Array.from({ length: 8 }, (_, i) => paidFindings([{ orderId: i + 1, trackerCents: 1, groupCents: 2, diffCents: 1, payments: [{ group: 'bg', paidDay: '2026-11-01', cents: 2 }] }])[0]);
+  const p = planGroupPush(many, new Set());
+  assert.match(p.text!, /8 group checks need a look/);
+  assert.match(p.text!, /and 3 more/);
+  assert.equal(p.keys.length, 8);
+});
