@@ -303,6 +303,10 @@ model Order {
   expectedDeliveryEnd      DateTime?
   expectedDeliverySource   String?
   expectedDeliverySeenAt   DateTime?
+  // The merchant said it shipped: the date of the first shipping / delivery email for this order. Sticky: only a
+  // shipped email sets it (an order-confirmation or delay email, or a page capture, never does), and nothing
+  // clears it. Null on every row from before it existed, so a deploy flips no order.
+  shippedAt                DateTime?
   bgPayoutDay              String?   // 'YYYY-MM-DD': the day BG paid this order's receipt (the paid receipt's modified_dt day, set once, never overwritten); set by bgSync, read by the Books deposit matcher
   notes            String?
   skipAddressBlock Boolean     @default(false)

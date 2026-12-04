@@ -24,9 +24,9 @@ import { merchantUrl } from '@/lib/merchantUrl';
 import PendingLookupBadge from '@/components/PendingLookupBadge';
 import type { PendingLookup } from '@/lib/pendingLookups';
 import DeliveryBadge from '@/components/DeliveryBadge';
-import type { DeliveryDisplay } from '@/lib/deliveryVsReceived';
+import { isNoTrackingOnly, type DeliveryDisplay } from '@/lib/deliveryVsReceived';
 import { commandTarget, commandWorker } from '@/lib/commandWorker';
-import { shipChip, isShippedSource, orderStage } from '@/lib/shipChip';
+import { shipChip, orderStage } from '@/lib/shipChip';
 import { summarizeBulk, type BulkItemResult } from '@/lib/bulkResult';
 
 /** The tracker's own order number (the id in /orders/<id>), typed as "1056" or "#1056". */
@@ -72,7 +72,7 @@ type Order = {
   bfmrStatus: string | null;
   overdueAt: string | null;
   deliveryDeadline: string | null;
-  expectedDeliverySource?: string | null;
+  shippedAt?: string | null;
   lost: boolean;
   locked: boolean;
   cancelled: boolean;
@@ -262,7 +262,7 @@ function StatusBadges({ o }: { o: Order }) {
     received: groupReceived(o),
     delivered: o.delivery?.deliveredOk === true,
     hasTracking,
-    shippedSignal: isShippedSource(o.expectedDeliverySource),
+    shippedSignal: !!o.shippedAt,
   });
   if (stage === 'cancelled_delivered') return (
     <div className="flex flex-col gap-0.5 items-center">
@@ -272,16 +272,18 @@ function StatusBadges({ o }: { o: Order }) {
   );
   if (o.cancelled) return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Cancelled</span>;
   // One status tag per row: until the group has the item the delivery badge is the status, so a plain "Pending" is dropped.
-  const chip = shipChip({
+  // Paid, processed, lost and the like: the group has the item, so a Ships By date is old news (the backfill skips them too).
+  const chip = pastDelivery(o) ? null : shipChip({
     group: showNoTracking(o) && !pastDelivery(o),
     hasTracking: hasTracking || stage === 'delivered' || stage === 'received' || stage === 'processed',
     received: o.bfmrReceived === true,
-    shippedSignal: isShippedSource(o.expectedDeliverySource),
+    shippedSignal: !!o.shippedAt,
     deliveryDeadline: o.deliveryDeadline,
   });
   // For a group order the chip below (Pending shipment / Shipped, no tracking # / Ships By) stands in for the old red "No tracking".
   const groupChip = chip != null && showNoTracking(o) && !pastDelivery(o);
-  const showDelivery = !pastDelivery(o) && (o.delivery != null || groupChip);
+  // One tag only: when the chip speaks (Pending shipment / Shipped, no tracking # / Ships By), the gray "No tracking" delivery tag is dropped.
+  const showDelivery = !pastDelivery(o) && o.delivery != null && !(groupChip && isNoTrackingOnly(o.delivery));
   return (
     <div className="flex flex-col gap-0.5 items-center">
       {(() => {

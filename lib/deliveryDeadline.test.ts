@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bfmrTrackingDeadline, deadlineToFill } from './deliveryDeadline.ts';
+import { bfmrTrackingDeadline, deadlineToFill, deadlinePassed, overdueCutoff } from './deliveryDeadline.ts';
 
 const D = (s: string) => new Date(`${s}T00:00:00Z`);
 const bfmr = (td: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ tracking_deadline: td, order_deadline: 1765600000, ...extra });
@@ -44,4 +44,13 @@ test('a deadline already on the order is never overwritten', () => {
 test('nothing linked or no dates: nothing to fill', () => {
   assert.equal(deadlineToFill(null, {}), null);
   assert.equal(deadlineToFill(null, { bg: [null, undefined], bigsky: [] }), null);
+});
+
+test('a deadline day is overdue only once the whole day has passed (BFMR 23:59 is stored as 00:00 UTC)', () => {
+  const dl = D('2026-12-09');
+  assert.equal(deadlinePassed(dl, Date.parse('2026-12-09T00:00:01Z')), false);
+  assert.equal(deadlinePassed(dl, Date.parse('2026-12-09T23:59:00Z')), false);
+  assert.equal(deadlinePassed(dl, Date.parse('2026-12-10T00:00:00Z')), true);
+  assert.equal(deadlinePassed('garbage', Date.parse('2026-12-10T00:00:00Z')), false);
+  assert.equal(overdueCutoff(new Date('2026-12-10T00:00:00Z')).toISOString(), '2026-12-09T00:00:00.000Z');
 });

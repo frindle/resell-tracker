@@ -2,6 +2,7 @@ import { prisma, getSetting, upsertSetting } from './db';
 import { sendPushover } from './pushover';
 import { OPEN_RETURN_STATUSES } from '@/lib/returnStatus';
 import { gated } from './primaryFlag.ts';
+import { deadlinePassed, stillOwesShipmentWhere } from './deliveryDeadline.ts';
 
 // Daily Pushover digest of orders approaching (or past) their group
 // delivery deadline that still haven't shipped. The Ships-By badge on
@@ -24,9 +25,8 @@ export async function runDeadlineCheck(): Promise<void> {
   try {
     orders = await prisma.order.findMany({
       where: {
+        ...stillOwesShipmentWhere(),
         deliveryDeadline: { not: null },
-        lost: false,
-        salePriceSynced: false,
         OR: [{ trackingNumbers: null }, { trackingNumbers: '' }],
       },
       select: {
@@ -97,8 +97,9 @@ export async function runDeadlineCheck(): Promise<void> {
       const appToken = await getSetting(userId, 'pushover_app_token');
       if (!userKey?.value || !appToken?.value) continue;
 
-      const overdue = list.filter(o => o.deliveryDeadline!.getTime() < now);
-      const near = list.filter(o => o.deliveryDeadline!.getTime() >= now);
+      // A deadline day (00:00 UTC) runs to its end: overdue only once the whole day has passed.
+      const overdue = list.filter(o => deadlinePassed(o.deliveryDeadline!, now));
+      const near = list.filter(o => !deadlinePassed(o.deliveryDeadline!, now));
       const lines: string[] = [];
       for (const o of overdue.slice(0, 5)) {
         lines.push(`OVERDUE: ${(o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60)} (was due ${localDateStr(o.deliveryDeadline!)})`);

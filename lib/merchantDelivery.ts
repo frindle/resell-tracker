@@ -141,12 +141,10 @@ export function earlierShipDate(a: Date | null | undefined, b: Date | null | und
 
 /**
  * Stand-in "tracking number" for delivery evidence on an order that has no tracking number (a cancelled order, or one
- * whose email carried none): a CarrierDelivery row keyed on the order itself. Not a real number; never looked up.
+ * whose email carried none): a CarrierDelivery row keyed on the order's own id. Not a real number; never looked up.
+ * Keyed per order, not per order number, so a cancelled order and a live one with the same number never share a
+ * row, and the way the number is written (dashes, spacing) cannot split or join rows.
  */
-export function orderEvidenceKey(platform: string | null | undefined, orderNumber: string | null | undefined): string | null {
-  const n = String(orderNumber ?? '').trim().replace(/\s+/g, '').toUpperCase();
-  const p = String(platform ?? '').trim().toLowerCase();
-  if (!n || (p !== 'amazon' && p !== 'walmart')) return null;
-  const k = `ORDER:${p.toUpperCase()}:${n}`;
-  return k.length <= 40 ? k : null;
+export function orderEvidenceKey(orderId: number | null | undefined): string | null {
+  return Number.isInteger(orderId) && (orderId as number) > 0 ? `ORDER:${orderId}` : null;
 }

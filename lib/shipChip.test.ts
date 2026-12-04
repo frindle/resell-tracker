@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { shipChip, isShippedSource, type ShipChipInput } from './shipChip.ts';
+import { shipChip, type ShipChipInput } from './shipChip.ts';
 
 const NOW = Date.parse('2026-12-04T18:00:00Z');
 const base: ShipChipInput = { group: true, hasTracking: false, received: false, shippedSignal: false, deliveryDeadline: null, now: NOW };
@@ -46,13 +46,6 @@ test('not a group order: Ships By when there is a deadline, otherwise nothing', 
 
 test('a junk deadline is treated as none', () => {
   assert.equal(chip({ deliveryDeadline: 'garbage' })?.kind, 'pending_shipment');
-});
-
-test('shipped sources', () => {
-  assert.equal(isShippedSource('email'), true);
-  assert.equal(isShippedSource('carrier'), true);
-  assert.equal(isShippedSource('amazon-page'), false);
-  assert.equal(isShippedSource(null), false);
 });
 
 import { orderStage, type StageInput } from './shipChip.ts';

@@ -5,8 +5,10 @@
 //   shipped, no tracking number  -> "Shipped, no tracking #" alert (group orders only)
 //   tracking number present      -> nothing here; the delivery badges speak
 //
-// "Shipped" without a tracking number means a shipping email or the carrier / retailer gave a delivery estimate
-// (Order.expectedDeliverySource email | carrier) but no number has reached the order.
+// "Shipped" without a tracking number means a shipping or delivery email said so (Order.shippedAt, set only by such
+// an email and never cleared) but no number has reached the order. An expected delivery date alone does not count:
+// order-confirmation and delay emails carry one too ("Arriving Tuesday").
+// Known gap: one tracking number on the order hides this alert even if a second shipment has none.
 
 export type ShipChipInput = {
   /** Group order: the buyer is BuyingGroup, BigSky or BFMR. */
@@ -15,7 +17,7 @@ export type ShipChipInput = {
   hasTracking: boolean;
   /** The group already has the item (BFMR received). */
   received: boolean;
-  /** A shipping email or carrier / retailer shipped signal exists. */
+  /** A shipping or delivery email said the merchant shipped (Order.shippedAt is set). */
   shippedSignal: boolean;
   deliveryDeadline: string | Date | null | undefined;
   now?: number;
@@ -27,11 +29,6 @@ export type ShipChip =
   | { kind: 'shipped_no_tracking'; label: string; tone: 'alert'; title: string };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** expectedDeliverySource values that mean the merchant says it shipped. */
-export function isShippedSource(source: string | null | undefined): boolean {
-  return source === 'email' || source === 'carrier';
-}
 
 const shortDay = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
@@ -64,7 +61,7 @@ export type OrderStage =
   | 'received'            // the group shows it received (BFMR received, BG fulfilled, BigSky scans)
   | 'delivered'           // a carrier delivery row says delivered (any source)
   | 'shipped'             // has a tracking number
-  | 'shipped_no_tracking' // shipped signal (shipping email / carrier estimate) but no tracking number
+  | 'shipped_no_tracking' // a shipping email said shipped, but no tracking number
   | 'pending_shipment';   // not shipped; the Ships By date rides on the chip when a deadline exists
 
 export type StageInput = {

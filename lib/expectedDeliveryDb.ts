@@ -111,3 +111,30 @@ export async function recordExpectedForTracking(userId: number, trackingNumber: 
     return 0;
   }
 }
+
+/**
+ * Shipping / delivery emails say the merchant shipped: stamp Order.shippedAt with the email's date. Sticky: an order
+ * that already has it keeps the earlier date, and nothing here ever clears it, so a later order-confirmation email,
+ * delay notice or page capture cannot move an order back to "not shipped". Matches orders on digits (dashes ignored).
+ */
+export async function recordShippedEmails(userId: number, list: readonly { order: string; date: string }[]): Promise<number> {
+  if (!list.length) return 0;
+  return locked(userId, async () => {
+    const byDigits = new Map<string, Date>();
+    for (const x of list) {
+      const k = digits(x.order), at = new Date(x.date);
+      if (!k || !Number.isFinite(at.getTime())) continue;
+      const cur = byDigits.get(k);
+      if (!cur || at.getTime() < cur.getTime()) byDigits.set(k, at);
+    }
+    if (!byDigits.size) return 0;
+    const rows = await prisma.order.findMany({ where: { userId, orderNumber: { not: null }, shippedAt: null }, select: { id: true, orderNumber: true } });
+    let changed = 0;
+    for (const r of rows) {
+      const at = byDigits.get(digits(r.orderNumber));
+      if (!at) continue;
+      changed += (await prisma.order.updateMany({ where: { id: r.id, shippedAt: null }, data: { shippedAt: at } })).count;
+    }
+    return changed;
+  });
+}

@@ -150,10 +150,10 @@ test('a page that says "Delivered today" gets a delivered time; an absolute date
   assert.equal(merchantDeliveredAt({ pageText: 'Delivered yesterday', now, orderDate: d('2026-11-28T08:00:00Z') }), null);
 });
 
-test('order evidence key: Amazon and Walmart only, normalised, never a real number', () => {
-  assert.equal(orderEvidenceKey('Walmart', ' 200000000000001 '), 'ORDER:WALMART:200000000000001');
-  assert.equal(orderEvidenceKey('Amazon', '111-2223334-5556667'), 'ORDER:AMAZON:111-2223334-5556667');
-  assert.equal(orderEvidenceKey('Costco', '1'), null);
-  assert.equal(orderEvidenceKey('Walmart', ''), null);
-  assert.equal(orderEvidenceKey('Walmart', null), null);
+test('order evidence key: one per order id, never a real number, never the order number', () => {
+  assert.equal(orderEvidenceKey(41), 'ORDER:41');
+  assert.notEqual(orderEvidenceKey(41), orderEvidenceKey(42));
+  assert.equal(orderEvidenceKey(0), null);
+  assert.equal(orderEvidenceKey(null), null);
+  assert.equal(orderEvidenceKey(undefined), null);
 });

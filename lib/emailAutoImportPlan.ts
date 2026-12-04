@@ -39,6 +39,9 @@ export type UserBatch = { inputs: EmailRowInput[]; ids: string[]; noTotal: numbe
 /** A shipping or delivery email with no tracking number in it, for an order that is being imported. */
 export type ShippedNoTracking = { id: string; userId: number; platform: string; order: string };
 
+/** A shipping or delivery email for an order that is being imported: the merchant says it shipped. `date` is the email's. */
+export type ShippedEmail = { userId: number; order: string; date: string };
+
 /** A cancellation email for an order the user has (or that this run imports). */
 export type CancelEmail = { id: string; userId: number; platform: string; order: string; amount: number; whole: boolean; /** Item name(s) the email gives, to fill an order that has none. */ item?: string; /** The email's date, for the order note a partial cancel leaves. */ date?: string; /** Amazon could not deliver the package: the item never arrived. */ undeliverable?: boolean; /** A Walmart refund email read as a cancel: logged as [email-refund], and an order already cancelled is held, not released again. */ refund?: boolean };
 
@@ -70,7 +73,7 @@ export type RemittanceEmail = { id: string; remittance: RemittanceParse };
 export type NoiseEmail = { id: string; purge: boolean };
 
 export type AutoImportPlan = {
-  users: Map<number, UserBatch>; held: HeldEmail[]; shippedNoTracking: ShippedNoTracking[]; cancels: CancelEmail[];
+  users: Map<number, UserBatch>; held: HeldEmail[]; shippedNoTracking: ShippedNoTracking[]; shipped: ShippedEmail[]; cancels: CancelEmail[];
   /** Walmart refund emails about a return: recorded on the order's returns (lib/emailAutoImport.ts applyRefunds). */
   refunds: RefundEmail[];
   /** Walmart refund emails with no stated reason, held: the order's page is read to see whether it was cancelled (lib/walmartRefundCheck.ts). */
@@ -134,6 +137,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
   const users = new Map<number, UserBatch>();
   const held: HeldEmail[] = [];
   const shippedNoTracking: ShippedNoTracking[] = [];
+  const shipped: ShippedEmail[] = [];
   const cancels: CancelEmail[] = [];
   const refunds: RefundEmail[] = [];
   const refundChecks: { id: string; userId: number; order: string }[] = [];
@@ -280,6 +284,8 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     }
     if (email.kind === 'ordered' && !(email.cost > 0)) batch.noTotal++;
     if (email.kind !== 'ordered' && email.trackingNumbers.length === 0) shippedNoTracking.push({ id, userId, platform, order: num });
+    // Only a shipping or delivery email says the merchant shipped (an order confirmation or a delay notice does not).
+    if (email.kind !== 'ordered') shipped.push({ userId, order: email.orderNumber.trim(), date: email.date });
     // The other orders in the same email get their own items and tracking.
     for (const x of email.extraOrders ?? []) {
       const n = digitsOf(x.orderNumber);
@@ -291,11 +297,12 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
         shippingAddress: email.shippingAddress || '', trackingNumbers: x.trackingNumbers,
       });
       if (x.trackingNumbers.length === 0) shippedNoTracking.push({ id, userId, platform, order: n });
+      if (email.kind !== 'ordered') shipped.push({ userId, order: x.orderNumber.trim(), date: email.date });
     }
     users.set(userId, batch);
   }
 
-  return { users, held, shippedNoTracking, cancels, refunds, refundChecks, refundDone, amazonVisits, receipts, delays, expected, expiries, priceChanges, noise, payments, remittances };
+  return { users, held, shippedNoTracking, shipped, cancels, refunds, refundChecks, refundDone, amazonVisits, receipts, delays, expected, expiries, priceChanges, noise, payments, remittances };
 }
 
 export type CancelTarget = { id: number; cost: number; cancelled: boolean; locked: boolean };

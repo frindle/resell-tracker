@@ -24,10 +24,12 @@ after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, f
 
 const mk = (extra: Record<string, unknown> = {}) =>
   prisma.order.create({ data: { userId: uid, platform: 'Walmart', orderNumber: `20000000000${String(++seq).padStart(4, '0')}`, orderDate: new Date('2026-11-10T00:00:00Z'), cost: 10, ...extra } });
-const signal = (o: { platform: string; orderNumber: string | null }, noTrackingOnOrder: boolean) => recordImportSignals(uid, [{
-  platform: o.platform, orderNumber: String(o.orderNumber), orderDate: '2026-11-10T00:00:00Z', trackingNumbers: [],
+// The import knows which order the row landed on (matched by digits) and passes its id.
+const signal = (o: { id: number; platform: string; orderNumber: string | null }, noTrackingOnOrder: boolean, orderNumber = String(o.orderNumber)) => recordImportSignals(uid, [{
+  platform: o.platform, orderNumber, orderId: o.id, orderDate: '2026-11-10T00:00:00Z', trackingNumbers: [],
   deliveredEmailAt: '2026-11-20T18:00:00Z', noTrackingOnOrder,
 }], NOW);
+const evidenceRows = (o: { id: number }) => prisma.carrierDelivery.count({ where: { userId: uid, trackingNumber: `ORDER:${o.id}`, deliveredAt: { not: null } } });
 
 test('a delivered email for a cancelled order with no tracking number records delivery and leaves it cancelled', async () => {
   const o = await mk({ cancelled: true });
@@ -43,7 +45,24 @@ test('a delivered email for a cancelled order with no tracking number records de
 test('without the no-tracking flag (an order that has numbers) nothing is written on the order', async () => {
   const o = await mk();
   await signal(o, false);
-  assert.equal(await prisma.carrierDelivery.count({ where: { userId: uid, trackingNumber: { startsWith: 'ORDER:' }, deliveredAt: { not: null } } }), 1);
+  assert.equal(await evidenceRows(o), 0);
   const v = (await loadDeliveryVsReceived(uid, [o])).get(o.id);
   assert.notEqual(v?.delivered.state, 'delivered');
+});
+
+test('a cancelled order and a live one with the same number: only the order the email landed on shows delivered', async () => {
+  const live = await mk();
+  const cancelled = await mk({ cancelled: true, orderNumber: live.orderNumber });
+  await signal(live, true);
+  const got = await loadDeliveryVsReceived(uid, [live, cancelled]);
+  assert.equal(got.get(live.id)?.delivered.state, 'delivered');
+  assert.notEqual(got.get(cancelled.id)?.delivered.state, 'delivered');
+  assert.equal(await evidenceRows(cancelled), 0);
+});
+
+test('an order number written with dashes still lands on the order the import matched by digits', async () => {
+  const o = await mk({ orderNumber: '200000000000777' });
+  await signal(o, true, '2000000-00000777');
+  assert.equal(await evidenceRows(o), 1);
+  assert.equal((await loadDeliveryVsReceived(uid, [o])).get(o.id)?.delivered.state, 'delivered');
 });

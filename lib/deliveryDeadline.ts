@@ -47,3 +47,43 @@ export function deadlineToFill(current: Date | null | undefined, links: Deadline
   if (!all.length) return null;
   return all.reduce((a, b) => (b.getTime() < a.getTime() ? b : a));
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * A deadline day is stored as 00:00 UTC but runs to the end of that day (BFMR says "12/09/2026 23:59:59"), so it is
+ * overdue only once the whole day is behind us, not at its first instant.
+ */
+export function deadlinePassed(deadline: Date | string | number, now: number = Date.now()): boolean {
+  const t = new Date(deadline).getTime();
+  return Number.isFinite(t) && t + DAY_MS <= now;
+}
+
+/** The oldest `deadline` that is overdue at `now` (for a database `lt` filter). */
+export function overdueCutoff(now: Date): Date {
+  return new Date(now.getTime() - DAY_MS);
+}
+
+/** bfmrStatus values that mean the group already has the item (the same set lib/paymentStatus.ts calls processed). */
+const GROUP_HAS_IT = ['received', 'pkg_received', 'pkg received', 'processed', 'paid', 'payment_sent', 'complete', 'completed'];
+
+/**
+ * Orders that still owe a shipment, as a where clause: not cancelled, lost, paid or part-paid (BG paid anything),
+ * synced as sold, credited or processed by the group, received, or carrying a BFMR link that has tracking. The deadline
+ * backfill, the daily Pushover and the digest all use it, so an order that is done never turns up as OVERDUE.
+ * Tracking on the order itself is checked by each caller (the backfill and the reminders already do).
+ */
+export function stillOwesShipmentWhere() {
+  return {
+    cancelled: false,
+    lost: false,
+    salePriceSynced: false,
+    bgCredited: false,
+    bfmrReceived: false,
+    AND: [
+      { OR: [{ bgPaidAmount: null }, { bgPaidAmount: { lte: 0 } }] },
+      { OR: [{ bfmrStatus: null }, { bfmrStatus: { notIn: GROUP_HAS_IT } }] },
+      { bfmrLinks: { none: { trackingNumber: { not: null } } } },
+    ],
+  };
+}

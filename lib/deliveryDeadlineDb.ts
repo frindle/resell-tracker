@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/db';
-import { deadlineToFill } from '@/lib/deliveryDeadline';
+import { deadlineToFill, stillOwesShipmentWhere } from '@/lib/deliveryDeadline';
 
 // Fills Order.deliveryDeadline from the order's links (lib/deliveryDeadline.ts). Only a blank deadline is ever
 // written, in one guarded update, so a value set by hand (or by a racing request) is never overwritten.
@@ -34,13 +34,14 @@ export async function fillDeadlineFromLinks(orderId: number): Promise<boolean> {
 }
 
 /**
- * Idempotent backfill for orders linked before deadlines were filled: open orders (not cancelled, not shipped)
+ * Idempotent backfill for orders linked before deadlines were filled: open orders (not cancelled, lost, paid, credited, processed or shipped)
  * with a blank deadline and at least one link. Safe to run on every sweep.
  */
 export async function backfillDeadlines(userId: number): Promise<number> {
+  const owes = stillOwesShipmentWhere();
   return fillDeadlines({
-    userId, cancelled: false, bfmrReceived: false,
+    userId, ...owes,
     OR: [{ trackingNumbers: null }, { trackingNumbers: '' }],
-    AND: [{ OR: [{ commitmentLinks: { some: {} } }, { bigSkyLinks: { some: {} } }, { bfmrLinks: { some: {} } }] }],
+    AND: [...owes.AND, { OR: [{ commitmentLinks: { some: {} } }, { bigSkyLinks: { some: {} } }, { bfmrLinks: { some: {} } }] }],
   });
 }

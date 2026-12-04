@@ -180,6 +180,18 @@ test('a shipping email with no tracking number in it is noted for the tracking n
   assert.equal(plan.users.get(1)!.ids.length, 3);
 });
 
+test('only a shipping or delivery email marks an order shipped: not an order confirmation or a delay notice', () => {
+  const known = ctx({ knownOrders: () => new Set(['11122233344445556']) });
+  const expected = { start: '2026-11-18', end: '2026-11-18' };
+  const ordered = planAutoImport([email({ uid: 'm:o', expected })], known);
+  assert.deepEqual(ordered.shipped, []);
+  assert.equal(ordered.expected.length, 1);
+  const delayed = planAutoImport([email({ uid: 'm:d', kind: 'delayed', expected })], known);
+  assert.deepEqual(delayed.shipped, []);
+  const shipped = planAutoImport([email({ uid: 'm:s', kind: 'shipped', trackingNumbers: ['1Z999AA10123456784'] })], known);
+  assert.deepEqual(shipped.shipped, [{ userId: 1, order: '111-2223334-4445556', date: '2026-11-15T19:00:00Z' }]);
+});
+
 test('log lines and alerts carry no order numbers, addresses or titles', () => {
   const plan = planAutoImport([email({ uid: 'm:c', kind: 'refund', shippingAddress: '100 Test St', itemDescription: 'Secret Widget' })], ctx());
   const line = parseMissLine(plan.held[0]);

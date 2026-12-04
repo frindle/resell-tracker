@@ -13,7 +13,7 @@ process.env.DATABASE_URL = `file:${path.join(dir, 'test.db')}`;
 execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 'pipe' });
 
 const { prisma } = await import('./db.ts');
-const { recordExpectedDeliveries, recordExpectedFromText, recordExpectedForTracking } = await import('./expectedDeliveryDb.ts');
+const { recordExpectedDeliveries, recordExpectedFromText, recordExpectedForTracking, recordShippedEmails } = await import('./expectedDeliveryDb.ts');
 
 let uid = 0, other = 0;
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
@@ -69,4 +69,27 @@ test('a carrier page sets the expected day on the orders carrying that tracking 
   const row = await get(o.id);
   assert.deepEqual([row.expectedDeliveryStart, row.expectedDeliverySource], [day('2026-11-27'), 'carrier']);
   assert.equal((await get(unrelated.id)).expectedDeliveryStart, null);
+});
+
+test('shipped is sticky: only a shipped email sets it, and a later email or page capture never moves the order back', async () => {
+  const o = await mk(uid, '111-4444444-5555551');
+  // An order-confirmation email ("Arriving Tuesday") and a page capture write an expected day, never the shipped mark.
+  await recordExpectedDeliveries(uid, [{ orderNumber: '111-4444444-5555551', start: day('2026-11-25'), end: day('2026-11-25'), source: 'email', seenAt: new Date('2026-11-16T10:00:00Z') }], NOW);
+  assert.equal((await get(o.id)).shippedAt, null);
+  // A shipping email, its number written without dashes, stamps the order; a user's other orders and other users' are left alone.
+  const same = await mk(uid, '111-4444444-5555552');
+  const theirs = await mk(other, '111-4444444-5555551');
+  assert.equal(await recordShippedEmails(uid, [{ order: '11144444445555551', date: '2026-11-17T09:00:00Z' }]), 1);
+  assert.deepEqual((await get(o.id)).shippedAt, new Date('2026-11-17T09:00:00Z'));
+  assert.equal((await get(same.id)).shippedAt, null);
+  assert.equal((await get(theirs.id)).shippedAt, null);
+  // A later page capture overwrites the expected-delivery source, but the order stays shipped.
+  await recordExpectedDeliveries(uid, [{ orderNumber: '111-4444444-5555551', start: day('2026-11-24'), end: day('2026-11-24'), source: 'amazon-page', seenAt: new Date('2026-11-19T10:00:00Z') }], NOW);
+  let row = await get(o.id);
+  assert.equal(row.expectedDeliverySource, 'amazon-page');
+  assert.deepEqual(row.shippedAt, new Date('2026-11-17T09:00:00Z'));
+  // A second shipped email keeps the first date.
+  assert.equal(await recordShippedEmails(uid, [{ order: '111-4444444-5555551', date: '2026-11-20T09:00:00Z' }]), 0);
+  row = await get(o.id);
+  assert.deepEqual(row.shippedAt, new Date('2026-11-17T09:00:00Z'));
 });

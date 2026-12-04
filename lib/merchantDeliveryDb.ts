@@ -51,12 +51,12 @@ export async function recordMerchantDelivery(
  */
 export async function recordOrderDelivery(
   userId: number,
-  order: { platform?: string | null; orderNumber?: string | null },
+  order: { platform?: string | null; orderId?: number | null },
   deliveredAt: Date,
   now: Date = new Date(),
   orderDate: Date | null = null,
 ): Promise<boolean> {
-  const trackingNumber = orderEvidenceKey(order.platform, order.orderNumber);
+  const trackingNumber = orderEvidenceKey(order.orderId);
   if (!trackingNumber) return false;
   const source = String(order.platform).trim().toLowerCase();
   return locked(userId, async () => {
@@ -74,6 +74,8 @@ export async function recordOrderDelivery(
 export type ImportShipSignals = {
   platform: string;
   orderNumber: string;
+  /** The tracker order this row landed on (the import matched it by digits); a delivered email with no tracking number is kept on it. */
+  orderId?: number;
   /** The order's date (ISO text): a delivery cannot be dated before it. */
   orderDate?: string;
   /** Numbers on the row plus the ones the order already had. */

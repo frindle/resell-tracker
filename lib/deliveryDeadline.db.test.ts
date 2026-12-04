@@ -14,6 +14,7 @@ execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 
 const { prisma } = await import('./db.ts');
 const { matchOrdersToCommitments } = await import('./commitmentMatchRun.ts');
 const { fillDeadlineFromLinks, backfillDeadlines } = await import('./deliveryDeadlineDb.ts');
+const { stillOwesShipmentWhere } = await import('./deliveryDeadline.ts');
 
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
 let uid = 0, seq = 0;
@@ -76,4 +77,37 @@ test('backfill fills open linked orders only, and a second run changes nothing',
   assert.deepEqual((await get(open.id)).deliveryDeadline, day('2026-12-15'));
   for (const o of [shipped, cancelled, unlinked]) assert.equal((await get(o.id)).deliveryDeadline, null);
   assert.equal(await backfillDeadlines(uid), 0);
+});
+
+test('backfill and the reminder / digest filter skip orders that are lost, credited, processed, part-paid or BFMR link-tracked', async () => {
+  // A user of their own, so the counts here do not depend on the other tests' rows.
+  const u = (await prisma.user.create({ data: { name: 'deadline-done-test' } })).id;
+  const c = await prisma.buyingGroupCommitment.create({ data: {
+    userId: u, commitmentId: `CM-${++seq}`, dealId: `DL-${seq}`, dealTitle: 'Acme Kettle Steel', count: 3, fulfilled: 0,
+    price: 20, total: 60, status: 'ACTIVE', expiryDay: day('2026-12-15'), createdDt: day('2026-11-01'),
+  } });
+  const mkU = (extra: Record<string, unknown> = {}) =>
+    prisma.order.create({ data: { userId: u, platform: 'Amazon', orderNumber: `D-${++seq}`, orderDate: day('2026-11-10'), cost: 10, ...extra } });
+  const open = await mkU();
+  const done = {
+    lost: await mkU({ lost: true }),
+    credited: await mkU({ bgCredited: true }),
+    processed: await mkU({ bfmrStatus: 'processed' }),
+    partPaid: await mkU({ bgPaidAmount: 5, bgExpectedPayout: 20 }),
+    synced: await mkU({ salePriceSynced: true }),
+  };
+  const linkTracked = await mkU();
+  const res = await prisma.bfmrReservation.create({ data: { userId: u, lineKey: `lk-${++seq}`, status: 'reserved', qty: 1, raw: null } });
+  await prisma.orderBfmrLink.create({ data: { orderId: linkTracked.id, reservationId: res.id, quantity: 1, trackingNumber: '1Z0000000000000001' } });
+  const all = [open, ...Object.values(done), linkTracked];
+  for (const o of all) await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: c.id, quantity: 1 } });
+
+  assert.equal(await backfillDeadlines(u), 1);
+  assert.deepEqual((await get(open.id)).deliveryDeadline, day('2026-12-15'));
+  for (const o of [...Object.values(done), linkTracked]) assert.equal((await get(o.id)).deliveryDeadline, null);
+
+  // The reminder and digest filter: the same states with a deadline set are not "still owes a shipment".
+  await prisma.order.updateMany({ where: { userId: u }, data: { deliveryDeadline: day('2026-11-01') } });
+  const waiting = await prisma.order.findMany({ where: { userId: u, deliveryDeadline: { not: null }, ...stillOwesShipmentWhere() }, select: { id: true } });
+  assert.deepEqual(waiting.map(o => o.id), [open.id]);
 });
