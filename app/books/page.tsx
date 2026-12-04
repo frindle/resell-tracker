@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { formatReconcileSummary, type ReconcileSummaryInput } from '@/lib/books/reconcileSummary';
+import { laDay } from '@/lib/books/dates';
 import { BooksShell, Off, Table, api, money } from './ui';
 
 type Status = { enabled: boolean; goLive: string; tallyConfigured: boolean };
@@ -38,7 +39,7 @@ export default function BooksPage() {
   async function act(url: string, label: string) {
     setMsg(`${label}...`);
     const r = await api<Record<string, unknown>>(url, 'POST');
-    setMsg(r.ok ? (url.endsWith('/reconcile') ? formatReconcileSummary(r.data as ReconcileSummaryInput, status?.goLive, new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })) : `${label}: ${JSON.stringify(r.data)}`) : `${label} failed: ${r.data.error}`);
+    setMsg(r.ok ? (url.endsWith('/reconcile') ? formatReconcileSummary(r.data as ReconcileSummaryInput, status?.goLive, laDay(new Date())) : `${label}: ${JSON.stringify(r.data)}`) : `${label} failed: ${r.data.error}`);
     load();
   }
   async function toggle(enabled: boolean) {
