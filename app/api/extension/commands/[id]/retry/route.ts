@@ -2,7 +2,7 @@ import { reportRouteFailure } from '@/lib/escalationFailures';
 import type { NextRequest } from 'next/server';
 import { prisma } from '@/lib/db';
 import { retryDedupeWhere } from '@/lib/extensionCommandDedupe';
-import { planRetry } from '@/lib/extensionCommandActions';
+import { planRetry, retryTargetFor } from '@/lib/extensionCommandActions';
 import { kickSidecarPoll } from '@/lib/sidecarKick';
 
 // POST /api/extension/commands/:id/retry -- the Sync Status popup's
@@ -16,6 +16,8 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
 
     const pending = await prisma.extensionCommand.findMany({ where: { status: 'pending' } });
     const plan = planRetry(cmd, pending);
+    // The target the retry actually goes to, so the popup can name it.
+    const target = retryTargetFor(cmd);
 
     switch (plan.kind) {
       case 'unsupported':
@@ -24,13 +26,13 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
         return Response.json({ error: 'command is already running' }, { status: 409 });
       case 'already':
         kickSidecarPoll();
-        return Response.json({ id: plan.id, action: 'already-queued' });
+        return Response.json({ id: plan.id, action: 'already-queued', target });
       case 'merge': {
         // Only a row nobody has claimed may be dropped.
         const del = await prisma.extensionCommand.deleteMany({ where: { id: plan.deleteId, status: 'pending' } });
         if (del.count === 0) return Response.json({ error: 'command is no longer pending' }, { status: 409 });
         kickSidecarPoll();
-        return Response.json({ id: plan.keepId, action: 'already-queued' });
+        return Response.json({ id: plan.keepId, action: 'already-queued', target });
       }
       case 'retarget': {
         const upd = await prisma.extensionCommand.updateMany({
@@ -39,7 +41,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
         });
         if (upd.count === 0) return Response.json({ error: 'command is no longer pending' }, { status: 409 });
         kickSidecarPoll();
-        return Response.json({ id: plan.id, action: 'retargeted' });
+        return Response.json({ id: plan.id, action: 'retargeted', target });
       }
       case 'create': {
         // Like POST /api/extension/commands, a pending or running copy (e.g.
@@ -50,13 +52,13 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
         });
         if (existing) {
           kickSidecarPoll();
-          return Response.json({ id: existing.id, action: 'already-queued' });
+          return Response.json({ id: existing.id, action: 'already-queued', target });
         }
         const row = await prisma.extensionCommand.create({
           data: { type: plan.type, payload: plan.payload, targetBrowser: plan.targetBrowser },
         });
         kickSidecarPoll();
-        return Response.json({ id: row.id, action: 'queued' }, { status: 201 });
+        return Response.json({ id: row.id, action: 'queued', target }, { status: 201 });
       }
     }
   } catch (e) {
