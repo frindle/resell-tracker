@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  commitmentRisk, commitmentRisks, bfmrRiskInput, parseRiskWindow, riskDigestLine, riskText, riskPushLines,
+  commitmentRisk, commitmentRisks, bfmrRiskInput, parseRiskWindow, riskDigestLine, riskText, riskPushLines, riskPushLinesFitting, parseDeadline,
   type RiskInput, type RiskLinkedOrder,
 } from './commitmentExpiryRisk.ts';
 import { buildDigestLines } from './digestLines.ts';
@@ -36,11 +36,17 @@ test('BuyingGroup: ordered, not shipped', () => {
   assert.equal(r.unitsNeeded, 2);
 });
 
-test('BuyingGroup: fulfilled units and tracked linked units are both subtracted', () => {
-  assert.equal(commitmentRisk(bg({ fulfilled: 1, linked: [link(10, 3, true)] }), NOW), null);
-  const r = commitmentRisk(bg({ fulfilled: 1, linked: [link(10, 2, true), link(11, 1, false)] }), NOW)!;
-  assert.equal(r.unitsNeeded, 1);
+test('BuyingGroup: fulfilled is a subset of the linked units, not added to them', () => {
+  // 4 committed, 2 received from order A (2 units, tracked), order B (2 units) untracked: 2 still needed.
+  const r = commitmentRisk(bg({ fulfilled: 2, linked: [link(10, 2, true), link(11, 2, false)] }), NOW)!;
+  assert.equal(r.unitsNeeded, 2);
   assert.equal(r.cause, 'ordered_not_shipped');
+  // Fulfilled 1 inside 3 tracked linked units: 1 unit never ordered.
+  const r2 = commitmentRisk(bg({ fulfilled: 1, linked: [link(10, 3, true)] }), NOW)!;
+  assert.equal(r2.unitsNeeded, 1);
+  assert.equal(r2.cause, 'not_ordered');
+  // Everything covered by tracked linked units.
+  assert.equal(commitmentRisk(bg({ fulfilled: 1, linked: [link(10, 4, true)] }), NOW), null);
 });
 
 test('BuyingGroup: shipped but the stored ETA is after the deadline', () => {
@@ -92,6 +98,19 @@ test('BigSky: each cause and the done statuses', () => {
   assert.equal(commitmentRisk(sky({ deadline: day('2026-12-01') }), NOW)!.overdue, true);
 });
 
+test('past deadlines only flag within the window; older ones are dropped', () => {
+  assert.equal(commitmentRisk(bg({ deadline: day('2026-11-04') }), NOW), null); // 30d past
+  assert.equal(commitmentRisk(bg({ deadline: day('2025-10-30') }), NOW), null); // ~400d past
+  assert.equal(commitmentRisk(sky({ deadline: day('2025-10-30') }), NOW), null);
+  assert.equal(commitmentRisk(bg({ deadline: day('2026-12-03') }), NOW)?.daysLeft, -1);
+  assert.equal(commitmentRisk(bg({ deadline: day('2026-12-01') }), NOW)?.daysLeft, -3);
+  assert.equal(commitmentRisk(bg({ deadline: day('2026-11-30') }), NOW), null); // 4d past, window 3
+  // N=0: only items due today.
+  assert.equal(commitmentRisk(bg({ deadline: day('2026-12-04') }), NOW, 0)?.daysLeft, 0);
+  assert.equal(commitmentRisk(bg({ deadline: day('2026-12-03') }), NOW, 0), null);
+  assert.equal(commitmentRisk(bg({ deadline: day('2026-12-05') }), NOW, 0), null);
+});
+
 const bfmr = (o: Partial<Parameters<typeof bfmrRiskInput>[0]> = {}) => bfmrRiskInput({
   id: 7, label: 'Test Headphones', status: 'reserved', qty: 2, trackingSubmitted: false,
   trackingDeadline: new Date('2026-12-06T07:59:59Z'), orderDeadline: new Date('2026-12-05T07:59:59Z'), linked: [], ...o,
@@ -125,7 +144,7 @@ test('BFMR: tracking submitted, or a deadline outside the window, is not flagged
 });
 
 test('BFMR: past tracking deadline; done and cancelled statuses are skipped', () => {
-  const r = commitmentRisk(bfmr({ linked: [link(30, 2, false)], trackingDeadline: new Date('2026-12-01T07:59:59Z') })!, NOW)!;
+  const r = commitmentRisk(bfmr({ linked: [link(30, 2, false)], trackingDeadline: new Date('2026-12-03T07:59:59Z') })!, NOW)!;
   assert.equal(r.overdue, true);
   for (const status of ['paid', 'cancelled', 'closed', 'pkg received', 'processed']) {
     assert.equal(commitmentRisk(bfmr({ status })!, NOW), null, status);
@@ -150,7 +169,7 @@ test('digest line is counts only, and the push lines are capped', () => {
   const many = commitmentRisks(Array.from({ length: 8 }, (_, i) => bg({ id: i + 1 })), NOW);
   const push = riskPushLines(many);
   assert.equal(push.length, 6);
-  assert.match(push[5], /and 3 more/);
+  assert.match(push[5], /\+3 more/);
 });
 
 test('the daily digest carries the line as an alert', () => {
@@ -161,4 +180,47 @@ test('the daily digest carries the line as an alert', () => {
   });
   assert.ok(lines.some(l => l.startsWith('ALERT 1 commitment may miss the deadline')));
   assert.equal(needsYou, true);
+});
+
+test('BFMR: deadline status is closed and not flagged', () => {
+  assert.equal(commitmentRisk(bfmr({ status: 'deadline' })!, NOW), null);
+});
+
+test('BFMR: tracking submitted, or purchased / with an order id, is not "not ordered yet"', () => {
+  assert.equal(bfmr({ trackingSubmitted: true }), null);
+  const p = commitmentRisk(bfmr({ status: 'purchased' })!, NOW)!;
+  assert.equal(p.cause, 'tracking_not_submitted');
+  assert.equal(p.deadlineKind, 'tracking');
+  assert.equal(p.unitsNeeded, 2);
+  const o = commitmentRisk(bfmr({ bfmrOrderId: 'ORD-TEST-1' })!, NOW)!;
+  assert.equal(o.cause, 'tracking_not_submitted');
+  assert.equal(o.deadlineKind, 'tracking');
+  assert.equal(bfmr({ status: 'purchased', trackingDeadline: null }), null);
+  assert.equal(bfmr({ status: 'purchased', trackingSubmitted: true }), null);
+  // A blank order id does not count as ordered.
+  assert.equal(commitmentRisk(bfmr({ bfmrOrderId: ' ' })!, NOW)!.cause, 'not_ordered');
+});
+
+test('BFMR deadline fields: numbers are not guessed at', () => {
+  assert.equal(parseDeadline(1796000000), null);
+  assert.equal(parseDeadline('2026-12-05T07:59:59Z')?.toISOString(), '2026-12-05T07:59:59.000Z');
+});
+
+test('push message: order lines stay, risk lines only while they fit in 1024 characters', () => {
+  const many = commitmentRisks(Array.from({ length: 12 }, (_, i) => bg({ id: i + 1, label: 'X'.repeat(80) })), NOW);
+  const orderLines = Array.from({ length: 10 }, (_, i) => `Due 2026-12-05: ${'Y'.repeat(60)} ${i}`);
+  const used = orderLines.join('\n').length;
+  const risk = riskPushLinesFitting(many, 5, 1024, used);
+  const msg = [...orderLines, ...risk].join('\n');
+  assert.ok(msg.length <= 1024, String(msg.length));
+  assert.deepEqual(msg.split('\n').slice(0, 10), orderLines);
+  assert.match(risk[risk.length - 1], /^\+\d+ more at-risk commitments$/);
+  // Plenty of room: first 5 lines plus the tail for the rest.
+  const roomy = riskPushLinesFitting(many, 5, 1024, 0);
+  assert.equal(roomy.length, 6);
+  assert.equal(roomy[5], '+7 more at-risk commitments');
+  // No room at all: nothing, not a bare tail that overflows.
+  assert.deepEqual(riskPushLinesFitting(many, 5, 10, 0), []);
+  // Few risks: no tail.
+  assert.equal(riskPushLinesFitting(many.slice(0, 2), 5, 1024, 0).length, 2);
 });

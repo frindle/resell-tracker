@@ -3,7 +3,7 @@ import { sendPushover } from './pushover';
 import { OPEN_RETURN_STATUSES } from '@/lib/returnStatus';
 import { gated } from './primaryFlag.ts';
 import { loadCommitmentRisks } from './commitmentExpiryRiskDb.ts';
-import { riskPushLines, type CommitmentRisk } from './commitmentExpiryRisk.ts';
+import { riskPushLinesFitting, type CommitmentRisk } from './commitmentExpiryRisk.ts';
 
 // Daily Pushover digest of orders approaching (or past) their group
 // delivery deadline that still haven't shipped. The Ships-By badge on
@@ -14,6 +14,7 @@ import { riskPushLines, type CommitmentRisk } from './commitmentExpiryRisk.ts';
 // not lost. Near = due within NEAR_DAYS (matches the badge's red window).
 
 const NEAR_DAYS = 3;
+export const PUSHOVER_MAX_MESSAGE = 1024;
 const STALE_RETURN_DAYS = 14; // return shipped this long ago with no refund → nag
 const CHECK_MS = 6 * 60 * 60 * 1000; // evaluate 4×/day; sends at most once/day
 
@@ -127,7 +128,9 @@ export async function runDeadlineCheck(): Promise<void> {
       }
       if (stale.length > 5) lines.push(`…and ${stale.length - 5} more stale returns`);
 
-      lines.push(...riskPushLines(atRisk));
+      // Pushover rejects messages over 1024 characters, and a failed send loses the order alerts too: the order lines
+      // above go first, risk lines only while they fit.
+      lines.push(...riskPushLinesFitting(atRisk, 5, PUSHOVER_MAX_MESSAGE, lines.join('\n').length));
 
       const titleParts: string[] = [];
       if (overdue.length) titleParts.push(`${overdue.length} overdue`);
@@ -137,7 +140,7 @@ export async function runDeadlineCheck(): Promise<void> {
       await sendPushover(
         userKey.value,
         appToken.value,
-        lines.join('\n'),
+        lines.join('\n').slice(0, PUSHOVER_MAX_MESSAGE),
         `Resell Tracker — ${titleParts.join(', ')}`,
       );
       await upsertSetting(userId, 'deadline_reminder_sent_on', today);

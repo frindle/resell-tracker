@@ -47,7 +47,7 @@ export async function loadCommitmentRisks(userId: number, now: Date = new Date()
     prisma.bfmrReservation.findMany({
       where: { userId, status: { notIn: [...BFMR_DONE] }, raw: { contains: 'deadline' } },
       select: {
-        id: true, itemName: true, dealTitle: true, status: true, qty: true, trackingNumber: true, raw: true,
+        id: true, itemName: true, dealTitle: true, status: true, qty: true, trackingNumber: true, bfmrOrderId: true, raw: true,
         orderLinks: { select: { quantity: true, order: { select: orderSelect } } },
         _count: { select: { submittedShipments: true } },
       },
@@ -64,7 +64,7 @@ export async function loadCommitmentRisks(userId: number, now: Date = new Date()
     const d = bfmrDeadlines(r.raw);
     const input = bfmrRiskInput({
       id: r.id, label: r.itemName || r.dealTitle || `reservation ${r.id}`, status: r.status, qty: r.qty,
-      trackingSubmitted: !!r.trackingNumber || r._count.submittedShipments > 0,
+      trackingSubmitted: !!r.trackingNumber || r._count.submittedShipments > 0, bfmrOrderId: r.bfmrOrderId,
       trackingDeadline: d.tracking, orderDeadline: d.order, linked: linkedOf(r.orderLinks),
     });
     if (input) inputs.push(input);
