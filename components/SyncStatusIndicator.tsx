@@ -16,7 +16,7 @@ import {
   STATUS_WORD,
   type ExtCommand,
 } from '@/lib/syncStatus';
-import { retryType, retryTarget } from '@/lib/extensionCommandActions';
+import { retryType, retryTarget, retryQueuedMessage } from '@/lib/extensionCommandActions';
 
 // A finished command stays on screen briefly so a sync that lands while you're
 // looking elsewhere doesn't vanish before you see how it went.
@@ -77,6 +77,8 @@ export default function SyncStatusIndicator() {
   const [sidecarNeedsSetup, setSidecarNeedsSetup] = useState(false);
   const [busy, setBusy] = useState<Set<number>>(new Set());
   const [actionMsg, setActionMsg] = useState<Record<number, string>>({});
+  // Latest outcome at list level: a merged retry deletes the clicked row, which takes its inline message with it.
+  const [notice, setNotice] = useState<{ id: number; msg: string } | null>(null);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
@@ -147,29 +149,30 @@ export default function SyncStatusIndicator() {
   const runAction = async (id: number, action: 'retry' | 'cancel') => {
     setBusy(prev => new Set(prev).add(id));
     setActionMsg(prev => ({ ...prev, [id]: action === 'retry' ? 'Retrying...' : 'Cancelling...' }));
-    const put = (m: string) => setActionMsg(prev => ({ ...prev, [id]: m }));
+    setNotice(null);
+    const put = (m: string) => {
+      setActionMsg(prev => ({ ...prev, [id]: m }));
+      setNotice({ id, msg: m });
+    };
     try {
       const res = await fetch(`/api/extension/commands/${id}/${action}`, { method: 'POST' });
-      const body = await res.json().catch(() => ({})) as { error?: string; action?: string; id?: number };
+      const body = await res.json().catch(() => ({})) as { error?: string; action?: string; id?: number; target?: string | null };
       if (!res.ok) {
         put(`${action === 'retry' ? 'Retry' : 'Cancel'} refused: ${body.error ?? `HTTP ${res.status}`}`);
       } else if (action === 'cancel') {
         put('Cancelled');
       } else {
-        const row = commands.find(c => c.id === id);
-        const worker = row && retryTarget(row.type) === 'sidecar' ? 'the sidecar' : row && retryTarget(row.type) ? 'the browser extension' : 'a worker';
-        put(`${body.action === 'already-queued' ? 'Already queued for' : 'Queued for'} ${worker} (#${body.id ?? '?'})`);
-        // If the worker fails the new row straight away, say so next to the button.
-        if (body.id && body.id !== id) {
-          await new Promise(r => setTimeout(r, 3000));
-          const rows = await load().catch(() => null);
-          const again = rows?.find(c => c.id === body.id);
-          if (again?.status === 'failed') put(`Failed again: ${summarizeResult(again.result) ?? 'no detail'}`);
-        } else {
-          await load().catch(() => {});
-        }
+        put(retryQueuedMessage(body));
       }
-      if (action === 'cancel') await load().catch(() => {});
+      // Refresh on every outcome: a refused retry usually means the row changed under us.
+      let rows = await load().catch(() => null);
+      // If the worker fails the new row straight away, say so next to the button.
+      if (res.ok && action === 'retry' && body.id && body.id !== id) {
+        await new Promise(r => setTimeout(r, 3000));
+        rows = await load().catch(() => null);
+        const again = rows?.find(c => c.id === body.id);
+        if (again?.status === 'failed') put(`Failed again: ${summarizeResult(again.result) ?? 'no detail'}`);
+      }
     } catch {
       put('Request failed (network error)');
     }
@@ -357,6 +360,9 @@ export default function SyncStatusIndicator() {
           );
         })}
       </ul>
+      {notice && !shown.some(c => c.id === notice.id) && (
+        <p className="px-3 py-2 text-xs text-gray-400 border-t border-gray-800">{notice.msg}</p>
+      )}
     </div>
   );
 }
