@@ -8,6 +8,7 @@ import { dropOffOrderTracking } from '@/lib/offOrderTracking';
 import { bfmrOwnsPayout } from '@/lib/groupPayoutOwnership';
 import { lockBlocksRecalc } from '@/lib/autoLinkPolicy';
 import { rollUpBfmrStatus } from '@/lib/bfmrStatusRollup';
+import { applyBfmrRecordPrices } from '@/lib/bfmrRecordPrice';
 
 export type StaleLinkValue = {
   linkId: number;
@@ -231,5 +232,9 @@ export async function recalcBfmrSalePrice(orderId: number, opts: { respectLock?:
       ...(rolledUpBfmrStatus != null ? { bfmrStatus: rolledUpBfmrStatus } : {}),
     },
   });
+  // a paid order BFMR's payment email pays a little more keeps the email's amount, not the links' sum (lib/bfmrRecordRaise.ts)
+  if (isPaid && await applyBfmrRecordPrices({ orderIds: [orderId] }) > 0) {
+    return (await prisma.order.findUnique({ where: { id: orderId }, select: { salePrice: true } }))?.salePrice ?? salePrice;
+  }
   return salePrice;
 }

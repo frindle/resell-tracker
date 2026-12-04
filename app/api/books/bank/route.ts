@@ -1,6 +1,7 @@
 import { withBooks } from '@/lib/books/api';
 import { connectionStatus } from '@/lib/books/bank/service';
 import { prisma } from '@/lib/db';
+import { bankPickerCards } from '@/lib/cardPickers';
 import { labeller } from '@/lib/books/bank/accountLabel';
 import { closedLast, leftoverCents, leftoverMessage, isPostClose } from '@/lib/books/bank/closed';
 
@@ -10,7 +11,7 @@ export async function GET() {
     const [status, accounts, cards, ledger, counts] = await Promise.all([
       connectionStatus(userId),
       prisma.bankAccount.findMany({ where: { userId }, orderBy: { name: 'asc' } }),
-      prisma.creditCard.findMany({ where: { userId }, select: { id: true, name: true, last4: true } }),
+      bankPickerCards(userId),
       prisma.ledgerAccount.findMany({ where: { userId, active: true, type: { in: ['asset', 'liability'] } }, select: { id: true, code: true, name: true, type: true, business: true }, orderBy: { code: 'asc' } }),
       prisma.bankTransaction.groupBy({ by: ['bankAccountId', 'matchStatus'], where: { userId }, _count: true }),
     ]);

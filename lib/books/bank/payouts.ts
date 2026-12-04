@@ -2,7 +2,9 @@
 // imports this, so it must not pull in the books service.
 import { prisma } from '../../db';
 import { payeeToken, genericPayee } from '../match.ts';
-import { openDepositShortfalls, type DepositShortfall } from '../payoutReview.ts';
+import { openDepositShortfalls, openOrderShortfalls, type DepositShortfall, type PayoutLink } from '../payoutReview.ts';
+import { cents } from '../money.ts';
+import { depositGraceOver, endOfLaDay } from '../../depositGrace.ts';
 import { lastDayOfMonth } from '../dates.ts';
 
 /**
@@ -40,16 +42,57 @@ export async function listAliases(userId: number) {
 
 export type OpenShortfall = DepositShortfall & { postedDate: string; description: string; amountCents: number; matchedBy: string };
 
+type LinkRow = { txnId: number; kind: string; refId: number; amountCents: number; note: string | null; matchedBy: string };
+
+/**
+ * The payout / shortfall links (one user's, or everyone's), what each linked order is owed by deposit (the group-paid figure,
+ * else the sale price), and which orders are still inside the 2-business-day grace after the group paid (lib/depositGrace.ts):
+ * nothing may call those short yet. The group's paid time is the latest of bgPaidAt and its stored payments' paid days.
+ */
+async function loadLinksAndOwed(now: Date, userId?: number): Promise<{ rows: LinkRow[]; links: PayoutLink[]; owed: Map<number, number>; pending: Set<number> }> {
+  const rows = await prisma.bankMatch.findMany({ where: { ...(userId != null ? { userId } : {}), kind: { in: ['payout', 'payout_shortfall'] } } });
+  const links = rows.map(l => ({ txnId: l.txnId, kind: l.kind, refId: l.refId, amountCents: l.amountCents, note: l.note }));
+  const ids = [...new Set(links.map(l => l.refId))];
+  const orders = ids.length ? await prisma.order.findMany({ where: { id: { in: ids } }, select: { id: true, salePrice: true, bgPaidAmount: true, bgPaidAt: true } }) : [];
+  const paidRows = ids.length ? await prisma.groupPaymentOrder.findMany({ where: { orderId: { in: ids } }, select: { orderId: true, payment: { select: { paidDate: true } } } }) : [];
+  const owed = new Map<number, number>(), pending = new Set<number>();
+  const latest = new Map<number, number>(); // ms the group last paid the order
+  const bump = (id: number, ms: number) => { if (Number.isFinite(ms) && ms > (latest.get(id) ?? 0)) latest.set(id, ms); };
+  for (const r of paidRows) bump(r.orderId, endOfLaDay(r.payment.paidDate)); // an LA paid day alone: the clock starts when that day ends
+  for (const o of orders) {
+    const v = o.bgPaidAmount ?? o.salePrice;
+    if (v != null) owed.set(o.id, cents(v));
+    if (o.bgPaidAt) bump(o.id, o.bgPaidAt.getTime());
+  }
+  for (const [id, ms] of latest) if (!depositGraceOver(new Date(ms), now)) pending.add(id);
+  return { rows, links, owed, pending };
+}
+
+/** order id -> cents still short across all its deposits (the digest's deposit_short). Orders inside the grace are left out. */
+export async function loadOpenOrderShortfalls(userId?: number, now = new Date()): Promise<Map<number, number>> {
+  const { links, owed, pending } = await loadLinksAndOwed(now, userId);
+  const open = openOrderShortfalls(links, owed);
+  for (const id of pending) open.delete(id);
+  return open;
+}
+
+/** What one deposit is short per order, for classifying it: its own earlier choice is set aside so the amounts are the open ones. */
+export async function loadDepositShortfall(userId: number, txnId: number): Promise<DepositShortfall | undefined> {
+  const { links, owed } = await loadLinksAndOwed(new Date(), userId);
+  const without = links.filter(l => !(l.kind === 'payout_shortfall' && l.txnId === txnId));
+  return openDepositShortfalls(without, owed).find(d => d.txnId === txnId);
+}
+
 /** Deposits with an unclassified shortfall, optionally only those dated in `month` (YYYY-MM). */
 export async function listOpenShortfalls(userId: number, month?: string): Promise<OpenShortfall[]> {
-  const links = await prisma.bankMatch.findMany({ where: { userId, kind: { in: ['payout', 'payout_shortfall'] } } });
-  const open = openDepositShortfalls(links.map(l => ({ txnId: l.txnId, kind: l.kind, refId: l.refId, amountCents: l.amountCents, note: l.note })));
+  const { rows: rowsAll, links, owed, pending } = await loadLinksAndOwed(new Date(), userId);
+  const open = openDepositShortfalls(links, owed, { exclude: pending });
   if (open.length === 0) return [];
   const rows = await prisma.bankTransaction.findMany({
     where: { userId, id: { in: open.map(o => o.txnId) }, ...(month ? { postedDate: { gte: `${month}-01`, lte: lastDayOfMonth(month) } } : {}) },
   });
   const by = new Map(rows.map(r => [r.id, r]));
-  const by2 = new Map(links.filter(l => l.kind === 'payout').map(l => [l.txnId, l.matchedBy]));
+  const by2 = new Map(rowsAll.filter(l => l.kind === 'payout').map(l => [l.txnId, l.matchedBy]));
   return open.filter(o => by.has(o.txnId)).map(o => ({ ...o, postedDate: by.get(o.txnId)!.postedDate, description: by.get(o.txnId)!.description, amountCents: by.get(o.txnId)!.amountCents, matchedBy: by2.get(o.txnId) ?? 'user' }));
 }
 

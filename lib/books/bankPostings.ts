@@ -82,6 +82,7 @@ export function desiredBankEntries(input: {
   const byTxn = new Map<number, BankLinkForBooks[]>();
   for (const l of input.links) (byTxn.get(l.txnId) ?? byTxn.set(l.txnId, []).get(l.txnId)!).push(l);
   const out: DesiredEntry[] = [];
+  const preUsed = new Map<number, number>();
 
   for (const row of [...input.rows].sort((a, b) => a.id - b.id)) {
     if (row.pending || row.postedDate < goLive) continue;
@@ -133,6 +134,21 @@ export function desiredBankEntries(input: {
         });
       }
     }
+    // The refund of a cancelled order from before go-live mirrors its charge above: the card balance clears opening balance equity.
+    if (ref != null && row.amountCents > 0) {
+      let pre = 0;
+      for (const l of links) {
+        if (l.kind !== 'order_cancel_refund') continue;
+        const day = input.orderDays.get(l.refId);
+        if (day != null && day < goLive) pre += l.amountCents;
+      }
+      if (pre > 0) {
+        out.push({
+          sourceKey: `bank:${row.id}:opening`, date: row.postedDate, memo: `Refund of a cancelled order before go-live, ${row.description}`, source: 'bank',
+          lines: [ln(ref, pre), ln('opening_balance_equity', -pre)],
+        });
+      }
+    }
     // Darkbloom top-up or cost paid from a mapped account (also entered in bloom-ledger, whose tally books it as paid by
     // the owner): Dr Owner contributions / Due to owner, Cr the account.
     if (ref != null && row.amountCents < 0) {
@@ -144,7 +160,16 @@ export function desiredBankEntries(input: {
     // Cashback credit, Darkbloom payout, interest earned: credits on a mapped account.
     if (ref != null && row.amountCents > 0) {
       for (const l of links) {
-        if (l.kind === 'cashback') {
+        // The refund of a cancelled Darkbloom purchase reverses the cost above (bloom-ledger voided its own side): Dr account, Cr Due to owner.
+        if (l.kind === 'darkbloom_cost_refund') {
+          // The part of it that returns a charge made before go-live (never posted) clears opening balance equity, like a regular cancel refund.
+          const preSum = (kind: string) => input.links.filter(x => x.kind === kind && x.refId === l.refId && (rows.get(x.txnId)?.postedDate ?? goLive) < goLive).reduce((n, x) => n + x.amountCents, 0);
+          const preCharged = Math.max(0, preSum('darkbloom_cost') - preSum('darkbloom_cost_refund')); // a refund already in the opening balance used up its part of the charge
+          const pre = Math.min(l.amountCents, preCharged - (preUsed.get(l.refId) ?? 0)), rest = l.amountCents - pre;
+          preUsed.set(l.refId, (preUsed.get(l.refId) ?? 0) + pre); // each pre-go-live charge clears opening equity once, across all the refunds of the order
+          if (pre > 0) out.push({ sourceKey: `bank:${row.id}:opening`, date: row.postedDate, memo: `Refund of a Darkbloom cost from before go-live, ${row.description}`, source: 'bank', lines: [ln(ref, pre), ln('opening_balance_equity', -pre)] });
+          if (rest > 0) out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Darkbloom cost refunded to this account, ${row.description}`, source: 'bank', lines: [ln(ref, rest), ln(MOVE_ACCOUNT.darkbloom_cost, -rest)] });
+        } else if (l.kind === 'cashback') {
           const p = parseCashbackNote(l.note, l.amountCents);
           const lines: LineInput[] = [ln(ref, l.amountCents)];
           if (p.cb) lines.push({ ...ln('cashback_card_recv', -p.cb), orderId: l.refId });
@@ -183,7 +208,7 @@ export function desiredBankEntries(input: {
         out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Payout deposit, ${row.description}`, source: 'bank', lines });
       }
     }
-    // order_charge (rest), order_refund, cost, reversal_pair, ignore: nothing here, the order / cost / return posts it.
+    // order_charge (rest), order_refund, order_cancel_refund (the order is cancelled and posts nothing, so the charge and its credit net to zero; before go-live, see above), cost, reversal_pair, ignore: nothing here, the order / cost / return posts it.
   }
   return mergeSameKey(out);
 }

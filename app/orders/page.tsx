@@ -17,6 +17,7 @@ import { linkSubmissionState } from '@/lib/bfmrLinkSubmission';
 import { BFMR_STATUS_RANK, BFMR_TERMINAL_STATUSES } from '@/lib/bfmr';
 import { bfmrStatusPart, bfmrTrackerOutcome } from '@/lib/syncGroups';
 import { ratesOn, type RateEntry } from '@/lib/cardRates';
+import { storeCardMilesRate } from '@/lib/storeCard';
 import { keptShare } from '@/lib/analytics';
 import { AMAZON_BUTTON_COMMAND, AMAZON_BUTTON_HINT } from '@/lib/amazonSync';
 import { merchantUrl } from '@/lib/merchantUrl';
@@ -101,7 +102,8 @@ function estimatedMiles(o: Order): number | null {
     const base = Math.min(...merchantRates.map(r => r.pointsPerDollar));
     const target = base + (o.noRushBonusPercent ?? 0);
     const exact = merchantRates.find(r => Math.abs(r.pointsPerDollar - target) < 0.01);
-    rate = exact?.pointsPerDollar ?? base;
+    // One merchant rate plus a No-Rush bonus (the folded store card): the rate earned is the base plus the bonus.
+    rate = storeCardMilesRate(o.card, o.platform, o.noRushBonusPercent) ?? exact?.pointsPerDollar ?? base;
   } else {
     rate = baseRate ?? undefined;
   }
@@ -775,7 +777,7 @@ function OrdersPageInner() {
         .then(async r => ({ ok: r.ok, body: r.ok ? await r.json().catch(() => null) : null }), () => ({ ok: false, body: null }));
       const [bfmrRes, ccRes, bsRes] = await Promise.all([
         fetch('/api/bfmr/full-sync', { method: 'POST' }),
-        fetch('/api/cardcenter/sync-payments', { method: 'POST' }),
+        fetch('/api/cardcenter/sync-payments?full=1', { method: 'POST' }),
         fetch('/api/bigsky/sync-orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fetch: true }) }),
       ]);
       const parts: string[] = [];

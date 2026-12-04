@@ -4,6 +4,8 @@ import { listOpenShortfalls, darkbloomView } from '@/lib/books/bank/payouts';
 import { loadPayoutOrders, loadBfmrPaid, loadGroupPayments } from '@/lib/books/bank/payoutOrders';
 import { paidMismatches } from '@/lib/books/bank/paidCheck';
 import { unchargedView } from '@/lib/books/bank/unchargedOrders';
+import { loadCancelledCharges } from '@/lib/books/bank/cancelRefundLoad';
+import { findCancelledNoRefund } from '@/lib/books/bank/cancelRefund';
 import { agingByBuyer } from '@/lib/books/payoutReview';
 import { bfmrEmailMismatches } from '@/lib/groupPaymentDay';
 import { prisma } from '@/lib/db';
@@ -31,12 +33,16 @@ export async function GET() {
       const a = known.get(m.orderId), b = extra.get(m.orderId);
       return { ...m, orderNumber: a?.orderNumber ?? b?.orderNumber ?? null, platform: a?.platform ?? b?.platform ?? null, item: a?.itemDescription ?? b?.itemDescription ?? null, buyer: a ? a.buyerName : b?.buyer?.name ?? null };
     });
+    const cancelled = (await loadCancelledCharges(userId)).filter(c => c.orderDay >= goLive);
+    const info = new Map(cancelled.map(c => [c.orderId, c]));
+    const cancelledNoRefund = findCancelledNoRefund(cancelled, todayLA()).map(r => ({ ...r, orderNumber: info.get(r.orderId)?.orderNumber ?? null, platform: info.get(r.orderId)?.platform ?? '' }));
     return Response.json({
       deposits: await listOpenShortfalls(userId),
       aging: agingByBuyer(all.filter(o => !o.preFeed), todayLA()).map(g => ({ ...g, buyer: names.get(g.buyerId) ?? null })),
       agingPreFeed: agingByBuyer(all.filter(o => o.preFeed), todayLA()).map(g => ({ ...g, buyer: names.get(g.buyerId) ?? null })),
       known: all.filter(o => o.finalPay && o.saleCents > o.paidCents).map(o => ({ ...brief(o), saleCents: o.saleCents, shortCents: o.saleCents - o.paidCents, memo: KNOWN_SHORTFALL })),
       uncharged: await unchargedView(userId, goLive),
+      cancelledNoRefund,
       bfmrEmail,
       paidCheck,
       darkbloom: await darkbloomView(userId, goLive),

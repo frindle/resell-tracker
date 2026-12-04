@@ -27,6 +27,6 @@ export async function loadExistingAmazon(userId: number, nums: string[]): Promis
 }
 
 export async function loadSavedCardLast4s(userId: number): Promise<Set<string>> {
-  const cards = await prisma.creditCard.findMany({ where: { userId }, include: { lastFours: true } });
+  const cards = await prisma.creditCard.findMany({ where: { userId, retiredAt: null }, include: { lastFours: true } });
   return new Set(cards.flatMap(c => [c.last4, ...c.lastFours.map(l => l.last4)]).filter((x): x is string => !!x));
 }

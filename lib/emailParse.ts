@@ -184,6 +184,9 @@ export function emailKind(subject: string): EmailKind {
   const status = unquoted.match(/^(?:ordered|shipped|delivered|arrived|out for delivery|delivery estimate update)\b[^:]{0,20}:/);
   const head = status ? status[0] : unquoted;
   if (/\bcancel(?:l?ed|l?ations?|s)?\b/.test(head)) return 'cancelled';
+  // Walmart's pickup notices ("Return pickup confirmation: ...", "Reminder: Your return will be picked up tomorrow")
+  // are about a return in progress, not a refund. The label email path (walmartReturnLabel) reads them on its own.
+  if (/\breturn pick-?up\b|\breturn will be picked up\b/.test(head)) return 'other';
   if (/\brefund|\breturn(?:s|ed)?\b/.test(head)) return 'refund';
   // Only the event part is read (head), never the item title: "Ordered: Delayed Gratification" is an order.
   // Walmart: "Your delivery is delayed"; Amazon: "Delivery estimate update: <category>".
@@ -615,6 +618,51 @@ export function cancelDetails(subject: string, body: string, undeliverable = fal
   return { amount, whole, ...(undeliverable ? { undeliverable: true } : {}) };
 }
 
+/** What a refund email is about: the item never arrived or the order was cancelled, a return came back, or we can't tell. */
+export type RefundReason = 'not_delivered_or_cancelled' | 'return' | 'unknown';
+
+/** A Walmart refund email: why, how much, and whether it says the whole order went. */
+export type RefundInfo = { reason: RefundReason; amount: number; whole: boolean };
+
+// Walmart's usual refund wording, kept in one place. Conservative: a phrase must name the order or item itself
+// (not just contain "cancelled", which also sits in titles like "Noise Cancelled Headphones"), and is read one
+// sentence at a time. A sentence about a return or a pickup, or one that is conditional or in the future
+// ("once we receive it", "we'll refund"), never counts toward 'not_delivered_or_cancelled': "your return was
+// cancelled" and "the item you returned to us" are not a cancel. Text is lower-cased with curly apostrophes folded.
+export const WALMART_NOT_DELIVERED_PHRASES: readonly RegExp[] = [
+  /\b(?:was|were|has been|have been|is|are|got) (?:been )?cancel+ed\b/,
+  /\bcancel+ed (?:by|due to|because)\b/,
+  /\bwe (?:had to |have )?cancel+ed\b/,
+  /\bout of stock\b/,
+  /\bno longer available\b/,
+  /\b(?:couldn't|could not|unable to|wasn't able to|were not able to) (?:be )?deliver/,
+  /\bundeliverable\b/,
+  /\b(?:lost|damaged) in transit\b/,
+  /\b(?:never|didn't|did not|hasn't|has not) (?:arrived?|been delivered)\b/,
+];
+export const WALMART_RETURN_PHRASES: readonly RegExp[] = [
+  /\b(?:we've|we have|we) (?:received|processed) your return\b(?!\s+(?:request|label|authori[sz]ation|started|initiated))/,
+  /\b(?:your )?return (?:was|has been|is) (?:received|processed|complete|completed)\b/,
+  /\bwe(?:'ve| have)? received (?:the|your) (?:returned )?(?:item|package|return)\b(?!\s+(?:request|label|authori[sz]ation|started|initiated))/,
+  /\brefund for your return\b/,
+];
+const RETURN_CONTEXT = /\breturn(?:s|ed|ing)?\b|\bpick-?\s?up\b|\bpicked up\b/;
+const NOT_A_STATEMENT = /\b(?:once|when|after|as soon as|until|if|will|you'll|we'll|can|could be|may|might|should)\b/;
+
+/** The class of a Walmart refund email. Both kinds of phrase at once, or neither, is 'unknown'. */
+export function walmartRefundReason(subject: string, body: string): RefundReason {
+  const sentences = `${subject}\n${body}`.toLowerCase().replace(/[\u2018\u2019]/g, "'").split(/[.!?\n]+/).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const stated = sentences.filter(x => !NOT_A_STATEMENT.test(x.replace(/\bcould not\b|\bcouldn't\b/g, '')));
+  const gone = stated.some(x => !RETURN_CONTEXT.test(x) && WALMART_NOT_DELIVERED_PHRASES.some(re => re.test(x)));
+  const back = stated.some(x => WALMART_RETURN_PHRASES.some(re => re.test(x)));
+  return gone === back ? 'unknown' : gone ? 'not_delivered_or_cancelled' : 'return';
+}
+
+export function walmartRefundDetails(subject: string, body: string): RefundInfo {
+  const { amount, whole } = cancelDetails(subject, body);
+  return { reason: walmartRefundReason(subject, body), amount, whole };
+}
+
 // The refund Amazon sends when the carrier brings a package back: not a customer return.
 const UNDELIVERABLE_REFUND_RE = /\bbeing returned to us by the carrier\b|\bcouldn(?:'|’)?t be delivered\b|\bcould not be delivered\b/i;
 
@@ -666,6 +714,7 @@ export type ParsedOrderFields = {
   senders: string[]; // the retailer's address(es)
   body: string;
   cancel?: CancelInfo; // cancellation emails only
+  refund?: RefundInfo; // Walmart refund emails only
   delay?: DelayInfo; // delay notices only
   extraOrders?: ExtraOrder[]; // a shipping/delivery email that covers more than one order: the others
   payment?: PayPalReceipt; // PayPal payment receipts only (kind 'payment')
@@ -739,6 +788,7 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
     senders: emailAddresses(from),
     body,
     ...(kind === 'cancelled' ? { cancel: cancelDetails(subject, body, undeliverable) } : {}),
+    ...(kind === 'refund' && platform === 'Walmart' ? { refund: walmartRefundDetails(subject, body) } : {}),
     ...(kind === 'delayed' ? { delay: delayDetails(body) } : {}),
     ...(parts.length ? { extraOrders: parts.slice(1) } : {}),
     ...(payment ? { payment } : {}),

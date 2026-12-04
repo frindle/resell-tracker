@@ -139,13 +139,14 @@ export type CopyRow = { id: number; accountId: number; postedDate: string; amoun
  * sends both: same account, same amount, the same merchant, posted 1 day before to 10 days after the pending date. Such a
  * row must not be offered anything else (the order it is for is already taken by the pending row); the pending row's
  * links move to it when the bank drops the pending row (planIngest). Each pending row claims at most one posted row, the
- * nearest by date, then the lowest id.
+ * nearest by date, then the lowest id. `same` decides whether two texts are one merchant (sameMerchant unless given; the card
+ * step passes an exact test, see autofix.ts cardStepRivals).
  */
-export function postedCopies(open: CopyRow[], linkedPending: CopyRow[]): Map<number, number> {
+export function postedCopies(open: CopyRow[], linkedPending: CopyRow[], same: (a: CopyRow, b: CopyRow) => boolean = (a, b) => sameMerchant(a.description, b.description)): Map<number, number> {
   const out = new Map<number, number>();
   for (const p of [...linkedPending].sort((a, b) => a.postedDate.localeCompare(b.postedDate) || a.id - b.id)) {
     const hits = open.filter(o => !out.has(o.id) && o.accountId === p.accountId && o.amountCents === p.amountCents
-      && dayGap(p.postedDate, o.postedDate) >= -1 && dayGap(p.postedDate, o.postedDate) <= 10 && sameMerchant(p.description, o.description))
+      && dayGap(p.postedDate, o.postedDate) >= -1 && dayGap(p.postedDate, o.postedDate) <= 10 && same(p, o))
       .sort((a, b) => Math.abs(dayGap(p.postedDate, a.postedDate)) - Math.abs(dayGap(p.postedDate, b.postedDate)) || a.id - b.id);
     if (hits[0]) out.set(hits[0].id, p.id);
   }

@@ -11,12 +11,13 @@ import { resyncCommitmentSources } from '@/lib/importResyncRun';
 import { alertCouldNotLink } from '@/lib/fillFailureRun';
 import { fillGroups } from '@/lib/groupFillRun';
 import { captureDeliveryPhoto } from '@/lib/deliveryPhoto';
-import { computeCashback } from '@/lib/cashback';
-import { ratesOn, type CardWithRates } from '@/lib/cardRates';
+import { loadImportCards } from '@/lib/importCardLoad';
 import { resolveOrderSyncFields, parseUserEditedFields } from '@/lib/orderFieldSync';
 import { isPlaceholderDescription, isReplaceableDescription } from '@/lib/gapFill';
 import { cancelledOrderMoney } from '@/lib/orderNotes';
-import { releaseCancelledOrder, type ReleasedLink } from '@/lib/orderCancel';
+import { cancelOrder, type ReleasedLink } from '@/lib/orderCancel';
+import { planBfmrCancel } from '@/lib/bfmrCancelPlan';
+import { bfmrLinesFor, cancelOnBfmr } from '@/lib/bfmrCancelRun';
 import { reduceAfterCancel } from '@/lib/cancelReduceRun';
 import { NextRequest } from 'next/server';
 import { serializeOrderImports } from '@/lib/orderCreateOnce';
@@ -193,6 +194,9 @@ async function importOrders(req: NextRequest) {
       notes: true,
       orderedAt: true,
       orderDate: true,
+      noRushBonusPercent: true,
+      delayedShipping: true,
+      insuranceCost: true,
     },
   });
   // When a number is on two orders (a cancelled one and a live one), the live one, then the newest, takes the row.
@@ -254,90 +258,10 @@ async function importOrders(req: NextRequest) {
   // the scraped payment-method line (paymentLast4) matches exactly one of
   // the user's saved cards. Cards without last4 set are ignored. If two
   // cards share the same last 4 digits, neither auto-assigns (ambiguous).
-  const userCards = await prisma.creditCard.findMany({
-    where: { userId: userId ?? null },
-    select: { 
-      id: true, 
-      last4: true, 
-      rewardsRate: true, 
-      excludeShippingFromCashback: true,
-      rateHistory: { select: { effectiveFrom: true, rewardsRate: true, basePointsPerDollar: true } },
-      lastFours: {
-        select: {
-          last4: true
-        }
-      }
-    },
-  });
-  
-  // Create a map of all possible last-4s to card IDs (including both primary and additional)
-  const last4ToCard = new Map<string, { id: number } & CardWithRates | null>();
-  // Same physical card can have several saved entries at different bonus-rate
-  // tiers (e.g. Amazon Store Card base/No-Rush/Amazon Day all share one
-  // last4) — keep every candidate per last4 so an ambiguous match can still
-  // be resolved by the scraped rate below, instead of just giving up.
-  const last4ToCards = new Map<string, ({ id: number } & CardWithRates)[]>();
-  
-  for (const c of userCards) {
-    // Add primary last-4 if it exists
-    if (c.last4) {
-      if (last4ToCard.has(c.last4)) last4ToCard.set(c.last4, null); // duplicate → don't auto-assign by last4 alone
-      else last4ToCard.set(c.last4, { id: c.id, rewardsRate: c.rewardsRate, rateHistory: c.rateHistory });
-      if (!last4ToCards.has(c.last4)) last4ToCards.set(c.last4, []);
-      last4ToCards.get(c.last4)!.push({ id: c.id, rewardsRate: c.rewardsRate, rateHistory: c.rateHistory });
-    }
-    
-    // Add additional last-4s from the lastFours relation
-    for (const lf of c.lastFours) {
-      if (lf.last4 && lf.last4 !== c.last4) {  // skip a copy of the primary last-4
-        if (last4ToCard.has(lf.last4)) last4ToCard.set(lf.last4, null); // duplicate → don't auto-assign by last4 alone
-        else last4ToCard.set(lf.last4, { id: c.id, rewardsRate: c.rewardsRate, rateHistory: c.rateHistory });
-        if (!last4ToCards.has(lf.last4)) last4ToCards.set(lf.last4, []);
-        last4ToCards.get(lf.last4)!.push({ id: c.id, rewardsRate: c.rewardsRate, rateHistory: c.rateHistory });
-      }
-    }
-  }
-  
-  console.log(`[import] card auto-assign map: ${userCards.length} cards w/ last4, ${last4ToCard.size} unique, dups=${[...last4ToCard.entries()].filter(([, v]) => v === null).map(([k]) => k).join(',') || 'none'}`);
-
-  const cardRateById = new Map(userCards.map(c => [c.id, { card: c, excludeShipping: c.excludeShippingFromCashback }]));
-
-  function resolveCardId(r: ImportRow): number | null {
-    if (r.cardId) return parseInt(r.cardId); // explicit wins
-    if (r.paymentLast4) {
-      const match = last4ToCard.get(r.paymentLast4);
-      if (match) {
-        console.log(`[import] auto-assign ${r.platform} #${r.orderNumber}: last4=${r.paymentLast4} → card ${match.id}`);
-        return match.id;
-      }
-      if (last4ToCard.has(r.paymentLast4) && r.paymentRatePercent != null) {
-        const candidates = last4ToCards.get(r.paymentLast4) ?? [];
-        const rateMatch = candidates.find(c => ratesOn(c, r.orderDate).rewardsRate === r.paymentRatePercent);
-        if (rateMatch) {
-          console.log(`[import] auto-assign ${r.platform} #${r.orderNumber}: last4=${r.paymentLast4} ambiguous, resolved by scraped rate ${r.paymentRatePercent}% → card ${rateMatch.id}`);
-          return rateMatch.id;
-        }
-        console.log(`[import] no card auto-assign for ${r.platform} #${r.orderNumber}: last4=${r.paymentLast4} duplicate, scraped rate ${r.paymentRatePercent}% matches no saved card's rewardsRate (${candidates.map(c => ratesOn(c, r.orderDate).rewardsRate).join('/')})`);
-      } else {
-        console.log(`[import] no card auto-assign for ${r.platform} #${r.orderNumber}: last4=${r.paymentLast4} (${last4ToCard.has(r.paymentLast4) ? 'duplicate, no rate scraped' : 'no saved card matches'})`);
-      }
-    } else {
-      console.log(`[import] no paymentLast4 scraped for ${r.platform} #${r.orderNumber}`);
-    }
-    return null;
-  }
-
-  // Cashback isn't scraped — the extension doesn't know the user's card
-  // rates. Compute it server-side from the resolved card so automated
-  // imports get the same figure a human would see on the order detail page.
-  function resolveCashback(r: ImportRow, cardId: number | null): number {
-    if (r.cashbackAmount) return r.cashbackAmount; // explicit wins
-    const card = cardId != null ? cardRateById.get(cardId) : null;
-    // The rate in effect on the order's own date, not today's.
-    const rate = card ? ratesOn(card.card, r.orderDate).rewardsRate : null;
-    if (!card || !rate) return 0;
-    return computeCashback(r.cost, r.shippingCost, 0, rate, card.excludeShipping, r.noRushBonusPercent ?? 0);
-  }
+  // Active cards only (a retired one is never picked or matched); the retired store-card records are only read for the extra their rate held.
+  const { picker, familyCards } = await loadImportCards(prisma, userId ?? null, m => console.log(`[import] ${m}`));
+  const resolveCardId = (r: ImportRow) => picker.resolveCardId(r);
+  const resolveCashback = (r: ImportRow, cardId: number | null) => picker.cashbackFor(r, cardId);
 
   // Fields we track for sync-history diffs. Order matters only for stable
   // display in the UI.
@@ -377,7 +301,7 @@ async function importOrders(req: NextRequest) {
             skipAddressBlock: true,
             ignoredByRule: blockedPattern != null,
             blockedAddressPattern: blockedPattern,
-            ...(r.noRushBonusPercent != null ? { delayedShipping: true, noRushBonusPercent: r.noRushBonusPercent } : {}),
+            ...picker.bonusFields(r, resolvedCardId),
           },
         });
       })
@@ -434,9 +358,9 @@ async function importOrders(req: NextRequest) {
         // a charge is already linked to the order (the bank has the final word on which card paid).
         const swapTo = r.replaceCard && existing.cardId != null && !parseUserEditedFields(existing.userEditedFields).includes('cardId')
           && !chargedOrderIds.has(id) ? resolveCardId(r) : null;
-        const cardSwapped = swapTo != null && swapTo !== existing.cardId;
-        const resolvedCardId = cardSwapped ? swapTo : existing.cardId ?? resolveCardId(r);
-        if (cardSwapped) console.log(`[import] card changed on page for ${r.platform} #${r.orderNumber}: card ${existing.cardId} -> ${swapTo}`);
+        const cardFields = picker.resync(existing, r, swapTo, parseUserEditedFields(existing.userEditedFields).includes('cashbackAmount'), familyCards);
+        const resolvedCardId = cardFields.cardId;
+        if (cardFields.swapped) console.log(`[import] card changed on page for ${r.platform} #${r.orderNumber}: card ${existing.cardId} -> ${swapTo}`);
         return prisma.order.update({
           where: { id },
           data: {
@@ -464,31 +388,35 @@ async function importOrders(req: NextRequest) {
             // Same for the Costco merchandise subtotal; the reward is re-figured from it below.
             ...(existing.cancelled !== true && existing.merchandiseSubtotal == null && r.merchandiseSubtotal != null ? { merchandiseSubtotal: r.merchandiseSubtotal } : {}),
             // The cashback follows a swapped card, unless it was typed by hand.
-            cashbackAmount: cardSwapped && !parseUserEditedFields(existing.userEditedFields).includes('cashbackAmount')
-              ? resolveCashback(r, resolvedCardId)
-              : existing.cashbackAmount !== 0 ? existing.cashbackAmount : resolveCashback(r, resolvedCardId),
+            cashbackAmount: cardFields.cashbackAmount,
             skipAddressBlock: true,
             ...(r.cancelled === true ? { cancelled: true } : {}),
             ...(trackingMaterialChange ? { trackingSubmittedToBg: false } : {}),
             // A cancelled order keeps its zeroed money (out of P&L) and gets no tracking; the real total goes into its notes.
             ...(existing.cancelled === true ? { ...cancelledOrderMoney(existing, r.cost), trackingNumbers: undefined } : {}),
-            ...(r.noRushBonusPercent != null ? { delayedShipping: true, noRushBonusPercent: r.noRushBonusPercent } : {}),
+            // A re-sync never rewrites an existing order's bonus: only a store-card order with the field still empty gets it.
+            ...cardFields.bonus,
           },
         });
       })
     ),
   ]);
 
-  // Unlocked orders this import just flipped to cancelled: release their group links like a cancel email
-  // does, then lower BG once for the whole import, after the writes.
+  // Unlocked orders this import just flipped to cancelled: cancel them the way a cancel email does (links released,
+  // money zeroed, total noted, order locked, books reconciled, BFMR reservations cancelled), then lower BG once
+  // for the whole import, after the writes.
   if (userId != null) {
     const released: ReleasedLink[] = [];
     for (const { id, existing, row } of toUpdate) {
       if (row.cancelled !== true || existing.cancelled === true || existing.locked) continue;
       try {
-        released.push(...await releaseCancelledOrder(id));
+        // Read the BFMR side before the cancel drops the links.
+        const bfmrPlan = planBfmrCancel({ id, orderNumber: existing.orderNumber, cost: existing.cost }, await bfmrLinesFor(id, userId));
+        const res = await cancelOrder(id, userId, { total: row.cost });
+        released.push(...res.released);
+        if (res.released.some(l => l.group === 'BFMR')) await cancelOnBfmr(id, userId, bfmrPlan);
       } catch (e) {
-        console.error('[import] releasing cancelled order links failed:', String(e).slice(0, 160));
+        console.error('[import] cancelling order failed:', String(e).slice(0, 160));
       }
     }
     if (released.length) await reduceAfterCancel(userId, released).catch(() => []);

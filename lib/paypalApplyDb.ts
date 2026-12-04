@@ -46,7 +46,7 @@ export async function applyPayments(
         select: { id: true, platform: true, orderNumber: true, cost: true, taxAmount: true, shippingCost: true, orderDate: true, createdAt: true, notes: true, cancelled: true, cardId: true, locked: true, cashbackAmount: true, noRushBonusPercent: true },
       }),
       db.creditCard.findMany({
-        where: { userId: uid },
+        where: { userId: uid, retiredAt: null },
         select: {
           id: true, last4: true, lastFours: { select: { last4: true } },
           rewardsRate: true, excludeShippingFromCashback: true,

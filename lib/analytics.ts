@@ -1,6 +1,7 @@
 import { type CardForShare } from './giftCardShare.ts';
 import { orderPnl } from './orderPnl.ts';
 import { ratesOn, type RateEntry } from './cardRates.ts';
+import { storeCardMilesRate } from './storeCard.ts';
 export type PeriodKey =
   | 'current_month'
   | 'last_month'
@@ -110,7 +111,8 @@ export type OrderForStats = {
   memberReward?: number | null;
   amexOfferPoints: number | null;
   platform: string;
-  card: { milesProgram: string | null; basePointsPerDollar: number | null; merchantRates: { merchant: string; pointsPerDollar: number }[]; rateHistory?: RateEntry[] } | null;
+  noRushBonusPercent?: number | null; // Amazon No-Rush bonus; stacks on the store card record only (lib/storeCard.ts)
+  card: { id?: number; milesProgram: string | null; basePointsPerDollar: number | null; merchantRates: { merchant: string; pointsPerDollar: number }[]; rateHistory?: RateEntry[] } | null;
   // With a card rate history, the points multiplier in effect on this date.
   orderDate?: string | Date;
   // Gift card orders count only the submitted share of their cost, cashback
@@ -130,9 +132,9 @@ export function keptShare(o: { cost: number; shippingCost: number; insuranceCost
   return Math.max(0, 1 - returned / spend);
 }
 
-export function calcMiles(o: Pick<OrderForStats, 'cost' | 'shippingCost' | 'insuranceCost' | 'returnedCost' | 'platform' | 'card' | 'orderDate'>): number {
+export function calcMiles(o: Pick<OrderForStats, 'cost' | 'shippingCost' | 'insuranceCost' | 'returnedCost' | 'platform' | 'card' | 'orderDate' | 'noRushBonusPercent'>): number {
   if (!o.card) return 0;
-  const rate = o.card.merchantRates.find(r => r.merchant.toLowerCase() === o.platform.toLowerCase())?.pointsPerDollar
+  const rate = storeCardMilesRate(o.card, o.platform, o.noRushBonusPercent) ?? o.card.merchantRates.find(r => r.merchant.toLowerCase() === o.platform.toLowerCase())?.pointsPerDollar
     ?? ratesOn(o.card, o.orderDate).basePointsPerDollar
     ?? 0;
   return Math.floor((o.cost + o.shippingCost) * rate * keptShare(o));

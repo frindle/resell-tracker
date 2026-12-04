@@ -5,11 +5,16 @@ import { dayDiff, TRANSFER_DAYS } from '../match.ts';
 
 export type CardPaymentSuggestion = { kind: 'card_payment'; accountId: number; before: boolean };
 export type CpRow = { id: number; accountId: number; postedDate: string; amountCents: number; description: string };
-/** `names`: what the card account is called (its bank name, its card's name): the words a description may carry. */
-export type CpAccount = { id: number; creditCardId: number | null; names: string[] };
+/** `names`: what the card account is called (its bank name, its card's name): the words a description may carry. `last4`: the account's. */
+export type CpAccount = { id: number; creditCardId: number | null; names: string[]; last4?: string | null };
 export type CpCardRow = { accountId: number; postedDate: string; amountCents: number; open: boolean };
-/** An earlier by-hand (or rule) transfer: this debit description was paid to this card account. */
-export type CpLearned = { description: string; cardAccountId: number };
+/**
+ * An earlier link of a debit by hand (`byHand`) or by a rule, of any kind: this debit (`id`, on account `accountId`) went to
+ * account `cardAccountId` (a transfer's partner row's account or a card payment's card account, a card's or a bank account's), or,
+ * when that is null, to something no account names (`kind`: Personal, a cost, an order, ignored...). Only hand links teach an
+ * auto-accept (learnedRules); every link counts as somewhere the text went, and links to a card as suggestions.
+ */
+export type CpLearned = { description: string; cardAccountId: number | null; accountId?: number; byHand?: boolean; id?: number; kind?: string };
 /** A debit already linked as a card payment to a card account (amount in whole cents above 0). */
 export type CpLinked = { id: number; cardAccountId: number; postedDate: string; amountCents: number };
 
@@ -52,6 +57,48 @@ export function cardSideOfPayments(credits: CpRow[], linked: CpLinked[], account
 /** lowercase, digits removed, non-letter runs to one space, trimmed */
 export const normDesc = (s: string) => s.toLowerCase().replace(/[0-9]/g, '').replace(/[^a-z]+/g, ' ').trim();
 
+/**
+ * A debit's text as a learned rule keys it: NFKC, lowercase, every run of anything but letters and digits one space. Digits are
+ * kept: "TO CARD 4242" is not "TO CARD 5555". Null when it has no letter.
+ */
+export function debitKey(s: string): string | null {
+  const k = readable(s).toLowerCase().replace(/[^\p{L}\p{M}\p{Nd}]+/gu, ' ').trim();
+  return /\p{L}/u.test(k) ? k : null;
+}
+/** A text as every rule reads it: NFKC (fullwidth digits become 0-9), format characters (zero-width spaces and the like) removed. */
+export function readable(s: string): string { return s.normalize('NFKC').replace(/\p{Cf}/gu, ''); }
+/** A number character outside 0-9 survives readable(): Arabic-Indic and other scripts' digits, dingbat and Ethiopic numerals (any \p{N}). Such a number cannot be read with certainty: refuse. */
+export const hasOddDigits = (s: string): boolean => /(?![0-9])\p{N}/u.test(readable(s));
+/** The last four of every run of 4 or more digits in a text: "CARD 4242", "XXXX4242", "#4242", "12344242". */
+export const lastFoursIn = (s: string): string[] => (readable(s).match(/\p{Nd}{4,}/gu) ?? []).map(r => r.slice(-4));
+
+/** Hand links a learned rule needs before it links on its own: one hand link of a payee-less text ("ONLINE PMTS") is a coincidence away from a wrong link. */
+export const LEARN_MIN = 2;
+/** One earlier link for learnedRules: from bank account `accountId`, debit text `description`, to `to` (a card key, or a bank account's). */
+export type Taught = { accountId: number; description: string; to: string; byHand: boolean; id?: number };
+/** The key of a debit for learnedRules: its bank account and its exact text (debitKey). Null when the text has no letter. */
+export const learnedKey = (accountId: number, description: string): string | null => {
+  const k = debitKey(description);
+  return k == null ? null : `${accountId}|${k}`;
+};
+/**
+ * Rules learned from the owner's hand links: learnedKey -> the one place every earlier link of that exact text from that bank
+ * account went (hand or rule), when the owner linked it by hand at least LEARN_MIN times (distinct debits). Linked to two places:
+ * nothing is learned.
+ */
+export function learnedRules(taught: Taught[]): Map<string, string> {
+  const to = new Map<string, Set<string>>(), hands = new Map<string, Set<string>>();
+  taught.forEach((t, i) => {
+    const key = learnedKey(t.accountId, t.description);
+    if (key == null) return;
+    (to.get(key) ?? to.set(key, new Set()).get(key)!).add(t.to);
+    if (t.byHand) (hands.get(key) ?? hands.set(key, new Set()).get(key)!).add(t.id != null ? `id:${t.id}` : `n:${i}`);
+  });
+  const out = new Map<string, string>();
+  for (const [key, h] of hands) { const d = to.get(key)!; if (d.size === 1 && h.size >= LEARN_MIN) out.set(key, [...d][0]); }
+  return out;
+}
+
 const GENERIC = new Set(['card', 'credit', 'visa', 'mastercard', 'bank', 'rewards', 'cashback', 'business', 'store']);
 /** Words of 4+ letters in a card account's name that say which card it is. */
 export function nameWords(names: string[]): Set<string> {
@@ -76,40 +123,69 @@ export type CardPaymentPick = { suggestion: CardPaymentSuggestion; learned: bool
 
 /**
  * For each row (open, posted debits; the caller leaves out rows another rule claimed): the card it paid, found
- *  a. learned: an earlier transfer by hand or rule from a debit with this same description (any non-card account) to a
- *     credit on card account C, exactly one such C; or
- *  b. by a word of the description naming exactly one card account, with a payment word too (suggest only).
+ *  a. learned (auto-accept): the owner linked this exact text (debitKey, digits kept) from this same bank account by hand to
+ *     card account C (a transfer to a credit on it, or a card payment) at least LEARN_MIN times, and never anywhere else
+ *     (learnedRules), and no link of this exact text from any account, of any kind, went anywhere but C's card. A row with a
+ *     digit outside 0-9 is never learned; or
+ *  b. loose (suggest only): an earlier transfer by hand or rule from a debit with this text, digits dropped (normDesc), from any
+ *     non-card account, to exactly one card account C; or
+ *  c. by a word of the description naming exactly one card account, with a payment word too (suggest only).
+ * Never a card C when the debit carries another card's last four (`cardLastFours`: card id -> its numbers; accounts' last4 too).
  * Nothing when C has an open credit (pending included: its posted row will pair as a transfer) of the same amount within TRANSFER_DAYS (that is a normal transfer).
  * `before`: the payment is dated more than TRANSFER_DAYS before C's first imported row, so its card side cannot be there.
  */
-export function suggestCardPayments(input: { rows: CpRow[]; accounts: CpAccount[]; cardRows: CpCardRow[]; learned: CpLearned[] }): Map<number, CardPaymentPick> {
+export function suggestCardPayments(input: { rows: CpRow[]; accounts: CpAccount[]; cardRows: CpCardRow[]; learned: CpLearned[]; cardLastFours?: Map<number, Set<string>> }): Map<number, CardPaymentPick> {
   const out = new Map<number, CardPaymentPick>();
   const byId = new Map(input.accounts.map(a => [a.id, a]));
   const cards = input.accounts.filter(a => a.creditCardId != null);
   if (!cards.length) return out;
   const words = new Map(cards.map(c => [c.id, nameWords(c.names)]));
-  const learned = new Map<string, Set<number>>();
-  for (const l of input.learned) {
-    if (byId.get(l.cardAccountId)?.creditCardId == null) continue;
-    const k = normDesc(l.description);
-    if (k) (learned.get(k) ?? learned.set(k, new Set()).get(k)!).add(l.cardAccountId);
-  }
   const same = cardKeyOf(input.accounts);
+  const isCardAcct = (id: number) => byId.get(id)?.creditCardId != null;
+  const loose = new Map<string, Set<number>>();
+  const taught: Taught[] = [];
+  // Where every earlier link of each exact text (debitKey) went, from any account, by card (two accounts of one card are one).
+  const went = new Map<string, Set<string>>();
+  for (const l of input.learned) {
+    const to = l.cardAccountId != null ? same(l.cardAccountId) : `kind:${l.kind ?? 'other'}`;
+    const k = debitKey(l.description);
+    if (k != null) (went.get(k) ?? went.set(k, new Set()).get(k)!).add(to);
+    if (l.accountId != null && isCardAcct(l.accountId)) continue;
+    // A link to a bank account, or of any other kind, counts like one to a card: a text the owner sent two places learns nothing.
+    // A learned card is an account, not a card: two accounts of one card learn nothing.
+    const toCard = l.cardAccountId != null && isCardAcct(l.cardAccountId);
+    if (toCard) { const n = normDesc(l.description); if (n) (loose.get(n) ?? loose.set(n, new Set()).get(n)!).add(l.cardAccountId!); }
+    if (l.accountId != null) taught.push({ accountId: l.accountId, description: l.description, to: toCard ? String(l.cardAccountId) : to, byHand: !!l.byHand, id: l.id });
+  }
+  const exact = learnedRules(taught);
+  const linkedElsewhere = (description: string, card: number) => { const k = debitKey(description); return k != null && [...(went.get(k) ?? [])].some(to => to !== same(card)); };
+  // Whose each number is, by card: card accounts' last4 and every card's numbers.
+  const owners = new Map<string, Set<string>>();
+  const addOwner = (n: string, k: string) => (owners.get(n) ?? owners.set(n, new Set()).get(n)!).add(k);
+  for (const c of cards) if (c.last4) addOwner(c.last4, same(c.id));
+  for (const [cid, fs] of input.cardLastFours ?? []) for (const f of fs) addOwner(f, `card:${cid}`);
+  const namesOtherCard = (description: string, card: number) => lastFoursIn(description).some(n => [...(owners.get(n) ?? [])].some(k => k !== same(card)));
   const first = new Map<string, string>();
   for (const r of input.cardRows) { const k = same(r.accountId); if (!first.has(k) || r.postedDate < first.get(k)!) first.set(k, r.postedDate); }
 
   for (const t of input.rows) {
-    if (t.amountCents >= 0 || byId.get(t.accountId)?.creditCardId != null) continue;
+    if (t.amountCents >= 0 || isCardAcct(t.accountId)) continue;
     const key = normDesc(t.description);
     let card: number | null = null, isLearned = false;
-    const L = learned.get(key);
-    if (L?.size === 1) { card = [...L][0]; isLearned = true; }
+    const ex = learnedKey(t.accountId, t.description);
+    const hit = ex != null ? exact.get(ex) : undefined;
+    const L = loose.get(key);
+    if (hit != null) {
+      if (!/^\d+$/.test(hit)) continue; // learned to a bank account or to something else: not a card payment
+      card = Number(hit);
+      isLearned = !hasOddDigits(t.description) && !linkedElsewhere(t.description, card);
+    } else if (L?.size === 1) card = [...L][0];
     else {
       const toks = new Set(key.split(' '));
-      const hit = cards.filter(c => [...words.get(c.id)!].some(w => toks.has(w)));
-      if (hit.length === 1 && saysPayment(toks)) card = hit[0].id; // a shop named like the card is not a payment
+      const named = cards.filter(c => [...words.get(c.id)!].some(w => toks.has(w)));
+      if (named.length === 1 && saysPayment(toks)) card = named[0].id; // a shop named like the card is not a payment
     }
-    if (card == null) continue;
+    if (card == null || namesOtherCard(t.description, card)) continue;
     const abs = Math.abs(t.amountCents);
     if (input.cardRows.some(r => same(r.accountId) === same(card) && r.open && r.amountCents === abs && Math.abs(dayDiff(t.postedDate, r.postedDate)) <= TRANSFER_DAYS)) continue;
     const f = first.get(same(card));
@@ -118,5 +194,5 @@ export function suggestCardPayments(input: { rows: CpRow[]; accounts: CpAccount[
   return out;
 }
 
-/** Auto-accept only a card learned from the user's own earlier links, for a payment dated before that card's history. */
+/** Auto-accept only a card learned from the owner's own hand links (exact text, same bank account), for a payment dated before that card's history. */
 export const cardPaymentAuto = (p: CardPaymentPick) => p.learned && p.suggestion.before;
