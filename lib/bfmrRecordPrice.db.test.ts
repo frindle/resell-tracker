@@ -309,11 +309,12 @@ test('an email that adds up to the package but pays one order less keeps that or
 test('an order with a second package without an email is not adjusted by the first package email', async () => {
   const w = await world('p');
   const a = await w.paid(1000), b = await w.paid(100);
-  await paidRes(w, a.id, { amountPaid: 600, totalPayout: 600, weight: 600, box: '1ZBOX-P1', day: NOW_DAY });
-  await paidRes(w, b.id, { amountPaid: 600, totalPayout: 100, weight: 100, box: '1ZBOX-P1', day: NOW_DAY });
+  await paidRes(w, a.id, { amountPaid: 700, totalPayout: 600, weight: 600, box: '1ZBOX-P1', day: NOW_DAY });
+  await paidRes(w, b.id, { amountPaid: 700, totalPayout: 100, weight: 100, box: '1ZBOX-P1', day: NOW_DAY });
   await paidRes(w, a.id, { amountPaid: 400, totalPayout: 400, weight: 400, box: '1ZBOX-P2', day: NOW_DAY });
   await w.pay('PAY-P', [[a.id, 60000], [b.id, 10000]]); // names only the first package's share for a
   assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 0);
   assert.equal(await applyBfmrRecordPrices({ orderIds: [a.id] }), 0);
   assert.deepEqual([(await get(a.id)).salePrice, (await get(b.id)).salePrice], [1000, 100]);
+  assert.deepEqual([(await get(a.id)).bgPaidAmount, (await get(b.id)).bgPaidAmount], [1000, 100], 'exact cents: the first package email (600.00) neither lowers a nor is compared with its total');
 });
