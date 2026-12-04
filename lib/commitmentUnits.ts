@@ -44,11 +44,17 @@ export function committedValue(orderId: number, links: readonly LinkUnits[], cou
 }
 
 /**
- * An over-linked order (more units linked than committed) that BG paid at least the committed units' value for: the extra
- * units were paid at BG's own price, so the payout BG made is the order's payout. Returns that amount, or null when the
- * order is not over-linked or was paid no more than the committed value (the extra units got nothing, so it stays short).
+ * An order linked to exactly one unit more than committed, with every shipment credited and no hand-edited payout or sale
+ * price, that BG paid more than the committed units' value for: the extra unit was paid at BG's own price, so the payout BG
+ * made is the order's payout. Returns that amount, or null otherwise. More than one extra unit, a part-credited order,
+ * a hand edit, or a payment no larger than the committed value (the extra unit got nothing) all stay as they are, so a
+ * unit or commission BG still owes is never written off.
  */
-export function overLinkPaidPayout(overLink: { linked: number; committed: number } | null, paid: number | null, committed: number): number | null {
-  if (!overLink || overLink.linked <= overLink.committed || paid == null || committed <= 0) return null;
+export function overLinkPaidPayout(
+  overLink: { linked: number; committed: number } | null, paid: number | null, committed: number,
+  guard: { fullyCredited: boolean; handEdited: boolean },
+): number | null {
+  if (!overLink || overLink.linked - overLink.committed !== 1 || !guard.fullyCredited || guard.handEdited) return null;
+  if (paid == null || committed <= 0) return null;
   return paid > committed + 0.01 ? paid : null;
 }

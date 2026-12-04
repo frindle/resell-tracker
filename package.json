@@ -11,7 +11,7 @@
     "test:amazon-backtest-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/amazonBacktest.db.test.ts",
     "amazon:replay": "node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs scripts/amazon-replay.ts",
     "books:autolink-dry-run": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs scripts/bank-autolink-dry-run.ts",
-    "test:cancel-reduce-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/cancelReduceRun.db.test.ts",
+    "test:cancel-reduce-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/cancelReduceRun.db.test.ts lib/bfmrCancelRun.db.test.ts",
     "test:cancel-smoke-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/cancelSmoke.db.test.ts",
     "test:expected-delivery-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/expectedDelivery.db.test.ts",
     "test:order-returns-check": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs lib/orderReturns.check.ts",

@@ -6,7 +6,7 @@ import { ccApiFetch, ccJson, errCause, CcPayment } from '@/lib/cardcenter';
 import { recordGroupPayment, paymentDay, cardNetPrice } from '@/lib/groupPayments';
 import { NextRequest } from 'next/server';
 import { uniqueSuffixCard } from '@/lib/ccCodeMatch';
-import { RECONCILED_KEY, parseReconciled, planFetches, nextReconciled } from '@/lib/ccReconciled';
+import { RECONCILED_KEY, parseReconciled, planFetches, nextReconciled, payKey } from '@/lib/ccReconciled';
 
 const STATUS_SEGMENT: Record<string, string> = {
   Waiting: 'Scheduled',
@@ -326,7 +326,7 @@ export async function POST(req: NextRequest) {
         unmatchedTotal += stillUnmatched;
         console.log(`[cc/sync-payments] payment ${p.name}: ${listings.length} listings, ${stillUnmatched} unmatched`);
 
-        if (giftCards.length === 0) { if (p.status === 'Completed') notReconciled.push(p.name); continue; }
+        if (giftCards.length === 0) { if (p.status === 'Completed') notReconciled.push(payKey(p)); continue; }
 
         // For each matched card, resolve which payment-listing belongs to
         // it: prefer ccListingId (precise), fall back to ccGiftCardId.
@@ -407,9 +407,9 @@ export async function POST(req: NextRequest) {
           })
         );
         totalUpdated += amountByOrderId.size;
-        if (p.status === 'Completed') (writesOk && stillUnmatched === 0 ? reconciledNow : notReconciled).push(p.name);
+        if (p.status === 'Completed') (writesOk && stillUnmatched === 0 ? reconciledNow : notReconciled).push(payKey(p));
       } catch (e) {
-        if (p.status === 'Completed') notReconciled.push(p.name);
+        if (p.status === 'Completed') notReconciled.push(payKey(p));
         // Don't fail the whole sync if one payment is malformed, but log it
         // so we can spot patterns instead of silently dropping data.
         console.warn(`[cc/sync-payments] payment ${p.name} threw: ${errCause(e)}`);
@@ -418,12 +418,14 @@ export async function POST(req: NextRequest) {
 
     // A detail fetch that failed or had no listings never reached the push above: it stays unreconciled, so it is fetched again.
     const settled = new Set([...reconciledNow, ...notReconciled]);
-    for (const p of plan.fetch) if (p.status === 'Completed' && !settled.has(p.name)) notReconciled.push(p.name);
+    for (const p of plan.fetch) if (p.status === 'Completed' && !settled.has(payKey(p))) notReconciled.push(payKey(p));
     if (uid !== null) {
+      // Read the list again: a card edited while this run was going cleared it, and that must not be undone.
+      const value = JSON.stringify(nextReconciled(parseReconciled((await getSetting(uid, RECONCILED_KEY))?.value), reconciledNow, notReconciled));
       await prisma.setting.upsert({
         where: { userId_key: { userId: uid, key: RECONCILED_KEY } },
-        update: { value: JSON.stringify(nextReconciled(prevReconciled, reconciledNow, notReconciled)) },
-        create: { userId: uid, key: RECONCILED_KEY, value: JSON.stringify(nextReconciled(prevReconciled, reconciledNow, notReconciled)) },
+        update: { value },
+        create: { userId: uid, key: RECONCILED_KEY, value },
       }).catch(() => { /* non-fatal: the next run fetches them again */ });
     }
     console.log(`[cc/sync-payments] payments: ${allPayments.length} listed, ${plan.fetch.length} fetched, ${plan.skipped.length} skipped, ${matchedTotal} listings matched, ${unmatchedTotal} unmatched${full ? ' (full pass)' : ''}`);

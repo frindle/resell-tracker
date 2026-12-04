@@ -228,11 +228,18 @@ export async function runBgReceiptSync(force = false): Promise<{ updated: number
               order.bgExpectedPayout = adopted;
             }
           }
-          // One unit more linked than committed, and BG paid at least the committed units' value: the extra unit was paid
-          // at BG's own price, so what BG paid is the payout. Fixes the order on the next sync, no manual edit.
+          // Exactly one unit more linked than committed, every shipment credited, no hand-edited payout or sale price
+          // (userEditedFields 'bgExpectedPayout' / 'salePrice'), and BG paid more than the committed units' value: the
+          // extra unit was paid at BG's own price, so what BG paid is the payout. Fixes the order on the next sync.
+          const edited = parseUserEditedFields(order.userEditedFields);
+          const orderFullyCredited = !!order.bgCredited || (!!order.trackingNumbers && isOrderFullyCredited(
+            [...new Set(order.trackingNumbers.split(',').map(s => normalize(s.trim())).filter(Boolean))],
+            creditedTrackingsByOrder.get(order.id) ?? new Set<string>(),
+          ));
           const overLinkPaid = isBfmrBuyer ? null : overLinkPaidPayout(
             orderOverLink(order.id, commitUnits.links, commitUnits.counts), trulyPaidAmount,
             committedValue(order.id, commitUnits.links, commitUnits.counts, commitUnits.unitPrice),
+            { fullyCredited: orderFullyCredited, handEdited: edited.includes('bgExpectedPayout') || edited.includes('salePrice') },
           );
           if (overLinkPaid != null) {
             if (Math.abs((order.bgExpectedPayout ?? -1) - overLinkPaid) > 0.01) updateData.bgExpectedPayout = overLinkPaid;
