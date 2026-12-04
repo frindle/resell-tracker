@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { suggestDeposits, depositAutoOption, certainDepositOption, subsetSums, SUBSET_HIT_CAP, type MatchPayout, type MatchTxn, type MatchGroupPayment, type DepositSuggestion } from './match.ts';
-import { paymentDay, cardNetPrice, commonBuyerId, dayOf, bfmrBatches, bfmrDayPayments, bfmrPaidCents, bfmrEmailMismatches, type BfmrPaidRes } from '../groupPaymentDay.ts';
+import { paymentDay, cardNetPrice, commonBuyerId, dayOf, bfmrBatches, bfmrDayPayments, bfmrPaidCents, bfmrSharedBoxes, bfmrEmailMismatches, type BfmrPaidRes } from '../groupPaymentDay.ts';
 
 const DEP = new Set([2]);
 let nid = 900;
@@ -148,6 +148,19 @@ test('bfmr package: with no received value the split falls back to total_payout,
   const byQty = bfmrPaidCents([res(3, '2027-03-04', 300, [[3, 1]], { box: 'pkg-8' }), res(4, '2027-03-04', 300, [[4, 2]], { box: 'pkg-8' })]);
   assert.deepEqual([byQty.get(3), byQty.get(4)], [10000, 20000]);
   assert.equal(bfmrPaidCents([res(5, '2027-03-04', 0, [[5, 1]], { box: 'pkg-9' })]).size, 0);
+});
+
+test('bfmr package: weights in cents split the payment exactly; the packages paying several orders are listed', () => {
+  const rs = [
+    res(1, '2027-03-06', 1804.7, [[1, 1]], { box: 'pkg-10', weight: 372.78 }),
+    res(2, '2027-03-06', 1804.7, [[2, 1]], { box: 'pkg-10', weight: 603.98 }),
+    res(3, '2027-03-06', 1804.7, [[3, 1]], { box: 'pkg-10', weight: 827.94 }),
+    res(4, '2027-03-06', 50, [[4, 1]], { box: 'pkg-11' }),
+    res(5, '2027-03-06', 60, [[5, 1], [6, 1]]),
+  ];
+  const c = bfmrPaidCents(rs);
+  assert.deepEqual([c.get(1), c.get(2), c.get(3)], [37278, 60398, 82794]);
+  assert.deepEqual(bfmrSharedBoxes(rs), [[1, 2, 3]]);
 });
 
 test('bfmr batch: a batch paid across midnight is also offered as the two days together', () => {

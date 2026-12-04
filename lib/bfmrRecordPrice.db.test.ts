@@ -154,12 +154,14 @@ test('rebuilding the sale price from its links keeps the email amount', async ()
 });
 
 // BFMR's my-tracker item for an order: paid on `day`, amount_paid in the raw JSON (null leaves it out), linked for `linkQty`.
-async function paidRes(w: Awaited<ReturnType<typeof world>>, orderId: number, o: { amountPaid: number | null; totalPayout?: number; qty?: number; linkQty?: number; day?: string }) {
+// Each item in its own package unless `box` names one; `weight` is what it was worth as received (payout_price, 1 received).
+async function paidRes(w: Awaited<ReturnType<typeof world>>, orderId: number, o: { amountPaid: number | null; totalPayout?: number; qty?: number; linkQty?: number; day?: string; box?: string; weight?: number }) {
   const row = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
   const day = o.day ?? '2026-10-19';
-  const raw = JSON.stringify({ date_paid: `${day} 10:00:00`, ...(o.amountPaid != null ? { amount_paid: String(o.amountPaid) } : {}) });
+  const raw = JSON.stringify({ date_paid: `${day} 10:00:00`, ...(o.amountPaid != null ? { amount_paid: String(o.amountPaid) } : {}),
+    ...(o.weight != null ? { payout_price: String(o.weight), qty_received: '1' } : {}) });
   const r = await prisma.bfmrReservation.create({ data: {
-    userId: w.userId, reserveId: `R-${orderId}-${++n}`, bfmrOrderId: row.orderNumber, trackingNumber: `${row.trackingNumbers}-${n}`,
+    userId: w.userId, reserveId: `R-${orderId}-${++n}`, bfmrOrderId: row.orderNumber, trackingNumber: o.box ?? `${row.trackingNumbers}-${n}`,
     status: 'paid', qty: o.qty ?? 1, totalPayout: o.totalPayout ?? null, datePaid: new Date(`${day}T17:00:00Z`), raw,
   } });
   await prisma.orderBfmrLink.create({ data: { orderId, reservationId: r.id, trackingNumber: r.trackingNumber, quantity: o.linkQty ?? o.qty ?? 1, value: o.totalPayout ?? 0 } });
@@ -207,4 +209,40 @@ test('reservations: order-id scope, the cap, total_payout guesses, partial links
   assert.equal((await get(withEmail.id)).salePrice, 1005, 'the email wins over amount_paid');
   for (const o of [overCap, payoutOnly, partLinked, old]) assert.equal((await get(o.id)).salePrice, 1000);
   assert.equal(await applyBfmrRecordPrices({ userId: w.userId + 1000 }), 0, 'another user');
+});
+
+test('one package paying three orders: an order saved alone gets its share of the package, and the three add up to it', async () => {
+  const w = await world('t');
+  // BFMR paid one package 4118.00 and repeats that amount on each of its three items; the tracker has them at 4088.00.
+  const prices = [578, 2346, 1164], to = [582.26, 2363.2, 1172.54];
+  const os: { id: number }[] = [];
+  for (const p of prices) os.push(await w.paid(p));
+  for (const [i, o] of os.entries()) await paidRes(w, o.id, { amountPaid: 4118, totalPayout: prices[i], weight: prices[i], box: '1ZBOX-T', day: NOW_DAY });
+  const { recalcBfmrSalePrice } = await import('./bfmrSalePrice.ts');
+  assert.equal(await recalcBfmrSalePrice(os[2].id), 1172.54, 'saved alone: its share, not the whole package');
+  assert.equal(await applyBfmrRecordPrices({ orderIds: [os[0].id] }), 1);
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 1, 'only the third is left');
+  const got = await Promise.all(os.map(o => get(o.id)));
+  assert.deepEqual(got.map(g => g.salePrice), to);
+  assert.equal(got.reduce((a, g) => a + Math.round(g.salePrice! * 100), 0), 411800);
+  assert.equal(await recalcBfmrSalePrice(os[1].id), 2363.2, 'saving again keeps the price');
+});
+
+test('one package splitting up for one order and down for another raises neither', async () => {
+  const w = await world('u');
+  const a = await w.paid(590), b = await w.paid(410);
+  await paidRes(w, a.id, { amountPaid: 1000, weight: 600, box: '1ZBOX-U', day: NOW_DAY });
+  await paidRes(w, b.id, { amountPaid: 1000, weight: 400, box: '1ZBOX-U', day: NOW_DAY });
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 0);
+  assert.equal(await applyBfmrRecordPrices({ orderIds: [a.id] }), 0);
+  assert.deepEqual([(await get(a.id)).salePrice, (await get(b.id)).salePrice], [590, 410]);
+});
+
+test('an order saved alone reads its reservations however old; a sync reads the last 200 days', async () => {
+  const w = await world('v');
+  const old = await w.paid(1000);
+  await paidRes(w, old.id, { amountPaid: 1007.3, day: '2020-01-02' });
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 0);
+  assert.equal(await applyBfmrRecordPrices({ orderIds: [old.id] }), 1);
+  assert.equal((await get(old.id)).salePrice, 1007.3);
 });

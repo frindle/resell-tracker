@@ -4,9 +4,9 @@
 // price is rebuilt from its links, so neither undoes it.
 import { prisma } from '@/lib/db';
 import { bfmrOwnsPayout } from '@/lib/groupPayoutOwnership';
-import { emailCentsByOrder, recordRaise, paidCentsByOrder } from '@/lib/bfmrRecordRaise';
+import { emailCentsByOrder, recordRaise, paidCentsByOrder, heldByBox } from '@/lib/bfmrRecordRaise';
 import { loadBfmrPaidRes } from '@/lib/bfmrPaidRes';
-import { bfmrBatches, type BfmrPaidRes } from '@/lib/groupPaymentDay';
+import { bfmrBatches, bfmrSharedBoxes } from '@/lib/groupPaymentDay';
 
 // SQLite caps the bound values in one statement, and a user with years of BFMR orders has thousands of ids.
 const CHUNK = 500;
@@ -17,21 +17,25 @@ export function chunks<T>(xs: T[], n = CHUNK): T[][] {
 }
 
 /**
- * What BFMR's reservations say it paid per order (bfmrBatches' paidByOrder: amount_paid only, reservations fully linked), for the
- * scope's orders. Reservations are read per user, and for an order-id scope only those linked to the named orders.
+ * What BFMR's reservations say it paid per order (bfmrBatches' paidByOrder: amount_paid only, reservations fully linked), and the
+ * orders of each package paid as one. Always read over all of a user's reservations, so a package's payment is split over every
+ * item in it: a user's sync reads the last 200 days; an order-id scope (an order saved or rebuilt from its links) reads all of
+ * them, so an order raised once keeps that price however old its payment is.
  */
-async function reservationCentsByOrder(scope: { userId: number } | { orderIds: number[] }): Promise<Map<number, number>> {
-  if ('userId' in scope) return bfmrBatches(await loadBfmrPaidRes(scope.userId)).paidByOrder;
-  const ids = [...new Set(scope.orderIds)];
-  const users = new Set((await Promise.all(chunks(ids).map(c => prisma.order.findMany({ where: { id: { in: c } }, select: { userId: true } })))).flat()
-    .map(o => o.userId).filter((u): u is number => u != null));
-  const out = new Map<number, number>();
-  for (const userId of users) {
-    const byId = new Map<number, BfmrPaidRes>();
-    for (const c of chunks(ids)) for (const r of await loadBfmrPaidRes(userId, { orderIds: c })) byId.set(r.id, r);
-    for (const [o, cents] of bfmrBatches([...byId.values()]).paidByOrder) out.set(o, cents);
+async function reservationPaid(scope: { userId: number } | { orderIds: number[] }): Promise<{ byOrder: Map<number, number>; boxes: number[][] }> {
+  if ('userId' in scope) {
+    const rs = await loadBfmrPaidRes(scope.userId);
+    return { byOrder: bfmrBatches(rs).paidByOrder, boxes: bfmrSharedBoxes(rs) };
   }
-  return out;
+  const users = new Set((await Promise.all(chunks([...new Set(scope.orderIds)]).map(c => prisma.order.findMany({ where: { id: { in: c } }, select: { userId: true } })))).flat()
+    .map(o => o.userId).filter((u): u is number => u != null));
+  const byOrder = new Map<number, number>(), boxes: number[][] = [];
+  for (const userId of users) {
+    const rs = await loadBfmrPaidRes(userId, { days: null });
+    for (const [o, cents] of bfmrBatches(rs).paidByOrder) byOrder.set(o, cents);
+    boxes.push(...bfmrSharedBoxes(rs));
+  }
+  return { byOrder, boxes };
 }
 
 /** Raise paid BFMR orders to what BFMR paid; returns how many changed. Scope: one user's orders, or the given orders. */
@@ -44,8 +48,14 @@ export async function applyBfmrRecordPrices(scope: { userId: number } | { orderI
     : await prisma.groupPaymentOrder.findMany({ where: { payment }, select });
   const email = emailCentsByOrder(rows.map(r => ({ orderId: r.orderId, amountCents: r.amountCents, externalRef: r.payment.externalRef, paidDate: r.payment.paidDate })));
   const inScope = 'orderIds' in scope ? new Set(scope.orderIds) : null;
-  const paid = paidCentsByOrder(email, await reservationCentsByOrder(scope), inScope);
+  const res = await reservationPaid(scope);
+  const paid = paidCentsByOrder(email, res.byOrder, inScope);
   if (paid.size === 0) return 0;
+  const boxes = res.boxes.filter(b => b.some(o => paid.has(o)));
+  const boxOrders = [...new Set(boxes.flat())];
+  const tracker = new Map((await Promise.all(chunks(boxOrders).map(ids => prisma.order.findMany({ where: { id: { in: ids } }, select: { id: true, bgPaidAmount: true } })))).flat()
+    .map(o => [o.id, o.bgPaidAmount == null ? null : Math.round(o.bgPaidAmount * 100)] as const));
+  const held = heldByBox(boxes, res.byOrder, tracker);
   // Paid in full: the paid amount is the sale price (a split order with a leg unpaid has paid < sale price, and salePriceSynced
   // alone does not say so). No return: a return nets the price below BFMR's gross, and the payment must not undo that.
   const orders = (await Promise.all(chunks([...paid.keys()]).map(ids => prisma.order.findMany({
@@ -55,6 +65,7 @@ export async function applyBfmrRecordPrices(scope: { userId: number } | { orderI
   let changed = 0;
   for (const o of orders) {
     if (!bfmrOwnsPayout(o.buyer?.name) || o.salePrice == null || Math.round(o.salePrice * 100) !== Math.round((o.bgPaidAmount ?? 0) * 100)) continue;
+    if (held.has(o.id) && !email.has(o.id)) continue;
     const to = recordRaise(Math.round((o.bgPaidAmount ?? 0) * 100), paid.get(o.id));
     if (to == null) continue;
     await prisma.order.update({ where: { id: o.id }, data: { salePrice: to / 100, bgPaidAmount: to / 100 } });

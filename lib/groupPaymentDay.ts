@@ -59,6 +59,28 @@ export type BfmrBatch = { ref: string; day: string; amountCents: number; orders:
 export const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
 /**
+ * The package a paid reservation's amount_paid belongs to: same paid day, tracking number and amount. null without a positive
+ * amount_paid or a tracking number (the item then counts alone).
+ */
+function bfmrBoxKey(r: BfmrPaidRes): string | null {
+  if (r.amountPaid == null || !(r.amountPaid > 0)) return null;
+  const box = String(r.box ?? '').trim().toUpperCase();
+  return box ? JSON.stringify([r.day, box, Math.round(r.amountPaid * 100)]) : null;
+}
+
+/** The orders of each package whose one payment is split between several orders (bfmrPaidCents' grouping), ids ascending. */
+export function bfmrSharedBoxes(rs: BfmrPaidRes[]): number[][] {
+  const boxes = new Map<string, Set<number>>();
+  for (const r of rs) {
+    const k = bfmrBoxKey(r);
+    if (!k) continue;
+    const s = boxes.get(k) ?? boxes.set(k, new Set()).get(k)!;
+    for (const l of r.links) s.add(l.orderId);
+  }
+  return [...boxes.values()].filter(s => s.size > 1).map(s => [...s].sort((a, b) => a - b));
+}
+
+/**
  * BFMR's amount_paid is per package, not per item: every item shipped in one package and paid on one day carries the package's
  * whole payment. So items with the same package, day and amount_paid share that amount once, split by what each was worth as
  * received (weight, then total_payout, then quantity); an item with its own amount (an adjustment line) or no package counts alone.
@@ -70,15 +92,16 @@ export function bfmrPaidCents(rs: BfmrPaidRes[]): Map<number, number> {
   for (const r of rs) {
     if (r.amountPaid == null || !(r.amountPaid > 0)) continue;
     const cents = Math.round(r.amountPaid * 100);
-    const box = String(r.box ?? '').trim().toUpperCase();
-    if (!box) { out.set(r.id, cents); continue; }
-    const k = JSON.stringify([r.day, box, cents]);
+    const k = bfmrBoxKey(r);
+    if (!k) { out.set(r.id, cents); continue; }
     (boxes.get(k) ?? boxes.set(k, { cents, items: [] }).get(k)!).items.push(r);
   }
+  // Weights in whole cents, so the shares are exact: 1804.70 split over 372.78 / 603.98 / 827.94 gives back those three amounts.
   const pos = (n: number | null | undefined) => (n != null && n > 0 ? n : 0);
+  const inCents = (n: number | null | undefined) => Math.round(pos(n) * 100);
   for (const { cents, items } of boxes.values()) {
     const sorted = [...items].sort((a, b) => a.id - b.id);
-    let w = sorted.map(r => pos(r.weight) || pos(r.totalPayout) || pos(r.qty));
+    let w = sorted.map(r => inCents(r.weight) || inCents(r.totalPayout) || pos(r.qty));
     const sum = w.reduce((a, x) => a + x, 0);
     if (!(sum > 0)) w = sorted.map(() => 1);
     const total = sum > 0 ? sum : sorted.length;

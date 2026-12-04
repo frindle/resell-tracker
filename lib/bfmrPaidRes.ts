@@ -7,14 +7,15 @@ export const BFMR_PAID_DAYS = 200;
 const num = (v: unknown): number | null => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
 
 /**
- * One user's reservations paid in the last `days` days (200 by default), optionally only those linked to `orderIds`: day and
- * amount_paid from the raw JSON (date_paid, amount_paid), total_payout kept for a reservation without amount_paid, with the
- * orders each is linked to.
+ * One user's reservations paid in the last `days` days (200 by default; null: all of them): day and amount_paid from the raw
+ * JSON (date_paid, amount_paid), total_payout kept for a reservation without amount_paid, with the orders each is linked to.
+ * Always the whole set for the period, never only some orders' reservations: a package's payment is split over all its items.
  */
-export async function loadBfmrPaidRes(userId: number, opts: { now?: Date; days?: number; orderIds?: number[] } = {}): Promise<BfmrPaidRes[]> {
-  const since = new Date((opts.now ?? new Date()).getTime() - (opts.days ?? BFMR_PAID_DAYS) * 86400000);
+export async function loadBfmrPaidRes(userId: number, opts: { now?: Date; days?: number | null } = {}): Promise<BfmrPaidRes[]> {
+  const days = opts.days === undefined ? BFMR_PAID_DAYS : opts.days;
+  const datePaid = days == null ? { not: null } : { gte: new Date((opts.now ?? new Date()).getTime() - days * 86400000) };
   const rows = await prisma.bfmrReservation.findMany({
-    where: { userId, datePaid: { gte: since }, ...(opts.orderIds ? { orderLinks: { some: { orderId: { in: opts.orderIds } } } } : {}) },
+    where: { userId, datePaid },
     select: { id: true, qty: true, datePaid: true, totalPayout: true, trackingNumber: true, raw: true, orderLinks: { select: { orderId: true, quantity: true } } },
   });
   const rs: BfmrPaidRes[] = [];

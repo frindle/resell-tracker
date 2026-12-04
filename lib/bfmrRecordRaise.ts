@@ -37,6 +37,21 @@ export function paidCentsByOrder(email: ReadonlyMap<number, number>, reservation
   return out;
 }
 
+/**
+ * Orders whose raise from the reservations is held back: all the orders of a package (bfmrSharedBoxes) when the reservations pay
+ * any one of them less than the tracker's paid amount, or one of them cannot be compared. A package's one payment is split
+ * between its orders by weight, so one order up and another down is the split's guess, not a bonus: raising only the one going
+ * up would make the orders add up to more than the deposit. An email names each order's amount itself and is not held.
+ */
+export function heldByBox(boxes: readonly (readonly number[])[], reservations: ReadonlyMap<number, number>, trackerCents: ReadonlyMap<number, number | null>): Set<number> {
+  const out = new Set<number>();
+  for (const b of boxes) {
+    const down = b.some(o => { const r = reservations.get(o), t = trackerCents.get(o); return r == null || t == null || r < t; });
+    if (down) for (const o of b) out.add(o);
+  }
+  return out;
+}
+
 /** The paid cents an order takes from the email: the email's when it pays more, by at most RECORD_RAISE_MAX; otherwise null. */
 export function recordRaise(paidCents: number, emailCents: number | undefined): number | null {
   if (emailCents == null || !(paidCents > 0) || emailCents <= paidCents) return null;
