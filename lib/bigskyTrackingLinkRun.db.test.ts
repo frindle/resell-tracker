@@ -85,3 +85,38 @@ test('a link that would pass commitmentAmount is flagged, not clamped', async ()
   assert.ok(r.unplaced >= 1);
   assert.equal((await links(o.id)).length, 0);
 });
+
+test('one box scanned for two commitments links both, and a re-run adds nothing', async () => {
+  const t = tn();
+  const a = await commitment([t], {}, 1), b = await commitment([t], {}, 2);
+  const o = await order(t);
+  const r = await linkBigSkyByTracking(userId);
+  assert.equal(r.linked, 2);
+  assert.equal(r.unplaced, 0);
+  assert.deepEqual((await links(o.id)).map(x => [x.commitmentId, x.quantity]).sort(), [[a.id, 1], [b.id, 2]].sort());
+  assert.equal((await linkBigSkyByTracking(userId)).linked, 0);
+  assert.equal((await links(o.id)).length, 2);
+});
+
+test('a second scan of the order\'s other tracking raises the link; past the cap it is flagged', async () => {
+  const t1 = tn(), t2 = tn();
+  const ful = (id: string, t: string) => ({ id, quantity: 1, date: '2026-11-01T00:00:00.000Z', scanId: id, trackingNumbers: [t] });
+  const c = await commitment([t1], { fulfillments: JSON.stringify([ful('a', t1)]) }, 1);
+  const o = await order(`${t1},${t2}`);
+  assert.equal((await linkBigSkyByTracking(userId)).linked, 1);
+  assert.deepEqual((await links(o.id)).map(x => x.quantity), [1]);
+  await prisma.bigSkyCommitment.update({ where: { id: c.id }, data: { fulfillments: JSON.stringify([ful('a', t1), ful('b', t2)]) } });
+  assert.equal((await linkBigSkyByTracking(userId)).linked, 1);
+  assert.deepEqual((await links(o.id)).map(x => x.quantity), [2]);
+  assert.equal((await linkBigSkyByTracking(userId)).linked, 0);
+  // Over the cap: another order's units fill the commitment, so the raise is refused and counted.
+  const t3 = tn(), t4 = tn();
+  const c2 = await commitment([t3], { commitmentAmount: 1, fulfillments: JSON.stringify([ful('c', t3)]) }, 1);
+  const o2 = await order(`${t3},${t4}`);
+  await linkBigSkyByTracking(userId);
+  await prisma.bigSkyCommitment.update({ where: { id: c2.id }, data: { fulfillments: JSON.stringify([ful('c', t3), ful('d', t4)]) } });
+  const r = await linkBigSkyByTracking(userId);
+  assert.equal(r.linked, 0);
+  assert.ok(r.unplaced >= 1);
+  assert.deepEqual((await links(o2.id)).map(x => x.quantity), [1]);
+});

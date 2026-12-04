@@ -16,8 +16,8 @@ import { fillableGaps, type Gap, type GapOrder } from './gapFill.ts';
 // commitment at all (personal buys), so it is not a failure. Only the cases
 // where the person has to decide are: several candidates, too few units, or an
 // "(xN)" name with no real quantity.
-export type LinkFailure = 'several' | 'too-many' | 'qty-unknown';
-export const LINK_FAILURES: readonly string[] = ['several', 'too-many', 'qty-unknown'];
+export type LinkFailure = 'several' | 'too-many' | 'qty-unknown' | 'tracking-several' | 'tracking-too-many';
+export const LINK_FAILURES: readonly string[] = ['several', 'too-many', 'qty-unknown', 'tracking-several', 'tracking-too-many'];
 
 export type FillFailure =
   | { kind: 'get'; orderNumber: string; missing: Gap[] }
@@ -64,6 +64,8 @@ const REASON: Record<LinkFailure, string> = {
   several: 'several open items match',
   'too-many': 'more units than any match has left',
   'qty-unknown': 'the name says several units and the count is unknown',
+  'tracking-several': 'the scanned tracking fits more than one order, or one scan covers several boxes',
+  'tracking-too-many': 'the scanned units would pass what the commitment has left',
 };
 const MAX_LISTED = 5;
 

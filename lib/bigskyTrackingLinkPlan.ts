@@ -5,10 +5,12 @@
 // tracking number, the order was shipped for that commitment, for the fulfillment's quantity. Nothing about
 // the item title is used. When it is not certain, nothing is linked and the order is reported so a person
 // decides:
-//   several  more than one order carries the tracking number, or the scan covers several boxes (so the
+//   tracking-several  more than one order carries the tracking number, or the scan covers several boxes (so the
 //            quantity cannot be tied to this one)
-//   too-many linking it would take the commitment's links past its commitmentAmount
-// An order that is locked, cancelled or already linked to anything (BFMR, BG or BigSky) is never touched,
+//   tracking-too-many linking it would take the commitment's links past its commitmentAmount
+// An order that is locked, cancelled or linked to a BFMR or BG commitment is never touched. An order that
+// already has BigSky links is touched only for the commitments its own tracking matches: a link there is
+// raised to the units all its scanned boxes add up to (never lowered), another match gets its own link.
 // and a commitment the person unlinked on purpose (dismissed) is never linked again.
 import { ordersForTracking, type BigSkyFulfillment } from './bigskyCommitments.ts';
 
@@ -25,12 +27,15 @@ export type TrackCommitment = {
 export type TrackOrder = {
   id: number;
   trackingNumbers: string | null;
-  /** Not cancelled, not locked and with no link of any kind. */
+  /** Not cancelled, not locked and with no BFMR or BG link. */
   eligible: boolean;
+  /** Its BigSky links so far. */
+  bigSky?: readonly { commitmentId: number; quantity: number }[];
 };
 
-export type TrackLink = { orderId: number; commitmentId: number; quantity: number };
-export type TrackUnplaced = { orderId: number; commitmentId: number; reason: 'several' | 'too-many' };
+/** `quantity` is the order's total units on the commitment; `existing` what its link holds now (0 = no link yet). */
+export type TrackLink = { orderId: number; commitmentId: number; quantity: number; existing: number };
+export type TrackUnplaced = { orderId: number; commitmentId: number; reason: 'tracking-several' | 'tracking-too-many' };
 
 export function planTrackingLinks(
   commitments: readonly TrackCommitment[],
@@ -47,22 +52,32 @@ export function planTrackingLinks(
     if (!bad.has(k)) unplaced.push({ orderId, commitmentId, reason });
     bad.add(k);
   };
+  // Commitments each order's tracking matches: its existing BigSky links must all be among them.
+  const matched = new Map<number, Set<number>>();
+  for (const c of commitments) for (const f of c.fulfillments) {
+    if (!f.trackingNumbers?.length) continue;
+    for (const o of ordersForTracking(withTracking, f.trackingNumbers)) {
+      if (!matched.has(o.id)) matched.set(o.id, new Set());
+      matched.get(o.id)!.add(c.id);
+    }
+  }
+  const open = (o: TrackOrder) => o.eligible && (o.bigSky ?? []).every(l => matched.get(o.id)?.has(l.commitmentId));
   for (const c of commitments) {
     if (c.dismissed) continue;
     for (const f of c.fulfillments) {
       if (!f.trackingNumbers?.length) continue;
       const hit = ordersForTracking(withTracking, f.trackingNumbers);
       if (hit.length === 0) continue;
-      // An order that cannot be linked (locked, cancelled, linked already) is the person's: skip quietly.
-      if (hit.length === 1 && !hit[0].eligible) continue;
+      // An order that cannot be linked (locked, cancelled, linked elsewhere) is the person's: skip quietly.
+      if (hit.length === 1 && !open(hit[0])) continue;
       if (hit.length > 1 || f.trackingNumbers.length > 1) {
-        for (const o of hit) if (o.eligible) unplace(o.id, c.id, 'several');
+        for (const o of hit) if (open(o)) unplace(o.id, c.id, 'tracking-several');
         continue;
       }
       if (!Number.isInteger(f.quantity) || f.quantity < 1) continue;
       const k = `${hit[0].id}:${c.id}`;
       const w = wanted.get(k);
-      if (w) w.quantity += f.quantity; else wanted.set(k, { orderId: hit[0].id, commitmentId: c.id, quantity: f.quantity });
+      if (w) w.quantity += f.quantity; else wanted.set(k, { orderId: hit[0].id, commitmentId: c.id, quantity: f.quantity, existing: hit[0].bigSky?.find(l => l.commitmentId === c.id)?.quantity ?? 0 });
     }
   }
   // Within a commitment, take links in order while they fit. One that does not fit is reported, never clamped.
@@ -70,12 +85,15 @@ export function planTrackingLinks(
   const cap = new Map(commitments.map(c => [c.id, c.commitmentAmount] as const));
   for (const w of wanted.values()) {
     if (bad.has(`${w.orderId}:${w.commitmentId}`)) continue;
+    // A link that already holds all the units is done (a re-run adds nothing); a smaller one is raised.
+    const more = w.quantity - w.existing;
+    if (more <= 0) continue;
     const u = used.get(w.commitmentId) ?? 0;
-    if (u + w.quantity > (cap.get(w.commitmentId) ?? 0)) { unplace(w.orderId, w.commitmentId, 'too-many'); continue; }
-    used.set(w.commitmentId, u + w.quantity);
+    if (u + more > (cap.get(w.commitmentId) ?? 0)) { unplace(w.orderId, w.commitmentId, 'tracking-too-many'); continue; }
+    used.set(w.commitmentId, u + more);
     links.push(w);
   }
   // An order that two commitments both claim by tracking is one box filling two items only if both are
-  // certain; they each are (each is its own scan), so both links stand.
+  // certain; they each are (each is its own scan), so both links stand. The run applies every link.
   return { links, unplaced };
 }

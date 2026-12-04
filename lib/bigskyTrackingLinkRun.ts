@@ -39,16 +39,21 @@ async function run(userId: number): Promise<{ linked: number; unplaced: number }
       id: true, trackingNumbers: true, cancelled: true, locked: true,
       bfmrLinks: { select: { id: true }, take: 1 },
       commitmentLinks: { where: LIVE_COMMITMENT, select: { id: true }, take: 1 },
-      bigSkyLinks: { select: { id: true }, take: 1 },
+      bigSkyLinks: { select: { commitmentId: true, quantity: true } },
     },
   });
   const orders = orderRows.map(o => ({
     id: o.id, trackingNumbers: o.trackingNumbers,
-    eligible: !o.cancelled && !o.locked && !o.bfmrLinks.length && !o.commitmentLinks.length && !o.bigSkyLinks.length,
+    eligible: !o.cancelled && !o.locked && !o.bfmrLinks.length && !o.commitmentLinks.length,
+    bigSky: o.bigSkyLinks,
   }));
   const plan = planTrackingLinks(commitments, orders);
 
   let linked = 0;
+  // Links the plan wanted that the lock-time recheck could not place: reported like the plan's own.
+  const unplaced = plan.unplaced.map(u => ({ orderId: u.orderId, reason: u.reason as string }));
+  const planned = new Map<number, Set<number>>();
+  for (const l of plan.links) planned.set(l.orderId, (planned.get(l.orderId) ?? new Set()).add(l.commitmentId));
   for (const l of plan.links) {
     try {
       // The same lock the manual link route takes, and the room re-read under it.
@@ -56,11 +61,23 @@ async function run(userId: number): Promise<{ linked: number; unplaced: number }
         const [c, sum, o] = await Promise.all([
           prisma.bigSkyCommitment.findUnique({ where: { id: l.commitmentId }, select: { commitmentAmount: true, autoLinkDismissedAt: true } }),
           prisma.orderBigSkyLink.aggregate({ where: { commitmentId: l.commitmentId }, _sum: { quantity: true } }),
-          prisma.order.findUnique({ where: { id: l.orderId }, select: { cancelled: true, locked: true, bigSkyLinks: { select: { id: true }, take: 1 } } }),
+          prisma.order.findUnique({
+            where: { id: l.orderId },
+            select: { cancelled: true, locked: true, bfmrLinks: { select: { id: true }, take: 1 }, commitmentLinks: { where: LIVE_COMMITMENT, select: { id: true }, take: 1 }, bigSkyLinks: { select: { id: true, commitmentId: true, quantity: true } } },
+          }),
         ]);
-        if (!c || c.autoLinkDismissedAt || !o || o.cancelled || o.locked || o.bigSkyLinks.length) return;
-        if ((sum._sum.quantity ?? 0) + l.quantity > c.commitmentAmount) return;
-        await prisma.orderBigSkyLink.create({ data: { orderId: l.orderId, commitmentId: l.commitmentId, quantity: l.quantity } });
+        // The person's: locked, cancelled, dismissed or linked elsewhere since the plan. Left alone, quietly.
+        if (!c || c.autoLinkDismissedAt || !o || o.cancelled || o.locked || o.bfmrLinks.length || o.commitmentLinks.length) return;
+        const mine = o.bigSkyLinks.find(x => x.commitmentId === l.commitmentId);
+        if (o.bigSkyLinks.some(x => x.commitmentId !== l.commitmentId && !planned.get(l.orderId)?.has(x.commitmentId))) return;
+        const more = l.quantity - (mine?.quantity ?? 0);
+        if (more <= 0) return;
+        if ((sum._sum.quantity ?? 0) + more > c.commitmentAmount) {
+          unplaced.push({ orderId: l.orderId, reason: 'tracking-too-many' });
+          return;
+        }
+        if (mine) await prisma.orderBigSkyLink.update({ where: { id: mine.id }, data: { quantity: l.quantity } });
+        else await prisma.orderBigSkyLink.create({ data: { orderId: l.orderId, commitmentId: l.commitmentId, quantity: l.quantity } });
         await recalcBigSkySalePrice(l.orderId, { respectLock: true });
         await syncOrderFromLinks(l.orderId, { keepItem: true });
         linked++;
@@ -70,10 +87,9 @@ async function run(userId: number): Promise<{ linked: number; unplaced: number }
       console.warn('[bigsky-track-link] order failed:', l.orderId, String(e).slice(0, 160));
     }
   }
-  if (plan.unplaced.length) {
-    const unplaced = plan.unplaced.map(u => ({ orderId: u.orderId, reason: u.reason }));
+  if (unplaced.length) {
     await alertCouldNotLink(userId, { linked, unplaced, lines: [] });
   }
-  console.log('[bigsky-track-link] done:', userId, linked, plan.unplaced.length);
-  return { linked, unplaced: plan.unplaced.length };
+  console.log('[bigsky-track-link] done:', userId, linked, unplaced.length);
+  return { linked, unplaced: unplaced.length };
 }

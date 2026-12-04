@@ -22,13 +22,13 @@ test('USPS prefix on the order side still matches', () => {
 test('two orders carrying the tracking is ambiguous, nothing linked', () => {
   const r = planTrackingLinks([com()], [ord(10, '1ZTEST0000000001'), ord(11, '1ZTEST0000000001')]);
   assert.deepEqual(r.links, []);
-  assert.deepEqual(r.unplaced.map(u => [u.orderId, u.reason]), [[10, 'several'], [11, 'several']]);
+  assert.deepEqual(r.unplaced.map(u => [u.orderId, u.reason]), [[10, 'tracking-several'], [11, 'tracking-several']]);
 });
 
 test('a scan covering several boxes cannot tie the quantity to one order', () => {
   const r = planTrackingLinks([com({ fulfillments: [ful(2, ['1ZTEST0000000001', '1ZTEST0000000009'])] })], [ord(10, '1ZTEST0000000001')]);
   assert.deepEqual(r.links, []);
-  assert.equal(r.unplaced[0].reason, 'several');
+  assert.equal(r.unplaced[0].reason, 'tracking-several');
 });
 
 test('locked, cancelled or already linked orders are skipped without a flag', () => {
@@ -44,14 +44,14 @@ test('a dismissed commitment is never linked again', () => {
 test('never past commitmentAmount: reported, not clamped', () => {
   const r = planTrackingLinks([com({ commitmentAmount: 3, linkedQty: 2 })], [ord(10, '1ZTEST0000000001')]);
   assert.deepEqual(r.links, []);
-  assert.deepEqual(r.unplaced, [{ orderId: 10, commitmentId: 1, reason: 'too-many' }]);
+  assert.deepEqual(r.unplaced, [{ orderId: 10, commitmentId: 1, reason: 'tracking-too-many' }]);
 });
 
 test('two fulfillments of one order add up; the second order that no longer fits is reported', () => {
   const c = com({ commitmentAmount: 3, fulfillments: [ful(1, ['1ZTEST0000000001'], 'a'), ful(1, ['1ZTEST0000000001'], 'b'), ful(2, ['1ZTEST0000000003'], 'c')] });
   const r = planTrackingLinks([c], [ord(10, '1ZTEST0000000001'), ord(12, '1ZTEST0000000003')]);
   assert.deepEqual(r.links, [{ orderId: 10, commitmentId: 1, quantity: 2 }]);
-  assert.deepEqual(r.unplaced, [{ orderId: 12, commitmentId: 1, reason: 'too-many' }]);
+  assert.deepEqual(r.unplaced, [{ orderId: 12, commitmentId: 1, reason: 'tracking-too-many' }]);
 });
 
 test('fulfillments without tracking and orders without tracking link nothing', () => {
