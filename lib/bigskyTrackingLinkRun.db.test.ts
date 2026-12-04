@@ -1,0 +1,87 @@
+// DB-level tests of the BigSky tracking auto-link against a real SQLite file. Run with
+// `npm run test:bigsky-track-link-db` (needs `prisma generate`). Made-up data only.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const dir = mkdtempSync(path.join(tmpdir(), 'bigsky-track-db-'));
+process.env.DATABASE_URL = `file:${path.join(dir, 'test.db')}`;
+execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 'pipe' });
+
+const { prisma } = await import('./db.ts');
+const { linkBigSkyByTracking } = await import('./bigskyTrackingLinkRun.ts');
+
+let userId = 0;
+let seq = 0;
+before(async () => { userId = (await prisma.user.create({ data: { name: 'bigsky-track-test' } })).id; });
+after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
+
+const tn = () => `1ZTEST${String(++seq).padStart(10, '0')}`;
+
+async function commitment(tracking: string[], over: Record<string, unknown> = {}, qty = 2) {
+  const n = ++seq;
+  return prisma.bigSkyCommitment.create({
+    data: {
+      userId, commitmentId: `bs-${n}`, dealId: `deal-${n}`, itemName: 'Test Widget', itemUpc: `99900000${String(n).padStart(4, '0')}`,
+      dealPrice: 50, commitmentAmount: 4, fulfilled: 2, commitmentsRemaining: 2, status: 'UNFULFILLED',
+      fulfillments: JSON.stringify([{ id: `f${n}`, quantity: qty, date: '2026-11-01T00:00:00.000Z', scanId: `s${n}`, trackingNumbers: tracking }]),
+      ...over,
+    },
+  });
+}
+const order = (trackingNumbers: string, over: Record<string, unknown> = {}) =>
+  prisma.order.create({ data: { userId, platform: 'Test', orderDate: new Date('2026-10-30'), cost: 100, trackingNumbers, ...over } });
+const links = (orderId: number) => prisma.orderBigSkyLink.findMany({ where: { orderId } });
+
+test('links the one order carrying the scanned tracking, reprices it, and a re-run adds nothing', async () => {
+  const t = tn();
+  const c = await commitment([t]);
+  const o = await order(t);
+  const r = await linkBigSkyByTracking(userId);
+  assert.equal(r.linked, 1);
+  const l = await links(o.id);
+  assert.deepEqual(l.map(x => [x.commitmentId, x.quantity]), [[c.id, 2]]);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).salePrice, 100);
+  assert.equal((await linkBigSkyByTracking(userId)).linked, 0);
+  assert.equal((await links(o.id)).length, 1);
+});
+
+test('locked, cancelled and already-linked orders and dismissed commitments are left alone', async () => {
+  const tl = tn(), tc = tn(), tk = tn(), td = tn();
+  await commitment([tl]); await commitment([tc]); await commitment([td], { autoLinkDismissedAt: new Date() });
+  const other = await commitment([tn()]);
+  const locked = await order(tl, { locked: true });
+  const cancelled = await order(tc, { cancelled: true });
+  const dismissed = await order(td);
+  const linkedC = await commitment([tk]);
+  const linked = await order(tk);
+  await prisma.orderBigSkyLink.create({ data: { orderId: linked.id, commitmentId: other.id, quantity: 1 } });
+  await linkBigSkyByTracking(userId);
+  for (const o of [locked, cancelled, dismissed]) assert.equal((await links(o.id)).length, 0);
+  assert.deepEqual((await links(linked.id)).map(x => x.commitmentId), [other.id]);
+  assert.equal(await prisma.orderBigSkyLink.count({ where: { commitmentId: linkedC.id } }), 0);
+});
+
+test('two orders with the same tracking are flagged and neither is linked', async () => {
+  const t = tn();
+  const c = await commitment([t]);
+  const a = await order(t), b = await order(t);
+  const r = await linkBigSkyByTracking(userId);
+  assert.ok(r.unplaced >= 2);
+  assert.equal(await prisma.orderBigSkyLink.count({ where: { commitmentId: c.id } }), 0);
+  assert.equal((await links(a.id)).length + (await links(b.id)).length, 0);
+});
+
+test('a link that would pass commitmentAmount is flagged, not clamped', async () => {
+  const t = tn();
+  const c = await commitment([t], { commitmentAmount: 3 }, 2);
+  const holder = await order(tn());
+  await prisma.orderBigSkyLink.create({ data: { orderId: holder.id, commitmentId: c.id, quantity: 2 } });
+  const o = await order(t);
+  const r = await linkBigSkyByTracking(userId);
+  assert.ok(r.unplaced >= 1);
+  assert.equal((await links(o.id)).length, 0);
+});
