@@ -17,7 +17,7 @@ export function resyncCommitmentSources(userId: number) {
   return resyncBeforeMatch(userId, {
     lastSyncedMs: newest,
     run: source => source === 'bg' ? syncBgCommitments(userId)
-      : source === 'bigsky' ? syncBigSkyCommitments(userId)
+      : source === 'bigsky' ? syncBigSkyCommitments(userId, { linkByTracking: false })
       : syncBfmrReservations(userId, null, 'order-open'),
   });
 }

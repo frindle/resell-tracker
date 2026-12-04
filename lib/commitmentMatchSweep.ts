@@ -2,6 +2,7 @@ import { prisma } from '@/lib/db';
 import { gated } from '@/lib/primaryFlag';
 import { matchOrdersToCommitments, LIVE_COMMITMENT } from '@/lib/commitmentMatchRun';
 import { backfillDeadlines } from '@/lib/deliveryDeadlineDb';
+import { linkBigSkyByTracking } from '@/lib/bigskyTrackingLinkRun';
 import { changedLines as changed } from '@/lib/commitmentMatchIds';
 
 // Re-runs the commitment matcher over recent orders that still have no group link (a link to a BG
@@ -18,6 +19,8 @@ export const SWEEP_DAYS = 21;
 const lastLine = new Map<string, string>(); // `${userId}:${orderId}` -> last logged reason
 
 export async function sweepRecentOrders(userId: number, nowMs = Date.now()): Promise<{ checked: number; linked: number }> {
+  // Tracking evidence first (any order age: a scan can arrive weeks after the order).
+  await linkBigSkyByTracking(userId);
   const since = new Date(nowMs - SWEEP_DAYS * 86400000);
   const orders = await prisma.order.findMany({
     where: {

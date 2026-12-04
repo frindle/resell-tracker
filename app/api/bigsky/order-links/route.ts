@@ -146,7 +146,8 @@ export async function POST(req: NextRequest) {
   const upsert = prisma.orderBigSkyLink.upsert({
     where: { orderId_commitmentId: { orderId, commitmentId } },
     create: { orderId, commitmentId, quantity },
-    update: { quantity },
+    // A person set it: the tracking auto-linker never raises it again.
+    update: { quantity, autoLinked: false },
   });
   const old = ownLinks.find(l => l.id === plan.deleteLinkId);
   const link = old

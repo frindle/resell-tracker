@@ -67,6 +67,9 @@ jobs:
       - name: BG returns DB tests
         run: npm run test:bg-returns-db
 
+      - name: BigSky tracking link DB tests
+        run: npm run test:bigsky-track-link-db
+
       - name: Expected delivery DB tests
         run: npm run test:expected-delivery-db
 

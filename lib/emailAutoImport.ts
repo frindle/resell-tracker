@@ -305,7 +305,7 @@ async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, 
       ? (left > 0 ? await tx.orderCommitmentLink.updateMany({ where, data: { quantity: left } }) : await tx.orderCommitmentLink.deleteMany({ where }))
       : line.group === 'BFMR'
         ? (left > 0 ? await tx.orderBfmrLink.updateMany({ where, data: { quantity: left } }) : await tx.orderBfmrLink.deleteMany({ where }))
-        : (left > 0 ? await tx.orderBigSkyLink.updateMany({ where, data: { quantity: left } }) : await tx.orderBigSkyLink.deleteMany({ where }));
+        : (left > 0 ? await tx.orderBigSkyLink.updateMany({ where, data: { quantity: left, autoLinked: false } }) : await tx.orderBigSkyLink.deleteMany({ where }));
     if (n.count !== 1) throw new Error('link changed under the cancel');
     const cur = await tx.order.findUnique({ where: { id: o.id }, select: { notes: true } });
     await tx.order.update({ where: { id: o.id }, data: { notes: addLine(cur?.notes, note) } });
