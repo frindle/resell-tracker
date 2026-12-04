@@ -88,8 +88,13 @@ export function planFillPush(failures: readonly FillFailure[], alerted: Readonly
     fresh.push(f);
   }
   if (!fresh.length) return { text: null, keys: [] };
-  const lines = fresh.slice(0, MAX_LISTED).map(failureLine);
-  if (fresh.length > MAX_LISTED) lines.push(`and ${fresh.length - MAX_LISTED} more`);
+  // The scanned-tracking reasons are counted only: the note never carries an order or tracking number for them.
+  const byTracking = (f: FillFailure) => f.kind === 'link' && (f.reason === 'tracking-several' || f.reason === 'tracking-too-many');
+  const named = fresh.filter(f => !byTracking(f));
+  const counted = fresh.length - named.length;
+  const lines = named.slice(0, MAX_LISTED).map(failureLine);
+  if (named.length > MAX_LISTED) lines.push(`and ${named.length - MAX_LISTED} more`);
+  if (counted) lines.push(`${counted} ${counted === 1 ? 'order has' : 'orders have'} a scanned tracking number that could not be linked on its own`);
   const head = fresh.length === 1 ? '1 order needs a look' : `${fresh.length} orders need a look`;
   return { text: `${head}\n${lines.join('\n')}`, keys };
 }

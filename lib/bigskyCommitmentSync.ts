@@ -9,7 +9,8 @@ import { linkBigSkyByTracking } from '@/lib/bigskyTrackingLinkRun';
 // nothing is deleted, so a commitment BigSky stops returning keeps its last
 // snapshot. Writes nothing to orders. Shared by the sync route and the
 // import's pre-match refresh.
-export async function syncBigSkyCommitments(uid: number): Promise<Response> {
+// `linkByTracking: false` skips the tracking auto-link (the import runs it itself, once, right after).
+export async function syncBigSkyCommitments(uid: number, opts: { linkByTracking?: boolean } = {}): Promise<Response> {
   try {
     const cookie = (await getSetting(uid, 'bigsky_cookie'))?.value?.trim();
   if (!cookie) return Response.json({ error: 'BigSky is not connected (Settings › BigSky)' }, { status: 400 });
@@ -60,7 +61,7 @@ export async function syncBigSkyCommitments(uid: number): Promise<Response> {
   if (skipped > 0) console.warn(`[bigsky/sync-commitments] uid=${uid} skipped ${skipped} unreadable rows`);
 
   // Orders whose tracking number a scan filled a commitment with get linked (adds links only).
-  const auto = await linkBigSkyByTracking(uid);
+  const auto = opts.linkByTracking === false ? { linked: 0, unplaced: 0 } : await linkBigSkyByTracking(uid);
 
   // Orders set aside for a commitment follow its deal price (and get one if
   // they were linked before linking priced orders). Background run: locked

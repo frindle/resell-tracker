@@ -122,3 +122,76 @@ test('a second scan of the order\'s other tracking raises the link; past the cap
   assert.equal(r.unplaced, 1);
   assert.deepEqual((await links(o2.id)).map(x => x.quantity), [1]);
 });
+
+const ful2 = (id: string, t: string, quantity = 1) => ({ id, quantity, date: '2026-11-01T00:00:00.000Z', scanId: id, trackingNumbers: [t] });
+
+test('a later scan filling a second commitment links it though the order already holds a link from an earlier run', async () => {
+  userId = (await prisma.user.create({ data: { name: `bigsky-track-${++seq}` } })).id;
+  const t1 = tn(), t2 = tn();
+  const c = await commitment([t1], { fulfillments: JSON.stringify([ful2('a', t1)]) }, 1);
+  const o = await order(`${t1},${t2}`);
+  assert.equal((await linkBigSkyByTracking(userId)).linked, 1);
+  const d = await commitment([t2], { fulfillments: JSON.stringify([ful2('b', t2)]) }, 1);
+  const r = await linkBigSkyByTracking(userId);
+  assert.equal(r.linked, 1);
+  assert.deepEqual((await links(o.id)).map(x => [x.commitmentId, x.quantity]).sort(), [[c.id, 1], [d.id, 1]].sort());
+  assert.equal((await linkBigSkyByTracking(userId)).linked, 0);
+});
+
+test('raising one commitment\'s link works while the order also holds a settled link to another', async () => {
+  userId = (await prisma.user.create({ data: { name: `bigsky-track-${++seq}` } })).id;
+  const t1 = tn(), t2 = tn();
+  const c = await commitment([t1], { fulfillments: JSON.stringify([ful2('a', t1)]) }, 1);
+  const d = await commitment([t2], { fulfillments: JSON.stringify([ful2('b', t2)]) }, 1);
+  const o = await order(`${t1},${t2}`);
+  assert.equal((await linkBigSkyByTracking(userId)).linked, 2);
+  await prisma.bigSkyCommitment.update({ where: { id: c.id }, data: { fulfillments: JSON.stringify([ful2('a', t1), ful2('c', t2)]) } });
+  assert.equal((await linkBigSkyByTracking(userId)).linked, 1);
+  assert.deepEqual((await links(o.id)).map(x => [x.commitmentId, x.quantity]).sort(), [[c.id, 2], [d.id, 1]].sort());
+});
+
+test('a quantity a person lowered, or a partial cancel lowered, is not raised again', async () => {
+  userId = (await prisma.user.create({ data: { name: `bigsky-track-${++seq}` } })).id;
+  const t = tn();
+  const c = await commitment([t], {}, 2);
+  const o = await order(t);
+  assert.equal((await linkBigSkyByTracking(userId)).linked, 1);
+  const l = (await links(o.id))[0];
+  assert.equal(l.autoLinked, true);
+  // What the order-links route and the partial cancel write: the smaller quantity, no longer an auto link.
+  await prisma.orderBigSkyLink.update({ where: { id: l.id }, data: { quantity: 1, autoLinked: false } });
+  assert.equal((await linkBigSkyByTracking(userId)).linked, 0);
+  assert.deepEqual((await links(o.id)).map(x => x.quantity), [1]);
+  assert.equal(c.id, l.commitmentId);
+});
+
+test('a link made before the marker existed is never raised', async () => {
+  userId = (await prisma.user.create({ data: { name: `bigsky-track-${++seq}` } })).id;
+  const t = tn();
+  const c = await commitment([t], {}, 2);
+  const o = await order(t);
+  await prisma.orderBigSkyLink.create({ data: { orderId: o.id, commitmentId: c.id, quantity: 1 } });
+  assert.equal((await linkBigSkyByTracking(userId)).linked, 0);
+  assert.deepEqual((await links(o.id)).map(x => x.quantity), [1]);
+});
+
+test('dryRun returns the planned links and writes nothing', async () => {
+  userId = (await prisma.user.create({ data: { name: `bigsky-track-${++seq}` } })).id;
+  const t = tn();
+  const c = await commitment([t], {}, 2);
+  const o = await order(t);
+  const r = await linkBigSkyByTracking(userId, { dryRun: true });
+  assert.equal(r.linked, 0);
+  assert.deepEqual(r.planned?.map(p => [p.orderId, p.commitmentId, p.quantity]), [[o.id, c.id, 2]]);
+  assert.equal((await links(o.id)).length, 0);
+  assert.equal((await linkBigSkyByTracking(userId)).linked, 1);
+});
+
+test('an order far older than every open commitment is not looked at', async () => {
+  userId = (await prisma.user.create({ data: { name: `bigsky-track-${++seq}` } })).id;
+  const t = tn();
+  await commitment([t], {}, 2);
+  const o = await order(t, { orderDate: new Date('2025-01-01') });
+  assert.equal((await linkBigSkyByTracking(userId)).linked, 0);
+  assert.equal((await links(o.id)).length, 0);
+});

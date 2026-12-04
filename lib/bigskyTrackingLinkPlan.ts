@@ -10,8 +10,8 @@
 //   tracking-too-many linking it would take the commitment's links past its commitmentAmount
 // An order that is locked, cancelled or linked to a BFMR or BG commitment is never touched. An order that
 // already has BigSky links is touched only for the commitments its own tracking matches: a link there is
-// raised to the units all its scanned boxes add up to (never lowered), another match gets its own link.
-// and a commitment the person unlinked on purpose (dismissed) is never linked again.
+// raised to the units all its scanned boxes add up to (never lowered, and only a link this linker made: a link
+// a person set or lowered is theirs), another match gets its own link, and a commitment the person unlinked on purpose (dismissed) is never linked again.
 import { ordersForTracking, type BigSkyFulfillment } from './bigskyCommitments.ts';
 
 export type TrackCommitment = {
@@ -30,7 +30,7 @@ export type TrackOrder = {
   /** Not cancelled, not locked and with no BFMR or BG link. */
   eligible: boolean;
   /** Its BigSky links so far. */
-  bigSky?: readonly { commitmentId: number; quantity: number }[];
+  bigSky?: readonly { commitmentId: number; quantity: number; /** Made by this linker (a link a person set is never raised). */ auto?: boolean }[];
 };
 
 /** `quantity` is the order's total units on the commitment; `existing` what its link holds now (0 = no link yet). */
@@ -40,9 +40,10 @@ export type TrackUnplaced = { orderId: number; commitmentId: number; reason: 'tr
 export function planTrackingLinks(
   commitments: readonly TrackCommitment[],
   orders: readonly TrackOrder[],
-): { links: TrackLink[]; unplaced: TrackUnplaced[] } {
+): { links: TrackLink[]; unplaced: TrackUnplaced[]; matched: ReadonlyMap<number, ReadonlySet<number>> } {
   const links: TrackLink[] = [];
   const unplaced: TrackUnplaced[] = [];
+  const orderById = new Map(orders.map(o => [o.id, o] as const));
   const withTracking = orders.filter(o => (o.trackingNumbers ?? '').trim() !== '');
   // Units one order would take from one commitment, over all its fulfillments.
   const wanted = new Map<string, TrackLink>();
@@ -85,6 +86,9 @@ export function planTrackingLinks(
   const cap = new Map(commitments.map(c => [c.id, c.commitmentAmount] as const));
   for (const w of wanted.values()) {
     if (bad.has(`${w.orderId}:${w.commitmentId}`)) continue;
+    // A link a person set (or lowered) is theirs: only a link this linker made is ever raised.
+    const mine = orderById.get(w.orderId)?.bigSky?.find(l => l.commitmentId === w.commitmentId);
+    if (mine && !mine.auto) continue;
     // A link that already holds all the units is done (a re-run adds nothing); a smaller one is raised.
     const more = w.quantity - w.existing;
     if (more <= 0) continue;
@@ -95,5 +99,5 @@ export function planTrackingLinks(
   }
   // An order that two commitments both claim by tracking is one box filling two items only if both are
   // certain; they each are (each is its own scan), so both links stand. The run applies every link.
-  return { links, unplaced };
+  return { links, unplaced, matched };
 }

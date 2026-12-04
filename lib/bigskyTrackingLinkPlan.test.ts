@@ -72,3 +72,12 @@ test('a link to a commitment the order\'s tracking does not match blocks it', ()
   const o: TrackOrder = { id: 10, trackingNumbers: '1ZTEST0000000001', eligible: true, bigSky: [{ commitmentId: 9, quantity: 1 }] };
   assert.deepEqual(planTrackingLinks([com()], [o]).links, []);
 });
+
+test('a link a person set is not raised, one this linker made is; the plan reports every matched commitment', () => {
+  const c = com();
+  const mine = planTrackingLinks([c], [{ ...ord(10, '1ZTEST0000000001'), bigSky: [{ commitmentId: 1, quantity: 1 }] }]);
+  assert.deepEqual(mine.links, []);
+  const auto = planTrackingLinks([c], [{ ...ord(10, '1ZTEST0000000001'), bigSky: [{ commitmentId: 1, quantity: 1, auto: true }] }]);
+  assert.deepEqual(auto.links, [{ orderId: 10, commitmentId: 1, quantity: 2, existing: 1 }]);
+  assert.deepEqual([...(auto.matched.get(10) ?? [])], [1]);
+});
