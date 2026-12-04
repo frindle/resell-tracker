@@ -66,7 +66,7 @@ export async function alertCouldNotGet(nowMs: number = Date.now()): Promise<numb
 }
 
 /** Orders the commitment match could not place and the person has to decide. */
-export async function alertCouldNotLink(userId: number | null, result: MatchRunResult): Promise<number> {
+export async function alertCouldNotLink(userId: number | null, result: { unplaced: readonly { orderId: number; reason: string }[] }): Promise<number> {
   try {
     if (userId == null || !result.unplaced.length) return 0;
     const rows = await prisma.order.findMany({ where: { userId, locked: false, id: { in: result.unplaced.map(u => u.orderId) } }, select: { id: true, orderNumber: true } });
