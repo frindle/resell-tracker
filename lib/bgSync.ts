@@ -8,7 +8,7 @@ import { submitBgTicketLabels } from '@/lib/bgTicketLabelRun';
 import { logApiError } from '@/lib/apiErrorLog';
 import { isOrderFullyCredited } from '@/lib/bgCredited';
 import { finalShortPay } from '@/lib/bgShortPaid';
-import { orderOverLink } from '@/lib/commitmentUnits';
+import { orderOverLink, committedValue, overLinkPaidPayout } from '@/lib/commitmentUnits';
 import { loadCommitmentUnits } from '@/lib/commitmentUnitsDb';
 import { attributeReceipts, isCardCenterBuyer } from '@/lib/bgReceiptAttribution';
 import { bgReceiptExpectedPayout } from '@/lib/groupPayoutOwnership';
@@ -227,6 +227,18 @@ export async function runBgReceiptSync(force = false): Promise<{ updated: number
               updateData.bgExpectedPayout = adopted;
               order.bgExpectedPayout = adopted;
             }
+          }
+          // One unit more linked than committed, and BG paid at least the committed units' value: the extra unit was paid
+          // at BG's own price, so what BG paid is the payout. Fixes the order on the next sync, no manual edit.
+          const overLinkPaid = isBfmrBuyer ? null : overLinkPaidPayout(
+            orderOverLink(order.id, commitUnits.links, commitUnits.counts), trulyPaidAmount,
+            committedValue(order.id, commitUnits.links, commitUnits.counts, commitUnits.unitPrice),
+          );
+          if (overLinkPaid != null) {
+            if (Math.abs((order.bgExpectedPayout ?? -1) - overLinkPaid) > 0.01) updateData.bgExpectedPayout = overLinkPaid;
+            if (order.salePrice == null || Math.abs(order.salePrice - overLinkPaid) > 0.01) updateData.salePrice = overLinkPaid;
+            order.bgExpectedPayout = overLinkPaid;
+            order.salePrice = overLinkPaid;
           }
           const expectedPayout = order.bgExpectedPayout ?? order.salePrice;
           const isFullyPaid = trulyPaidAmount != null && expectedPayout != null && trulyPaidAmount >= expectedPayout - 0.01;

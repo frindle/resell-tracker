@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { countedByLink, overLinkedCommitments, orderOverLink, type LinkUnits } from './commitmentUnits.ts';
+import { countedByLink, overLinkedCommitments, orderOverLink, committedValue, overLinkPaidPayout, type LinkUnits } from './commitmentUnits.ts';
+import { paymentStatus } from './paymentStatus.ts';
 import { finalShortPay } from './bgShortPaid.ts';
 
 // Order 10: nine units on three commitments, three each; commitment 3 only holds two.
@@ -37,4 +38,40 @@ test('a short pay on an over-linked order is not reported as short', () => {
   const base = { fullyCredited: true, trulyPaid: 894.94, inBalance: 894.94, expected: 899.91 };
   assert.equal(finalShortPay(base), 4.97);
   assert.equal(finalShortPay({ ...base, overLinked: true }), null);
+});
+
+// 9 units linked to three $99.99 commitments that hold 3 + 3 + 2 = 8.
+const nine: LinkUnits[] = [
+  { id: 1, orderId: 7, commitmentId: 1, quantity: 3 }, { id: 2, orderId: 7, commitmentId: 2, quantity: 3 }, { id: 3, orderId: 7, commitmentId: 3, quantity: 3 },
+];
+const nineCounts = new Map([[1, 3], [2, 3], [3, 2]]);
+const ninePrice = new Map([[1, 99.99], [2, 99.99], [3, 99.99]]);
+const orderRow = (expected: number, paid: number | null, synced: boolean) => ({
+  lost: false, cancelled: false, salePriceSynced: synced, salePrice: expected, bgPaidAmount: paid, bgExpectedPayout: expected,
+  bgCredited: true, bfmrStatus: null, overdueAt: null, buyer: null,
+}) as unknown as Parameters<typeof paymentStatus>[0];
+
+test('over-link paid in full at BG\'s price: the paid amount is the payout, and the order reads paid', () => {
+  const over = orderOverLink(7, nine, nineCounts);
+  assert.deepEqual(over, { linked: 9, committed: 8 });
+  const value = committedValue(7, nine, nineCounts, ninePrice);
+  assert.ok(Math.abs(value - 799.92) < 0.001);
+  const payout = overLinkPaidPayout(over, 894.94, value);
+  assert.equal(payout, 894.94);
+  assert.equal(paymentStatus(orderRow(899.91, 894.94, false)), 'partial');
+  assert.equal(paymentStatus(orderRow(payout!, 894.94, false)), 'paid');
+});
+
+test('an over-linked order paid less than the committed value stays as it is', () => {
+  const value = committedValue(7, nine, nineCounts, ninePrice);
+  assert.equal(overLinkPaidPayout(orderOverLink(7, nine, nineCounts), 700, value), null);
+  assert.equal(overLinkPaidPayout(orderOverLink(7, nine, nineCounts), null, value), null);
+});
+
+test('an order with no over-link is unchanged: a short pay stays short', () => {
+  const clean: LinkUnits[] = [{ id: 1, orderId: 7, commitmentId: 1, quantity: 3 }];
+  const counts = new Map([[1, 3]]);
+  assert.equal(orderOverLink(7, clean, counts), null);
+  assert.equal(overLinkPaidPayout(orderOverLink(7, clean, counts), 250, committedValue(7, clean, counts, new Map([[1, 99.99]]))), null);
+  assert.notEqual(paymentStatus(orderRow(299.97, 250, false)), 'paid');
 });

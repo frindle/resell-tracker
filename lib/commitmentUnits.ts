@@ -36,3 +36,19 @@ export function orderOverLink(orderId: number, links: readonly LinkUnits[], coun
   const committed = mine.reduce((s, l) => s + (counted.get(l.id) ?? l.quantity), 0);
   return committed < linked ? { linked, committed } : null;
 }
+
+/** What the committed units are worth: each link's counted units at its commitment's price plus commission. */
+export function committedValue(orderId: number, links: readonly LinkUnits[], counts: ReadonlyMap<number, number>, unitPrice: ReadonlyMap<number, number>): number {
+  const counted = countedByLink(links, counts);
+  return links.filter(l => l.orderId === orderId).reduce((s, l) => s + (counted.get(l.id) ?? l.quantity) * (unitPrice.get(l.commitmentId) ?? 0), 0);
+}
+
+/**
+ * An over-linked order (more units linked than committed) that BG paid at least the committed units' value for: the extra
+ * units were paid at BG's own price, so the payout BG made is the order's payout. Returns that amount, or null when the
+ * order is not over-linked or was paid less than the committed value (a real underpayment stays short).
+ */
+export function overLinkPaidPayout(overLink: { linked: number; committed: number } | null, paid: number | null, committed: number): number | null {
+  if (!overLink || overLink.linked <= overLink.committed || paid == null || committed <= 0) return null;
+  return paid >= committed - 0.01 ? paid : null;
+}
