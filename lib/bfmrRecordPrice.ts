@@ -104,6 +104,8 @@ export async function applyBfmrRecordPrices(scope: { userId: number } | { orderI
     ? (await Promise.all(chunks(emailIds).map(ids => prisma.groupPaymentOrder.findMany({ where: { orderId: { in: ids }, payment }, select })))).flat()
     : await prisma.groupPaymentOrder.findMany({ where: { payment }, select });
   const email = emailCentsByOrder(rows.map(r => ({ orderId: r.orderId, amountCents: r.amountCents, externalRef: r.payment.externalRef, paidDate: r.payment.paidDate })));
+  // An email is not tied to a package, so an order in more than one payment cannot be compared with one package: its reservations decide.
+  for (const o of [...email.keys()]) if ((res.units.get(o)?.size ?? 0) > 1) email.delete(o);
   const inScope = 'orderIds' in scope ? new Set(scope.orderIds) : null;
   const paid = paidCentsByOrder(email, res.byOrder, inScope);
   for (const [o, c] of splitRest(res.boxes, email, res)) if (!inScope || inScope.has(o)) paid.set(o, c);
