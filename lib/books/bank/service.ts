@@ -26,7 +26,7 @@ import { transferRefusal } from './transferPair.ts';
 import { cardPaymentRefusal, cardPaymentAuto, cardAccountIdOf } from './cardPayments.ts';
 import { loadCardPaymentPicks, loadCardSideFlags } from './cardPaymentsLoad.ts';
 import { amazonPaymentPicks } from './amazonCharges.ts';
-import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, cardPaymentPicks, saysPayment, precedentPlan, type PastTransfer } from './autofix.ts';
+import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, cardPaymentPicks, precedentPlan, type PastTransfer } from './autofix.ts';
 import { groupMerchants } from './merchants.ts';
 import { loadCancelledCharges, returnOrderIds } from './cancelRefundLoad.ts';
 import { cancelRefundKind } from './cancelRefund.ts';
@@ -589,7 +589,7 @@ async function runMatchingInner(userId: number) {
     // linked as a card payment (card_side) stays in openRows as a competitor but is never linked again.
     const cardAccts = new Set(accts.filter(a => a.creditCardId != null).map(a => a.id));
     const openRows = txns.filter(t => !ruled.has(t.id));
-    if (openRows.some(t => t.amountCents > 0 && cardAccts.has(t.accountId) && saysPayment(t.description))) {
+    if (openRows.some(t => t.amountCents > 0 && cardAccts.has(t.accountId))) {
       const [history, nameRows, cardRows] = await Promise.all([
         loadHistory(),
         prisma.bankAccount.findMany({ where: { userId, creditCardId: { not: null } }, select: { id: true, name: true, creditCardId: true } }),
@@ -598,7 +598,12 @@ async function runMatchingInner(userId: number) {
       const cardName = new Map(cardRows.map(c => [c.id, c.name]));
       const names = new Map(nameRows.map(a => [a.id, [a.name, cardName.get(a.creditCardId!) ?? '']]));
       const free = (id: number) => { const k = sug.get(id)?.kind; return k === undefined || k === 'transfer'; };
-      for (const p of cardPaymentPicks(openRows, accts as MatchAccount[], history, noRule, names, cardName)) {
+      // Pending rows are never linked but are rivals: another payment of the amount may still be posting. A pending row whose
+      // posted row is already here is that row, not a rival.
+      const pendingRows = allTxnRows.filter(t => t.pending);
+      const postedHere = new Set(postedCopies(allTxnRows.filter(t => !t.pending).map(asCopy), pendingRows.map(asCopy)).values());
+      const pending: MatchTxn[] = pendingRows.filter(t => !postedHere.has(t.id)).map(t => ({ id: t.id, accountId: t.bankAccountId, postedDate: t.postedDate, amountCents: t.amountCents, description: t.description, matchStatus: t.matchStatus }));
+      for (const p of cardPaymentPicks(openRows, accts as MatchAccount[], history, noRule, names, cardName, { pending, cardLastFours: plainLastFours })) {
         const a = hitTxn.get(p.aId), b = hitTxn.get(p.bId);
         if (!a || !b || ruled.has(a.id) || ruled.has(b.id) || !free(a.id) || !free(b.id) || cardSideIds.has(a.id) || cardSideIds.has(b.id)) continue;
         const abs = Math.abs(a.amountCents);
@@ -1313,11 +1318,15 @@ async function resetLinks(userId: number, txnId: number): Promise<boolean> {
     if (l.kind === 'transfer' || l.kind === 'reversal_pair') affected.add(l.refId);
   }
   const ids = [...affected];
-  // Undoing a rule or auto match must stick: the rows are kept out of the rules until the user links them again.
+  // Undoing a rule or auto match must stick: the rows are kept out of the rules until the user links them again. So must
+  // undoing any link between a bank row and a card row (a card payment), by hand or not: the card-payment step never relinks it.
   const byRule = await prisma.bankMatch.count({ where: { userId, txnId: { in: ids }, OR: [{ matchedBy: { startsWith: 'rule:' } }, { matchedBy: { startsWith: 'auto:' } }] } });
+  const partners = mine.filter(l => l.kind === 'transfer').map(l => l.refId);
+  const onCard = partners.length ? new Map((await prisma.bankTransaction.findMany({ where: { userId, id: { in: [txnId, ...partners] } }, select: { id: true, account: { select: { creditCardId: true } } } })).map(r => [r.id, r.account.creditCardId != null])) : new Map<number, boolean>();
+  const cardPay = partners.some(id => onCard.has(id) && onCard.has(txnId) && onCard.get(id) !== onCard.get(txnId));
   await prisma.$transaction([
     prisma.bankMatch.deleteMany({ where: { userId, txnId: { in: ids } } }),
-    prisma.bankTransaction.updateMany({ where: { userId, id: { in: ids } }, data: { matchStatus: 'unmatched', suggestion: null, matchedOrderId: null, matchedTxnId: null, ...(byRule > 0 ? { noRule: true } : {}) } }),
+    prisma.bankTransaction.updateMany({ where: { userId, id: { in: ids } }, data: { matchStatus: 'unmatched', suggestion: null, matchedOrderId: null, matchedTxnId: null, ...(byRule > 0 || cardPay ? { noRule: true } : {}) } }),
     // A cost entry made from this row goes with the link (voided, so its entry is reversed), or undo then re-doing would count it twice.
     ...(costIds.length ? [prisma.costEntry.updateMany({ where: { userId, id: { in: costIds }, voidedAt: null }, data: { voidedAt: new Date() } })] : []),
   ]);

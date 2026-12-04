@@ -166,3 +166,67 @@ test('precedent: a card payment the user once marked Personal is suggested as a 
   assert.equal(after.matchStatus, 'suggested');
   assert.equal(JSON.parse(after.suggestion ?? '{}').kind, 'card_payment');
 });
+
+/** A world with a checking account (9999) beside the card account (4242), and a row-maker for either. */
+async function payWorld(name: string) {
+  const w = await world(name);
+  const checking = await prisma.bankAccount.create({ data: { userId: w.userId, provider: 'ofx', providerAccountId: `ofx:${name}-chk`, name: 'Checking', last4: '9999' } });
+  let n = 0;
+  const mk = (accountId: number, amountCents: number, postedDate: string, description: string, pending = false) =>
+    prisma.bankTransaction.create({ data: { userId: w.userId, bankAccountId: accountId, providerTxnId: `${name}-p${n++}`, source: 'ofx', postedDate, amountCents, description, pending } });
+  const state = async (...ids: number[]) => (await prisma.bankTransaction.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' } })).map(r => [r.matchStatus, r.noRule]);
+  const links = async (id: number) => (await prisma.bankMatch.findMany({ where: { txnId: id } })).map(l => [l.kind, l.refId, l.matchedBy]);
+  return { ...w, checking, mk, state, links };
+}
+
+test('card payment: a generic debit and the card credit naming the bank link; undone, they stay apart', async () => {
+  const w = await payWorld('cpauto');
+  const d = await w.mk(w.checking.id, -30000, '2027-02-05', 'ONLINE PAYMENT');
+  const c = await w.mk(w.acct.id, 30000, '2027-02-06', 'PAYMENT FROM CHK 9999');
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(d.id), [['transfer', c.id, 'auto:card_payment']]);
+  await svc.applyMatchAction(w.userId, c.id, { action: 'reset' });
+  assert.deepEqual(await w.state(d.id, c.id), [['suggested', true], ['suggested', true]]); // offered again, never linked again
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(d.id), []);
+  assert.deepEqual(await w.links(c.id), []);
+  assert.deepEqual((await w.state(d.id, c.id)).map(x => x[0]), ['suggested', 'suggested']);
+});
+
+test('card payment: undoing one linked by hand also keeps the pair out of the auto step; a bank-to-bank undo does not', async () => {
+  const w = await payWorld('cphand');
+  const d = await w.mk(w.checking.id, -30000, '2027-02-05', 'ONLINE PAYMENT');
+  const c = await w.mk(w.acct.id, 30000, '2027-02-06', 'PAYMENT FROM CHK 9999');
+  await svc.applyMatchAction(w.userId, d.id, { action: 'transfer', partnerId: c.id });
+  assert.deepEqual(await w.links(d.id), [['transfer', c.id, 'user']]);
+  await svc.applyMatchAction(w.userId, d.id, { action: 'reset' });
+  assert.deepEqual(await w.state(d.id, c.id), [['suggested', true], ['suggested', true]]); // offered again, never linked again
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(d.id), []);
+  assert.deepEqual(await w.links(c.id), []);
+  assert.deepEqual((await w.state(d.id, c.id)).map(x => x[0]), ['suggested', 'suggested']);
+  // control: two bank accounts linked by hand and undone are not marked
+  const savings = await prisma.bankAccount.create({ data: { userId: w.userId, provider: 'ofx', providerAccountId: 'ofx:cphand-sav', name: 'Savings', last4: '8888' } });
+  const out = await w.mk(w.checking.id, -12300, '2027-02-10', 'TRANSFER TO SAV');
+  const into = await w.mk(savings.id, 12300, '2027-02-10', 'TRANSFER FROM CHK');
+  await svc.applyMatchAction(w.userId, out.id, { action: 'transfer', partnerId: into.id });
+  await svc.applyMatchAction(w.userId, out.id, { action: 'reset' });
+  assert.deepEqual((await w.state(out.id, into.id)).map(s => s[1]), [false, false]);
+});
+
+test('card payment: another payment of the amount still pending is a rival; the pending copy of the debit itself is not', async () => {
+  const w = await payWorld('cppend');
+  const d = await w.mk(w.checking.id, -30000, '2027-02-05', 'ONLINE PAYMENT');
+  const c = await w.mk(w.acct.id, 30000, '2027-02-06', 'PAYMENT FROM CHK 9999');
+  const rival = await w.mk(w.checking.id, -30000, '2027-02-06', 'MOBILE PMT', true);
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(d.id), []);
+  assert.equal(await prisma.bankMatch.count({ where: { txnId: rival.id } }), 0);
+  const v = await payWorld('cppend2');
+  const d2 = await v.mk(v.checking.id, -30000, '2027-02-05', 'ONLINE PAYMENT');
+  const c2 = await v.mk(v.acct.id, 30000, '2027-02-06', 'PAYMENT FROM CHK 9999');
+  await v.mk(v.checking.id, -30000, '2027-02-04', 'ONLINE PAYMENT', true);
+  await svc.runMatching(v.userId);
+  assert.deepEqual(await v.links(d2.id), [['transfer', c2.id, 'auto:card_payment']]);
+  void c;
+});
