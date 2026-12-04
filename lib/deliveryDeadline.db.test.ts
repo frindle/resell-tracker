@@ -133,14 +133,14 @@ test('a link that is voided or replaced no longer gives its deadline: the order 
 });
 
 test('the matcher\'s void-and-relink path moves the deadline to the new commitment', async () => {
-  const o = await mk({ itemDescription: 'Acme Kettle Steel', cost: 20 });
-  const a = await bgCommit(day('2026-02-05'));
+  const o = await mk({ itemDescription: 'Zephyr Lantern Brass', cost: 20 });
+  const a = await bgCommit(day('2026-02-05'), { dealTitle: 'Zephyr Lantern Brass' });
   const now = Date.parse('2026-01-19T20:00:00Z');
   const first = await matchOrdersToCommitments(uid, [o.id], new Map(), now, new Map(), false);
   assert.equal(first.linked, 1, JSON.stringify(first.lines));
   assert.deepEqual((await get(o.id)).deliveryDeadline, day('2026-02-05'));
   await prisma.buyingGroupCommitment.update({ where: { id: a.id }, data: { status: 'VOIDED' } });
-  await bgCommit(day('2026-02-20'));
+  await bgCommit(day('2026-02-20'), { dealTitle: 'Zephyr Lantern Brass' });
   await matchOrdersToCommitments(uid, [o.id], new Map(), now, new Map(), false);
   assert.deepEqual((await get(o.id)).deliveryDeadline, day('2026-02-20'));
 });
