@@ -19,7 +19,7 @@ import path from 'node:path';
 const argv = process.argv.slice(2);
 const userAt = argv.indexOf('--user');
 const userArg = userAt >= 0 ? Number(argv[userAt + 1]) : null;
-const src = argv.find((a, i) => !a.startsWith('--') && i !== userAt + 1);
+const src = argv.find((a, i) => !a.startsWith('--') && (userAt < 0 || i !== userAt + 1));
 if (!src || !existsSync(src) || (userAt >= 0 && !Number.isInteger(userArg))) {
   console.error('usage: npm run books:autolink-dry-run -- /path/to/db.sqlite [--user N]');
   process.exit(2);
@@ -27,6 +27,9 @@ if (!src || !existsSync(src) || (userAt >= 0 && !Number.isInteger(userArg))) {
 
 const dir = mkdtempSync(path.join(tmpdir(), 'autolink-dry-'));
 const copy = path.join(dir, 'copy.db');
+// The copy holds private data: it goes however the run ends (an error, Ctrl-C, a closed pipe).
+process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => process.exit(130));
 let code = 0;
 try {
   const source = new Database(src, { readonly: true, fileMustExist: true });
