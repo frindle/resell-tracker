@@ -152,3 +152,59 @@ test('rebuilding the sale price from its links keeps the email amount', async ()
   assert.equal(await recalcBfmrSalePrice(o.id), 1007.3);
   assert.deepEqual([(await get(o.id)).salePrice, (await get(o.id)).bgPaidAmount], [1007.3, 1007.3]);
 });
+
+// BFMR's my-tracker item for an order: paid on `day`, amount_paid in the raw JSON (null leaves it out), linked for `linkQty`.
+async function paidRes(w: Awaited<ReturnType<typeof world>>, orderId: number, o: { amountPaid: number | null; totalPayout?: number; qty?: number; linkQty?: number; day?: string }) {
+  const row = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+  const day = o.day ?? '2026-10-19';
+  const raw = JSON.stringify({ date_paid: `${day} 10:00:00`, ...(o.amountPaid != null ? { amount_paid: String(o.amountPaid) } : {}) });
+  const r = await prisma.bfmrReservation.create({ data: {
+    userId: w.userId, reserveId: `R-${orderId}-${++n}`, bfmrOrderId: row.orderNumber, trackingNumber: `${row.trackingNumbers}-${n}`,
+    status: 'paid', qty: o.qty ?? 1, totalPayout: o.totalPayout ?? null, datePaid: new Date(`${day}T17:00:00Z`), raw,
+  } });
+  await prisma.orderBfmrLink.create({ data: { orderId, reservationId: r.id, trackingNumber: r.trackingNumber, quantity: o.linkQty ?? o.qty ?? 1, value: o.totalPayout ?? 0 } });
+}
+const NOW_DAY = new Date().toISOString().slice(0, 10);
+
+test('with no email, the amount_paid on the reservations raises the order; the deposit then equals its orders', async () => {
+  const w = await world('r');
+  // Six orders paid as one batch; BFMR paid three of them a little more than the tracker shows.
+  const prices = [882, 1176, 578, 264, 2346, 1164], paidCents = [88200, 117600, 58226, 26400, 236320, 117254];
+  const os: { id: number }[] = [];
+  for (const p of prices) os.push(await w.paid(p));
+  for (let i = 0; i < os.length; i++) await paidRes(w, os[i].id, { amountPaid: paidCents[i] / 100, day: NOW_DAY });
+  await w.pay(`bfmr-${NOW_DAY}`, os.map((o, i) => [o.id, paidCents[i]] as [number, number]));
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 3);
+  let total = 0;
+  for (const [i, o] of os.entries()) {
+    const g = await get(o.id);
+    assert.deepEqual([g.salePrice, g.bgPaidAmount, g.locked], [paidCents[i] / 100, paidCents[i] / 100, true]);
+    total += Math.round(g.salePrice! * 100);
+  }
+  assert.equal(total, paidCents.reduce((a, c) => a + c, 0), 'sale prices add up to the deposit');
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 0, 'a second run changes nothing');
+});
+
+test('reservations: order-id scope, the cap, total_payout guesses, partial links and the email all hold', async () => {
+  const w = await world('s');
+  const scoped = await w.paid(1000), other = await w.paid(1000);
+  const overCap = await w.paid(1000), payoutOnly = await w.paid(1000), partLinked = await w.paid(1000), withEmail = await w.paid(1000);
+  const old = await w.paid(1000);
+  await paidRes(w, scoped.id, { amountPaid: 1007.3, day: NOW_DAY });
+  await paidRes(w, other.id, { amountPaid: 1007.3, day: NOW_DAY });
+  await paidRes(w, overCap.id, { amountPaid: 1050.01, day: NOW_DAY });
+  await paidRes(w, payoutOnly.id, { amountPaid: null, totalPayout: 1007.3, day: NOW_DAY });
+  await paidRes(w, partLinked.id, { amountPaid: 1007.3, qty: 2, linkQty: 1, day: NOW_DAY });
+  await paidRes(w, withEmail.id, { amountPaid: 1009, day: NOW_DAY });
+  await paidRes(w, old.id, { amountPaid: 1007.3, day: '2020-01-02' });
+  await w.pay('PAYS', [[withEmail.id, 100500]]);
+
+  assert.equal(await applyBfmrRecordPrices({ orderIds: [scoped.id] }), 1);
+  assert.equal((await get(scoped.id)).salePrice, 1007.3);
+  assert.equal((await get(other.id)).salePrice, 1000, 'outside the scope');
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 2, 'other and withEmail');
+  assert.equal((await get(other.id)).salePrice, 1007.3);
+  assert.equal((await get(withEmail.id)).salePrice, 1005, 'the email wins over amount_paid');
+  for (const o of [overCap, payoutOnly, partLinked, old]) assert.equal((await get(o.id)).salePrice, 1000);
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId + 1000 }), 0, 'another user');
+});

@@ -1,7 +1,7 @@
 // Unit tests for lib/bfmrRecordRaise.ts. Invented data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { recordRaise, emailCentsByOrder, isReservationRef, RECORD_RAISE_MAX } from './bfmrRecordRaise.ts';
+import { recordRaise, emailCentsByOrder, isReservationRef, paidCentsByOrder, RECORD_RAISE_MAX } from './bfmrRecordRaise.ts';
 
 test('an email paying a little more becomes the paid amount', () => {
   assert.equal(recordRaise(100000, 100730), 100730);
@@ -54,4 +54,13 @@ test('one email stored under two refs counts once; the same cents another day is
     { orderId: 2, amountCents: 3000, externalRef: 'PAYY', paidDate: '2026-10-26' },
   ]);
   assert.deepEqual([...m].sort((a, b) => a[0] - b[0]), [[1, 103000], [2, 6000]]);
+});
+
+test('the email wins over the reservations; reservations fill orders with no email; scope filters both', () => {
+  const email = new Map([[1, 10100], [2, 20200]]);
+  const res = new Map([[2, 20300], [3, 30300]]);
+  assert.deepEqual([...paidCentsByOrder(email, res)].sort((a, b) => a[0] - b[0]), [[1, 10100], [2, 20200], [3, 30300]]);
+  assert.deepEqual([...paidCentsByOrder(email, res, new Set([3]))], [[3, 30300]]);
+  assert.deepEqual([...paidCentsByOrder(new Map(), res, null)].sort((a, b) => a[0] - b[0]), [[2, 20300], [3, 30300]]);
+  assert.equal(paidCentsByOrder(new Map(), new Map()).size, 0);
 });

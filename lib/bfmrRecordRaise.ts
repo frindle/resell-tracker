@@ -1,6 +1,8 @@
-// BFMR's payment email names what it paid for each order. When that is a little more than the tracker's paid amount (BFMR adds
-// a small bonus its order API does not show: a 10-19 payment paid three orders 0.73% more), the order's sale price and paid
-// amount follow the email, so the deposit matches its orders exactly. A larger gap is not taken as a bonus and stays a
+// BFMR's payment email names what it paid for each order, and so does the amount_paid on the order's reservations (BFMR's
+// my-tracker items). When that is a little more than the tracker's paid amount (BFMR adds a small bonus its order API does not
+// show: a 10-19 payment paid three orders 0.73% more), the order's sale price and paid amount follow it, so the deposit matches
+// its orders exactly. Most BFMR payments are stored only as rebuilt from reservations (no email), so the reservations' amount_paid
+// is the usual source; the email wins where both exist. A larger gap is not taken as a bonus and stays a
 // report-only mismatch (lib/books/bank/paidCheck.ts). Pure; lib/bfmrRecordPrice.ts applies it.
 
 /** The most the email may pay over the tracker's paid amount, as a share of it, and still be taken as that order's price. */
@@ -21,6 +23,17 @@ export function emailCentsByOrder(rows: readonly { orderId: number; amountCents:
     seen.add(k);
     out.set(r.orderId, (out.get(r.orderId) ?? 0) + r.amountCents);
   }
+  return out;
+}
+
+/**
+ * Per order, the cents BFMR paid: the email's where there is one, else the reservations' amount_paid (bfmrBatches' paidByOrder,
+ * which leaves out total_payout guesses and reservations not fully linked). `scope`, when given, keeps only those orders.
+ */
+export function paidCentsByOrder(email: ReadonlyMap<number, number>, reservations: ReadonlyMap<number, number>, scope?: ReadonlySet<number> | null): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const [o, c] of reservations) if (!scope || scope.has(o)) out.set(o, c);
+  for (const [o, c] of email) if (!scope || scope.has(o)) out.set(o, c);
   return out;
 }
 
