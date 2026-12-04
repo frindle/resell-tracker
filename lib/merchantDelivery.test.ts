@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { beforeOrder, merchantSourceFor, decideMerchantDelivery, wallClockFromEmailDate, merchantDeliveredAt, earlierShipDate, deliveredNumbers, relativeDeliveredAt } from './merchantDelivery.ts';
+import { beforeOrder, merchantSourceFor, decideMerchantDelivery, wallClockFromEmailDate, merchantDeliveredAt, earlierShipDate, deliveredNumbers, relativeDeliveredAt, orderEvidenceKey } from './merchantDelivery.ts';
 
 // All numbers below are made up.
 const NOW = new Date('2026-11-26T12:00:00Z');
@@ -148,4 +148,12 @@ test('a page that says "Delivered today" gets a delivered time; an absolute date
   assert.deepEqual(merchantDeliveredAt({ pageText: 'Delivered yesterday', now, orderDate }), d('2026-11-27T12:00:00Z'));
   // Yesterday before the order's day is not this order's delivery.
   assert.equal(merchantDeliveredAt({ pageText: 'Delivered yesterday', now, orderDate: d('2026-11-28T08:00:00Z') }), null);
+});
+
+test('order evidence key: Amazon and Walmart only, normalised, never a real number', () => {
+  assert.equal(orderEvidenceKey('Walmart', ' 200000000000001 '), 'ORDER:WALMART:200000000000001');
+  assert.equal(orderEvidenceKey('Amazon', '111-2223334-5556667'), 'ORDER:AMAZON:111-2223334-5556667');
+  assert.equal(orderEvidenceKey('Costco', '1'), null);
+  assert.equal(orderEvidenceKey('Walmart', ''), null);
+  assert.equal(orderEvidenceKey('Walmart', null), null);
 });

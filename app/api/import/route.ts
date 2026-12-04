@@ -628,6 +628,7 @@ async function importOrders(req: NextRequest) {
         deliveredText: r.deliveredText,
         deliveredEmailAt: r.deliveredEmailAt,
         trackingShippedAt: r.trackingShippedAt,
+        noTrackingOnOrder: (r.trackingNumbers ?? []).length === 0 && (existingTracking.get(r) ?? []).length === 0,
       })));
   }
 

@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/db';
 import { sameTracking, storedFulfillments } from '@/lib/bigskyCommitments';
+import { orderEvidenceKey } from '@/lib/merchantDelivery';
 import {
   deliveryVsReceived, groupFor, groupReceiptFor, trackingKey, type DeliveryVsReceived, type DeliveryRow,
 } from '@/lib/deliveryVsReceived';
@@ -16,6 +17,8 @@ export type DeliveryOrder = {
   bgPaidAt?: Date | null;
   bgPaidAmount?: number | null;
   buyer?: { name: string } | null;
+  platform?: string | null;
+  orderNumber?: string | null;
 };
 
 /** Carrier delivery and group receipt per order id. Orders with no tracking number and no group are left out. */
@@ -24,7 +27,9 @@ export async function loadDeliveryVsReceived(uid: number | null, orders: readonl
   if (uid == null || !orders.length) return out;
   const ids = orders.map(o => o.id);
   const numbersOf = (o: DeliveryOrder) => String(o.trackingNumbers ?? '').split(',').map(trackingKey).filter(Boolean);
-  const allNumbers = [...new Set(orders.flatMap(numbersOf))];
+  // An order with no tracking number may still have a delivered row keyed on the order (a merchant delivered email).
+  const evidenceKeyOf = (o: DeliveryOrder) => (numbersOf(o).length ? null : orderEvidenceKey(o.platform, o.orderNumber));
+  const allNumbers = [...new Set([...orders.flatMap(numbersOf), ...orders.map(evidenceKeyOf).filter((k): k is string => !!k)])];
 
   const [rows, bgLinks, bfmrLinks, bigSkyLinks] = await Promise.all([
     allNumbers.length
@@ -56,7 +61,9 @@ export async function loadDeliveryVsReceived(uid: number | null, orders: readonl
   for (const o of orders) {
     const bg = bgBy.get(o.id) ?? [], bf = bfmrBy.get(o.id) ?? [];
     const group = groupFor({ buyerName: o.buyer?.name, hasBgLink: bg.length > 0, hasBfmrLink: bf.length > 0, hasBigSkyLink: bigSkyOrderIds.has(o.id) });
-    const numbers = numbersOf(o);
+    let numbers = numbersOf(o);
+    const ek = evidenceKeyOf(o);
+    if (ek && rows.some(r => trackingKey(r.trackingNumber) === ek && r.status === 'delivered')) numbers = [ek];
     if (!numbers.length && !group) continue;
     const mine = scans.filter(f => (f.trackingNumbers ?? []).some(t => numbers.some(n => sameTracking(t, n))));
     const received = groupReceiptFor(group, {

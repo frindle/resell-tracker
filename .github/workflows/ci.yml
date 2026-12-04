@@ -73,6 +73,9 @@ jobs:
       - name: Ship-by deadline DB tests
         run: npm run test:deadline-db
 
+      - name: Order-keyed delivery DB tests
+        run: npm run test:order-delivery-db
+
       - name: Order returns check
         run: npm run test:order-returns-check
 

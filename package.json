@@ -14,6 +14,7 @@
     "test:cancel-reduce-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/cancelReduceRun.db.test.ts lib/bfmrCancelRun.db.test.ts",
     "test:cancel-smoke-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/cancelSmoke.db.test.ts",
     "test:deadline-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/deliveryDeadline.db.test.ts",
+    "test:order-delivery-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/orderDelivery.db.test.ts",
     "test:expected-delivery-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/expectedDelivery.db.test.ts",
     "test:order-returns-check": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs lib/orderReturns.check.ts",
     "test:bg-returns-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/bgReturnsRun.db.test.ts",

@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/db';
 import { withKeyedLock } from '@/lib/keyedLock';
 import { detectCarrier } from '@/lib/carrierDetect';
-import { decideMerchantDelivery, earlierShipDate, merchantSourceFor, merchantDeliveredAt } from '@/lib/merchantDelivery';
+import { decideMerchantDelivery, earlierShipDate, merchantSourceFor, merchantDeliveredAt, orderEvidenceKey } from '@/lib/merchantDelivery';
 
 // Database side of lib/merchantDelivery.ts. One place writes Amazon / Walmart delivered dates and email ship
 // dates into CarrierDelivery. Nothing here logs a tracking number.
@@ -44,6 +44,32 @@ export async function recordMerchantDelivery(
   });
 }
 
+/**
+ * A merchant delivered email for an order with no tracking number: kept as a delivered row keyed on the order
+ * (lib/merchantDelivery.ts orderEvidenceKey), so the order list can show Delivered. It never changes the order
+ * itself: a cancelled order stays cancelled and shows "Cancelled but delivered".
+ */
+export async function recordOrderDelivery(
+  userId: number,
+  order: { platform?: string | null; orderNumber?: string | null },
+  deliveredAt: Date,
+  now: Date = new Date(),
+  orderDate: Date | null = null,
+): Promise<boolean> {
+  const trackingNumber = orderEvidenceKey(order.platform, order.orderNumber);
+  if (!trackingNumber) return false;
+  const source = String(order.platform).trim().toLowerCase();
+  return locked(userId, async () => {
+    const where = { userId_trackingNumber: { userId, trackingNumber } };
+    const existing = await prisma.carrierDelivery.findUnique({ where, select: { source: true, deliveredAt: true } });
+    const decision = decideMerchantDelivery(existing, deliveredAt, now, orderDate);
+    if (decision.action === 'skip') return false;
+    const data = { carrier: source, status: 'delivered', source, deliveredAt: decision.deliveredAt };
+    await prisma.carrierDelivery.upsert({ where, create: { userId, trackingNumber, attempts: 0, ...data }, update: data });
+    return true;
+  });
+}
+
 /** What one imported order row says about shipping and delivery (all optional; see ImportRow in app/api/import/route.ts). */
 export type ImportShipSignals = {
   platform: string;
@@ -55,6 +81,8 @@ export type ImportShipSignals = {
   deliveredText?: string;
   deliveredEmailAt?: string;
   trackingShippedAt?: Record<string, string>;
+  /** The order has no tracking number at all (row and stored): a delivered email is then kept on the order itself. */
+  noTrackingOnOrder?: boolean;
 };
 
 /** Writes the delivery and ship dates an imported row carries. Never throws: the import must not fail over this. */
@@ -62,11 +90,12 @@ export async function recordImportSignals(userId: number, rows: readonly ImportS
   for (const r of rows) {
     try {
       const nums = r.trackingNumbers.map(key).filter(Boolean);
-      if ((r.platform === 'Amazon' || r.platform === 'Walmart') && (r.deliveredText || r.deliveredEmailAt) && nums.length) {
+      if ((r.platform === 'Amazon' || r.platform === 'Walmart') && (r.deliveredText || r.deliveredEmailAt)) {
         const od = r.orderDate ? new Date(r.orderDate) : null;
         const orderDate = od && Number.isFinite(od.getTime()) ? od : null;
         const at = merchantDeliveredAt({ pageText: r.deliveredText, emailDate: r.deliveredEmailAt, now, orderDate });
-        if (at) await recordMerchantDelivery(userId, r, nums.map(trackingNumber => ({ trackingNumber })), at, now, orderDate);
+        if (at && nums.length) await recordMerchantDelivery(userId, r, nums.map(trackingNumber => ({ trackingNumber })), at, now, orderDate);
+        else if (at && r.noTrackingOnOrder) await recordOrderDelivery(userId, r, at, now, orderDate);
       }
       for (const [num, iso] of Object.entries(r.trackingShippedAt ?? {})) {
         const when = new Date(iso);
