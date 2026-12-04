@@ -46,9 +46,9 @@ export function committedValue(orderId: number, links: readonly LinkUnits[], cou
 /**
  * An over-linked order (more units linked than committed) that BG paid at least the committed units' value for: the extra
  * units were paid at BG's own price, so the payout BG made is the order's payout. Returns that amount, or null when the
- * order is not over-linked or was paid less than the committed value (a real underpayment stays short).
+ * order is not over-linked or was paid no more than the committed value (the extra units got nothing, so it stays short).
  */
 export function overLinkPaidPayout(overLink: { linked: number; committed: number } | null, paid: number | null, committed: number): number | null {
   if (!overLink || overLink.linked <= overLink.committed || paid == null || committed <= 0) return null;
-  return paid >= committed - 0.01 ? paid : null;
+  return paid > committed + 0.01 ? paid : null;
 }

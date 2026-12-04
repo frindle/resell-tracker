@@ -75,3 +75,11 @@ test('an order with no over-link is unchanged: a short pay stays short', () => {
   assert.equal(overLinkPaidPayout(orderOverLink(7, clean, counts), 250, committedValue(7, clean, counts, new Map([[1, 99.99]]))), null);
   assert.notEqual(paymentStatus(orderRow(299.97, 250, false)), 'paid');
 });
+
+test('paid exactly the committed value, or within a cent above it: the extra unit got nothing, stays partial', () => {
+  const over = orderOverLink(7, nine, nineCounts);
+  const value = committedValue(7, nine, nineCounts, ninePrice);
+  assert.equal(overLinkPaidPayout(over, value, value), null);
+  assert.equal(overLinkPaidPayout(over, value + 0.01, value), null);
+  assert.equal(overLinkPaidPayout(over, 894.94, value), 894.94);
+});
