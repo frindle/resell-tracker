@@ -124,12 +124,14 @@ export function trackingKey(t: string): string {
 
 /**
  * Same package: equal, or one ends with the other (a USPS barcode puts 420 + ZIP
- * in front). Both need 12+ characters (the shorter side, when equal), so a short code never
- * matches, not even itself, nor the tail of an unrelated number.
+ * in front). The shorter side needs 12+ characters so a short code never
+ * matches the tail of an unrelated number. With `strict` (the auto-linker, which
+ * writes links) the 12 characters are needed for an exact match too.
  */
-export function sameTracking(a: string, b: string): boolean {
+export function sameTracking(a: string, b: string, strict = false): boolean {
   const x = trackingKey(a), y = trackingKey(b);
   if (!x || !y) return false;
+  if (x === y) return !strict || x.length >= 12;
   const [short, long] = x.length < y.length ? [x, y] : [y, x];
   return short.length >= 12 && long.endsWith(short);
 }
@@ -138,11 +140,12 @@ export function sameTracking(a: string, b: string): boolean {
 export function ordersForTracking<T extends { id: number; trackingNumbers: string | null }>(
   orders: readonly T[],
   trackingNumbers: readonly string[],
+  strict = false,
 ): T[] {
   if (trackingNumbers.length === 0) return [];
   return orders.filter(o =>
     (o.trackingNumbers ?? '').split(',').map(s => s.trim()).filter(Boolean)
-      .some(t => trackingNumbers.some(n => sameTracking(t, n))),
+      .some(t => trackingNumbers.some(n => sameTracking(t, n, strict))),
   );
 }
 

@@ -210,6 +210,10 @@ test('linking an order drops its links to voided BG commitments and keeps live o
   assert.equal((await linkBigSkyByTracking(userId)).linked, 1);
   assert.equal(await prisma.orderCommitmentLink.count({ where: { orderId: o.id } }), 0);
   assert.equal((await links(o.id)).length, 1);
+  // The BigSky total stands as the price and the expected payout (the dropped BG link does not reset it).
+  const priced = await prisma.order.findUniqueOrThrow({ where: { id: o.id } });
+  assert.equal(priced.salePrice, 100);
+  assert.equal(priced.bgExpectedPayout, 100);
   // A live BG link makes the order ineligible, and it stays.
   const t2 = tn();
   await commitment([t2], {}, 2);
@@ -230,14 +234,14 @@ test('a partial cancel that removes an auto link dismisses its commitment, so th
   const l = (await links(o.id))[0];
   assert.equal(l.autoLinked, true);
   const line = { group: 'BigSky' as const, linkId: l.id, name: 'Test Widget', quantity: l.quantity, targetId: c.id };
-  assert.equal(await prisma.$transaction(tx => cutPartialLink(tx, line, l.quantity, true)), 1);
+  assert.equal(await prisma.$transaction(tx => cutPartialLink(tx, line, l.quantity)), 1);
   assert.equal((await links(o.id)).length, 0);
   assert.notEqual((await prisma.bigSkyCommitment.findUniqueOrThrow({ where: { id: c.id } })).autoLinkDismissedAt, null);
   assert.equal((await linkBigSkyByTracking(userId)).linked, 0);
   assert.equal((await links(o.id)).length, 0);
 });
 
-test('a partial cancel that only lowers an auto link, or removes a person\'s link, does not dismiss the commitment', async () => {
+test('a partial cancel that only lowers a link does not dismiss the commitment', async () => {
   userId = (await prisma.user.create({ data: { name: `bigsky-track-${++seq}` } })).id;
   const t = tn();
   const c = await commitment([t], {}, 2);
@@ -245,10 +249,21 @@ test('a partial cancel that only lowers an auto link, or removes a person\'s lin
   assert.equal((await linkBigSkyByTracking(userId)).linked, 1);
   const l = (await links(o.id))[0];
   const line = { group: 'BigSky' as const, linkId: l.id, name: 'Test Widget', quantity: l.quantity, targetId: c.id };
-  assert.equal(await prisma.$transaction(tx => cutPartialLink(tx, line, 1, true)), 1);
+  assert.equal(await prisma.$transaction(tx => cutPartialLink(tx, line, 1)), 1);
   const after = (await links(o.id))[0];
   assert.deepEqual([after.quantity, after.autoLinked], [1, false]);
   assert.equal((await prisma.bigSkyCommitment.findUniqueOrThrow({ where: { id: c.id } })).autoLinkDismissedAt, null);
-  assert.equal(await prisma.$transaction(tx => cutPartialLink(tx, { ...line, quantity: 1 }, 1, false)), 1);
-  assert.equal((await prisma.bigSkyCommitment.findUniqueOrThrow({ where: { id: c.id } })).autoLinkDismissedAt, null);
+});
+
+test('a partial cancel that removes a person\'s link entirely dismisses its commitment too, so the next run does not relink it', async () => {
+  userId = (await prisma.user.create({ data: { name: `bigsky-track-${++seq}` } })).id;
+  const t = tn();
+  const c = await commitment([t], {}, 1);
+  const o = await order(t);
+  const l = await prisma.orderBigSkyLink.create({ data: { orderId: o.id, commitmentId: c.id, quantity: 1, autoLinked: false } });
+  const line = { group: 'BigSky' as const, linkId: l.id, name: 'Test Widget', quantity: 1, targetId: c.id };
+  assert.equal(await prisma.$transaction(tx => cutPartialLink(tx, line, 1)), 1);
+  assert.notEqual((await prisma.bigSkyCommitment.findUniqueOrThrow({ where: { id: c.id } })).autoLinkDismissedAt, null);
+  assert.equal((await linkBigSkyByTracking(userId)).linked, 0);
+  assert.equal((await links(o.id)).length, 0);
 });

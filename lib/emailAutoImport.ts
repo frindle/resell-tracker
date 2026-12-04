@@ -299,7 +299,7 @@ async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, 
   }
 
   await prisma.$transaction(async tx => {
-    const changed = await cutPartialLink(tx, line, units, line.group === 'BigSky' && (bigsky.find(l => l.id === line.linkId)?.autoLinked ?? false));
+    const changed = await cutPartialLink(tx, line, units);
     if (changed !== 1) throw new Error('link changed under the cancel');
     const cur = await tx.order.findUnique({ where: { id: o.id }, select: { notes: true } });
     await tx.order.update({ where: { id: o.id }, data: { notes: addLine(cur?.notes, note) } });
