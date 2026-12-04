@@ -48,7 +48,7 @@ export type BfmrPaidRes = {
   amountPaid: number | null;
   /** total_payout, dollars: used only when amount_paid is absent. */
   totalPayout: number | null;
-  links: { orderId: number; quantity: number }[];
+  links: { orderId: number; quantity: number; id?: number }[];
   /** The package's tracking number: BFMR's amount_paid is the whole package's payment, repeated on each item in it. */
   box?: string | null;
   /** What the item was worth as received (payout_price x qty_received), dollars: its share of a package's payment. */
@@ -68,16 +68,21 @@ function bfmrBoxKey(r: BfmrPaidRes): string | null {
   return box ? JSON.stringify([r.day, box, Math.round(r.amountPaid * 100)]) : null;
 }
 
-/** The orders of each package whose one payment is split between several orders (bfmrPaidCents' grouping), ids ascending. */
-export function bfmrSharedBoxes(rs: BfmrPaidRes[]): number[][] {
-  const boxes = new Map<string, Set<number>>();
+/** The orders of each package whose one payment is split between several orders (bfmrPaidCents' grouping), ids ascending, with the package's payment in cents. */
+export function bfmrSharedBoxTotals(rs: BfmrPaidRes[]): { orders: number[]; cents: number }[] {
+  const boxes = new Map<string, { cents: number; orders: Set<number> }>();
   for (const r of rs) {
     const k = bfmrBoxKey(r);
     if (!k) continue;
-    const s = boxes.get(k) ?? boxes.set(k, new Set()).get(k)!;
-    for (const l of r.links) s.add(l.orderId);
+    const b = boxes.get(k) ?? boxes.set(k, { cents: Math.round(r.amountPaid! * 100), orders: new Set() }).get(k)!;
+    for (const l of r.links) b.orders.add(l.orderId);
   }
-  return [...boxes.values()].filter(s => s.size > 1).map(s => [...s].sort((a, b) => a - b));
+  return [...boxes.values()].filter(b => b.orders.size > 1).map(b => ({ orders: [...b.orders].sort((a, c) => a - c), cents: b.cents }));
+}
+
+/** The orders of each package whose one payment is split between several orders, ids ascending. */
+export function bfmrSharedBoxes(rs: BfmrPaidRes[]): number[][] {
+  return bfmrSharedBoxTotals(rs).map(b => b.orders);
 }
 
 /**
@@ -101,7 +106,10 @@ export function bfmrPaidCents(rs: BfmrPaidRes[]): Map<number, number> {
   const inCents = (n: number | null | undefined) => Math.round(pos(n) * 100);
   for (const { cents, items } of boxes.values()) {
     const sorted = [...items].sort((a, b) => a.id - b.id);
-    let w = sorted.map(r => inCents(r.weight) || inCents(r.totalPayout) || pos(r.qty));
+    // One basis for the whole package (cents or quantity must not be mixed): weights when every item has one, else total_payout when
+    // every item has one, else quantity.
+    const basis = (f: (r: BfmrPaidRes) => number) => (sorted.every(r => f(r) > 0) ? sorted.map(f) : null);
+    let w = basis(r => inCents(r.weight)) ?? basis(r => inCents(r.totalPayout)) ?? sorted.map(r => pos(r.qty));
     const sum = w.reduce((a, x) => a + x, 0);
     if (!(sum > 0)) w = sorted.map(() => 1);
     const total = sum > 0 ? sum : sorted.length;

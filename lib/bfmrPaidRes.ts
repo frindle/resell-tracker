@@ -16,7 +16,7 @@ export async function loadBfmrPaidRes(userId: number, opts: { now?: Date; days?:
   const datePaid = days == null ? { not: null } : { gte: new Date((opts.now ?? new Date()).getTime() - days * 86400000) };
   const rows = await prisma.bfmrReservation.findMany({
     where: { userId, datePaid },
-    select: { id: true, qty: true, datePaid: true, totalPayout: true, trackingNumber: true, raw: true, orderLinks: { select: { orderId: true, quantity: true } } },
+    select: { id: true, qty: true, datePaid: true, totalPayout: true, trackingNumber: true, raw: true, orderLinks: { select: { id: true, orderId: true, quantity: true } } },
   });
   const rs: BfmrPaidRes[] = [];
   for (const r of rows) {

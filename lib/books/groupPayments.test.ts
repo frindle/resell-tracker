@@ -163,6 +163,21 @@ test('bfmr package: weights in cents split the payment exactly; the packages pay
   assert.deepEqual(bfmrSharedBoxes(rs), [[1, 2, 3]]);
 });
 
+test('bfmr package: a box with one item missing its weight splits on one basis (total_payout), not mixed units', () => {
+  // item 1 has a weight, item 2 has none: the weight is not mixed with item 2's total_payout; total_payout (50 : 150) decides
+  const c = bfmrPaidCents([
+    res(1, '2027-03-05', 400, [[1, 1]], { box: 'pkg-12', weight: 100, totalPayout: 50 }),
+    res(2, '2027-03-05', 400, [[2, 1]], { box: 'pkg-12', totalPayout: 150 }),
+  ]);
+  assert.deepEqual([c.get(1), c.get(2)], [10000, 30000]);
+  // no total_payout on one item either: quantity for all
+  const q = bfmrPaidCents([
+    res(3, '2027-03-05', 300, [[3, 1]], { box: 'pkg-13', weight: 100, totalPayout: 100 }),
+    res(4, '2027-03-05', 300, [[4, 2]], { box: 'pkg-13' }),
+  ]);
+  assert.deepEqual([q.get(3), q.get(4)], [10000, 20000]);
+});
+
 test('bfmr batch: a batch paid across midnight is also offered as the two days together', () => {
   const { batches } = bfmrBatches([res(1, '2027-03-01', 40, [[1, 1]]), res(2, '2027-03-02', 60, [[2, 1]])]);
   const two = batches.find(x => x.ref === 'bfmr:2027-03-01+2027-03-02')!;
