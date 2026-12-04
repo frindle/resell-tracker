@@ -38,6 +38,7 @@ import { ingestEgiftEmails, sweepEgiftScrapes } from '@/lib/egiftIngestDb';
 import { recordRemittanceEmails } from '@/lib/remittanceRun';
 import { backfillEgiftFromArchive, egiftBackfillLine, EGIFT_BACKFILL_KEY } from '@/lib/egiftBackfill';
 import { recordExpectedDeliveries, recordShippedEmails, type ExpectedObservation } from '@/lib/expectedDeliveryDb';
+import { refreshDeadline } from '@/lib/deliveryDeadlineDb';
 import { runInboxTriage } from '@/lib/inboxTriageRun';
 import { UnparsedTally, reportUnparsed } from '@/lib/escalation';
 
@@ -309,6 +310,7 @@ async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, 
     const cur = await tx.order.findUnique({ where: { id: o.id }, select: { notes: true } });
     await tx.order.update({ where: { id: o.id }, data: { notes: addLine(cur?.notes, note) } });
   });
+  if (line.quantity - units <= 0) await refreshDeadline(o.id);
 
   const groupLines: string[] = [];
   if (line.group === 'BuyingGroup') {

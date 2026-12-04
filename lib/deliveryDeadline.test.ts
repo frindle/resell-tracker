@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bfmrTrackingDeadline, deadlineToFill, deadlinePassed, overdueCutoff } from './deliveryDeadline.ts';
+import { bfmrTrackingDeadline, deadlineRefresh, withDeadlineEdit, deadlineToFill, deadlinePassed, overdueCutoff } from './deliveryDeadline.ts';
 
 const D = (s: string) => new Date(`${s}T00:00:00Z`);
 const bfmr = (td: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ tracking_deadline: td, order_deadline: 1765600000, ...extra });
@@ -53,4 +53,22 @@ test('a deadline day is overdue only once the whole day has passed (BFMR 23:59 i
   assert.equal(deadlinePassed(dl, Date.parse('2026-12-10T00:00:00Z')), true);
   assert.equal(deadlinePassed('garbage', Date.parse('2026-12-10T00:00:00Z')), false);
   assert.equal(overdueCutoff(new Date('2026-12-10T00:00:00Z')).toISOString(), '2026-12-09T00:00:00.000Z');
+});
+
+test('refresh: a deadline no live link gives is replaced by the earliest live one, or cleared', () => {
+  assert.deepEqual(deadlineRefresh(D('2026-01-05'), { bg: [D('2026-01-20')] }, false), D('2026-01-20'));
+  assert.equal(deadlineRefresh(D('2026-01-05'), { bg: [] }, false), null);
+  assert.equal(deadlineRefresh(D('2026-01-20'), { bg: [D('2026-01-20')] }, false), undefined);
+  assert.equal(deadlineRefresh(null, { bg: [] }, false), undefined);
+});
+
+test('refresh: a user-edited deadline is never touched', () => {
+  assert.equal(deadlineRefresh(D('2026-03-30'), { bg: [D('2026-01-20')] }, true), undefined);
+  assert.equal(deadlineRefresh(D('2026-03-30'), {}, true), undefined);
+});
+
+test('a form save that changes the deadline marks it as the user\'s; one that leaves it does not', () => {
+  assert.deepEqual(withDeadlineEdit([], null, D('2026-03-30')), ['deliveryDeadline']);
+  assert.deepEqual(withDeadlineEdit(['memberReward'], D('2026-01-05'), null), ['memberReward', 'deliveryDeadline']);
+  assert.deepEqual(withDeadlineEdit(['memberReward'], D('2026-01-05'), D('2026-01-05')), ['memberReward']);
 });

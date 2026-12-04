@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { bigSkyLinkTotalFor, recalcBigSkySalePrice } from '@/lib/bigskySalePriceRecalc';
+import { refreshDeadline } from '@/lib/deliveryDeadlineDb';
 import { syncOrderFromLinks } from '@/lib/linkedItemsSync';
 
 export const dynamic = 'force-dynamic';
@@ -18,6 +19,7 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   // Removed on purpose: automatic matching must not link this commitment again.
   await prisma.bigSkyCommitment.update({ where: { id: link.commitmentId }, data: { autoLinkDismissedAt: new Date() } });
   const price = await recalcBigSkySalePrice(link.orderId, { previousTotal });
+  await refreshDeadline(link.orderId);
   await syncOrderFromLinks(link.orderId);
   return Response.json({ deleted: true, salePrice: price.salePrice, salePriceKept: price.skipped ?? null });
 }

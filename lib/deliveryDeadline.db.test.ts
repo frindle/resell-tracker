@@ -13,7 +13,8 @@ execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 
 
 const { prisma } = await import('./db.ts');
 const { matchOrdersToCommitments } = await import('./commitmentMatchRun.ts');
-const { fillDeadlineFromLinks, backfillDeadlines } = await import('./deliveryDeadlineDb.ts');
+const { fillDeadlineFromLinks, refreshDeadline, backfillDeadlines } = await import('./deliveryDeadlineDb.ts');
+const { loadAndMergeUserEditedFields } = await import('./orderFieldSync.ts');
 const { stillOwesShipmentWhere } = await import('./deliveryDeadline.ts');
 
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
@@ -110,4 +111,78 @@ test('backfill and the reminder / digest filter skip orders that are lost, credi
   await prisma.order.updateMany({ where: { userId: u }, data: { deliveryDeadline: day('2026-11-01') } });
   const waiting = await prisma.order.findMany({ where: { userId: u, deliveryDeadline: { not: null }, ...stillOwesShipmentWhere() }, select: { id: true } });
   assert.deepEqual(waiting.map(o => o.id), [open.id]);
+});
+
+test('a link that is voided or replaced no longer gives its deadline: the order takes the new link\'s, or none', async () => {
+  const o = await mk();
+  const a = await bgCommit(day('2026-01-05'));
+  const link = await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: a.id, quantity: 1 } });
+  assert.equal(await refreshDeadline(o.id), true);
+  assert.deepEqual((await get(o.id)).deliveryDeadline, day('2026-01-05'));
+  // BG voids A and the order relinks to B.
+  await prisma.buyingGroupCommitment.update({ where: { id: a.id }, data: { status: 'VOIDED' } });
+  const b = await bgCommit(day('2026-01-20'));
+  await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: b.id, quantity: 1 } });
+  await refreshDeadline(o.id);
+  assert.deepEqual((await get(o.id)).deliveryDeadline, day('2026-01-20'));
+  // Unlinking the only live link clears it.
+  await prisma.orderCommitmentLink.deleteMany({ where: { orderId: o.id } });
+  await refreshDeadline(o.id);
+  assert.equal((await get(o.id)).deliveryDeadline, null);
+  assert.ok(link.id);
+});
+
+test('the matcher\'s void-and-relink path moves the deadline to the new commitment', async () => {
+  const o = await mk({ itemDescription: 'Acme Kettle Steel', cost: 20 });
+  const a = await bgCommit(day('2026-02-05'));
+  const now = Date.parse('2026-01-19T20:00:00Z');
+  const first = await matchOrdersToCommitments(uid, [o.id], new Map(), now, new Map(), false);
+  assert.equal(first.linked, 1, JSON.stringify(first.lines));
+  assert.deepEqual((await get(o.id)).deliveryDeadline, day('2026-02-05'));
+  await prisma.buyingGroupCommitment.update({ where: { id: a.id }, data: { status: 'VOIDED' } });
+  await bgCommit(day('2026-02-20'));
+  await matchOrdersToCommitments(uid, [o.id], new Map(), now, new Map(), false);
+  assert.deepEqual((await get(o.id)).deliveryDeadline, day('2026-02-20'));
+});
+
+test('a user-edited deadline survives a void, an unlink and a relink', async () => {
+  const o = await mk({ deliveryDeadline: day('2026-03-30'), userEditedFields: JSON.stringify(['deliveryDeadline']) });
+  const a = await bgCommit(day('2026-03-01'));
+  await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: a.id, quantity: 1 } });
+  assert.equal(await refreshDeadline(o.id), false);
+  await prisma.buyingGroupCommitment.update({ where: { id: a.id }, data: { status: 'VOIDED' } });
+  await refreshDeadline(o.id);
+  await prisma.orderCommitmentLink.deleteMany({ where: { orderId: o.id } });
+  await refreshDeadline(o.id);
+  assert.deepEqual((await get(o.id)).deliveryDeadline, day('2026-03-30'));
+});
+
+test('a cancelled or returned BFMR reservation gives no deadline, in the fill and the refresh', async () => {
+  const raw = (d: string) => JSON.stringify({ tracking_deadline: d });
+  const o = await mk();
+  const dead = await prisma.bfmrReservation.create({ data: { userId: uid, lineKey: `lk-${++seq}`, status: 'cancelled', qty: 1, raw: raw('04/02/2026 23:59:59') } });
+  const live = await reservation(raw('04/09/2026 23:59:59'));
+  await prisma.orderBfmrLink.create({ data: { orderId: o.id, reservationId: dead.id, quantity: 1 } });
+  assert.equal(await fillDeadlineFromLinks(o.id), false);
+  assert.equal((await get(o.id)).deliveryDeadline, null);
+  await prisma.orderBfmrLink.create({ data: { orderId: o.id, reservationId: live.id, quantity: 1 } });
+  assert.equal(await fillDeadlineFromLinks(o.id), true);
+  assert.deepEqual((await get(o.id)).deliveryDeadline, day('2026-04-09'));
+  // The live reservation goes terminal: the refresh drops its deadline.
+  await prisma.bfmrReservation.update({ where: { id: live.id }, data: { status: 'returned' } });
+  await refreshDeadline(o.id);
+  assert.equal((await get(o.id)).deliveryDeadline, null);
+});
+
+test('a PATCH that changes deliveryDeadline records it in userEditedFields, and the backfill then leaves it alone', async () => {
+  const o = await mk();
+  // What PATCH /api/orders/:id writes: the patched keys merged into userEditedFields.
+  const fields = await loadAndMergeUserEditedFields(prisma, o.id, uid, ['deliveryDeadline']);
+  await prisma.order.update({ where: { id: o.id }, data: { deliveryDeadline: null, userEditedFields: fields } });
+  assert.deepEqual(JSON.parse((await get(o.id)).userEditedFields ?? '[]'), ['deliveryDeadline']);
+  const c = await bgCommit(day('2026-05-15'));
+  await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: c.id, quantity: 1 } });
+  await backfillDeadlines(uid);
+  await fillDeadlineFromLinks(o.id);
+  assert.equal((await get(o.id)).deliveryDeadline, null);
 });

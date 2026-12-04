@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { recalcSalePrice } from '@/lib/commitmentSalePrice';
 import { NextRequest } from 'next/server';
-import { fillDeadlineFromLinks } from '@/lib/deliveryDeadlineDb';
+import { refreshDeadline } from '@/lib/deliveryDeadlineDb';
 import { syncOrderFromLinks } from '@/lib/linkedItemsSync';
 
 export const dynamic = 'force-dynamic';
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
     });
 
     // Default a blank deliveryDeadline from the links (earliest wins); never overwrites a hand-set value.
-    await fillDeadlineFromLinks(body.orderId);
+    await refreshDeadline(body.orderId);
 
     const salePrice = await recalcSalePrice(body.orderId);
     await syncOrderFromLinks(body.orderId);

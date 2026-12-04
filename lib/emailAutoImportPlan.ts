@@ -285,7 +285,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     if (email.kind === 'ordered' && !(email.cost > 0)) batch.noTotal++;
     if (email.kind !== 'ordered' && email.trackingNumbers.length === 0) shippedNoTracking.push({ id, userId, platform, order: num });
     // Only a shipping or delivery email says the merchant shipped (an order confirmation or a delay notice does not).
-    if (email.kind !== 'ordered') shipped.push({ userId, order: email.orderNumber.trim(), date: email.date });
+    if (email.kind !== 'ordered' && !email.undated) shipped.push({ userId, order: email.orderNumber.trim(), date: email.date });
     // The other orders in the same email get their own items and tracking.
     for (const x of email.extraOrders ?? []) {
       const n = digitsOf(x.orderNumber);
@@ -297,7 +297,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
         shippingAddress: email.shippingAddress || '', trackingNumbers: x.trackingNumbers,
       });
       if (x.trackingNumbers.length === 0) shippedNoTracking.push({ id, userId, platform, order: n });
-      if (email.kind !== 'ordered') shipped.push({ userId, order: x.orderNumber.trim(), date: email.date });
+      if (email.kind !== 'ordered' && !email.undated) shipped.push({ userId, order: x.orderNumber.trim(), date: email.date });
     }
     users.set(userId, batch);
   }

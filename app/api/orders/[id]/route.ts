@@ -6,6 +6,7 @@ import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { requireOrderUnlocked } from '@/lib/orderLock';
 import { resolveOrderPatchDecision, loadAndMergeUserEditedFields, parseUserEditedFields } from '@/lib/orderFieldSync';
 import { planTitleSave } from '@/lib/orderTitleEdit';
+import { withDeadlineEdit } from '@/lib/deliveryDeadline';
 import { cleanSubtotal } from '@/lib/costcoReward';
 import { syncMemberReward } from '@/lib/memberRewardSync';
 import { movePhotosToPool } from '@/lib/unassignedMove';
@@ -66,7 +67,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   const incomingTrackingValues = body.trackingValues || null;
   const before = await prisma.order.findUnique({
     where: { id: parseInt(id), userId: userId ?? null },
-    select: { trackingNumbers: true, trackingValues: true, updatedAt: true, userEditedAt: true, userEditedFields: true, itemDescription: true },
+    select: { trackingNumbers: true, trackingValues: true, updatedAt: true, userEditedAt: true, userEditedFields: true, itemDescription: true, deliveryDeadline: true },
   });
   const trackingChanged = before != null
     && (before.trackingNumbers !== incomingTracking
@@ -110,10 +111,13 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     stored: before?.itemDescription ?? null,
     editedFields: afterReward,
   });
-  const fieldsChanged = JSON.stringify(titlePlan.editedFields) !== JSON.stringify(parseUserEditedFields(before?.userEditedFields));
+  // A ship-by date typed here is the user's: link refills (lib/deliveryDeadlineDb.ts) leave it alone.
+  const deadlineIn = body.deliveryDeadline ? new Date(body.deliveryDeadline) : null;
+  const editedFields = withDeadlineEdit(titlePlan.editedFields, before?.deliveryDeadline, deadlineIn);
+  const fieldsChanged = JSON.stringify(editedFields) !== JSON.stringify(parseUserEditedFields(before?.userEditedFields));
   const rewardFields = {
     ...(typedReward != null ? { memberReward: typedReward } : {}),
-    ...(fieldsChanged ? { userEditedFields: JSON.stringify(titlePlan.editedFields) } : {}),
+    ...(fieldsChanged ? { userEditedFields: JSON.stringify(editedFields) } : {}),
   };
   const cardWrite = await putCardWrite(userId ?? null, parseInt(id), body.cardId, orderDate);
   if (!cardWrite.ok) return Response.json({ error: cardWrite.error }, { status: 400 });
@@ -142,7 +146,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       trackingValues: body.trackingValues || null,
       trackingNumbers: incomingTracking,
       overdueAt: body.overdueAt ? new Date(body.overdueAt) : null,
-      deliveryDeadline: body.deliveryDeadline ? new Date(body.deliveryDeadline) : null,
+      deliveryDeadline: deadlineIn,
       ...(trackingChanged ? { trackingSubmittedToBg: false } : {}),
       // Stamp interactive saves (form sends __ifUnmodifiedSince) so the
       // next optimistic-lock check has a user-edit baseline to compare.

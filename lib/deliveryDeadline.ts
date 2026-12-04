@@ -48,6 +48,35 @@ export function deadlineToFill(current: Date | null | undefined, links: Deadline
   return all.reduce((a, b) => (b.getTime() < a.getTime() ? b : a));
 }
 
+/** Every deadline day the live links give (the candidates an order's deadline may equal). */
+export function linkDeadlineDays(links: DeadlineLinks): Date[] {
+  return [
+    ...(links.bg ?? []),
+    ...(links.bigsky ?? []),
+    ...(links.bfmrRaw ?? []).map(bfmrTrackingDeadline),
+  ].filter(valid);
+}
+
+/**
+ * What a refresh should do with the order's deadline: `undefined` = leave it, otherwise the value to store
+ * (the earliest live-link deadline, or null when no link has one). A hand-edited deadline is never touched, and a
+ * stored one that still equals some live link's deadline stays.
+ */
+export function deadlineRefresh(current: Date | null | undefined, links: DeadlineLinks, userEdited: boolean): Date | null | undefined {
+  if (userEdited) return undefined;
+  const days = linkDeadlineDays(links);
+  if (current != null && days.some(d => d.getTime() === current.getTime())) return undefined;
+  const next = days.length ? days.reduce((a, b) => (b.getTime() < a.getTime() ? b : a)) : null;
+  if ((current?.getTime() ?? null) === (next?.getTime() ?? null)) return undefined;
+  return next;
+}
+
+/** The field list to store after a form save: adds 'deliveryDeadline' when the save changed that date. */
+export function withDeadlineEdit(fields: readonly string[], stored: Date | null | undefined, incoming: Date | null): string[] {
+  const changed = (stored?.getTime() ?? null) !== (incoming?.getTime() ?? null);
+  return changed && !fields.includes('deliveryDeadline') ? [...fields, 'deliveryDeadline'] : [...fields];
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**

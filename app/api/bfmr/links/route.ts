@@ -10,7 +10,7 @@ import { guardLink } from '@/lib/bfmrLinkGuard';
 import { recordGroupAction } from '@/lib/groupActionLog';
 import { groupActionOutcome, qtySummary } from '@/lib/groupActionLabels';
 import { NextRequest } from 'next/server';
-import { fillDeadlineFromLinks } from '@/lib/deliveryDeadlineDb';
+import { refreshDeadline } from '@/lib/deliveryDeadlineDb';
 import { syncOrderFromLinks } from '@/lib/linkedItemsSync';
 
 // Applies to every handler in this file. Without it a GET Route Handler in
@@ -183,7 +183,7 @@ export async function POST(req: NextRequest) {
       });
     }
     await prisma.bfmrReservation.update({ where: { id: body.reservationId }, data: { autoLinkDismissedAt: null } });
-    await fillDeadlineFromLinks(body.orderId);
+    await refreshDeadline(body.orderId);
     const salePrice = await recalcBfmrSalePrice(body.orderId);
     await syncOrderFromLinks(body.orderId);
 

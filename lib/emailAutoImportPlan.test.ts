@@ -192,6 +192,12 @@ test('only a shipping or delivery email marks an order shipped: not an order con
   assert.deepEqual(shipped.shipped, [{ userId: 1, order: '111-2223334-4445556', date: '2026-11-15T19:00:00Z' }]);
 });
 
+test('an undated shipping email does not mark the order shipped (its date is only when the cache read it)', () => {
+  const known = ctx({ knownOrders: () => new Set(['11122233344445556']) });
+  const undated = planAutoImport([email({ uid: 'm:u', kind: 'shipped', trackingNumbers: ['1Z999AA10123456784'], undated: true })], known);
+  assert.deepEqual(undated.shipped, []);
+});
+
 test('log lines and alerts carry no order numbers, addresses or titles', () => {
   const plan = planAutoImport([email({ uid: 'm:c', kind: 'refund', shippingAddress: '100 Test St', itemDescription: 'Secret Widget' })], ctx());
   const line = parseMissLine(plan.held[0]);
