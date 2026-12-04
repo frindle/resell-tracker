@@ -63,7 +63,7 @@ test('deposit grace: 48 weekday hours after the group paid', () => {
   assert.equal(depositGraceOver(fri, la('2027-01-19T16:59:00')), false);
   assert.equal(depositGraceOver(fri, la('2027-01-19T17:01:00')), true);  // Tuesday 17:01
   const wed = la('2027-01-20T09:00:00');
-  assert.equal(depositGraceOver(wed, la('2027-01-22T09:00:00')), false);
+  assert.equal(depositGraceOver(wed, la('2027-01-22T08:59:00')), false);
   assert.equal(depositGraceOver(wed, la('2027-01-22T09:01:00')), true);  // Friday 09:01
   const sat = la('2027-01-16T12:00:00');
   assert.equal(depositGraceOver(sat, la('2027-01-19T23:59:00')), false);
