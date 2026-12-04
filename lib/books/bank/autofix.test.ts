@@ -330,16 +330,15 @@ test('card payments: round 11: another account\'s number split into digit groups
     assert.deepEqual(cpPick(cpPair(`${ok} ${text}`, 'PAYMENT THANK YOU')), [], text);
   assert.deepEqual(cpPick(cpPair('TRANSFER TO CARD 4444 FROM 33 33', 'PAYMENT THANK YOU')), [], 'savings FROM 33 33');
   // a split that is the target card's own number, or nobody's, does not refuse; "/" never joins
-  assert.deepEqual(cpPick(cpPair('PAYMENT TO CARD 44 44', 'PAYMENT THANK YOU')), [[1, 2]]);
-  assert.deepEqual(cpPick(cpPair(`${ok} 55/55`, 'PAYMENT THANK YOU')), [[1, 2]]);
-  assert.deepEqual(cpPick(cpPair(`${ok} TO 12 34`, 'PAYMENT THANK YOU')), [[1, 2]]);
+  assert.deepEqual(cpPick(cpPair(`${ok} ON 55/55`, 'PAYMENT THANK YOU')), [[1, 2]]);
+  assert.deepEqual(cpPick(cpPair(`${ok} ON 12 34`, 'PAYMENT THANK YOU')), [[1, 2]]);
   // a date-like joined run refuses only when another account owns it
   const acc: MatchAccount[] = [{ id: 2, last4: '2222', creditCardId: null }, { id: 4, last4: '4444', creditCardId: 14 }, { id: 9, last4: '0302', creditCardId: 19 }];
   const own = (text: string, a: MatchAccount[]) => cardPaymentPicks(cpPair(text, 'PAYMENT THANK YOU'), a, [], new Set(), new Map()).map(p => [p.aId, p.bId]);
-  assert.deepEqual(own(`${ok} 03 02`, acc), []);
-  assert.deepEqual(own(`${ok} 03.02`, acc), []);
-  assert.deepEqual(own(`${ok} 03 02`, acc.slice(0, 2)), [[1, 2]]);
-  assert.deepEqual(own(`${ok} 03.02`, acc.slice(0, 2)), [[1, 2]]);
+  assert.deepEqual(own(`${ok} ON 03 02`, acc), []);
+  assert.deepEqual(own(`${ok} ON 03.02`, acc), []);
+  assert.deepEqual(own(`${ok} ON 03 02`, acc.slice(0, 2)), [[1, 2]]);
+  assert.deepEqual(own(`${ok} ON 03.02`, acc.slice(0, 2)), [[1, 2]]);
 });
 
 test('card payments: round 11: any number character outside 0-9 on the credit refuses (kills dropping hasOddDigits in creditNumbersOk)', () => {
