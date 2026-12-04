@@ -21,6 +21,7 @@ import { CANCEL_REDUCE_KEY, cancelReduceOn, cancelledItem, planPartialCancel, pl
 import { bgReduceLines } from '@/lib/cancelReduceRun';
 import { planCommitmentExpiry, EXPIRED, type CommitmentRow } from '@/lib/commitmentExpiry';
 import { backfillTargets, fillsFromArchive, backfillLine, runBackfillOnce, digits as backfillDigits } from '@/lib/cancelledBackfill';
+import { REFUND_CHECK_PURPOSE, refundCheckOrdersOf, planRefundChecks } from '@/lib/walmartRefundCheck';
 import { kickSidecarPoll } from '@/lib/sidecarKick';
 import { commandTarget } from '@/lib/commandWorker';
 import { alertCouldNotGet } from '@/lib/fillFailureRun';
@@ -186,6 +187,27 @@ async function queueOrderDetails(type: 'SYNC_COSTCO_ORDER' | 'SYNC_WALMART_ORDER
   const had = (Array.isArray(parse(waiting.payload).orderNumbers) ? parse(waiting.payload).orderNumbers as unknown[] : []).map(String);
   const merged = [...new Set([...had, ...orderNumbers])];
   if (merged.length !== had.length) await prisma.extensionCommand.update({ where: { id: waiting.id }, data: { payload: JSON.stringify({ orderNumbers: merged, userId: uid }) } });
+}
+
+/** One page read per held no-reason Walmart refund's order, at most once per order per day (lib/walmartRefundCheck.ts). */
+async function queueRefundChecks(checks: readonly { userId: number; order: string }[]): Promise<void> {
+  const now = new Date();
+  const past = await prisma.extensionCommand.findMany({
+    where: { type: 'SYNC_WALMART_ORDER', createdAt: { gte: new Date(now.getTime() - 24 * 60 * 60 * 1000) } },
+    select: { createdAt: true, payload: true },
+  });
+  const history = past.map(c => ({ createdAt: c.createdAt, orderNumbers: refundCheckOrdersOf(c.payload) })).filter(h => h.orderNumbers.length);
+  const byUser = new Map<number, string[]>();
+  for (const c of checks) byUser.set(c.userId, [...(byUser.get(c.userId) ?? []), c.order]);
+  let queued = 0;
+  for (const [userId, wanted] of byUser) {
+    const orderNumbers = planRefundChecks(wanted, history, now);
+    if (!orderNumbers.length) continue;
+    const targetBrowser = commandTarget('SYNC_WALMART_ORDER');
+    await prisma.extensionCommand.create({ data: { type: 'SYNC_WALMART_ORDER', targetBrowser, payload: JSON.stringify({ orderNumbers, userId, purpose: REFUND_CHECK_PURPOSE }) } });
+    queued += orderNumbers.length;
+  }
+  if (queued) { console.log(`[email-refund-check] queued ${queued} order page read(s)`); kickSidecarPoll(); }
 }
 
 // `cancelled` names cancelled orders (digits only) to fill like live ones: item,
@@ -822,14 +844,16 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       getSetting(null, MERCHANTS_KEY),
     ]);
     const userIds = users.map(u => u.id);
-    const orders = await prisma.order.findMany({ where: { userId: { in: userIds }, orderNumber: { not: null } }, select: { userId: true, orderNumber: true } });
+    const orders = await prisma.order.findMany({ where: { userId: { in: userIds }, orderNumber: { not: null } }, select: { userId: true, orderNumber: true, cancelled: true } });
     const known = new Map<number, Set<string>>();
+    const cancelledBy = new Map<number, Set<string>>();
     for (const o of orders) {
       if (o.userId == null) continue;
       const set = known.get(o.userId) ?? new Set<string>();
       const d = digitsOf(o.orderNumber);
       if (d) set.add(d);
       known.set(o.userId, set);
+      if (d && o.cancelled) cancelledBy.set(o.userId, (cancelledBy.get(o.userId) ?? new Set<string>()).add(d));
     }
     // Only needed when BuyingGroup notices are in this batch.
     const commitmentOwners = new Map<string, number[]>();
@@ -846,6 +870,7 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       rules: senderRules,
       onlyUserId: userIds.length === 1 ? userIds[0] : null,
       knownOrders: uid => known.get(uid) ?? new Set(),
+      cancelledOrders: uid => cancelledBy.get(uid) ?? new Set(),
       shippingRules: uid => shippingRules.filter(s => s.userId === uid && s.buyerId != null) as { pattern: string; buyerId: number }[],
       learnedMerchants: parseLearnedMerchants(merchants?.value),
       commitmentOwners: id => commitmentOwners.get(id) ?? [],
@@ -906,6 +931,9 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
         return [] as string[];
       }));
     }
+    // A refund with no stated reason whose order page read as cancelled is applied; the rest wait for a read.
+    done.push(...plan.refundDone);
+    if (plan.refundChecks.length) await queueRefundChecks(plan.refundChecks).catch(e => console.warn('[email-refund-check] queue failed:', String(e).slice(0, 160)));
     if (plan.payments.length) {
       done.push(...await applyPayments(prisma as unknown as PayPalDb, plan.payments, plan.held, Date.now(), { log: console.log, error: console.error }, uid => scheduleBooksReconcile(uid)).catch(e => {
         console.error('[email-auto-paypal] run failed:', String(e).slice(0, 160));
