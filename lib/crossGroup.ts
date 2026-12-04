@@ -28,6 +28,10 @@ export type CrossGroupFlag = {
   diff: number;        // other group's payout minus this deal's payout
   href: string;
   matchedBy: 'upc' | 'model';
+  /** Set by annotateDismissed: the (this deal, other deal) pair this flag is about. */
+  pair?: string;
+  /** Set by annotateDismissed: the user dismissed this pair and the gap has not grown past the threshold since. */
+  dismissed?: boolean;
 };
 
 export type SkippedGroup = { group: GroupId; reason: string };

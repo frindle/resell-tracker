@@ -35,6 +35,8 @@ export const EXTENSION_COMMAND_TYPES = [
   'FETCH_RETURN_LABEL',
   // Runs a named format-2 plan with typed inputs ({plan, inputs}); the result posts to /api/extension/plan-result. The Track Carrier lookups queue it (lib/carrierQueue.ts) for an extension that runs the trackCarrier plan.
   'RUN_PLAN',
+  // Weekly: the Chrome extension re-reads portal rates for {merchants} (lib/portalRefresh.ts).
+  'REFRESH_PORTAL_RATES',
 ] as const;
 
 export type ExtensionCommandType = (typeof EXTENSION_COMMAND_TYPES)[number];

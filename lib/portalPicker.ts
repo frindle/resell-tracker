@@ -8,6 +8,7 @@ export type PortalRateRow = {
   portal: string;
   rate: string;
   clickUrl?: string | null;
+  updatedAt?: Date | string | null;
 };
 
 export type PortalOption = {

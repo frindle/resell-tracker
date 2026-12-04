@@ -5,6 +5,7 @@
 // The browser extension sends only url (and src), so everything else is derived.
 import { useEffect, useMemo, useState } from 'react';
 import { cleanUrl, hostOf, httpHref, isHttpUrl } from '@/lib/linkClean';
+import { ageLabel, isRateStale, rateAgeDays } from '@/lib/portalRefresh';
 import { clickUrlBody, merchantForHost, portalOptions, type PortalOption, type PortalRateRow } from '@/lib/portalPicker';
 
 const SRC_LABEL: Record<string, string> = { bfmr: 'BFMR', bg: 'BuyingGroup', bigsky: 'BigSky', cok: 'Cash Out Kings' };
@@ -61,6 +62,14 @@ export default function GoPage() {
     [rates, merchant, p, ignored],
   );
 
+  // Newest update among this merchant's rows: how fresh the shown rates are.
+  const rateAge = useMemo(() => {
+    const m = merchant.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const times = rates.filter(r => m && r.merchant.toLowerCase().replace(/[^a-z0-9]+/g, '') === m && r.updatedAt)
+      .map(r => Date.parse(String(r.updatedAt))).filter(Number.isFinite);
+    return times.length ? rateAgeDays(Math.max(...times), Date.now()) : null;
+  }, [rates, merchant]);
+
   if (!p) return <div className="text-gray-500 py-12 text-center">Loading…</div>;
 
   if (!isHttpUrl(p.url)) {
@@ -113,6 +122,12 @@ export default function GoPage() {
           </h2>
           {p.value !== null && <span className="text-xs text-gray-500">on ${p.value.toFixed(2)}</span>}
         </div>
+
+        {merchant && options.length > 0 && rateAge !== null && (
+          <p className={`text-xs ${isRateStale(rateAge) ? 'text-amber-400' : 'text-gray-500'}`}>
+            Rates updated {ageLabel(rateAge)}{isRateStale(rateAge) ? ' (stale, over 7 days: check the portal before relying on these)' : ''}
+          </p>
+        )}
 
         {!merchant ? (
           <p className="text-sm text-gray-500">No merchant recognized for this link, so no portal rates to show.</p>
