@@ -125,7 +125,7 @@ export async function runDeadlineCheckWith(deps: DeadlineDeps): Promise<void> {
       await deps.upsertSetting(userId, 'deadline_reminder_sent_on', today);
       console.log(`[deadline-reminder] sent digest to user ${userId}: ${overdue.length} overdue, ${near.length} near, ${stale.length} stale returns`);
     } catch (e) {
-      console.error(`[deadline-reminder] user ${userId} failed:`, e);
+      console.error('[deadline-reminder] user %s failed:', String(userId), e);
     }
   }
 }
