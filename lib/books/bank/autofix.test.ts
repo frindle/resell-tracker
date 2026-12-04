@@ -1,7 +1,8 @@
 // Pure tests for the auto-fixes in autofix.ts and the match.ts pieces they use. Made-up data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, cardPaymentPicks, saysPayment, notCardPayment, cardCreditForm, creditNumbersOk, ISSUER_PAYMENT_FORMS, precedentPlan, normDesc, type SwapInput, type PrecedentRow, type PastTransfer } from './autofix.ts';
+import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, cardPaymentPicks, cardStepOpen, cardStepRivals, saysPayment, notCardPayment, cardCreditForm, creditNumbersOk, ISSUER_PAYMENT_FORMS, precedentPlan, normDesc, type SwapInput, type PrecedentRow, type PastTransfer, type RivalRow } from './autofix.ts';
+import { postedCopies } from './dedupe.ts';
 import { uniqueTransferPairs, suggestTransfers, ruleMatches, type MatchTxn, type MatchOrder, type MatchAccount, type MatchRuleIn, type Suggestion } from '../match.ts';
 
 let nid = 500;
@@ -416,6 +417,188 @@ test('card payments: existing links are never rewritten, and a pair the user unl
   const c6 = tx({ id: 3, accountId: 6, amountCents: 30000, postedDate: '2027-03-03', description: 'PAYMENT THANK YOU' });
   assert.deepEqual(cpPick([d, c6]), []);
   assert.deepEqual(cpPick([d, { ...c, matchStatus: 'matched' }, c6]), []);
+});
+
+// ---- round 10 ----
+/** One earlier link of a debit (loadDebitLinks' shape): a transfer unless `kind` says otherwise; `to` null for a link to no account. */
+const cpHist = (debitDesc: string, to: number | null, o: { creditDesc?: string; byHand?: boolean; from?: number; kind?: string } = {}): PastTransfer =>
+  ({ debitAccountId: o.from ?? 2, creditAccountId: to, debitDesc, creditDesc: o.creditDesc ?? '', byHand: o.byHand ?? true, debitId: handId++, kind: o.kind });
+
+test('card payments: round 10: every hand link of the text counts, a transfer or a card payment, to a card or a bank account', () => {
+  const pair = cpPair('ONLINE PMTS', 'PAYMENT THANK YOU');
+  const two = taught('ONLINE PMTS'); // by hand twice to card 4, with the card's own credit text
+  assert.deepEqual(cpPick(pair, two), [[1, 2]], 'control');
+  // R9-D1: also a hand card_payment (no credit row) to another card, or a hand transfer to a bank account, or by a rule
+  for (const more of [cpHist('ONLINE PMTS', 5), cpHist('ONLINE PMTS', 5, { kind: 'card_payment' }), cpHist('ONLINE PMTS', 3, { creditDesc: 'TRANSFER FROM CHK' }),
+    cpHist('ONLINE PMTS', 3, { kind: 'card_payment' }), cpHist('ONLINE PMTS', 5, { byHand: false }), cpHist('ONLINE PMTS', 3, { from: 3 }),
+    cpHist('ONLINE PMTS', null, { kind: 'personal' }), cpHist('ONLINE PMTS', null, { kind: 'cost', byHand: false }), cpHist('ONLINE PMTS', null, { kind: 'ignore', from: 3 }),
+    cpHist('ONLINE  pmts', 5, { kind: 'card_payment' }), cpHist('ONLINE PMTS', 8, { kind: 'card_payment' })])
+    assert.deepEqual(cpPick(pair, [...two, more]), [], JSON.stringify(more));
+  // a card_payment hand link to the same card counts as a hand link, not as a second place; so does one to its other account
+  assert.deepEqual(cpPick(pair, [...taught('ONLINE PMTS', 4, 1), cpHist('ONLINE PMTS', 4, { kind: 'card_payment' })]), [[1, 2]]);
+  assert.deepEqual(cpPick(cpPair('ONLINE PMTS', 'PAYMENT THANK YOU', { cAcct: 6 }), [...taught('ONLINE PMTS', 6), cpHist('ONLINE PMTS', 8, { kind: 'card_payment' })]), [[1, 2]],
+    'two accounts of one card are one card');
+  assert.deepEqual(cpPick(cpPair('ONLINE PMTS', 'PAYMENT THANK YOU', { cAcct: 6 }), [...taught('ONLINE PMTS', 6), cpHist('ONLINE PMTS', 7, { kind: 'card_payment' })]), [],
+    'another card of the same issuer is another place');
+  // two hand card payments alone teach the card (no credit text: the credit must be an issuer form)
+  assert.deepEqual(cpPick(pair, [cpHist('ONLINE PMTS', 4, { kind: 'card_payment' }), cpHist('ONLINE PMTS', 4, { kind: 'card_payment' })]), [[1, 2]]);
+  assert.deepEqual(cpPick(cpPair('ONLINE PMTS', 'PAYMENT RECEIVED ONLINE'), [cpHist('ONLINE PMTS', 4, { kind: 'card_payment', creditDesc: 'PAYMENT RECEIVED ONLINE' }), cpHist('ONLINE PMTS', 4, { kind: 'card_payment' })]), []);
+  // linkedElsewhere on the certain path: one hand link of the text anywhere else refuses, however it was made
+  const certain = cpPair('ONLINE PAYMENT TO CARD 4444', 'PAYMENT THANK YOU');
+  assert.deepEqual(cpPick(certain, []), [[1, 2]]);
+  assert.deepEqual(cpPick(certain, [cpHist('ONLINE PAYMENT TO CARD 4444', 4)]), [[1, 2]]);
+  for (const h of [cpHist('ONLINE PAYMENT TO CARD 4444', 5), cpHist('ONLINE PAYMENT TO CARD 4444', 3, { creditDesc: 'TRANSFER FROM CHK' }),
+    cpHist('ONLINE PAYMENT TO CARD 4444', 5, { byHand: false }), cpHist('ONLINE PAYMENT TO CARD 4444', 5, { from: 3 })])
+    assert.deepEqual(cpPick(certain, [h]), [], JSON.stringify(h));
+});
+
+test('card payments: round 10: a learned text carrying another card\'s last four never links, in any shape', () => {
+  for (const text of ['ONLINE PMTS 5555', 'CRD5555 ONLINE PMTS', 'ONLINE PMTS REF 12345555'])
+    assert.deepEqual(cpPick(cpPair(text, 'PAYMENT THANK YOU'), taught(text)), [], text);
+  assert.deepEqual(cpPick(cpPair('ONLINE PMTS 4444', 'PAYMENT THANK YOU'), taught('ONLINE PMTS 4444')), [[1, 2]]);
+});
+
+test('card payments: round 10: a card name that is a refused word still refuses (notCardPayment)', () => {
+  for (const [name, text] of [['Mortgage Visa', 'MORTGAGE PAYMENT TO CARD 4444'], ['Zelle Rewards', 'ZELLE PAYMENT TO CARD 4444'], ['Tax Card', 'TAX PAYMENT TO CARD 4444'], ['Insurance Plus', 'INSURANCE PMT 4444']]) {
+    const nm = new Map(cpNames); nm.set(4, [name, '']);
+    assert.deepEqual(cardPaymentPicks(cpPair(text, 'PAYMENT THANK YOU'), cpAccounts, [], new Set(), nm).length, 0, text);
+    const ok = new Map(cpNames); ok.set(4, ['Gold Visa', '']);
+    assert.deepEqual(cardPaymentPicks(cpPair('GOLD ' + text.split(' ').slice(1).join(' '), 'PAYMENT THANK YOU'), cpAccounts, [], new Set(), ok).length, 1, `control ${text}`);
+  }
+});
+
+test('card payments: round 10: a long number in the debit that ends in another account\'s last four refuses', () => {
+  for (const d of ['ONLINE PAYMENT TO CARD 4444 CONF 98765555', 'PAYMENT 4444 TRACE 12345555', 'PAYMENT TO CARD 4444 12343333', 'ONLINE PMT 4444 #6666', 'ONLINE PMT TO CRD 4444 ID 000012227777'])
+    assert.deepEqual(cpPick(cpPair(d, 'PAYMENT THANK YOU')), [], d);
+  assert.deepEqual(cpPick(cpPair('ONLINE PAYMENT TO CARD 4444 CONF 98764444', 'PAYMENT THANK YOU')), [[1, 2]]);
+});
+
+test('card payments: round 10: the debit account\'s own last four counts only when it is the only account with it', () => {
+  const dup = cpAccounts.map(a => (a.id === 3 ? { ...a, last4: '2222' } : a));
+  const go = (c: string, accts = dup) => cardPaymentPicks(cpPair('ONLINE PAYMENT TO CARD 4444', c), accts, [], new Set(), cpNames).length;
+  assert.equal(go('PAYMENT THANK YOU 2222', cpAccounts), 1);
+  assert.equal(go('PAYMENT THANK YOU 2222'), 0);
+});
+test('card payments: round 10: the debit account\'s last four shared with a card: a credit carrying it still refuses', () => {
+  const dup = cpAccounts.map(a => (a.id === 6 ? { ...a, last4: '2222' } : a));
+  assert.equal(cardPaymentPicks(cpPair('ONLINE PAYMENT TO CARD 4444', 'PAYMENT THANK YOU 222'), dup, [], new Set(), cpNames).length, 0);
+  assert.equal(cardPaymentPicks(cpPair('ONLINE PAYMENT TO CARD 4444', 'PAYMENT THANK YOU 222'), cpAccounts, [], new Set(), cpNames).length, 1);
+});
+
+test('card payments: round 10: a date in the debit is not a last four (Mar 2: 0302, 2027), unless it is another tracked account\'s last four', () => {
+  for (const d of ['ONLINE PAYMENT TO CARD 4444 ON 0302', 'ONLINE PAYMENT 0302 TO CARD 4444']) assert.deepEqual(cpPick(cpPair(d, 'PAYMENT THANK YOU')), [[1, 2]], d);
+  const c = [...cpAccounts, { id: 9, last4: '0302', creditCardId: 19 } as MatchAccount];
+  const go = (d: string) => cardPaymentPicks(cpPair(d, 'PAYMENT THANK YOU'), c, [], new Set(), cpNames).length;
+  for (const d of ['PAYMENT XXXX0302 TO CARD 4444', 'PAYMENT TO CARD 0302 CARD 4444', 'PAYMENT 0302 TO CARD 4444']) assert.equal(go(d), 0, d);
+  assert.equal(go('ONLINE PAYMENT TO CARD 4444'), 1);
+});
+test('card payments: round 10: a year in the debit is not a last four', () => {
+  assert.deepEqual(cpPick(cpPair('ONLINE PAYMENT TO CARD 4444 ON 2027', 'PAYMENT THANK YOU')), [[1, 2]]);
+  assert.deepEqual(cpPick(cpPair('ONLINE PAYMENT 2027 TO CARD 4444', 'PAYMENT THANK YOU')), [[1, 2]]);
+});
+
+test('card payments: round 10: digits are read after NFKC and format characters; a digit outside 0-9 refuses', () => {
+  const ZW = '​';
+  for (const d of ['ONLINE PAYMENT TO CARD 4444 ５５５５', 'ONLINE PAYMENT TO CARD ５５５５', 'ONLINE PAYMENT TO CARD 4444 ٥٥٥٥', 'ONLINE PAYMENT TO CARD 4444 ५५५५',
+    `ONLINE PAYMENT TO CARD 4444 55${ZW}55`, `ONLINE PAYMENT TO CARD 4444 5${ZW}5${ZW}5${ZW}5`, `ONLINE PAYMENT TO CARD 44${ZW}44 5555`, 'ONLINE PAYMENT TO CARD ٤٤٤٤'])
+    assert.deepEqual(cpPick(cpPair(d, 'PAYMENT THANK YOU')), [], d);
+  assert.deepEqual(cpPick(cpPair('ONLINE PAYMENT TO CARD ４４４４', 'PAYMENT THANK YOU')), [[1, 2]]);
+  assert.deepEqual(cpPick(cpPair(`ONLINE PAYMENT TO CARD 44${ZW}44`, 'PAYMENT THANK YOU')), [[1, 2]]);
+  // learned texts too
+  for (const d of ['ONLINE PMTS ٥٥٥٥', 'ONLINE PMTS ５５５５', `ONLINE PMTS 55${ZW}55`]) assert.deepEqual(cpPick(cpPair(d, 'PAYMENT THANK YOU'), taught(d)), [], d);
+  // a credit with such a digit
+  for (const c of ['PAYMENT THANK YOU ٥٥٥٥', 'PAYMENT THANK YOU ٢٢٢٢']) assert.deepEqual(cpPick(cpPair('ONLINE PAYMENT TO CARD 4444', c)), [], c);
+});
+
+test('card payments: round 10: digit groups join across any run of spaces, dashes, dots and format characters, never a slash', () => {
+  const Z = '​';
+  for (const t of ['PAYMENT THANK YOU 98  76', 'PAYMENT THANK YOU 98 - 76', 'PAYMENT THANK YOU 98..76', `PAYMENT THANK YOU 98${Z}${Z}76`, 'PAYMENT THANK YOU 9 8 7 6', 'PAYMENT THANK YOU 98 . - 76',
+    'PAYMENT THANK YOU 98\t\t76', 'PAYMENT THANK YOU 98–76'])
+    assert.equal(creditNumbersOk(t, '9876'), true, `${t} is the own last four`);
+  for (const t of ['PAYMENT THANK YOU 98  76', 'PAYMENT THANK YOU 98 - 76', 'PAYMENT THANK YOU 98..76', `PAYMENT THANK YOU 98${Z}${Z}76`, 'PAYMENT THANK YOU 98 . - 76'])
+    assert.equal(creditNumbersOk(t, '2222'), false, t);
+  assert.equal(creditNumbersOk('PAYMENT THANK YOU 98 /76', '2222'), true);
+  assert.equal(creditNumbersOk('PAYMENT THANK YOU 98/76', '2222'), true);
+  for (const c of ['PAYMENT THANK YOU 98  76', 'PAYMENT THANK YOU 98 - 76', 'PAYMENT THANK YOU 98..76', `PAYMENT THANK YOU 98${Z}${Z}76`])
+    assert.deepEqual(cpPick(cpPair('ONLINE PAYMENT TO CARD 4444', c)), [], c);
+});
+
+test('card payments: round 10: the debit account\'s own number is read as a number when another account or card has it too', () => {
+  const dup = cpAccounts.map(a => (a.id === 6 ? { ...a, last4: '2222' } : a));
+  for (const d of ['ONLINE PAYMENT TO CARD 4444 FROM CHK 2222', 'ONLINE PAYMENT TO CARD 4444 REF 99992222', 'ONLINE PAYMENT TO CARD 4444 CHK 0222'])
+    assert.equal(cardPaymentPicks(cpPair(d, 'PAYMENT THANK YOU'), dup, [], new Set(), cpNames).length, 0, d);
+  for (const d of ['ONLINE PAYMENT TO CARD 4444 FROM CHK 2222', 'ONLINE PAYMENT TO CARD 4444 REF 99992222'])
+    assert.equal(cardPaymentPicks(cpPair(d, 'PAYMENT THANK YOU'), cpAccounts, [], new Set(), cpNames).length, 1, `control ${d}`);
+  // a debit account whose number reads as the date (Mar 2: 0302), shared with a card: refused, not read as a date
+  const day = [...cpAccounts.map(a => (a.id === 2 ? { ...a, last4: '0302' } : a)), { id: 9, last4: '0302', creditCardId: 19 } as MatchAccount];
+  assert.equal(cardPaymentPicks(cpPair('ONLINE PAYMENT TO CARD 4444 ON 0302', 'PAYMENT THANK YOU'), day, [], new Set(), cpNames).length, 0);
+  assert.equal(cardPaymentPicks(cpPair('ONLINE PAYMENT TO CARD 4444 ON 0302', 'PAYMENT THANK YOU'), day.slice(0, -1), [], new Set(), cpNames).length, 1);
+});
+
+test('transfers: round 10: an earlier link of the debit text to anywhere else refuses the bank-to-bank auto link', () => {
+  const mk = (dd: string, cd = 'DEPOSIT 7') => {
+    const d = tx({ id: 1, accountId: 2, amountCents: -5000, postedDate: '2027-02-01', description: dd }), c = tx({ id: 2, accountId: 3, amountCents: 5000, postedDate: '2027-02-02', description: cd });
+    return { txns: [d, c], pairs: uniqueTransferPairs([d, c], accounts) };
+  };
+  const go = (m: ReturnType<typeof mk>, h: PastTransfer[]) => transferAutoPicks(m.pairs, m.txns, accounts, h, new Set()).length;
+  const learned = (debitDesc: string, to: number | null, o: Partial<PastTransfer> = {}): PastTransfer => ({ debitAccountId: 2, creditAccountId: to, debitDesc, creditDesc: 'other', byHand: true, ...o });
+  const m = mk('ONLINE XFER 91');
+  assert.equal(go(m, [learned('ONLINE XFER 12', 3)]), 1, 'control');
+  assert.equal(go(m, [learned('ONLINE XFER 12', 3), learned('ONLINE XFER 77', 3, { byHand: false })]), 1, 'a rule link to the same account');
+  for (const more of [learned('ONLINE XFER 55', null, { kind: 'personal' }), learned('ONLINE XFER 3', 1, { kind: 'card_payment' }), learned('ONLINE XFER', 1),
+    learned('ONLINE XFER 8', 4, { debitAccountId: 9 }), learned('ONLINE XFER', null, { kind: 'cost', byHand: false }), learned('ONLINE XFER 12', 3, { kind: 'personal' })])
+    assert.equal(go(m, [learned('ONLINE XFER 12', 3), more]), 0, JSON.stringify(more));
+  // naming the account: only the exact text's other links refuse
+  const named = mk('TRANSFER TO 3333', 'DEPOSIT');
+  assert.equal(go(named, []), 1);
+  assert.equal(go(named, [learned('TRANSFER TO 3333', 3)]), 1);
+  assert.equal(go(named, [learned('TRANSFER TO 4444', null, { kind: 'personal' })]), 1);
+  for (const more of [learned('TRANSFER TO 3333', null, { kind: 'personal' }), learned('transfer to  3333', 1, { kind: 'card_payment' }), learned('TRANSFER TO 3333', 9, { debitAccountId: 9 })])
+    assert.equal(go(named, [more]), 0, JSON.stringify(more));
+  // the last four is read after NFKC; another script's digits name nothing
+  assert.equal(go(mk('TRANSFER TO ３３３３', 'DEPOSIT'), []), 1);
+  assert.equal(go(mk('TRANSFER TO 33\u200b33', 'DEPOSIT'), []), 1);
+  assert.equal(go(mk('TRANSFER TO ٣٣٣٣', 'DEPOSIT'), []), 0);
+});
+
+test('card payments: round 10: the card step links only rows still open there (cardStepOpen)', () => {
+  const p = { aId: 1, bId: 2, days: 1 }, none = new Set<number>();
+  assert.equal(cardStepOpen(p, none, new Map(), none), true);
+  assert.equal(cardStepOpen(p, none, new Map([[1, { kind: 'transfer' }], [2, { kind: 'transfer' }]]), none), true);
+  for (const kind of ['order', 'refund', 'pair', 'cashback', 'card_payment', 'personal_like', 'split', 'deposit']) {
+    assert.equal(cardStepOpen(p, none, new Map([[1, { kind }]]), none), false, `debit ${kind}`);
+    assert.equal(cardStepOpen(p, none, new Map([[2, { kind }], [1, { kind: 'transfer' }]]), none), false, `credit ${kind}`);
+  }
+  for (const id of [1, 2]) {
+    assert.equal(cardStepOpen(p, new Set([id]), new Map(), none), false, `ruled ${id}`);
+    assert.equal(cardStepOpen(p, none, new Map(), new Set([id])), false, `card side ${id}`);
+  }
+});
+
+test('card payments: round 10: rivals the card step counts (cardStepRivals): only an exact copy is not one (R9-D6)', () => {
+  const r = (id: number, o: Partial<RivalRow> = {}): RivalRow => ({ id, accountId: 2, postedDate: '2027-03-02', amountCents: -30000, description: 'ONLINE PMTS', matchStatus: 'unmatched', pending: false, ...o });
+  const ids = (rows: RivalRow[], linked: RivalRow[] = []) => cardStepRivals(rows, linked, new Set([1])).map(t => t.id).sort((a, b) => a - b);
+  // a pending row of the same account, amount and exact text (digits kept, format characters dropped) is the posted row's copy
+  assert.deepEqual(ids([r(1), r(2, { pending: true, postedDate: '2027-03-01' })]), []);
+  assert.deepEqual(ids([r(1), r(2, { pending: true, description: 'online  pmts\u200b' })]), []);
+  // R9-D6: anything near is a rival: other text, other digits, another account, another amount, two pending rows for one posted
+  for (const o of [{ description: 'ONLINE PMTS TO 5555' }, { description: 'ONLINE PMTS 2' }, { description: 'ONLINEPMTS' }, { accountId: 3 }, { amountCents: -30001 }, { postedDate: '2027-03-20' }])
+    assert.deepEqual(ids([r(1), r(2, { pending: true, ...o })]), [2], JSON.stringify(o));
+  assert.deepEqual(ids([r(1), r(2, { pending: true }), r(3, { pending: true })]), [3]);
+  // posted rows kept out of matching are rivals, unless one is the exact copy of a linked pending row
+  const lp = r(4, { pending: true, postedDate: '2027-03-01', matchStatus: 'matched' });
+  assert.deepEqual(ids([r(1), r(3, { description: 'ONLINE PMTS TO 5555' })]), [3]);
+  assert.deepEqual(ids([r(1), r(3, { description: 'ONLINE PMTS TO 5555' })], [lp]), [3]);
+  assert.deepEqual(ids([r(1), r(3)], [lp]), []);
+  assert.deepEqual(ids([r(1), r(3), r(5)], [lp]), [5]);
+  // a pending row whose posted copy is the linked pending row's copy is another payment
+  assert.deepEqual(ids([r(1, { description: 'X' }), r(3), r(6, { pending: true })], [lp]), [6]);
+  // the open row is never taken as anyone's copy here: it is counted as itself
+  assert.deepEqual(ids([r(1)], [lp]), []);
+  // postedCopies keeps its fuzzy merchant match unless told otherwise
+  const c = (id: number, description: string) => ({ id, accountId: 2, postedDate: '2027-03-02', amountCents: -30000, description });
+  assert.equal(postedCopies([c(1, 'ONLINE PMTS')], [c(2, 'ONLINE PMTS TO 5555')]).size, 1);
+  assert.equal(postedCopies([c(1, 'ONLINE PMTS')], [c(2, 'ONLINE PMTS TO 5555')], (a, b) => a.description === b.description).size, 0);
 });
 
 /** A small seeded random source (mulberry32), so the generated cases are the same on every run. */

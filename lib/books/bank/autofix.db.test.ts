@@ -13,6 +13,7 @@ execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 
 
 const { prisma } = await import('../../db.ts');
 const svc = await import('./service.ts');
+const { loadDebitLinks } = await import('./cardPaymentsLoad.ts');
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -317,4 +318,193 @@ test('card payment (no card-side row): a learned text never pays a card the debi
   assert.deepEqual(await w.links(once.id), [['card_payment', w.acct.id, 'auto:card_payment']]);
   assert.deepEqual((await w.links(other.id)).filter(l => l[1] === w.acct.id), []);
   assert.deepEqual(await w.links(fromSav.id), []);
+});
+
+// ---- round 10 ----
+const r10Orbit = async (w: Awaited<ReturnType<typeof payWorld>>, tag: string) => {
+  const card2 = await prisma.creditCard.create({ data: { userId: w.userId, name: 'Orbit', last4: '5555' } });
+  return prisma.bankAccount.create({ data: { userId: w.userId, provider: 'ofx', providerAccountId: `ofx:${tag}-c2`, name: 'Orbit', last4: '5555', creditCardId: card2.id } });
+};
+const r10Hand = async (w: Awaited<ReturnType<typeof payWorld>>, desc: string, cents: number, day: string, day2: string, to: number) => {
+  const d0 = await w.mk(w.checking.id, -cents, day, desc);
+  const c0 = await w.mk(to, cents, day2, 'PAYMENT THANK YOU');
+  await svc.applyMatchAction(w.userId, d0.id, { action: 'transfer', partnerId: c0.id });
+  return { d0, c0 };
+};
+const r10Twice = async (w: Awaited<ReturnType<typeof payWorld>>, desc: string) => {
+  await r10Hand(w, desc, 10000, '2027-02-05', '2027-02-06', w.acct.id);
+  await r10Hand(w, desc, 11000, '2027-02-12', '2027-02-13', w.acct.id);
+};
+
+test('card payment round 10: controls: the round 10 worlds without the extra hand link do auto-link', async () => {
+  // pair path (R9-D1 without the card payment to the other card)
+  const w = await payWorld('r10c1');
+  await r10Orbit(w, 'r10c1');
+  await r10Twice(w, 'ONLINE PMTS');
+  const d = await w.mk(w.checking.id, -30000, '2027-03-05', 'ONLINE PMTS');
+  const c = await w.mk(w.acct.id, 30000, '2027-03-06', 'PAYMENT THANK YOU');
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(d.id), [['transfer', c.id, 'auto:card_payment']]);
+  // main path (R9-D2 / R9-D3 without the third link): dated before the card's history
+  const v = await payWorld('r10c2');
+  await r10Twice(v, 'ONLINE TRANSFER');
+  const old = await v.mk(v.checking.id, -45000, '2027-01-02', 'ONLINE TRANSFER');
+  await svc.runMatching(v.userId);
+  assert.deepEqual(await v.links(old.id), [['card_payment', v.acct.id, 'auto:card_payment']]);
+});
+
+test('card payment round 10: a text hand-linked twice to one card and once as a card payment to another never auto-links (learned path)', async () => {
+  const w = await payWorld('r10d1');
+  const acct2 = await r10Orbit(w, 'r10d1');
+  await r10Twice(w, 'ONLINE PMTS');
+  await w.mk(acct2.id, -100, '2027-01-20', 'ORBIT CHARGE');
+  const hand = await w.mk(w.checking.id, -12000, '2027-02-20', 'ONLINE PMTS');
+  await svc.applyMatchAction(w.userId, hand.id, { action: 'card_payment', cardAccountId: acct2.id });
+  assert.deepEqual(await w.links(hand.id), [['card_payment', acct2.id, 'user']]);
+  const d = await w.mk(w.checking.id, -30000, '2027-03-05', 'ONLINE PMTS');
+  const c = await w.mk(w.acct.id, 30000, '2027-03-06', 'PAYMENT THANK YOU');
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(d.id), []);
+  assert.deepEqual(await w.links(c.id), []);
+});
+
+test('card payment round 10: same, on the main path (a debit dated before the card history)', async () => {
+  const w = await payWorld('r10d2');
+  const acct2 = await r10Orbit(w, 'r10d2');
+  await r10Twice(w, 'ONLINE PMTS');
+  await w.mk(acct2.id, -100, '2026-12-01', 'ORBIT CHARGE');
+  const hand = await w.mk(w.checking.id, -12000, '2027-02-20', 'ONLINE PMTS');
+  await svc.applyMatchAction(w.userId, hand.id, { action: 'card_payment', cardAccountId: acct2.id });
+  const old = await w.mk(w.checking.id, -45000, '2027-01-02', 'ONLINE PMTS');
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(old.id), []);
+  assert.deepEqual(await w.links(hand.id), [['card_payment', acct2.id, 'user']]);
+});
+
+test('card payment round 10: a text hand-linked twice to a card and once to a bank account never auto-links (main path)', async () => {
+  const w = await payWorld('r10d3');
+  const savings = await prisma.bankAccount.create({ data: { userId: w.userId, provider: 'ofx', providerAccountId: 'ofx:r10d3-sav', name: 'Savings', last4: '8888' } });
+  await r10Twice(w, 'ONLINE TRANSFER');
+  const ds = await w.mk(w.checking.id, -12000, '2027-02-20', 'ONLINE TRANSFER');
+  const cs = await w.mk(savings.id, 12000, '2027-02-20', 'TRANSFER FROM CHK');
+  await svc.applyMatchAction(w.userId, ds.id, { action: 'transfer', partnerId: cs.id });
+  const old = await w.mk(w.checking.id, -45000, '2027-01-02', 'ONLINE TRANSFER');
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(old.id), []);
+  // and on the pair path
+  const d = await w.mk(w.checking.id, -30000, '2027-03-05', 'ONLINE TRANSFER');
+  const c = await w.mk(w.acct.id, 30000, '2027-03-06', 'PAYMENT THANK YOU');
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(d.id), []);
+  assert.deepEqual(await w.links(c.id), []);
+});
+
+test('card payment round 10: undoing one of two hand links removes the evidence; existing links are not rewritten', async () => {
+  const w = await payWorld('r10d4');
+  await r10Hand(w, 'ONLINE PMTS', 10000, '2027-02-05', '2027-02-06', w.acct.id);
+  const h2 = await r10Hand(w, 'ONLINE PMTS', 11000, '2027-02-12', '2027-02-13', w.acct.id);
+  await svc.applyMatchAction(w.userId, h2.d0.id, { action: 'reset' });
+  const d = await w.mk(w.checking.id, -30000, '2027-03-05', 'ONLINE PMTS');
+  await w.mk(w.acct.id, 30000, '2027-03-06', 'PAYMENT THANK YOU');
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(d.id), []);
+  const h = await r10Hand(w, 'ONLINE PAYMENT TO CARD 4242', 10000, '2027-04-05', '2027-04-06', w.acct.id);
+  const before = JSON.stringify([await w.links(h.d0.id), await w.links(h.c0.id)]);
+  const extra = await w.mk(w.checking.id, -10000, '2027-04-06', 'ONLINE PAYMENT TO CARD 4242');
+  await svc.runMatching(w.userId); await svc.runMatching(w.userId);
+  assert.equal(JSON.stringify([await w.links(h.d0.id), await w.links(h.c0.id)]), before);
+  assert.deepEqual(await w.links(extra.id), []);
+});
+
+test('card payment round 10: a pending row of another text is a rival, not the posted debit\'s copy; the exact copy is not', async () => {
+  const w = await payWorld('r10d6');
+  await r10Orbit(w, 'r10d6');
+  await r10Twice(w, 'ONLINE PMTS');
+  const d = await w.mk(w.checking.id, -30000, '2027-03-05', 'ONLINE PMTS');
+  await w.mk(w.checking.id, -30000, '2027-03-06', 'ONLINE PMTS TO 5555', true);
+  const c = await w.mk(w.acct.id, 30000, '2027-03-07', 'PAYMENT THANK YOU');
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(d.id), []);
+  assert.deepEqual(await w.links(c.id), []);
+  const v = await payWorld('r10d6b');
+  await r10Twice(v, 'ONLINE PMTS');
+  const d2 = await v.mk(v.checking.id, -30000, '2027-03-05', 'ONLINE PMTS');
+  await v.mk(v.checking.id, -30000, '2027-03-04', 'online  pmts', true);
+  const c2 = await v.mk(v.acct.id, 30000, '2027-03-07', 'PAYMENT THANK YOU');
+  await svc.runMatching(v.userId);
+  assert.deepEqual(await v.links(d2.id), [['transfer', c2.id, 'auto:card_payment']]);
+});
+
+test('card payment round 10: the card\'s credit for a debit already linked as a card payment is never linked again', async () => {
+  const w = await payWorld('r10side');
+  const d0 = await w.mk(w.checking.id, -30000, '2027-02-05', 'ONLINE PAYMENT TO CARD 4242');
+  await svc.applyMatchAction(w.userId, d0.id, { action: 'card_payment', cardAccountId: w.acct.id });
+  const c = await w.mk(w.acct.id, 30000, '2027-02-06', 'PAYMENT THANK YOU');
+  const d1 = await w.mk(w.checking.id, -30000, '2027-02-07', 'ONLINE PAYMENT TO CARD 4242');
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(c.id), []);
+  assert.deepEqual(await w.links(d1.id), []);
+  assert.deepEqual(await w.links(d0.id), [['card_payment', w.acct.id, 'user']]);
+});
+
+test('card payment round 10: a learned debit dated inside the card\'s history is only suggested (main path)', async () => {
+  const w = await payWorld('r10m17');
+  await r10Twice(w, 'ONLINE PMTS'); // the card's history starts 2027-02-06
+  const inside = await w.mk(w.checking.id, -45000, '2027-02-20', 'ONLINE PMTS');
+  const before = await w.mk(w.checking.id, -46000, '2027-01-02', 'ONLINE PMTS');
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(inside.id), []);
+  assert.deepEqual((await w.state(inside.id)).map(x => x[0]), ['suggested']);
+  assert.deepEqual(await w.links(before.id), [['card_payment', w.acct.id, 'auto:card_payment']]);
+});
+
+test('card payment round 10: a hand card payment of a text stops the bank-to-bank auto link too; a hand Personal of it as well', async () => {
+  const w = await payWorld('r10bank');
+  const savings = await prisma.bankAccount.create({ data: { userId: w.userId, provider: 'ofx', providerAccountId: 'ofx:r10bank-sav', name: 'Savings', last4: '8888' } });
+  const d = await w.mk(w.checking.id, -30000, '2027-03-05', 'TRANSFER TO SAV 8888');
+  const c = await w.mk(savings.id, 30000, '2027-03-06', 'TRANSFER FROM CHK');
+  const hand = await w.mk(w.checking.id, -12000, '2027-02-20', 'TRANSFER TO SAV 8888');
+  await svc.applyMatchAction(w.userId, hand.id, { action: 'card_payment', cardAccountId: w.acct.id });
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(d.id), []);
+  assert.deepEqual(await w.links(c.id), []);
+  const v = await payWorld('r10bank2');
+  const sav2 = await prisma.bankAccount.create({ data: { userId: v.userId, provider: 'ofx', providerAccountId: 'ofx:r10bank2-sav', name: 'Savings', last4: '8888' } });
+  const d2 = await v.mk(v.checking.id, -30000, '2027-03-05', 'TRANSFER TO SAV 8888');
+  const c2 = await v.mk(sav2.id, 30000, '2027-03-06', 'TRANSFER FROM CHK');
+  await svc.runMatching(v.userId);
+  assert.deepEqual(await v.links(d2.id), [['transfer', c2.id, 'auto:transfer']], 'control');
+});
+
+test('card payment round 10: loadDebitLinks reads every hand and rule link of a debit, of any kind, and nothing else', async () => {
+  const w = await payWorld('r10load');
+  const savings = await prisma.bankAccount.create({ data: { userId: w.userId, provider: 'ofx', providerAccountId: 'ofx:r10load-sav', name: 'Savings', last4: '8888' } });
+  const toCard = await r10Hand(w, 'ONLINE PMTS', 10000, '2027-02-05', '2027-02-06', w.acct.id);
+  const cp = await w.mk(w.checking.id, -12000, '2027-02-20', 'ONLINE PMTS');
+  await svc.applyMatchAction(w.userId, cp.id, { action: 'card_payment', cardAccountId: w.acct.id });
+  const ds = await w.mk(w.checking.id, -13000, '2027-02-21', 'ONLINE TRANSFER');
+  const cs = await w.mk(savings.id, 13000, '2027-02-21', 'TRANSFER FROM CHK');
+  await svc.applyMatchAction(w.userId, ds.id, { action: 'transfer', partnerId: cs.id });
+  const mark = async (desc: string, kind: string, matchedBy: string, note: string | null = null, cents = -1400) => {
+    const t = await w.mk(w.checking.id, cents, '2027-02-22', desc);
+    await prisma.bankMatch.create({ data: { userId: w.userId, txnId: t.id, kind, refId: 0, amountCents: Math.abs(cents), matchedBy, note } });
+    return t;
+  };
+  const personal = await mark('ONLINE PMTS', 'personal', 'user');
+  const ruled = await mark('ONLINE PMTS', 'cost', 'rule:7');
+  const ignored = await mark('ONLINE PMTS', 'ignore', 'user');
+  await mark('ONLINE PMTS', 'personal', 'auto:precedent');
+  await mark('ONLINE PMTS', 'transfer', 'auto:card_payment');
+  await mark('ONLINE PMTS', 'ignore', 'user', 'duplicate');
+  await mark('ONLINE PMTS', 'ignore', 'dedupe', 'duplicate of #1');
+  await mark('ONLINE PMTS', 'personal', 'user', null, 1400); // a credit
+  const got = (await loadDebitLinks(w.userId)).map(l => [l.debitId, l.kind, l.toAccountId, l.creditDesc, l.byHand]);
+  assert.deepEqual(got, [
+    [toCard.d0.id, 'transfer', w.acct.id, 'PAYMENT THANK YOU', true],
+    [cp.id, 'card_payment', w.acct.id, '', true],
+    [ds.id, 'transfer', savings.id, 'TRANSFER FROM CHK', true],
+    [personal.id, 'personal', null, '', true],
+    [ruled.id, 'cost', null, '', false],
+    [ignored.id, 'ignore', null, '', true],
+  ]);
 });

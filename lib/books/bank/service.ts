@@ -24,9 +24,9 @@ import { pruneRequestLog, budgetAllows, syncRange, MIN_MANUAL_SYNC_GAP_MS, sched
 import { planIngest, postedCopies, pairCrossSource } from './dedupe.ts';
 import { transferRefusal } from './transferPair.ts';
 import { cardPaymentRefusal, cardPaymentAuto, cardAccountIdOf } from './cardPayments.ts';
-import { loadCardPaymentPicks, loadCardSideFlags } from './cardPaymentsLoad.ts';
+import { loadCardPaymentPicks, loadCardSideFlags, loadDebitLinks, type DebitLink } from './cardPaymentsLoad.ts';
 import { amazonPaymentPicks } from './amazonCharges.ts';
-import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, cardPaymentPicks, precedentPlan, type PastTransfer } from './autofix.ts';
+import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, cardPaymentPicks, cardStepOpen, cardStepRivals, precedentPlan, type PastTransfer } from './autofix.ts';
 import { groupMerchants } from './merchants.ts';
 import { loadCancelledCharges, returnOrderIds } from './cancelRefundLoad.ts';
 import { cancelRefundKind } from './cancelRefund.ts';
@@ -558,19 +558,16 @@ async function runMatchingInner(userId: number) {
       sug.delete(id); ruled.add(id); ruled.add(x.id);
     } catch (e) { console.error('[books] named-order fix failed on row', id, e instanceof Error ? e.message : 'error'); }
   }
+  // What the owner taught: every hand or rule link of a debit, of any kind, wherever it went (loadDebitLinks). Loaded once, when
+  // a step needs it; the links written below are auto links, which never count.
+  let debitLinksCache: DebitLink[] | null = null;
+  const debitLinks = async () => (debitLinksCache ??= await loadDebitLinks(userId));
   // A transfer pair that is unique both ways and known (a description names the other account, or the user linked such a transfer
   // before) links at once.
   try {
-    let past: PastTransfer[] | null = null;
-    const loadHistory = async (): Promise<PastTransfer[]> => {
-      if (past) return past;
-      const userLinks = await prisma.bankMatch.findMany({
-        where: { userId, kind: 'transfer', OR: [{ matchedBy: 'user' }, { matchedBy: { startsWith: 'rule:' } }], txn: { amountCents: { lt: 0 } } },
-        select: { refId: true, matchedBy: true, txn: { select: { id: true, bankAccountId: true, description: true } } },
-      });
-      const credits = new Map((await prisma.bankTransaction.findMany({ where: { userId, id: { in: userLinks.map(l => l.refId) } }, select: { id: true, bankAccountId: true, description: true } })).map(r => [r.id, r]));
-      return past = userLinks.flatMap(l => { const c = credits.get(l.refId); return c ? [{ debitAccountId: l.txn.bankAccountId, creditAccountId: c.bankAccountId, debitDesc: l.txn.description, creditDesc: c.description, byHand: l.matchedBy === 'user', debitId: l.txn.id }] : []; });
-    };
+    const loadHistory = async (): Promise<PastTransfer[]> => (await debitLinks()).map(l => ({
+      debitAccountId: l.debitAccountId, creditAccountId: l.toAccountId, debitDesc: l.debitDesc, creditDesc: l.creditDesc, byHand: l.byHand, debitId: l.debitId, kind: l.kind,
+    }));
     const pairs = uniqueTransferPairs(txns, accts as MatchAccount[]).filter(p => !ruled.has(p.aId) && !ruled.has(p.bId) && sug.get(p.aId)?.kind === 'transfer' && sug.get(p.bId)?.kind === 'transfer');
     if (pairs.length) {
       const history = await loadHistory();
@@ -597,15 +594,11 @@ async function runMatchingInner(userId: number) {
       ]);
       const cardName = new Map(cardRows.map(c => [c.id, c.name]));
       const names = new Map(nameRows.map(a => [a.id, [a.name, cardName.get(a.creditCardId!) ?? '']]));
-      const free = (id: number) => { const k = sug.get(id)?.kind; return k === undefined || k === 'transfer'; };
-      // Pending rows are never linked but are rivals: another payment of the amount may still be posting. A pending row whose
-      // posted row is already here is that row, not a rival.
-      const pendingRows = allTxnRows.filter(t => t.pending);
-      const postedHere = new Set(postedCopies(allTxnRows.filter(t => !t.pending).map(asCopy), pendingRows.map(asCopy)).values());
-      const pending: MatchTxn[] = pendingRows.filter(t => !postedHere.has(t.id)).map(t => ({ id: t.id, accountId: t.bankAccountId, postedDate: t.postedDate, amountCents: t.amountCents, description: t.description, matchStatus: t.matchStatus }));
+      const asRival = (t: (typeof allTxnRows)[number]) => ({ id: t.id, accountId: t.bankAccountId, postedDate: t.postedDate, amountCents: t.amountCents, description: t.description, matchStatus: t.matchStatus, pending: t.pending });
+      const pending = cardStepRivals(allTxnRows.map(asRival), linkedPending.map(asCopy), new Set(txns.map(t => t.id)));
       for (const p of cardPaymentPicks(openRows, accts as MatchAccount[], history, noRule, names, cardName, { pending, cardLastFours: plainLastFours })) {
         const a = hitTxn.get(p.aId), b = hitTxn.get(p.bId);
-        if (!a || !b || ruled.has(a.id) || ruled.has(b.id) || !free(a.id) || !free(b.id) || cardSideIds.has(a.id) || cardSideIds.has(b.id)) continue;
+        if (!a || !b || !cardStepOpen(p, ruled, sug, cardSideIds)) continue;
         const abs = Math.abs(a.amountCents);
         try {
           await writeLinks(a.id, userId, [{ txnId: a.id, kind: 'transfer', refId: b.id, amountCents: abs }, { txnId: b.id, kind: 'transfer', refId: a.id, amountCents: abs }], 'matched', undefined, 'auto:card_payment');
@@ -671,7 +664,7 @@ async function runMatchingInner(userId: number) {
   // before that card's history. Whether or not autoMatch is on.
   try {
     const cpRows = txns.filter(t => t.amountCents < 0 && !sug.has(t.id) && !noRule.has(t.id) && !ruled.has(t.id));
-    for (const [id, pick] of await loadCardPaymentPicks(userId, cpRows, plainLastFours)) {
+    for (const [id, pick] of await loadCardPaymentPicks(userId, cpRows, plainLastFours, cpRows.length ? await debitLinks() : [])) {
       const t = hitTxn.get(id);
       if (!t) continue;
       if (cardPaymentAuto(pick)) {

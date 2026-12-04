@@ -2,8 +2,41 @@
 import { prisma } from '../../db';
 import { suggestCardPayments, cardSideOfPayments, type CpRow, type CardPaymentPick, type CpLearned, type CpLinked } from './cardPayments.ts';
 
-/** `cardLastFours`: every number of each card by card id (a debit naming another card's is never that card's payment). */
-export async function loadCardPaymentPicks(userId: number, candidates: CpRow[], cardLastFours?: Map<number, Set<string>>): Promise<Map<number, CardPaymentPick>> {
+/**
+ * Every link of a bank debit (any account, amount below 0) made by hand (matchedBy "user") or by one of the owner's rules
+ * ("rule:<id>"), of every kind, with where it went: a transfer to its other row's account (and that row's text), a card payment
+ * to its card account (refId), anything else (Personal, a cost, an order, ignored...) to no account. Auto links ("auto:...") and
+ * ingest duplicates ("dedupe") never count, nor a row ignored as a duplicate of another (it went nowhere of its own). The one
+ * source of what the owner taught: transferAutoPicks, cardPaymentPicks and suggestCardPayments all read it.
+ */
+export type DebitLink = { debitId: number; debitAccountId: number; debitDesc: string; kind: string; toAccountId: number | null; creditDesc: string; byHand: boolean };
+export async function loadDebitLinks(userId: number): Promise<DebitLink[]> {
+  const links = await prisma.bankMatch.findMany({
+    where: { userId, OR: [{ matchedBy: 'user' }, { matchedBy: { startsWith: 'rule:' } }], txn: { amountCents: { lt: 0 } } },
+    select: { kind: true, refId: true, matchedBy: true, note: true, txn: { select: { id: true, bankAccountId: true, description: true } } },
+    orderBy: { id: 'asc' },
+  });
+  const partnerIds = [...new Set(links.filter(l => l.kind === 'transfer').map(l => l.refId))];
+  const partners = new Map((partnerIds.length ? await prisma.bankTransaction.findMany({ where: { userId, id: { in: partnerIds } }, select: { id: true, bankAccountId: true, description: true } }) : []).map(r => [r.id, r]));
+  const out: DebitLink[] = [];
+  for (const l of links) {
+    if (l.kind === 'ignore' && (l.note ?? '').startsWith('duplicate')) continue;
+    let toAccountId: number | null = null, creditDesc = '';
+    if (l.kind === 'transfer') {
+      const c = partners.get(l.refId);
+      if (!c) continue;
+      toAccountId = c.bankAccountId; creditDesc = c.description;
+    } else if (l.kind === 'card_payment') toAccountId = l.refId;
+    out.push({ debitId: l.txn.id, debitAccountId: l.txn.bankAccountId, debitDesc: l.txn.description, kind: l.kind, toAccountId, creditDesc, byHand: l.matchedBy === 'user' });
+  }
+  return out;
+}
+
+/**
+ * `cardLastFours`: every number of each card by card id (a debit naming another card's is never that card's payment).
+ * `links`: loadDebitLinks(userId), when the caller has it already.
+ */
+export async function loadCardPaymentPicks(userId: number, candidates: CpRow[], cardLastFours?: Map<number, Set<string>>, links?: DebitLink[]): Promise<Map<number, CardPaymentPick>> {
   if (!candidates.length) return new Map();
   const [accts, cards] = await Promise.all([
     prisma.bankAccount.findMany({ where: { userId }, select: { id: true, name: true, creditCardId: true, last4: true } }),
@@ -13,18 +46,8 @@ export async function loadCardPaymentPicks(userId: number, candidates: CpRow[], 
   if (!cardAccts.length) return new Map();
   const cardName = new Map(cards.map(c => [c.id, c.name]));
   const cardRows = await prisma.bankTransaction.findMany({ where: { userId, bankAccountId: { in: cardAccts.map(a => a.id) } }, select: { bankAccountId: true, postedDate: true, amountCents: true, pending: true, matchStatus: true } });
-  // What the user taught: a debit linked by hand (or by a rule) as a transfer to a credit on a card account. Only hand links
-  // teach an auto-accept (learnedRules).
-  const taught = await prisma.bankMatch.findMany({ where: { userId, kind: 'transfer', OR: [{ matchedBy: 'user' }, { matchedBy: { startsWith: 'rule:' } }] }, select: { txnId: true, refId: true, matchedBy: true } });
-  const ids = [...new Set(taught.flatMap(l => [l.txnId, l.refId]))];
-  const rows = ids.length ? await prisma.bankTransaction.findMany({ where: { userId, id: { in: ids } }, select: { id: true, amountCents: true, description: true, bankAccountId: true } }) : [];
-  const byId = new Map(rows.map(r => [r.id, r]));
-  const cardIds = new Set(cardAccts.map(a => a.id));
-  const learned: CpLearned[] = [];
-  for (const l of taught) {
-    const d = byId.get(l.txnId), c = byId.get(l.refId);
-    if (d && c && d.amountCents < 0 && c.amountCents > 0 && cardIds.has(c.bankAccountId) && !cardIds.has(d.bankAccountId)) learned.push({ description: d.description, cardAccountId: c.bankAccountId, accountId: d.bankAccountId, byHand: l.matchedBy === 'user', id: d.id });
-  }
+  // What the owner taught: every hand or rule link of a debit, of any kind, wherever it went (see suggestCardPayments).
+  const learned: CpLearned[] = (links ?? await loadDebitLinks(userId)).map(l => ({ description: l.debitDesc, cardAccountId: l.toAccountId, accountId: l.debitAccountId, byHand: l.byHand, id: l.debitId, kind: l.kind }));
   return suggestCardPayments({
     rows: candidates,
     accounts: accts.map(a => ({ id: a.id, creditCardId: a.creditCardId, last4: a.last4, names: [a.name, a.creditCardId != null ? cardName.get(a.creditCardId) ?? '' : ''] })),

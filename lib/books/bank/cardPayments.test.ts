@@ -73,6 +73,49 @@ test('learned but not before the card history: suggestion only', () => {
   assert.equal(run([pay(10, '2027-02-24', 'ONLINE PMT ACME')], { learned: [{ description: 'online pmt acme', cardAccountId: 2 }] }).get(10)!.suggestion.before, false);
 });
 
+test('round 10: a learned text dated inside the card history is never auto-accepted', () => {
+  const hand = (id: number, o: Partial<CpLearned> = {}): CpLearned => ({ description: 'ONLINE PMTS', cardAccountId: 2, accountId: 1, byHand: true, id, ...o });
+  const go = (date: string) => run([pay(10, date, 'ONLINE PMTS')], { learned: [hand(1), hand(2)] }).get(10)!;
+  assert.equal(cardPaymentAuto(go('2027-02-10')), true);
+  assert.equal(go('2027-03-02').learned, true);
+  assert.equal(go('2027-03-02').suggestion.before, false);
+  assert.equal(cardPaymentAuto(go('2027-03-02')), false);
+  assert.equal(cardPaymentAuto(go('2027-02-24')), false);
+});
+
+test('round 10: a hand link of the text anywhere else (card payment, bank account, rule) stops the auto-accept', () => {
+  const hand = (id: number, o: Partial<CpLearned> = {}): CpLearned => ({ description: 'ONLINE PMTS', cardAccountId: 2, accountId: 1, byHand: true, id, ...o });
+  const accts: CpAccount[] = [...accounts, { id: 4, creditCardId: null, names: ['Savings'] }];
+  const go = (learned: CpLearned[]) => suggestCardPayments({ rows: [pay(10, '2027-02-10', 'ONLINE PMTS')], accounts: accts, cardRows: cardRows('2027-03-01'), learned }).get(10);
+  assert.equal(cardPaymentAuto(go([hand(1), hand(2)])!), true);
+  for (const more of [
+    hand(3, { cardAccountId: 3 }), hand(3, { cardAccountId: 4 }), hand(3, { cardAccountId: 3, byHand: false }), hand(3, { cardAccountId: 4, byHand: false }),
+    hand(3, { cardAccountId: 3, kind: 'card_payment' }), hand(3, { cardAccountId: null, kind: 'personal' }), hand(3, { cardAccountId: null, kind: 'cost', byHand: false }),
+    hand(3, { cardAccountId: 3, accountId: 4 }), hand(3, { cardAccountId: null, kind: 'personal', accountId: 4 }),
+  ]) {
+    const q = go([hand(1), hand(2), more]);
+    assert.equal(q ? cardPaymentAuto(q) : false, false, JSON.stringify(more));
+  }
+  // a text hand-linked twice to a bank account and once to the card never auto-accepts
+  const r = go([hand(1, { cardAccountId: 4 }), hand(2, { cardAccountId: 4 }), hand(3)]);
+  assert.equal(r ? cardPaymentAuto(r) : false, false);
+  // learned to a bank account: not a card payment at all
+  assert.equal(go([hand(1, { cardAccountId: 4 }), hand(2, { cardAccountId: 4 })]), undefined);
+  // card payment links teach like transfers to the card
+  assert.equal(cardPaymentAuto(go([hand(1, { kind: 'card_payment' }), hand(2)])!), true);
+  // a digit outside 0-9 is never learned: at most a suggestion
+  const odd = suggestCardPayments({ rows: [pay(10, '2027-02-10', 'ONLINE PMTS ٥٥٥٥')], accounts, cardRows: cardRows('2027-03-01'), learned: [hand(1, { description: 'ONLINE PMTS ٥٥٥٥' }), hand(2, { description: 'ONLINE PMTS ٥٥٥٥' })] }).get(10);
+  assert.equal(odd ? cardPaymentAuto(odd) : false, false);
+  // format characters are dropped and fullwidth digits read as 0-9 (readable): the same text as the plain one, learned from it
+  // and refused by it
+  const at = (text: string, learned: CpLearned[]) => suggestCardPayments({ rows: [pay(10, '2027-02-10', text)], accounts: accts, cardRows: cardRows('2027-03-01'), learned }).get(10);
+  assert.equal(cardPaymentAuto(at('ONLINE \u200bPMTS\u2060', [hand(1), hand(2)])!), true);
+  const two = [hand(1, { description: 'ONLINE PMTS 4242' }), hand(2, { description: 'ONLINE PMTS 4242' })];
+  assert.equal(cardPaymentAuto(at('ONLINE PMTS ４２４２', two)!), true);
+  const wide = at('ONLINE PMTS 4242', [...two, hand(3, { description: 'ONLINE PMTS ４\u200b２４２', cardAccountId: 3, accountId: 4 })]);
+  assert.equal(wide ? cardPaymentAuto(wide) : false, false);
+});
+
 test('learned to two different cards: not learned (falls back to the words)', () => {
   const learned = [{ description: 'pmt acme', cardAccountId: 2 }, { description: 'PMT ACME 9', cardAccountId: 3 }];
   assert.equal(run([pay(10, '2027-02-10', 'PMT ACME')], { learned }).size, 0);
