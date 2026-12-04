@@ -149,15 +149,21 @@ test('card payments: the debit names the card by a pay word and a word no other 
   assert.deepEqual(cpPick([d, c]), [[1, 2]]);
   // the card's word without a pay word could be a purchase
   assert.deepEqual(cpPick([{ ...d, description: 'TO ZEPHYR CARD' }, c]), []);
-  // last four, on either side
-  assert.deepEqual(cpPick([{ ...d, description: 'TO CARD 4444' }, c]), [[1, 2]]);
+  // last four, on either side; on the debit with a pay or transfer word
+  for (const text of ['CARD PMT 4444', 'TRANSFER TO CARD 4444'])
+    assert.deepEqual(cpPick([{ ...d, description: text }, c]), [[1, 2]], text);
+  for (const text of ['TO CARD 4444', 'CORNER DRUG 4444 ANYTOWN', 'ONLINE PMT CONF #4444'])
+    assert.deepEqual(cpPick([{ ...d, description: text }, c]), [], text);
   assert.deepEqual(cpPick([{ ...d, description: 'ONLINE PMT' }, { ...c, description: 'PAYMENT FROM 2222' }]), [[1, 2]]);
   // the card naming the bank vouches only for a debit that says payment and is not a person-to-person one
   for (const text of ['TO CARD', 'ZELLE PAYMENT TO FRIEND'])
     assert.deepEqual(cpPick([{ ...d, description: text }, { ...c, description: 'PAYMENT FROM CHK 2222' }]), [], text);
-  // the same in the transfer step, where the pair is unique
-  const step1 = (dd: string) => { const t = [{ ...d, description: dd }, { ...c, description: 'PAYMENT FROM CHK 2222' }]; return transferAutoPicks(uniqueTransferPairs(t, cpAccounts), t, cpAccounts, [], new Set()).length; };
-  assert.deepEqual([step1('ONLINE PMT'), step1('TO CARD'), step1('ZELLE PAYMENT TO FRIEND')], [1, 0, 0]);
+  // the transfer step, where the pair is unique, leaves every payment to a card to this one
+  const step1 = (dd: string, cd = 'PAYMENT FROM CHK 2222') => { const t = [{ ...d, description: dd }, { ...c, description: cd }]; return transferAutoPicks(uniqueTransferPairs(t, cpAccounts), t, cpAccounts, [], new Set()).length; };
+  assert.deepEqual([step1('ONLINE PMT'), step1('TO CARD'), step1('ZELLE PAYMENT TO FRIEND'), step1('CARD PMT 4444', 'PAYMENT')], [0, 0, 0, 0]);
+  // a card credit that is not a payment (a return) never links, whatever the debit says
+  assert.equal(step1('CARD PMT 4444', 'CORNER SHOP RETURN'), 0);
+  assert.deepEqual(cpPick([{ ...d, description: 'CARD PMT 4444' }, { ...c, description: 'CORNER SHOP RETURN' }]), []);
   // a store card named after a shop: a purchase there is not its payment, and neither is an unnamed payment
   const buy = tx({ id: 3, accountId: 2, amountCents: -6420, postedDate: '2027-03-01', description: 'ORBIT.COM*AB1CD2 ORBIT.COM/BILL' });
   const real = tx({ id: 4, accountId: 3, amountCents: -6420, postedDate: '2027-03-02', description: 'SYNCB ONLINE PMT' });
@@ -208,8 +214,15 @@ test('card payments: a number that reads as the date is not a last four', () => 
   const c = tx({ id: 2, accountId: 9, amountCents: 2500, postedDate: '2027-03-04', description: 'PAYMENT THANK YOU' });
   assert.deepEqual(pick([buy, c]), []);
   assert.deepEqual(transferAutoPicks(uniqueTransferPairs([buy, c], acc), [buy, c], acc, [], new Set()), []);
+  // a purchase can post weeks after its printed date, and even a pay word does not make the date a last four
+  for (const [text, day] of [['CHECKCARD 0225 CORNER SHOP', '2027-03-03'], ['POS PURCHASE 0225 HOTEL', '2027-03-20'], ['ONLINE PMT 0225', '2027-03-20'], ['CARD PMT 0302', '2027-03-01']] as const) {
+    const a2: MatchAccount[] = [acc[0], { id: 9, last4: text.match(/\d{4}/)![0], creditCardId: 19 }];
+    const t = [{ ...buy, description: text, postedDate: day }, { ...c, postedDate: day }];
+    assert.deepEqual(cardPaymentPicks(t, a2, [], new Set(), new Map()), [], text);
+  }
   // the same number well away from the date is the account
-  assert.deepEqual(pick([{ ...buy, description: 'TO CARD 0302', postedDate: '2027-06-20' }, { ...c, postedDate: '2027-06-21' }]), [[1, 2]]);
+  assert.deepEqual(pick([{ ...buy, description: 'CARD PMT 0302', postedDate: '2027-06-20' }, { ...c, postedDate: '2027-06-21' }]), [[1, 2]]);
+  assert.deepEqual(pick([{ ...buy, description: 'CARD PMT 0302', postedDate: '2027-04-02' }, { ...c, postedDate: '2027-04-03' }]), [[1, 2]]);
   // the row's year
   assert.deepEqual(pick([{ ...buy, description: 'CARD PMT 2027' }, { ...c, accountId: 10 }]), []);
 });
@@ -219,13 +232,16 @@ test('card payments: person-to-person, wallet and loan debits never link by card
   assert.equal(notCardPayment('CASH APP*FRIEND'), true);
   assert.equal(notCardPayment('ZEPHYR AUTO LOAN PMT'), true);
   assert.equal(notCardPayment('ZEPHYR EPAYMENT'), false);
+  for (const text of ['ZEPHYR LN PMT', 'ZEPHYR LENDING PMT', 'ZEPHYR FINANCE PAYMENT', 'ZEPHYR INS PREM PMT', 'GOLD COAST INSURANCE PMT'])
+    assert.equal(notCardPayment(text), true, text);
   const c = tx({ id: 2, accountId: 4, amountCents: 30000, postedDate: '2027-03-03', description: 'PAYMENT THANK YOU' });
-  for (const text of ['ZEPHYR AUTO LOAN PMT', 'VENMO PAYMENT ZEPHYR 1029384756', 'ZEPHYR MORTGAGE PAYMENT', 'ZELLE PAYMENT 4444'])
+  for (const text of ['ZEPHYR AUTO LOAN PMT', 'VENMO PAYMENT ZEPHYR 1029384756', 'ZEPHYR MORTGAGE PAYMENT', 'ZELLE PAYMENT 4444',
+    'ZEPHYR LN PMT 4444', 'ZEPHYR LENDING PMT', 'ZEPHYR FINANCE PAYMENT', 'ZEPHYR INSURANCE PMT', 'ZEPHYR INS PREM PMT'])
     assert.deepEqual(cpPick([tx({ id: 1, accountId: 2, amountCents: -30000, postedDate: '2027-03-02', description: text }), c]), [], text);
   // nor in the transfer step
   const z = [tx({ id: 3, accountId: 2, amountCents: -30000, postedDate: '2027-03-02', description: 'ZELLE PAYMENT 4444' }), c];
   assert.deepEqual(transferAutoPicks(uniqueTransferPairs(z, cpAccounts), z, cpAccounts, [], new Set()), []);
-  assert.equal(transferAutoPicks(uniqueTransferPairs([{ ...z[0], description: 'CARD PMT 4444' }, c], cpAccounts), [{ ...z[0], description: 'CARD PMT 4444' }, c], cpAccounts, [], new Set()).length, 1);
+  assert.deepEqual(cpPick([{ ...z[0], description: 'CARD PMT 4444' }, c]), [[3, 2]]);
 });
 
 test('card payments: credit text matching a past link says nothing about the debit', () => {
@@ -238,13 +254,30 @@ test('card payments: credit text matching a past link says nothing about the deb
   assert.deepEqual(cpPick([loan, c], past), []);
   // nor in the transfer step, where the pair is unique
   assert.deepEqual(transferAutoPicks(uniqueTransferPairs([loan, c], cpAccounts), [loan, c], cpAccounts, past, new Set()), []);
-  // the debit text the user linked still counts there
+  // the debit text the user linked still counts
   const same = { ...loan, description: 'ONLINE PMT ZEPHYR' };
-  assert.equal(transferAutoPicks(uniqueTransferPairs([same, c], cpAccounts), [same, c], cpAccounts, past, new Set()).length, 1);
+  assert.deepEqual(cpPick([same, c], past), [[1, 3]]);
   // between two bank accounts the credit text still counts
   const bank: PastTransfer[] = [{ debitAccountId: 2, creditAccountId: 3, debitDesc: 'X', creditDesc: 'DEPOSIT FROM CHK' }];
   const d2 = tx({ id: 4, accountId: 2, amountCents: -1500, postedDate: '2027-03-01', description: 'ONLINE XFER' }), c2 = tx({ id: 5, accountId: 3, amountCents: 1500, postedDate: '2027-03-01', description: 'DEPOSIT FROM CHK' });
   assert.equal(transferAutoPicks(uniqueTransferPairs([d2, c2], cpAccounts), [d2, c2], cpAccounts, bank, new Set()).length, 1);
+  // but text with no letters left (only numbers) says nothing, either side
+  const numOnly: PastTransfer[] = [{ debitAccountId: 2, creditAccountId: 3, debitDesc: '#120394', creditDesc: '#77' }];
+  const d3 = { ...d2, description: '0001' }, c3 = { ...c2, description: '5521' };
+  assert.equal(transferAutoPicks(uniqueTransferPairs([d3, c3], cpAccounts), [d3, c3], cpAccounts, numOnly, new Set()).length, 0);
+  // a store or reference number is not the other account's last four
+  const d4 = { ...d2, description: 'TRANSFER REF #3333' };
+  assert.equal(transferAutoPicks(uniqueTransferPairs([d4, c2], cpAccounts), [d4, c2], cpAccounts, [], new Set()).length, 0);
+  assert.equal(transferAutoPicks(uniqueTransferPairs([{ ...d4, description: 'TRANSFER TO 3333' }, c2], cpAccounts), [{ ...d4, description: 'TRANSFER TO 3333' }, c2], cpAccounts, [], new Set()).length, 1);
+});
+
+test('card payments: a card name word must come with the rest of that card\'s name', () => {
+  // "gold" is only card 16's, but a gym called Gold Coast is not card 16
+  const c6 = tx({ id: 2, accountId: 6, amountCents: 4000, postedDate: '2027-03-03', description: 'PAYMENT THANK YOU' });
+  const c7 = { ...c6, accountId: 7 };
+  for (const [text, c] of [['GOLD COAST GYM PMT', c6], ['PLATINUM FITNESS ONLINE PMT', c7]] as const)
+    assert.deepEqual(cpPick([tx({ id: 1, accountId: 2, amountCents: -4000, postedDate: '2027-03-02', description: text }), c]), [], text);
+  assert.deepEqual(cpPick([tx({ id: 1, accountId: 2, amountCents: -4000, postedDate: '2027-03-02', description: 'NIMBUS PLATINUM ONLINE PMT' }), c7]), [[1, 2]]);
 });
 
 // ---- Personal by precedent ----
