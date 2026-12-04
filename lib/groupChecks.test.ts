@@ -155,7 +155,7 @@ test('groupFindings puts problems first and keeps keys unique', () => {
   }));
   assert.equal(all[0].severity, 'problem');
   assert.equal(new Set(all.map(f => f.key)).size, all.length);
-  assert.ok(all.every(f => f.kind === 'group_check'));
+  assert.ok(all.every(f => (f.kind as string) === 'group_check'));
 });
 test('the push note tells each finding once and again only when its figures change', () => {
   const fs = paidFindings([{ orderId: 7, trackerCents: 100, groupCents: 200, diffCents: 100, payments: [{ group: 'bg', paidDay: '2026-11-01', cents: 200 }] }]);
