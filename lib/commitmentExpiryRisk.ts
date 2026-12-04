@@ -4,13 +4,17 @@
 // Every group shows an expiry on its commitments or reservations. A commitment is at risk when units are still needed
 // and the deadline is inside the window (default 3 days) or already past while the row is still open.
 //
-// Units still needed = committed - max(fulfilled, units on linked orders that already have tracking). The groups
-// count `fulfilled` as a SUBSET of the units on linked orders (a link stays after the group counts it received), so
-// the two are never added. A linked order with tracking only counts when its stored delivery ETA is not after the
+// Units still needed = committed - covered. BuyingGroup: covered = max(fulfilled, units on linked orders that already
+// have tracking): the group counts `fulfilled` as a SUBSET of the units on linked orders (a link stays after the group
+// counts it received), so the two are never added. BigSky: `fulfilled` is scans, and a scan that matched a tracker
+// order is already that order's units, so covered = fulfilled + covering units on linked orders no scan filled
+// (plannedUnits, as app/api/bigsky/commitments/route.ts). A linked order with tracking only counts when its stored delivery ETA is not after the
 // deadline; one that is stored as arriving late leaves its units uncovered, with the cause "shipped, may arrive late".
 //
 // A past deadline only flags while it is at most the window (N days) past: older rows are stale data (BigSky never
 // closes an UNFULFILLED commitment), not something still actionable.
+
+import { plannedUnits } from './bigskyCommitments.ts';
 
 export type RiskGroup = 'buyinggroup' | 'bigsky' | 'bfmr';
 export type RiskCause = 'not_ordered' | 'ordered_not_shipped' | 'shipped_late' | 'tracking_not_submitted';
@@ -36,6 +40,8 @@ export type RiskLinkedOrder = {
   hasTracking: boolean;
   /** The merchant's stored expected delivery (end of the range), when we have one. */
   etaEnd?: Date | null;
+  /** The carrier says every tracking number on the order is delivered: it covers whatever its merchant ETA says. */
+  delivered?: boolean;
 };
 
 export type RiskInput = {
@@ -55,6 +61,8 @@ export type RiskInput = {
   linked: RiskLinkedOrder[];
   /** The units are already ordered even with no linked order (BFMR purchased or an order id): never "not ordered yet". */
   ordered?: boolean;
+  /** BigSky: ids of the orders a scan already filled for this commitment (their units are inside `fulfilled`). */
+  filledOrderIds?: ReadonlySet<number>;
   /** False for a BFMR tracking deadline: tracking on the order does not meet it until BFMR has it. */
   trackedCounts?: boolean;
 };
@@ -129,16 +137,23 @@ export function commitmentRisk(it: RiskInput, now: Date, windowDays: number = DE
   if (daysLeft > windowDays || daysLeft < -windowDays) return null;
 
   const trackedCounts = it.trackedCounts !== false;
-  const onTime = (l: RiskLinkedOrder) => !l.etaEnd || deadlineDay(l.etaEnd) <= day;
-  const covering = trackedCounts ? it.linked.filter(l => l.hasTracking && onTime(l)).reduce((s, l) => s + l.units, 0) : 0;
-  const needed = it.committed - Math.max(it.fulfilled, covering);
+  const onTime = (l: RiskLinkedOrder) => l.delivered || !l.etaEnd || deadlineDay(l.etaEnd) <= day;
+  const sky = it.group === 'bigsky';
+  const filled = it.filledOrderIds ?? new Set<number>();
+  // BigSky: orders a scan filled are inside `fulfilled`, so only the others add to it.
+  const live = sky ? it.linked.filter(l => !filled.has(l.orderId)) : it.linked;
+  const sum = (ls: readonly RiskLinkedOrder[]) => ls.reduce((s, l) => s + l.units, 0);
+  const coveringLinks = trackedCounts ? it.linked.filter(l => l.hasTracking && onTime(l)) : [];
+  const units = (ls: readonly RiskLinkedOrder[]) => (sky ? plannedUnits(ls.map(l => ({ orderId: l.orderId, quantity: l.units })), filled) : sum(ls));
+  const covered = sky ? it.fulfilled + units(coveringLinks) : Math.max(it.fulfilled, units(coveringLinks));
+  const needed = it.committed - Math.min(covered, it.committed);
   if (needed <= 0) return null;
 
-  const linkedUnits = it.ordered ? it.committed : it.linked.reduce((s, l) => s + l.units, 0);
-  const untracked = it.linked.filter(l => !l.hasTracking).reduce((s, l) => s + l.units, 0);
-  const late = it.linked.filter(l => l.hasTracking && !onTime(l)).reduce((s, l) => s + l.units, 0);
+  const orderedUnits = sky ? it.fulfilled + units(it.linked) : Math.max(it.fulfilled, units(it.linked));
+  const untracked = sum(live.filter(l => !l.hasTracking));
+  const late = sum(live.filter(l => l.hasTracking && !onTime(l)));
   let cause: RiskCause;
-  if (it.committed - Math.max(it.fulfilled, linkedUnits) > 0) cause = 'not_ordered';
+  if (!it.ordered && it.committed - orderedUnits > 0) cause = 'not_ordered';
   else if (untracked > 0) cause = 'ordered_not_shipped';
   else if (late > 0 && trackedCounts) cause = 'shipped_late';
   else cause = 'tracking_not_submitted';
@@ -161,8 +176,10 @@ export type BfmrRiskRow = {
   label: string;
   status: string;
   qty: number;
-  /** BFMR has a tracking number for it (own field or a shipment we submitted). */
+  /** BFMR has a tracking number on the reservation row itself: nothing is outstanding. */
   trackingSubmitted: boolean;
+  /** Units already covered by shipments we submitted to BFMR (sum of their quantities). */
+  submittedQty?: number;
   /** BFMR's own order id for the reservation (set once it is purchased). */
   bfmrOrderId?: string | null;
   trackingDeadline: Date | null;
@@ -175,8 +192,9 @@ export type BfmrRiskRow = {
  * order deadline). Linked but BFMR has no tracking yet: the tracking deadline. Otherwise nothing is outstanding.
  */
 export function bfmrRiskInput(r: BfmrRiskRow): RiskInput | null {
-  const base = { group: 'bfmr' as const, id: r.id, label: r.label, status: r.status, committed: r.qty, fulfilled: 0 };
-  if (r.trackingSubmitted) return null;
+  const remaining = r.qty - Math.max(0, r.submittedQty ?? 0);
+  if (r.trackingSubmitted || remaining <= 0) return null;
+  const base = { group: 'bfmr' as const, id: r.id, label: r.label, status: r.status, committed: remaining, fulfilled: 0 };
   const ordered = lower(r.status) === 'purchased' || !!r.bfmrOrderId?.trim();
   if (r.linked.length === 0 && ordered) {
     return r.trackingDeadline ? { ...base, deadline: r.trackingDeadline, deadlineKind: 'tracking', linked: [], trackedCounts: false, ordered: true } : null;
@@ -187,7 +205,7 @@ export function bfmrRiskInput(r: BfmrRiskRow): RiskInput | null {
     return null;
   }
   if (!r.trackingDeadline) return null;
-  return { ...base, deadline: r.trackingDeadline, deadlineKind: 'tracking', linked: r.linked, trackedCounts: false };
+  return { ...base, deadline: r.trackingDeadline, deadlineKind: 'tracking', linked: r.linked, trackedCounts: false, ordered };
 }
 
 const GROUP_LABEL: Record<RiskGroup, string> = { buyinggroup: 'BuyingGroup', bigsky: 'BigSky', bfmr: 'BFMR' };

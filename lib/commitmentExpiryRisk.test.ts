@@ -224,3 +224,57 @@ test('push message: order lines stay, risk lines only while they fit in 1024 cha
   // Few risks: no tail.
   assert.equal(riskPushLinesFitting(many.slice(0, 2), 5, 1024, 0).length, 2);
 });
+
+test('BigSky: scans that matched no order plus an on-time linked order cover the commitment', () => {
+  const c = sky({ committed: 10, fulfilled: 5, deadline: day('2026-12-06'), linked: [link(30, 5, true, '2026-12-05T00:00:00Z')], filledOrderIds: new Set() });
+  assert.equal(commitmentRisk(c, NOW), null);
+});
+
+test('BigSky: an order a scan already filled is inside fulfilled and not added again', () => {
+  const c = sky({ committed: 10, fulfilled: 5, linked: [link(30, 5, true)], filledOrderIds: new Set([30]) });
+  const r = commitmentRisk(c, NOW)!;
+  assert.equal(r.unitsNeeded, 5);
+  assert.equal(r.cause, 'not_ordered');
+});
+
+test('BigSky: linked orders cannot cover more than committed, and an untracked one is only ordered', () => {
+  assert.equal(commitmentRisk(sky({ committed: 4, fulfilled: 3, linked: [link(30, 5, true)] }), NOW), null);
+  const r = commitmentRisk(sky({ committed: 10, fulfilled: 5, linked: [link(30, 5, false)] }), NOW)!;
+  assert.equal(r.cause, 'ordered_not_shipped');
+  assert.equal(r.unitsNeeded, 5);
+});
+
+test('BuyingGroup: the subset model is unchanged (max, not a sum)', () => {
+  // 10 committed, 5 fulfilled, one tracked linked order of 5 units that includes the fulfilled ones: 5 still needed.
+  const r = commitmentRisk(bg({ committed: 10, fulfilled: 5, linked: [link(30, 5, true)] }), NOW)!;
+  assert.equal(r.unitsNeeded, 5);
+  assert.equal(r.cause, 'not_ordered');
+});
+
+test('a carrier-delivered order covers whatever its merchant ETA says', () => {
+  const late = { ...link(30, 4, true, '2026-12-20T00:00:00Z'), delivered: true };
+  assert.equal(commitmentRisk(bg({ linked: [late] }), NOW), null);
+  assert.equal(commitmentRisk(bg({ linked: [{ ...late, delivered: false }] }), NOW)!.cause, 'shipped_late');
+});
+
+test('BFMR: a shipment submitted for part of the quantity leaves the rest flagged', () => {
+  const row = { id: 1, label: 'Item', status: 'reserved', qty: 3, trackingSubmitted: false, submittedQty: 1, trackingDeadline: day('2026-12-05'), orderDeadline: day('2026-12-05'), linked: [] };
+  const r = commitmentRisk(bfmrRiskInput(row)!, NOW)!;
+  assert.equal(r.unitsNeeded, 2);
+  assert.equal(bfmrRiskInput({ ...row, submittedQty: 3 }), null);
+  assert.equal(bfmrRiskInput({ ...row, trackingSubmitted: true }), null);
+});
+
+test('BFMR: the linked-order branch carries ordered through', () => {
+  const row = { id: 1, label: 'Item', status: 'purchased', qty: 3, trackingSubmitted: false, trackingDeadline: day('2026-12-05'), orderDeadline: null, linked: [link(40, 1, true)] };
+  assert.equal(bfmrRiskInput(row)!.ordered, true);
+  const r = commitmentRisk(bfmrRiskInput(row)!, NOW)!;
+  assert.equal(r.cause, 'tracking_not_submitted');
+  assert.equal(bfmrRiskInput({ ...row, status: 'reserved' })!.ordered, false);
+});
+
+test('window of 0 days flags only items due today, nothing past', () => {
+  assert.ok(commitmentRisk(bg({ deadline: day('2026-12-04') }), NOW, 0));
+  assert.equal(commitmentRisk(bg({ deadline: day('2026-12-05') }), NOW, 0), null);
+  assert.equal(commitmentRisk(bg({ deadline: day('2026-12-03') }), NOW, 0), null);
+});
