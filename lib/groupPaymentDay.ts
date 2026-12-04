@@ -62,14 +62,14 @@ export const addDays = (day: string, n: number): string => new Date(Date.parse(`
  * The package a paid reservation's amount_paid belongs to: same paid day, tracking number and amount. null without a positive
  * amount_paid or a tracking number (the item then counts alone).
  */
-function bfmrBoxKey(r: BfmrPaidRes): string | null {
+export function bfmrBoxKey(r: BfmrPaidRes): string | null {
   if (r.amountPaid == null || !(r.amountPaid > 0)) return null;
   const box = String(r.box ?? '').trim().toUpperCase();
   return box ? JSON.stringify([r.day, box, Math.round(r.amountPaid * 100)]) : null;
 }
 
 /** The orders of each package whose one payment is split between several orders (bfmrPaidCents' grouping), ids ascending, with the package's payment in cents. */
-export function bfmrSharedBoxTotals(rs: BfmrPaidRes[]): { orders: number[]; cents: number }[] {
+export function bfmrSharedBoxTotals(rs: BfmrPaidRes[]): { orders: number[]; cents: number; key: string }[] {
   const boxes = new Map<string, { cents: number; orders: Set<number> }>();
   for (const r of rs) {
     const k = bfmrBoxKey(r);
@@ -77,7 +77,7 @@ export function bfmrSharedBoxTotals(rs: BfmrPaidRes[]): { orders: number[]; cent
     const b = boxes.get(k) ?? boxes.set(k, { cents: Math.round(r.amountPaid! * 100), orders: new Set() }).get(k)!;
     for (const l of r.links) b.orders.add(l.orderId);
   }
-  return [...boxes.values()].filter(b => b.orders.size > 1).map(b => ({ orders: [...b.orders].sort((a, c) => a - c), cents: b.cents }));
+  return [...boxes].filter(([, b]) => b.orders.size > 1).map(([key, b]) => ({ orders: [...b.orders].sort((a, c) => a - c), cents: b.cents, key }));
 }
 
 /** The orders of each package whose one payment is split between several orders, ids ascending. */

@@ -279,7 +279,7 @@ test('an email after a package was raised from the reservations puts each order 
   assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 0, 'a second run changes nothing');
 });
 
-test('an email that does not cover the package or add up to its payment never lowers a price', async () => {
+test('an email that does not cover the package: the orders without one split what is left, so the package adds up to its payment', async () => {
   const w = await world('z');
   const prices = [578, 2346, 1164];
   const os: { id: number }[] = [];
@@ -287,6 +287,33 @@ test('an email that does not cover the package or add up to its payment never lo
   for (const [i, o] of os.entries()) await paidRes(w, o.id, { amountPaid: 4118, totalPayout: prices[i], weight: prices[i], box: '1ZBOX-Z', day: NOW_DAY });
   assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 3);
   await w.pay('PAY-Z', [[os[0].id, 58226], [os[1].id, 236320]]); // the third order is not named
-  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 1);
-  assert.deepEqual((await Promise.all(os.map(o => get(o.id)))).map(g => g.salePrice), [582.26, 2363.21, 1172.55]);
+  assert.equal(await applyBfmrRecordPrices({ orderIds: [os[2].id] }), 1, 'saved alone it reads the same emails as a sync');
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 2);
+  const got = (await Promise.all(os.map(o => get(o.id)))).map(g => g.salePrice);
+  assert.deepEqual(got, [582.26, 2363.2, 1172.54]);
+  assert.equal(got.reduce((a, g) => a + Math.round(g! * 100), 0), 411800);
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 0, 'a second run changes nothing');
+});
+
+test('an email that adds up to the package but pays one order less keeps that order at its price (the short payment stays visible)', async () => {
+  const w = await world('s');
+  const a = await w.paid(50), b = await w.paid(50);
+  await paidRes(w, a.id, { amountPaid: 98, totalPayout: 50, weight: 50, box: '1ZBOX-S', day: NOW_DAY });
+  await paidRes(w, b.id, { amountPaid: 98, totalPayout: 50, weight: 50, box: '1ZBOX-S', day: NOW_DAY });
+  await w.pay('PAY-S', [[a.id, 4800], [b.id, 5000]]);
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 0);
+  assert.equal(await applyBfmrRecordPrices({ orderIds: [a.id] }), 0);
+  assert.deepEqual([(await get(a.id)).salePrice, (await get(b.id)).salePrice], [50, 50]);
+});
+
+test('an order with a second package without an email is not adjusted by the first package email', async () => {
+  const w = await world('p');
+  const a = await w.paid(1000), b = await w.paid(100);
+  await paidRes(w, a.id, { amountPaid: 600, totalPayout: 600, weight: 600, box: '1ZBOX-P1', day: NOW_DAY });
+  await paidRes(w, b.id, { amountPaid: 600, totalPayout: 100, weight: 100, box: '1ZBOX-P1', day: NOW_DAY });
+  await paidRes(w, a.id, { amountPaid: 400, totalPayout: 400, weight: 400, box: '1ZBOX-P2', day: NOW_DAY });
+  await w.pay('PAY-P', [[a.id, 60000], [b.id, 10000]]); // names only the first package's share for a
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 0);
+  assert.equal(await applyBfmrRecordPrices({ orderIds: [a.id] }), 0);
+  assert.deepEqual([(await get(a.id)).salePrice, (await get(b.id)).salePrice], [1000, 100]);
 });
