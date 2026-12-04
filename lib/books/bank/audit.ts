@@ -12,13 +12,13 @@ import { findUncharged } from './uncharged.ts';
 export type AuditKind =
   | 'integrity' | 'cancelled_charged' | 'overcharged' | 'cross_card' | 'hidden_fit' | 'cross_card_fit' | 'split_charge'
   | 'refund_unlinked' | 'uncharged_imported' | 'no_ledger' | 'unexplained';
-export type Severity = 'problem' | 'check';
+export type Severity = 'problem' | 'check' | 'info';
 
 export type AuditTxn = { id: number; accountId: number; postedDate: string; amountCents: number; description: string; matchStatus: string; pending: boolean };
 export type AuditLink = { txnId: number; kind: string; refId: number; amountCents: number; matchedBy?: string | null };
 export type AuditAccount = { id: number; name: string; last4: string | null; creditCardId: number | null; ledgerAccountId: number | null; hidden: boolean };
 export type AuditOrder = MatchOrder & { /** Kept out of the books by a rule (e.g. a Darkbloom purchase): never suggested a charge. */ ignoredByRule?: boolean; /** Units on the order (sum of its group lines); 0 when it has none. */ units: number; item?: string | null };
-export type AuditReturn = { id: number; orderId: number; status: string; refundCents: number };
+export type AuditReturn = { id: number; orderId: number; status: string; refundCents: number; /** Day the refund posted (YYYY-MM-DD), when stored. */ refundedDay?: string | null };
 
 export type AuditInput = {
   txns: AuditTxn[]; links: AuditLink[]; accounts: AuditAccount[]; orders: AuditOrder[]; returns: AuditReturn[];
@@ -351,6 +351,14 @@ export function auditLinks(inp: AuditInput): Finding[] {
     if (r.status !== 'refunded' || r.refundCents <= 0 || (refundedBy.get(r.id) ?? 0) > 0) continue;
     const o = orderById.get(r.orderId);
     if (!o || creditCovered.has(o.id)) continue;
+    // A refund that posted before the card's bank history starts cannot have been imported: informational, not a miss.
+    const start = o.cardId != null ? inp.feedStart.get(o.cardId) : null;
+    const refundDay = r.refundedDay ?? dayOf(o);
+    if (start && refundDay < start) {
+      add({ kind: 'refund_unlinked', code: 'return_before_history', severity: 'info', orderIds: [o.id], returnIds: [r.id],
+        reason: `The return on ${tag(o)}: refunded ${r.refundedDay ? r.refundedDay : `about ${refundDay} (the refund date is not stored, so the order date is used)`}, before this card's bank history starts (${start}). Upload an older statement (Books > Bank > import OFX/QFX) to link it, or dismiss.` });
+      continue;
+    }
     add({ kind: 'refund_unlinked', code: 'return_no_link', severity: 'check', orderIds: [o.id], returnIds: [r.id], reason: `The return on ${tag(o)} is marked refunded but no bank credit is linked to it.` });
   }
 
