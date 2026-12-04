@@ -72,6 +72,13 @@ test('a misread layout keeps nothing: unsigned and unread-card rows are counted 
   assert.deepEqual(parseAmazonPayments(t, NOW), { rows: [], reason: 'layout', skipped: 3, unsigned: 0, unreadCard: 0 });
 });
 
+test('unsigned amount line before the card line: a misread layout, reason layout, unsigned 0, rows counted in skipped', () => {
+  const t = 'November 20, 2026\n$40.00\nVisa ending in 1111\nOrder #111-0000000-0000001\n';
+  const p = parseAmazonPayments(t, NOW);
+  assert.deepEqual([p.rows.length, p.reason, p.unsigned, p.unreadCard], [0, 'layout', 0, 0]);
+  assert.ok(p.skipped >= 1);
+});
+
 test('a day whose card line is not a card marker ("Mastercard 2222"): its order is counted in unreadCard, not lost', () => {
   const p = parseAmazonPayments('November 20, 2026\nVisa ending in 1111\n-$40.00\nOrder #111-0000000-0000001\nNovember 19, 2026\nMastercard 2222\n-$25.00\nOrder #111-0000000-0000002\n', NOW);
   assert.deepEqual(p.rows.map(r => r.orderNumber), ['111-0000000-0000001']);
