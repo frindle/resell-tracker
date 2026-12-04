@@ -136,3 +136,30 @@ test('a pasted page reports unsigned and unread-card rows, with rows stored and 
   assert.deepEqual(await recordPaymentsPage(userId, good + unsigned + unread, now), { rows: 1, added: 1, skipped: 0, unsigned: 1, unreadCard: 1, reason: null });
   assert.deepEqual(await recordPaymentsPage(userId, unsigned + unread, now), { rows: 0, added: 0, skipped: 0, unsigned: 1, unreadCard: 1, reason: 'no-rows' });
 });
+
+test('a misread layout passes reason layout and skipped through the capture, with unsigned 0', async () => {
+  const userId = (await prisma.user.create({ data: { name: 'amzpay-layout' } })).id;
+  const now = new Date('2026-12-01T12:00:00Z');
+  const r = await recordPaymentsPage(userId, 'November 20, 2026\n$40.00\nVisa ending in 1111\nOrder #111-0000000-0000051\n', now);
+  assert.deepEqual([r.rows, r.added, r.unsigned, r.reason], [0, 0, 0, 'layout']);
+  assert.ok(r.skipped >= 1);
+});
+
+test('an order with a card linked in full by hand: a spare same-amount charge gives an open bank row no auto link', async () => {
+  const userId = (await prisma.user.create({ data: { name: 'amzpay-open-filter' } })).id;
+  const card = await prisma.creditCard.create({ data: { userId, name: 'Fake card', last4: '4242' } });
+  const acct = await prisma.bankAccount.create({ data: { userId, provider: 'ofx', providerAccountId: 'ofx:amzpay-open-filter', name: 'Card', last4: '4242', creditCardId: card.id } });
+  const mk = (n: string, cost: number) => prisma.order.create({ data: { userId, platform: 'Amazon', orderNumber: n, orderDate: new Date('2026-11-18T20:00:00Z'), cost, cardId: card.id } });
+  const paid = await mk('111-0000000-0000061', 25);
+  await mk('111-0000000-0000062', 99); // open, so the pass runs
+  let k = 0;
+  const row = (cents: number) => prisma.bankTransaction.create({ data: { userId, bankAccountId: acct.id, providerTxnId: `of${++k}`, source: 'ofx', postedDate: '2026-11-21', amountCents: cents, description: 'AMAZON MKTPLACE PMTS' } });
+  const hand = await row(-2500);
+  await prisma.bankMatch.create({ data: { userId, txnId: hand.id, kind: 'order_charge', refId: paid.id, amountCents: 2500, matchedBy: 'user' } });
+  await prisma.bankTransaction.update({ where: { id: hand.id }, data: { matchStatus: 'matched' } });
+  const open = await row(-2500);
+  const c = (chargedAt: string) => ({ userId, orderNumber: '111-0000000-0000061', chargedAt, amountCents: 2500, cardLast4: '4242', status: 'charged' });
+  await prisma.amazonCharge.createMany({ data: [c('2026-11-20'), c('2026-11-21')] });
+  await svc.runMatching(userId);
+  assert.equal(await prisma.bankMatch.count({ where: { userId, txnId: open.id } }), 0);
+});
