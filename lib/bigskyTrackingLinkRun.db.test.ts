@@ -87,6 +87,7 @@ test('a link that would pass commitmentAmount is flagged, not clamped', async ()
 });
 
 test('one box scanned for two commitments links both, and a re-run adds nothing', async () => {
+  userId = (await prisma.user.create({ data: { name: `bigsky-track-${++seq}` } })).id;
   const t = tn();
   const a = await commitment([t], {}, 1), b = await commitment([t], {}, 2);
   const o = await order(t);
@@ -99,6 +100,7 @@ test('one box scanned for two commitments links both, and a re-run adds nothing'
 });
 
 test('a second scan of the order\'s other tracking raises the link; past the cap it is flagged', async () => {
+  userId = (await prisma.user.create({ data: { name: `bigsky-track-${++seq}` } })).id;
   const t1 = tn(), t2 = tn();
   const ful = (id: string, t: string) => ({ id, quantity: 1, date: '2026-11-01T00:00:00.000Z', scanId: id, trackingNumbers: [t] });
   const c = await commitment([t1], { fulfillments: JSON.stringify([ful('a', t1)]) }, 1);
@@ -117,6 +119,6 @@ test('a second scan of the order\'s other tracking raises the link; past the cap
   await prisma.bigSkyCommitment.update({ where: { id: c2.id }, data: { fulfillments: JSON.stringify([ful('c', t3), ful('d', t4)]) } });
   const r = await linkBigSkyByTracking(userId);
   assert.equal(r.linked, 0);
-  assert.ok(r.unplaced >= 1);
+  assert.equal(r.unplaced, 1);
   assert.deepEqual((await links(o2.id)).map(x => x.quantity), [1]);
 });
