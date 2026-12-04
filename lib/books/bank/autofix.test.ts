@@ -315,6 +315,69 @@ test('card payments: learned text does not link a debit naming another 4-digit n
   const mk = (text: string) => tx({ id: 1, accountId: 2, amountCents: -8000, postedDate: '2027-03-02', description: text });
   assert.deepEqual(cpPick([mk('ONLINE BANKING PAYMENT TO CRD 9090 CONF 1'), c], past), []);
   assert.deepEqual(cpPick([mk('ONLINE BANKING PAYMENT TO CRD 4444 CONF 2'), c], past), [[1, 2]]);
+  // "#9090", the last four of a longer run, a number glued to letters, and a date: none is this card's, so none links
+  for (const [text, was] of [['ONLINE PMT TO CARD #9090', 'ONLINE PMT TO CARD #4444'], ['ONLINE PMT TO CARD 12349090', 'ONLINE PMT TO CARD 12344444'],
+    ['ONLINE PMT TO CRD9090', 'ONLINE PMT TO CRD4444'], ['ONLINE PMT TO CARD XXXXXXXX9090', 'ONLINE PMT TO CARD XXXXXXXX4444'], ['ONLINE PMT TO CARD 0301', 'ONLINE PMT TO CARD 4444']])
+    assert.deepEqual(cpPick([mk(text), c], [{ ...past[0], debitDesc: was }]), [], text);
+  // a number the learned text had too (an ID the issuer always sends) is fine
+  assert.deepEqual(cpPick([mk('ACH ISSUER EPAY PPD ID 5550001111'), c], [{ ...past[0], debitDesc: 'ACH ISSUER EPAY PPD ID 5550001111' }]), [[1, 2]]);
+  assert.deepEqual(cpPick([mk('ACH ISSUER EPAY PPD ID 5550009090'), c], [{ ...past[0], debitDesc: 'ACH ISSUER EPAY PPD ID 5550001111' }]), []);
+});
+
+test('card payments: weak evidence needs the amount to leave no choice, whatever the other rows say', () => {
+  const NIM = 'NIMBUS CREDIT CRD EPAY';
+  const past: PastTransfer[] = [{ debitAccountId: 2, creditAccountId: 6, debitDesc: NIM, creditDesc: 'x' }];
+  const d = tx({ id: 1, accountId: 2, amountCents: -50000, postedDate: '2027-03-02', description: NIM });
+  const c6 = tx({ id: 2, accountId: 6, amountCents: 50000, postedDate: '2027-03-03', description: 'PAYMENT THANK YOU' });
+  const other = (o: Partial<MatchTxn>) => tx({ id: 3, accountId: 7, amountCents: 50000, postedDate: '2027-03-03', description: 'PAYMENT THANK YOU', ...o });
+  assert.deepEqual(cpPick([d, c6], past), [[1, 2]]);
+  // a credit of the amount on another card, or on this card's other account, near the debit: whatever its text
+  for (const o of [{ description: 'ONLINE TRANSFER RECEIVED' }, { description: 'ACH DEPOSIT INTERNET TRANSFER FROM ACCOUNT ENDING IN 9876' },
+    { accountId: 8 }, { postedDate: '2027-03-07' }, { postedDate: '2027-02-25' }] as Partial<MatchTxn>[])
+    assert.deepEqual(cpPick([d, c6, other(o)], past), [], JSON.stringify(o));
+  // one the user unlinked by hand still counts; a linked one, one a day further out, or a cent apart does not
+  assert.deepEqual(cpPick([d, c6, other({})], past, new Set([3])), []);
+  for (const o of [{ matchStatus: 'matched' }, { postedDate: '2027-03-08' }, { amountCents: 50001 }] as Partial<MatchTxn>[])
+    assert.deepEqual(cpPick([d, c6, other(o)], past), [[1, 2]], JSON.stringify(o));
+  // a debit of the amount on another bank account near the credit
+  assert.deepEqual(cpPick([d, c6, tx({ id: 3, accountId: 3, amountCents: -50000, postedDate: '2027-03-02', description: 'BILLPAY ONLINE' })], past), []);
+  // the card naming the bank: any other debit of the amount, the same bank account's too
+  const dB = { ...d, description: 'NIMBUS ONLINE PMT' }, cB = { ...c6, description: 'PAYMENT FROM CHK 2222' };
+  assert.deepEqual(cpPick([dB, cB]), [[1, 2]]);
+  assert.deepEqual(cpPick([dB, cB, tx({ id: 3, accountId: 2, amountCents: -50000, postedDate: '2027-03-01', description: 'TRANSFER TO CARD' })]), []);
+  // the debit naming the card is unaffected
+  assert.deepEqual(cpPick([{ ...d, description: 'ONLINE PAYMENT TO CRD 6666' }, c6, other({})]), [[1, 2]]);
+  assert.deepEqual(cpPick([{ ...d, description: 'NIMBUS GOLD ONLINE PMT' }, c6, other({})]), [[1, 2]]);
+  // with a strong and a weak debit for two credits, only the strong one links
+  assert.deepEqual(cpPick([d, tx({ id: 4, accountId: 2, amountCents: -50000, postedDate: '2027-03-02', description: 'ONLINE PAYMENT TO CRD 7777' }), c6, other({})], past), [[4, 3]]);
+});
+
+test('card payments: the card naming the bank needs a debit that says payment (or transfer, for "ending in") and names no other number', () => {
+  const deb = (text: string) => tx({ id: 1, accountId: 2, amountCents: -70000, postedDate: '2027-03-02', description: text });
+  const ending = tx({ id: 2, accountId: 4, amountCents: 70000, postedDate: '2027-03-03', description: 'ACH DEPOSIT INTERNET TRANSFER FROM ACCOUNT ENDING IN 2222' });
+  const from = tx({ id: 2, accountId: 6, amountCents: 70000, postedDate: '2027-03-03', description: 'PAYMENT FROM CHK 2222' });
+  for (const text of ['COSTCO WHOLESALE', 'ATM WITHDRAWAL', 'CHECK 1043', 'ONLINE TRANSFER TO SAV XXXX9876', 'ZELLE TO J DOE'])
+    assert.deepEqual(cpPick([deb(text), ending]), [], text);
+  assert.deepEqual(cpPick([deb('ACME CARD GSBANK PAYMENT'), ending]), [[1, 2]]);
+  // a payment to another card, a tax payment, a date: not this card's payment for sure
+  for (const text of ['ONLINE PAYMENT TO CRD 9090', 'ONLINE PMT TO CARD #9090', 'IRS DIRECTPAY TAX', 'US TREASURY TAX PMT', 'ONLINE PMT 0302'])
+    assert.deepEqual(cpPick([deb(text), from]), [], text);
+  // its own account's last four is fine
+  assert.deepEqual(cpPick([deb('ONLINE PMT FROM CHK 2222'), from]), [[1, 2]]);
+});
+
+test('card payments: a name made only of tier or generic words is no card\'s name', () => {
+  const tier = (names: [number, string[]][], text: string, cardNames = new Map<number, string>()) => cardPaymentPicks(
+    [tx({ id: 1, accountId: 2, amountCents: -50000, postedDate: '2027-03-02', description: text }), tx({ id: 2, accountId: 6, amountCents: 50000, postedDate: '2027-03-03', description: 'PAYMENT THANK YOU' })],
+    cpAccounts, [], new Set(), new Map(names), cardNames).map(p => [p.aId, p.bId]);
+  assert.deepEqual(tier([[6, ['Nimbus Gold', 'Gold Card']], [7, ['Orbit Platinum']]], 'GOLD STAR PLUMBING PMT'), []);
+  assert.deepEqual(tier([[6, ['Gold Card']], [7, ['Platinum Card']]], 'GOLD STAR PLUMBING PMT'), []);
+  assert.deepEqual(tier([[6, ['QZB Travel Rewards', 'Travel Rewards']], [7, ['QZB Premier']]], 'TRAVEL AGENCY ONLINE PAYMENT'), []);
+  assert.deepEqual(tier([[6, ['Sapphire Preferred', 'Preferred Card']], [7, ['Nimbus Platinum']]], 'PREFERRED HOME SERVICES PAYMENT'), []);
+  assert.deepEqual(tier([[6, ['QZB Cash Rewards']], [7, ['Nimbus Platinum']]], 'QUICK CASH PAYMENT'), []);
+  assert.deepEqual(tier([[6, ['Nimbus Gold']], [7, ['Nimbus Platinum']]], 'GOLD STAR PLUMBING PMT', new Map([[16, 'Gold Card'], [17, 'Platinum Card']])), []);
+  // the full name, with a word that is not a tier, still links
+  assert.deepEqual(tier([[6, ['Sapphire Preferred', 'Preferred Card']], [7, ['Nimbus Platinum']]], 'SAPPHIRE PREFERRED ONLINE PAYMENT'), [[1, 2]]);
 });
 
 // ---- Personal by precedent ----
