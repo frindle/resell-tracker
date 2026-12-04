@@ -31,6 +31,7 @@ export default function GoPage() {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [saveErr, setSaveErr] = useState('');
+  const [loadedAt] = useState(() => Date.now());
 
   useEffect(() => {
     const params = readParams();
@@ -65,8 +66,8 @@ export default function GoPage() {
     const m = merchant.toLowerCase().replace(/[^a-z0-9]+/g, '');
     const times = rates.filter(r => m && r.merchant.toLowerCase().replace(/[^a-z0-9]+/g, '') === m && r.updatedAt)
       .map(r => Date.parse(String(r.updatedAt))).filter(Number.isFinite);
-    return times.length ? rateAgeDays(Math.max(...times), Date.now()) : null;
-  }, [rates, merchant]);
+    return times.length ? rateAgeDays(Math.max(...times), loadedAt) : null;
+  }, [rates, merchant, loadedAt]);
 
   if (!p) return <div className="text-gray-500 py-12 text-center">Loading…</div>;
 
