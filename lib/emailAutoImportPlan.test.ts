@@ -394,6 +394,7 @@ test('splitActed: a cancel email already acted on is set aside, the rest is appl
   const a = { id: 'm:1' }, b = { id: 'm:2' };
   assert.deepEqual(splitActed([a, b], new Set(['m:1'])), { fresh: [b], repeats: [a] });
   assert.deepEqual(splitActed([a, b], new Set()), { fresh: [a, b], repeats: [] });
-  assert.ok(ACTED_HOLD_REASONS.has('partial-cancel') && ACTED_HOLD_REASONS.has('partial-cancel-applied'));
+  assert.ok(ACTED_HOLD_REASONS.has('partial-cancel-already') && ACTED_HOLD_REASONS.has('partial-cancel-applied'));
+  assert.ok(!ACTED_HOLD_REASONS.has('partial-cancel'), 'a partial cancel that applied nothing is read again');
   assert.ok(!ACTED_HOLD_REASONS.has('locked-order'), 'a locked order may be unlocked: its email is read again');
 });

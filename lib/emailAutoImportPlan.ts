@@ -25,7 +25,8 @@ export type HoldReason =
   | 'needs-review'      // refund or other kind: a person decides
   | 'action-needed'     // the store asked the owner a question (keep or cancel, do you still want it): the order is never changed
   | 'no-commitment'     // a BuyingGroup notice for a commitment the tracker doesn't have
-  | 'partial-cancel'    // a cancellation that doesn't cover the whole order
+  | 'partial-cancel'    // a cancellation that doesn't cover the whole order, and nothing was applied (no match yet, no link yet): read again next run
+  | 'partial-cancel-already' // the same, and an earlier run already took this cancel off (its note is on the order): nothing left to do but the cost
   | 'partial-cancel-applied' // the same, and the cancelled line's units were already released: only the order's cost is left
   | 'locked-order'      // a cancellation for an order someone locked
   | 'new-store'         // a sender the tracker doesn't know yet (see lib/merchants.ts)
@@ -418,8 +419,11 @@ export function cancelNoteText(notes: readonly CancelNote[]): string {
   return lines.join('\n');
 }
 
-/** Hold reasons that mean this code already acted on the cancel email (cut links, left a note, or found nothing to cut). */
-export const ACTED_HOLD_REASONS: ReadonlySet<HoldReason> = new Set<HoldReason>(['partial-cancel', 'partial-cancel-applied']);
+/**
+ * Hold reasons that mean this code already acted on the cancel email (cut the links, or found its own note already on the order).
+ * A plain 'partial-cancel' hold applied nothing (locked order, no link yet), so the email is read again until it does.
+ */
+export const ACTED_HOLD_REASONS: ReadonlySet<HoldReason> = new Set<HoldReason>(['partial-cancel-applied', 'partial-cancel-already']);
 
 /**
  * Splits cancel emails into those to apply and those this code already acted on in an earlier run (and left held for a
@@ -456,6 +460,7 @@ const REASON_TEXT: Record<HoldReason, string> = {
   'action-needed': 'the store needs an answer',
   'no-commitment': 'no matching BuyingGroup commitment',
   'partial-cancel': 'some items cancelled: adjust the order and its links',
+  'partial-cancel-already': 'some items cancelled: its links were reduced earlier, fix the order cost',
   'partial-cancel-applied': 'some items cancelled: its links are reduced, fix the order cost',
   'locked-order': 'cancellation for a locked order: check it',
   'new-store': 'new store: import it once on the Email tab and the tracker will know it',

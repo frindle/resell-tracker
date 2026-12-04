@@ -465,6 +465,27 @@ for (const on of MODES) {
 }
 
 // An email with no Date must never be applied from its read time: the dedupe note would carry a different day on a re-read.
+test('a partial cancel held on a locked order is applied on a later run once the order is unlocked', async () => {
+  await mode(false);
+  const c = await commitment(6);
+  const { o, number } = await order({ cost: 100, bg: [{ c: c.row, qty: 4 }] });
+  await prisma.order.update({ where: { id: o.id }, data: { locked: true } });
+  const id = nextId();
+  const first = await deliver({ order: number, item: 'Acme Kettle', qty: 2, amount: 50 }, id);
+  assert.equal(first.stillInInbox, true);
+  assert.deepEqual((await state(o.id)).bgLinks, [{ quantity: 4, commitmentId: c.row.id }], 'locked: nothing applied');
+  await prisma.order.update({ where: { id: o.id }, data: { locked: false } });
+  // The same email id is read again from the inbox: it was never acted on, so it applies now.
+  const second = await deliver({ order: number, item: 'Acme Kettle', qty: 2, amount: 50 }, id);
+  assert.deepEqual((await state(o.id)).bgLinks, [{ quantity: 2, commitmentId: c.row.id }], 'unlocked: the link is cut');
+  assert.match((await state(o.id)).notes, /Partial cancel 2026-11-23: 2× Acme Kettle/);
+  assert.match(second.push, /Released BuyingGroup: 2× Acme Kettle/);
+  // Applied now, so a third read changes nothing.
+  const third = await deliver({ order: number, item: 'Acme Kettle', qty: 2, amount: 50 }, id);
+  assert.deepEqual((await state(o.id)).bgLinks, [{ quantity: 2, commitmentId: c.row.id }]);
+  assert.doesNotMatch(third.push, /Released/);
+});
+
 test('undated partial cancel is held for a person and changes nothing', async () => {
   await mode(true);
   const c = await commitment(6);

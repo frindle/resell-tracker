@@ -499,8 +499,9 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
           // Stays flagged either way: the order's cost is for a person to fix.
           const res = await applyPartialCancel(o, c, uid, reduceOn);
           if (res && res !== 'already') notes.push(res);
-          // 'already': this run reduced nothing, so the alert must not say the links were reduced.
-          held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: res && res !== 'already' ? 'partial-cancel-applied' : 'partial-cancel' });
+          // 'already': this run reduced nothing, so the alert must not say the links were reduced. Only 'already' and
+          // applied holds are marked acted; a null (no BG link yet, no date) is tried again next run.
+          held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: res === 'already' ? 'partial-cancel-already' : res ? 'partial-cancel-applied' : 'partial-cancel' });
           if (res && res !== 'already') refundAction = 'partial';
         } else {
           held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: action === 'cancel' || action === 'already-cancelled' ? 'no-matching-order' : action });

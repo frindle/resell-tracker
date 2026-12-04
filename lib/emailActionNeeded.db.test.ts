@@ -104,15 +104,15 @@ test('unconfirmed cancel subject: held, reported by shape, order untouched', asy
   assert.ok(!r.lines.some(l => /action=cancel/.test(l)), 'no cancel was applied');
 });
 
-test('a held partial-cancel email already acted on: the second run writes nothing and logs nothing', async () => {
+test('a held partial-cancel email that applied nothing is read again, not marked acted', async () => {
   const o = await makeOrder('111-9990001-1112223', 80);
   const raw = mail('Item canceled', 'Your order has been cancelled for some items. The remaining items will still ship.\r\nOrder #\r\n111-9990001-1112223\r\nRefund total: $20.00\r\n');
   const first = await run('p1', raw);
-  assert.ok(first.lines.some(l => /action=partial-cancel/.test(l)), 'first run acted');
+  assert.ok(first.lines.some(l => /action=partial-cancel/.test(l)), 'first run looked at it');
   assert.equal(first.stillInInbox, true);
   const after1 = await snap(o.id);
   const second = await run('p1', raw, true);
-  assert.deepEqual(second.lines.filter(l => /email-auto-cancel/.test(l)), [], 'no log line');
-  assert.deepEqual(await snap(o.id), after1, 'no write');
+  assert.ok(second.lines.some(l => /action=partial-cancel/.test(l)), 'tried again: nothing was applied the first time');
+  assert.deepEqual(await snap(o.id), after1, 'still no write');
   assert.equal(second.stillInInbox, true, 'still held for a person');
 });

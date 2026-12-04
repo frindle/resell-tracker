@@ -647,6 +647,8 @@ const CANCEL_STATED_RES: readonly RegExp[] = [
   /\bwe(?:'ve|\u2019ve| have| had to| did)? cancel+ed\b/i,
   /\bcancel+ation (?:is |was |has been )?confirmed\b/i,
   /\bitems? (?:was |were |has been |have been )?cancel+ed\b/i,
+  /\bitems?\(s\) (?:was |were |has been |have been )?cancel+ed\b/i,
+  /^order cancel+ed\b/i,
   /\bsuccessfully cancel+ed\b|\bcancel+ed successfully\b/i,
 ];
 // Walmart's cancel subject is a status prefix: "Canceled: delivery of <item>...".
