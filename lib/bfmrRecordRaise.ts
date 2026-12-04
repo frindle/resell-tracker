@@ -39,7 +39,7 @@ export function paidCentsByOrder(email: ReadonlyMap<number, number>, reservation
 
 /**
  * Orders whose raise from the reservations is held back: all the orders of a package (bfmrSharedBoxes) when the reservations pay
- * any one of them less than the tracker's paid amount, or one of them cannot be compared. A package's one payment is split
+ * any one of them less than its pre-raise price (the tracker's amount, before this path raised it), or one of them cannot be compared. A package's one payment is split
  * between its orders by weight, so one order up and another down is the split's guess, not a bonus: raising only the one going
  * up would make the orders add up to more than the deposit. An email names each order's amount itself and is not held.
  */

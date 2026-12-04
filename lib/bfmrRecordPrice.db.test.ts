@@ -319,3 +319,76 @@ test('an order with a second package: the first package email is not compared wi
   const [ga, gb] = [await get(a.id), await get(b.id)];
   assert.deepEqual([ga.salePrice, ga.bgPaidAmount, gb.salePrice, gb.bgPaidAmount], [1020, 1020, 100, 100]);
 });
+
+// One BFMR payment of 4118.00 split over three orders (shares 582.24 / 2363.21 / 1172.55), as in the tests above.
+async function threeOrders(name: string, box: string) {
+  const w = await world(name);
+  const prices = [578, 2346, 1164];
+  const os: { id: number }[] = [];
+  for (const p of prices) os.push(await w.paid(p));
+  for (const [i, o] of os.entries()) await paidRes(w, o.id, { amountPaid: 4118, totalPayout: prices[i], weight: prices[i], box, day: NOW_DAY });
+  const tracking = async (id: number) => (await prisma.order.findUniqueOrThrow({ where: { id } })).trackingNumbers!;
+  const sync = () => applyBfmrRecordPrices({ userId: w.userId });
+  // The email names A and B only; recorded through recordRemittance, which runs only the email's orders.
+  const emailRr = async (ref = 'PAY-RR') => recordRemittance(w.userId, { group: 'bfmr', ref, totalCents: 58226 + 236320, paidDay: '2026-10-19',
+    lines: [{ tracking: await tracking(os[0].id), amountCents: 58226 }, { tracking: await tracking(os[1].id), amountCents: 236320 }] });
+  const cents = async () => (await Promise.all(os.map(o => get(o.id)))).map(g => Math.round(g.salePrice! * 100));
+  return { w, os, sync, emailRr, cents };
+}
+
+test('a package order raised earlier does not hold the others once an email lifts it above its share', async () => {
+  const a = await threeOrders('h1', '1ZBOX-H1');
+  await a.sync();
+  await a.emailRr();
+  await a.sync();
+  assert.deepEqual(await a.cents(), [58226, 236320, 117254], 'sync, email by recordRemittance, sync');
+  const b = await threeOrders('h2', '1ZBOX-H2');
+  await b.emailRr();
+  await b.sync();
+  assert.deepEqual(await b.cents(), [58226, 236320, 117254], 'email before any raise, then sync');
+});
+
+test('an email below the order price puts a price raised earlier back to the pre-raise price', async () => {
+  const t = await threeOrders('l', '1ZBOX-L');
+  await t.sync();
+  assert.deepEqual(await t.cents(), [58224, 236321, 117255]);
+  await t.w.pay('PAY-L', [[t.os[0].id, 57700]]);
+  await t.sync();
+  const g = await get(t.os[0].id);
+  assert.deepEqual([g.salePrice, g.bgPaidAmount], [578, 578], 'no valid new price: back to what it was before the raise');
+  assert.equal(await t.sync(), 0, 'a second run changes nothing');
+});
+
+test('an unlinked item of a package does not pass its share to the order without an email', async () => {
+  const w = await world('m');
+  const a = await w.paid(600), b = await w.paid(400);
+  await paidRes(w, a.id, { amountPaid: 1010, weight: 600, box: '1ZBOX-M', day: NOW_DAY });
+  await paidRes(w, b.id, { amountPaid: 1010, weight: 400, box: '1ZBOX-M', day: NOW_DAY });
+  // a third item of the same package, weighing 10.00, with no link to any order
+  await prisma.bfmrReservation.create({ data: { userId: w.userId, reserveId: 'R-m-unlinked', bfmrOrderId: 'M-OTHER', trackingNumber: '1ZBOX-M', status: 'paid', qty: 1, totalPayout: 10,
+    datePaid: new Date(`${NOW_DAY}T17:00:00Z`), raw: JSON.stringify({ date_paid: `${NOW_DAY} 10:00:00`, amount_paid: '1010', payout_price: '10', qty_received: '1' }) } });
+  await w.pay('PAY-M', [[a.id, 60000]]);
+  await applyBfmrRecordPrices({ userId: w.userId });
+  assert.deepEqual([(await get(a.id)).salePrice, (await get(b.id)).salePrice], [600, 400]);
+});
+
+test('the result does not depend on the order of sync and email', async () => {
+  const want = [58226, 236320, 117254];
+  const flows: [string, (t: Awaited<ReturnType<typeof threeOrders>>) => Promise<void>, number[]][] = [
+    ['sync only', async t => { await t.sync(); }, [58224, 236321, 117255]],
+    ['sync, sync', async t => { await t.sync(); await t.sync(); }, [58224, 236321, 117255]],
+    ['sync, email, sync', async t => { await t.sync(); await t.w.pay('P1', [[t.os[0].id, 58226], [t.os[1].id, 236320]]); await t.sync(); }, want],
+    ['email, sync', async t => { await t.w.pay('P1', [[t.os[0].id, 58226], [t.os[1].id, 236320]]); await t.sync(); }, want],
+    ['sync, recordRemittance, sync', async t => { await t.sync(); await t.emailRr(); await t.sync(); }, want],
+    ['recordRemittance, sync, sync', async t => { await t.emailRr(); await t.sync(); await t.sync(); }, want],
+    ['sync, recordRemittance, recordRemittance again', async t => { await t.sync(); await t.emailRr(); await t.emailRr(); }, want],
+  ];
+  for (const [i, [label, run, expected]] of flows.entries()) {
+    const t = await threeOrders(`o${i}`, `1ZBOX-O${i}`);
+    await run(t);
+    await t.sync();
+    const got = await t.cents();
+    assert.deepEqual(got, expected, label);
+    assert.equal(got.reduce((a, c) => a + c, 0), 411800, `${label}: the total stays 4118.00`);
+  }
+});
