@@ -784,7 +784,7 @@ function OrdersPageInner() {
         .then(async r => ({ ok: r.ok, body: r.ok ? await r.json().catch(() => null) : null }), () => ({ ok: false, body: null }));
       const [bfmrRes, ccRes, bsRes] = await Promise.all([
         fetch('/api/bfmr/full-sync', { method: 'POST' }),
-        fetch('/api/cardcenter/sync-payments', { method: 'POST' }),
+        fetch('/api/cardcenter/sync-payments?full=1', { method: 'POST' }),
         fetch('/api/bigsky/sync-orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fetch: true }) }),
       ]);
       const parts: string[] = [];

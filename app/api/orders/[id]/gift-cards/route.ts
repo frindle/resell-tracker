@@ -1,3 +1,4 @@
+import { dropReconciled } from '@/lib/ccReconciledDb';
 import { reportRouteFailure } from '@/lib/escalationFailures';
 import { canonicalGiftBrand } from '@/lib/giftBrand';
 import { prisma } from '@/lib/db';
@@ -56,6 +57,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const card = await prisma.giftCard.create({
       data: { orderId, merchant: canonicalGiftBrand(merchant), value, cardNumber: stripWs(cardNumber), pin: pin ? stripWs(pin) || null : null },
     });
+    await dropReconciled(userId);
     // Photos already read on this order that show the new card's code get linked to it.
     try { await linkOrderPhotos(orderId); } catch (e) { console.warn(`[photo-links] order ${orderId}: ${String(e).slice(0, 200)}`); }
     return Response.json(card);
@@ -132,6 +134,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       data,
     });
     if (!result.count) return Response.json({ error: 'Not found' }, { status: 404 });
+    await dropReconciled(userId);
     const updated = await prisma.giftCard.findUnique({ where: { id: cardId } });
     return Response.json(updated);
   } catch (e) {
@@ -158,6 +161,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const { cardId } = await req.json() as { cardId: number };
     if (!Number.isInteger(cardId)) return Response.json({ error: 'cardId required' }, { status: 400 });
     await prisma.giftCard.deleteMany({ where: { id: cardId, orderId } });
+    await dropReconciled(userId);
     return Response.json({ ok: true });
   } catch (e) {
     reportRouteFailure('app/api/orders/[id]/gift-cards/route.ts', e);

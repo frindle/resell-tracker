@@ -184,6 +184,9 @@ export function emailKind(subject: string): EmailKind {
   const status = unquoted.match(/^(?:ordered|shipped|delivered|arrived|out for delivery|delivery estimate update)\b[^:]{0,20}:/);
   const head = status ? status[0] : unquoted;
   if (/\bcancel(?:l?ed|l?ations?|s)?\b/.test(head)) return 'cancelled';
+  // Walmart's pickup notices ("Return pickup confirmation: ...", "Reminder: Your return will be picked up tomorrow")
+  // are about a return in progress, not a refund. The label email path (walmartReturnLabel) reads them on its own.
+  if (/\breturn pick-?up\b|\breturn will be picked up\b/.test(head)) return 'other';
   if (/\brefund|\breturn(?:s|ed)?\b/.test(head)) return 'refund';
   // Only the event part is read (head), never the item title: "Ordered: Delayed Gratification" is an order.
   // Walmart: "Your delivery is delayed"; Amazon: "Delivery estimate update: <category>".
