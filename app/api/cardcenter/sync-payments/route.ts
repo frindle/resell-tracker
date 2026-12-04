@@ -6,6 +6,7 @@ import { ccApiFetch, ccJson, errCause, CcPayment } from '@/lib/cardcenter';
 import { recordGroupPayment, paymentDay, cardNetPrice } from '@/lib/groupPayments';
 import { NextRequest } from 'next/server';
 import { uniqueSuffixCard } from '@/lib/ccCodeMatch';
+import { RECONCILED_KEY, parseReconciled, planFetches, nextReconciled } from '@/lib/ccReconciled';
 
 const STATUS_SEGMENT: Record<string, string> = {
   Waiting: 'Scheduled',
@@ -103,6 +104,15 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Completed payments an earlier run fully reconciled are not fetched again; ?full=1 fetches everything.
+    const full = new URL(req.url).searchParams.get('full') === '1';
+    const prevReconciled = parseReconciled((await getSetting(uid, RECONCILED_KEY))?.value);
+    const plan = planFetches(allPayments, new Set(prevReconciled), full);
+    const reconciledNow: string[] = [];
+    const notReconciled: string[] = [];
+    let unmatchedTotal = 0;
+    let matchedTotal = 0;
+
     let totalUpdated = 0;
     // Track every order touched across all payment iterations so we can
     // do one rollup pass at the end. Per-payment bgPaidAmount writes
@@ -112,7 +122,7 @@ export async function POST(req: NextRequest) {
     const touchedOrderIds = new Set<number>();
 
     // For each payment: fetch detail (works for all statuses), match by listing.id → ccGiftCardId
-    for (const p of allPayments) {
+    for (const p of plan.fetch) {
       try {
         const path = paymentDetailPath(p, sellerId);
         const res = await ccApiFetch(uid, emailSetting.value, passwordSetting.value, path);
@@ -245,7 +255,8 @@ export async function POST(req: NextRequest) {
           if (gc.ccListingId) matchedListingIdSet.add(gc.ccListingId);
         }
         const unmatchedListings = [...infoByListingId.entries()].filter(([lid]) => !matchedListingIdSet.has(lid));
-        console.log(`[cc/sync-payments] payment ${p.name}: ${listings.length} listings, ${giftCards.length} matched by ccGiftCardId, ${unmatchedListings.length} unmatched`);
+        let backfilled = 0;
+        let writesOk = true;
         if (unmatchedListings.length > 0) {
           const orphans = await prisma.giftCard.findMany({
             where: { ccGiftCardId: null, order: { userId: uid } },
@@ -254,21 +265,6 @@ export async function POST(req: NextRequest) {
           // Track which orphan IDs we've consumed across the loop so a
           // second listing of the same brand+value doesn't double-match.
           const consumed = new Set<number>();
-          console.log(`[cc/sync-payments] uid=${uid}: ${orphans.length} orphan gift cards available for fallback match`);
-          // Deep diagnostic for the "I see the card in the UI but no orphan"
-          // case — list every GiftCard scoped to this user with its
-          // ccGiftCardId value so we can tell whether the issue is scope
-          // (orders under a different userId) or stale ccGiftCardId values.
-          if (orphans.length === 0) {
-            const allUserCards = await prisma.giftCard.findMany({
-              where: { order: { userId: uid } },
-              select: { id: true, merchant: true, value: true, ccGiftCardId: true, ccSubmittedAt: true, orderId: true },
-            });
-            console.log(`[cc/sync-payments] uid=${uid}: total GiftCard records for this user = ${allUserCards.length}`);
-            for (const c of allUserCards.slice(0, 20)) {
-              console.log(`[cc/sync-payments]   gc${c.id} order=${c.orderId} ${c.merchant} $${c.value} ccGiftCardId=${c.ccGiftCardId ?? 'null'} submittedAt=${c.ccSubmittedAt ? 'yes' : 'no'}`);
-            }
-          }
           for (const [lid, { code, amount, net, brandName, value, listingId, giftCardId }] of unmatchedListings) {
             // A fee / clawback line belongs to a card an earlier payment paid; it never identifies a new card.
             if (amount < 0) continue;
@@ -306,7 +302,7 @@ export async function POST(req: NextRequest) {
                 match = byMerchantValue[0];
                 how = 'merchant+value';
               } else if (byMerchantValue.length > 1) {
-                console.log(`[cc/sync-payments] listing ${listingId} (${brandName} $${value}) — ${byMerchantValue.length} orphans match merchant+value, ambiguous, skipping`);
+                console.log(`[cc/sync-payments] listing ${listingId}: ${byMerchantValue.length} orphans match merchant+value, ambiguous, skipping`);
               }
             }
 
@@ -317,16 +313,20 @@ export async function POST(req: NextRequest) {
               });
               consumed.add(match.id);
               giftCards.push({ ...match, ccGiftCardId: giftCardId || null, ccListingId: listingId, ccPurchasePrice: net ?? amount });
-              console.log(`[cc/sync-payments] back-fill orphan giftCard ${match.id} → listing ${listingId} / card ${giftCardId} via ${how}, paid $${amount}`);
+              console.log(`[cc/sync-payments] back-fill orphan giftCard ${match.id} via ${how}`);
               // Avoid double-counting in lid loop
               void lid;
-            } else {
-              console.log(`[cc/sync-payments] listing ${listingId} (card ${giftCardId}, ${brandName} $${value}, code "${code ?? '-'}") — no orphan matches`);
+              backfilled++;
             }
           }
         }
+        // Counts only. A Completed payment is reconciled when every listing matched a card and every write went through.
+        const stillUnmatched = unmatchedListings.length - backfilled;
+        matchedTotal += listings.length - stillUnmatched;
+        unmatchedTotal += stillUnmatched;
+        console.log(`[cc/sync-payments] payment ${p.name}: ${listings.length} listings, ${stillUnmatched} unmatched`);
 
-        if (giftCards.length === 0) continue;
+        if (giftCards.length === 0) { if (p.status === 'Completed') notReconciled.push(p.name); continue; }
 
         // For each matched card, resolve which payment-listing belongs to
         // it: prefer ccListingId (precise), fall back to ccGiftCardId.
@@ -391,7 +391,7 @@ export async function POST(req: NextRequest) {
         // Keep the payment itself (total, day, orders) for the bank matcher; a failure here never stops the sync.
         if (uid !== null) {
           await recordGroupPayment(uid, 'cardcenter', p.name, detail.amount ?? p.amount, paymentDay(p.receivedOn, p.name, detail.sendOn ?? p.sendOn), amountByOrderId)
-            .catch(e => console.warn(`[cc/sync-payments] payment ${p.name}: not saved for bank matching: ${errCause(e)}`));
+            .catch(e => { writesOk = false; console.warn(`[cc/sync-payments] payment ${p.name}: not saved for bank matching: ${errCause(e)}`); });
         }
 
         await Promise.all(
@@ -407,12 +407,26 @@ export async function POST(req: NextRequest) {
           })
         );
         totalUpdated += amountByOrderId.size;
+        if (p.status === 'Completed') (writesOk && stillUnmatched === 0 ? reconciledNow : notReconciled).push(p.name);
       } catch (e) {
+        if (p.status === 'Completed') notReconciled.push(p.name);
         // Don't fail the whole sync if one payment is malformed, but log it
         // so we can spot patterns instead of silently dropping data.
         console.warn(`[cc/sync-payments] payment ${p.name} threw: ${errCause(e)}`);
       }
     }
+
+    // A detail fetch that failed or had no listings never reached the push above: it stays unreconciled, so it is fetched again.
+    const settled = new Set([...reconciledNow, ...notReconciled]);
+    for (const p of plan.fetch) if (p.status === 'Completed' && !settled.has(p.name)) notReconciled.push(p.name);
+    if (uid !== null) {
+      await prisma.setting.upsert({
+        where: { userId_key: { userId: uid, key: RECONCILED_KEY } },
+        update: { value: JSON.stringify(nextReconciled(prevReconciled, reconciledNow, notReconciled)) },
+        create: { userId: uid, key: RECONCILED_KEY, value: JSON.stringify(nextReconciled(prevReconciled, reconciledNow, notReconciled)) },
+      }).catch(() => { /* non-fatal: the next run fetches them again */ });
+    }
+    console.log(`[cc/sync-payments] payments: ${allPayments.length} listed, ${plan.fetch.length} fetched, ${plan.skipped.length} skipped, ${matchedTotal} listings matched, ${unmatchedTotal} unmatched${full ? ' (full pass)' : ''}`);
 
     // Rollup pass over EVERY unlocked order with CC card data — not just
     // orders touched by payments seen this run. Paid state lives on the
