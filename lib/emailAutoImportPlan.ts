@@ -460,7 +460,7 @@ const REASON_TEXT: Record<HoldReason, string> = {
   'action-needed': 'the store needs an answer',
   'no-commitment': 'no matching BuyingGroup commitment',
   'partial-cancel': 'some items cancelled: adjust the order and its links',
-  'partial-cancel-already': 'some items cancelled: its links were reduced earlier, fix the order cost',
+  'partial-cancel-already': 'some items cancelled: adjust the order and its links',
   'partial-cancel-applied': 'some items cancelled: its links are reduced, fix the order cost',
   'locked-order': 'cancellation for a locked order: check it',
   'new-store': 'new store: import it once on the Email tab and the tracker will know it',
