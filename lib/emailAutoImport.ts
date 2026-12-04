@@ -864,8 +864,8 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
 
     // Shipping and delivery emails: the merchant shipped. Sticky on the order (Order.shippedAt), after the import so an order the email created exists.
     if (plan.shipped.length) {
-      const byUser = new Map<number, { order: string; date: string }[]>();
-      for (const x of plan.shipped) byUser.set(x.userId, [...(byUser.get(x.userId) ?? []), { order: x.order, date: x.date }]);
+      const byUser = new Map<number, { order: string; date: string; platform?: string }[]>();
+      for (const x of plan.shipped) byUser.set(x.userId, [...(byUser.get(x.userId) ?? []), { order: x.order, date: x.date, platform: x.platform }]);
       for (const [uid, list] of byUser) await recordShippedEmails(uid, list).catch(err => console.error('[shipped-mark] failed:', String(err).slice(0, 160)));
     }
 

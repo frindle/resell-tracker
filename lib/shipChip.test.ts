@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { shipChip, type ShipChipInput } from './shipChip.ts';
+import { shipChip, shipChipFor, type ShipChipInput } from './shipChip.ts';
 
 const NOW = Date.parse('2026-12-04T18:00:00Z');
 const base: ShipChipInput = { group: true, hasTracking: false, received: false, shippedSignal: false, deliveryDeadline: null, now: NOW };
@@ -77,4 +77,45 @@ test('cancelled: plain unless delivery or group evidence exists, then an alert',
   assert.equal(st({ cancelled: true, delivered: true }), 'cancelled_delivered');
   assert.equal(st({ cancelled: true, received: true }), 'cancelled_delivered');
   assert.equal(st({ cancelled: true, processed: true }), 'cancelled_delivered');
+});
+
+const DAY = 24 * 60 * 60 * 1000;
+
+test('older group order, no tracking, no shippedAt: red No tracking; a day-old one is not', () => {
+  const old = chip({ orderDate: new Date(NOW - 11 * DAY).toISOString() });
+  assert.equal(old?.kind, 'no_tracking');
+  assert.equal(old?.tone, 'overdue');
+  const oldWithDeadline = chip({ orderDate: new Date(NOW - 11 * DAY).toISOString(), deliveryDeadline: '2026-12-30T00:00:00Z' });
+  assert.equal(oldWithDeadline?.kind, 'no_tracking');
+  const fresh = chip({ orderDate: new Date(NOW - 1 * DAY).toISOString() });
+  assert.equal(fresh?.kind, 'pending_shipment');
+  assert.notEqual(fresh?.tone, 'overdue');
+});
+
+test('group order past its expected delivery with no tracking is red', () => {
+  assert.equal(chip({ orderDate: new Date(NOW - DAY).toISOString(), expectedLate: true })?.kind, 'no_tracking');
+});
+
+test('non-group old order gets no No tracking chip', () => {
+  assert.equal(chip({ group: false, orderDate: new Date(NOW - 11 * DAY).toISOString() }), null);
+});
+
+const facts = { group: true, hasTracking: false, shippedAt: null, deliveryDeadline: null, orderDate: null, expectedLate: false, now: NOW } as const;
+
+test('wiring: delivered group order without tracking is amber, not silent', () => {
+  const c = shipChipFor({ ...facts, stage: 'delivered' });
+  assert.equal(c?.label, 'Delivered, no tracking #');
+  assert.equal(c?.tone, 'alert');
+});
+
+test('wiring: delivered with tracking, received and processed show no chip', () => {
+  assert.equal(shipChipFor({ ...facts, stage: 'delivered', hasTracking: true }), null);
+  assert.equal(shipChipFor({ ...facts, stage: 'received' }), null);
+  assert.equal(shipChipFor({ ...facts, stage: 'processed' }), null);
+});
+
+test('wiring: shippedAt and age flow through to the chip', () => {
+  assert.equal(shipChipFor({ ...facts, stage: 'shipped_no_tracking', shippedAt: '2026-12-01T00:00:00Z' })?.label, 'Shipped, no tracking #');
+  assert.equal(shipChipFor({ ...facts, stage: 'pending_shipment', orderDate: new Date(NOW - 11 * DAY) })?.kind, 'no_tracking');
+  assert.equal(shipChipFor({ ...facts, stage: 'pending_shipment', orderDate: new Date(NOW - DAY) })?.kind, 'pending_shipment');
 });

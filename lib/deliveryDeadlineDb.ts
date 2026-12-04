@@ -1,17 +1,17 @@
 import type { Prisma } from '@/app/generated/prisma/client';
 import { prisma } from '@/lib/db';
-import { deadlineToFill, deadlineRefresh, stillOwesShipmentWhere } from '@/lib/deliveryDeadline';
+import { deadlineToFill, deadlineRefresh, stillOwesShipmentWhere, bgLive, bigskyLive } from '@/lib/deliveryDeadline';
 import { BFMR_TERMINAL_STATUSES } from '@/lib/bfmr';
 import { parseUserEditedFields } from '@/lib/orderFieldSync';
 
 // Fills Order.deliveryDeadline from the order's links (lib/deliveryDeadline.ts). A fill only writes a blank deadline,
 // in one guarded update, so a value set by hand (or by a racing request) is never overwritten. refreshDeadline also
-// drops a deadline whose link is gone (voided, unlinked, relinked). An order whose deadline the user edited
+// drops a deadline whose link is gone (voided, expired, unlinked, relinked). Orders an ignore rule hides are skipped by the backfill. An order whose deadline the user edited
 // (userEditedFields has 'deliveryDeadline') is never touched by either. Cancelled / expired BFMR reservations give no deadline.
 
 const LINKS = {
   commitmentLinks: { select: { commitment: { select: { expiryDay: true, status: true } } } },
-  bigSkyLinks: { select: { commitment: { select: { dealExpiration: true } } } },
+  bigSkyLinks: { select: { commitment: { select: { dealExpiration: true, status: true } } } },
   bfmrLinks: { where: { reservation: { status: { notIn: [...BFMR_TERMINAL_STATUSES] } } }, select: { reservation: { select: { raw: true } } } },
 } satisfies Prisma.OrderSelect;
 
@@ -22,8 +22,8 @@ export async function fillDeadlines(where: Record<string, unknown>): Promise<num
   for (const o of orders) {
     if (parseUserEditedFields(o.userEditedFields).includes('deliveryDeadline')) continue;
     const day = deadlineToFill(null, {
-      bg: o.commitmentLinks.filter(l => l.commitment.status !== 'VOIDED').map(l => l.commitment.expiryDay),
-      bigsky: o.bigSkyLinks.map(l => l.commitment.dealExpiration),
+      bg: o.commitmentLinks.filter(l => bgLive(l.commitment.status)).map(l => l.commitment.expiryDay),
+      bigsky: o.bigSkyLinks.filter(l => bigskyLive(l.commitment.status)).map(l => l.commitment.dealExpiration),
       bfmrRaw: o.bfmrLinks.map(l => l.reservation?.raw),
     });
     if (!day) continue;
@@ -43,8 +43,8 @@ export async function refreshDeadline(orderId: number): Promise<boolean> {
     const o = await prisma.order.findUnique({ where: { id: orderId }, select: { deliveryDeadline: true, userEditedFields: true, ...LINKS } });
     if (!o) return false;
     const next = deadlineRefresh(o.deliveryDeadline, {
-      bg: o.commitmentLinks.filter(l => l.commitment.status !== 'VOIDED').map(l => l.commitment.expiryDay),
-      bigsky: o.bigSkyLinks.map(l => l.commitment.dealExpiration),
+      bg: o.commitmentLinks.filter(l => bgLive(l.commitment.status)).map(l => l.commitment.expiryDay),
+      bigsky: o.bigSkyLinks.filter(l => bigskyLive(l.commitment.status)).map(l => l.commitment.dealExpiration),
       bfmrRaw: o.bfmrLinks.map(l => l.reservation?.raw),
     }, parseUserEditedFields(o.userEditedFields).includes('deliveryDeadline'));
     if (next === undefined) return false;
@@ -66,7 +66,7 @@ export async function fillDeadlineFromLinks(orderId: number): Promise<boolean> {
 export async function backfillDeadlines(userId: number): Promise<number> {
   const owes = stillOwesShipmentWhere();
   return fillDeadlines({
-    userId, ...owes,
+    userId, ignoredByRule: false, ...owes,
     OR: [{ trackingNumbers: null }, { trackingNumbers: '' }],
     AND: [...owes.AND, { OR: [{ commitmentLinks: { some: {} } }, { bigSkyLinks: { some: {} } }, { bfmrLinks: { some: {} } }] }],
   });

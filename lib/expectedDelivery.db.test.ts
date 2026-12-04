@@ -93,3 +93,13 @@ test('shipped is sticky: only a shipped email sets it, and a later email or page
   row = await get(o.id);
   assert.deepEqual(row.shippedAt, new Date('2026-11-17T09:00:00Z'));
 });
+
+test('a shipped email for one platform does not mark an order of another platform with the same digits', async () => {
+  const walmart = await mk(uid, '111-6666666-7777771', { platform: 'Walmart' });
+  const amazon = await mk(uid, '11166666667777771', { platform: 'Amazon' });
+  assert.equal(await recordShippedEmails(uid, [{ order: '111-6666666-7777771', date: '2026-11-17T09:00:00Z', platform: 'Amazon' }]), 1);
+  assert.equal((await get(walmart.id)).shippedAt, null);
+  assert.deepEqual((await get(amazon.id)).shippedAt, new Date('2026-11-17T09:00:00Z'));
+  assert.equal(await recordShippedEmails(uid, [{ order: '111-6666666-7777771', date: '2026-11-18T09:00:00Z', platform: 'Walmart' }]), 1);
+  assert.deepEqual((await get(walmart.id)).shippedAt, new Date('2026-11-18T09:00:00Z'));
+});

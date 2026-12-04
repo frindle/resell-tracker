@@ -40,7 +40,7 @@ export type UserBatch = { inputs: EmailRowInput[]; ids: string[]; noTotal: numbe
 export type ShippedNoTracking = { id: string; userId: number; platform: string; order: string };
 
 /** A shipping or delivery email for an order that is being imported: the merchant says it shipped. `date` is the email's. */
-export type ShippedEmail = { userId: number; order: string; date: string };
+export type ShippedEmail = { userId: number; platform: string; order: string; date: string };
 
 /** A cancellation email for an order the user has (or that this run imports). */
 export type CancelEmail = { id: string; userId: number; platform: string; order: string; amount: number; whole: boolean; /** Item name(s) the email gives, to fill an order that has none. */ item?: string; /** The email's date, for the order note a partial cancel leaves. */ date?: string; /** Amazon could not deliver the package: the item never arrived. */ undeliverable?: boolean; /** A Walmart refund email read as a cancel: logged as [email-refund], and an order already cancelled is held, not released again. */ refund?: boolean };
@@ -285,7 +285,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     if (email.kind === 'ordered' && !(email.cost > 0)) batch.noTotal++;
     if (email.kind !== 'ordered' && email.trackingNumbers.length === 0) shippedNoTracking.push({ id, userId, platform, order: num });
     // Only a shipping or delivery email says the merchant shipped (an order confirmation or a delay notice does not).
-    if (email.kind !== 'ordered' && !email.undated) shipped.push({ userId, order: email.orderNumber.trim(), date: email.date });
+    if (email.kind !== 'ordered' && !email.undated) shipped.push({ userId, platform, order: email.orderNumber.trim(), date: email.date });
     // The other orders in the same email get their own items and tracking.
     for (const x of email.extraOrders ?? []) {
       const n = digitsOf(x.orderNumber);
@@ -297,7 +297,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
         shippingAddress: email.shippingAddress || '', trackingNumbers: x.trackingNumbers,
       });
       if (x.trackingNumbers.length === 0) shippedNoTracking.push({ id, userId, platform, order: n });
-      if (email.kind !== 'ordered' && !email.undated) shipped.push({ userId, order: x.orderNumber.trim(), date: email.date });
+      if (email.kind !== 'ordered' && !email.undated) shipped.push({ userId, platform, order: x.orderNumber.trim(), date: email.date });
     }
     users.set(userId, batch);
   }

@@ -27,10 +27,10 @@ const bgCommit = (expiryDay: Date | null, extra: Record<string, unknown> = {}) =
     userId: uid, commitmentId: `CM-${++seq}`, dealId: `DL-${seq}`, dealTitle: 'Acme Kettle Steel', count: 3, fulfilled: 0,
     price: 20, total: 60, status: 'ACTIVE', expiryDay, createdDt: day('2026-11-01'), ...extra,
   } });
-const bigsky = (dealExpiration: Date | null) =>
+const bigsky = (dealExpiration: Date | null, status = 'UNFULFILLED') =>
   prisma.bigSkyCommitment.create({ data: {
     userId: uid, commitmentId: `bs-${++seq}`, dealId: `d${seq}`, itemName: 'Widget', itemUpc: `${seq}`, dealPrice: 5,
-    commitmentAmount: 2, fulfilled: 0, commitmentsRemaining: 2, status: 'UNFULFILLED', dealExpiration,
+    commitmentAmount: 2, fulfilled: 0, commitmentsRemaining: 2, status, dealExpiration,
   } });
 const reservation = (raw: string | null) =>
   prisma.bfmrReservation.create({ data: { userId: uid, lineKey: `lk-${++seq}`, status: 'reserved', qty: 1, raw } });
@@ -184,5 +184,31 @@ test('a PATCH that changes deliveryDeadline records it in userEditedFields, and 
   await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: c.id, quantity: 1 } });
   await backfillDeadlines(uid);
   await fillDeadlineFromLinks(o.id);
+  assert.equal((await get(o.id)).deliveryDeadline, null);
+});
+
+test('an expired BG commitment and a cancelled BigSky one give no deadline, in the fill and the refresh', async () => {
+  const o = await mk();
+  const dead = await bgCommit(day('2026-06-01'), { status: 'EXPIRED' });
+  const deadBs = await bigsky(day('2026-06-02'), 'CANCELLED');
+  await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: dead.id, quantity: 1 } });
+  await prisma.orderBigSkyLink.create({ data: { orderId: o.id, commitmentId: deadBs.id, quantity: 1 } });
+  assert.equal(await fillDeadlineFromLinks(o.id), false);
+  assert.equal((await get(o.id)).deliveryDeadline, null);
+  const live = await bgCommit(day('2026-06-10'));
+  await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: live.id, quantity: 1 } });
+  assert.equal(await fillDeadlineFromLinks(o.id), true);
+  assert.deepEqual((await get(o.id)).deliveryDeadline, day('2026-06-10'));
+  // The live one expires: the refresh drops it.
+  await prisma.buyingGroupCommitment.update({ where: { id: live.id }, data: { status: 'EXPIRED' } });
+  await refreshDeadline(o.id);
+  assert.equal((await get(o.id)).deliveryDeadline, null);
+});
+
+test('the backfill skips orders an ignore rule hides', async () => {
+  const o = await mk({ ignoredByRule: true });
+  const c = await bgCommit(day('2026-07-01'));
+  await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: c.id, quantity: 1 } });
+  await backfillDeadlines(uid);
   assert.equal((await get(o.id)).deliveryDeadline, null);
 });

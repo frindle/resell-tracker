@@ -117,23 +117,41 @@ export async function recordExpectedForTracking(userId: number, trackingNumber: 
  * that already has it keeps the earlier date, and nothing here ever clears it, so a later order-confirmation email,
  * delay notice or page capture cannot move an order back to "not shipped". Matches orders on digits (dashes ignored).
  */
-export async function recordShippedEmails(userId: number, list: readonly { order: string; date: string }[]): Promise<number> {
+export async function recordShippedEmails(userId: number, list: readonly { order: string; date: string; platform?: string | null }[]): Promise<number> {
   if (!list.length) return 0;
   return locked(userId, async () => {
-    const byDigits = new Map<string, Date>();
+    // Keyed by digits, then by platform ('' = unknown, matches any); the earliest date wins per key.
+    const byKey = new Map<string, Map<string, Date>>();
     for (const x of list) {
       const k = digits(x.order), at = new Date(x.date);
       if (!k || !Number.isFinite(at.getTime())) continue;
-      const cur = byDigits.get(k);
-      if (!cur || at.getTime() < cur.getTime()) byDigits.set(k, at);
+      const plat = String(x.platform ?? '').toLowerCase();
+      const m = byKey.get(k) ?? new Map<string, Date>();
+      const cur = m.get(plat);
+      if (!cur || at.getTime() < cur.getTime()) m.set(plat, at);
+      byKey.set(k, m);
     }
-    if (!byDigits.size) return 0;
-    const rows = await prisma.order.findMany({ where: { userId, orderNumber: { not: null }, shippedAt: null }, select: { id: true, orderNumber: true } });
+    if (!byKey.size) return 0;
+    // Only orders whose number is in the batch: the number as the email wrote it, digits only, and Amazon's 3-7-7 dashes.
+    const wanted = new Set<string>();
+    for (const x of list) {
+      const raw = String(x.order ?? '').trim(), d = digits(x.order);
+      if (raw) wanted.add(raw);
+      if (d) wanted.add(d);
+      if (d.length === 17) wanted.add(`${d.slice(0, 3)}-${d.slice(3, 10)}-${d.slice(10)}`);
+    }
+    const rows = await prisma.order.findMany({
+      where: { userId, orderNumber: { in: [...wanted] }, shippedAt: null },
+      select: { id: true, orderNumber: true, platform: true },
+    });
     let changed = 0;
     for (const r of rows) {
-      const at = byDigits.get(digits(r.orderNumber));
-      if (!at) continue;
-      changed += (await prisma.order.updateMany({ where: { id: r.id, shippedAt: null }, data: { shippedAt: at } })).count;
+      const m = byKey.get(digits(r.orderNumber));
+      if (!m) continue;
+      const rp = String(r.platform ?? '').toLowerCase();
+      const hit = [m.get(rp), m.get('')].filter((d): d is Date => d != null).sort((a, b) => a.getTime() - b.getTime())[0];
+      if (!hit) continue;
+      changed += (await prisma.order.updateMany({ where: { id: r.id, shippedAt: null }, data: { shippedAt: hit } })).count;
     }
     return changed;
   });

@@ -369,6 +369,8 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
       };
       // Tell the server whether the title was typed here, so a link's title is
       // neither overwritten by an untouched old copy nor replaced later.
+      // Send the ship-by date only when it was changed here, so a date a link filled in after this form opened is not wiped.
+      if (initialData && form.deliveryDeadline === (initialData.deliveryDeadline ? toOrderDateInputValue(initialData.deliveryDeadline).slice(0, 10) : '')) delete payload.deliveryDeadline;
       if (initialData) payload.__titleEdited = form.itemDescription !== (initialData.itemDescription ?? '');
       // Optimistic lock — attach the updatedAt the client loaded so the
       // server can 409 if someone else has modified the row since.

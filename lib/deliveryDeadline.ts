@@ -77,6 +77,36 @@ export function withDeadlineEdit(fields: readonly string[], stored: Date | null 
   return changed && !fields.includes('deliveryDeadline') ? [...fields, 'deliveryDeadline'] : [...fields];
 }
 
+/**
+ * What a form save does with the deadline: it writes (and records a user edit) only when the body carries a
+ * deliveryDeadline that differs, by calendar day, from the stored value. A body without the key, an unreadable value
+ * or the same day leaves both the deadline and the field list alone, so a link or the backfill that filled the
+ * deadline after the form loaded is not wiped by an unrelated save. An empty value clears it (and counts as an edit).
+ */
+export function deadlineSavePlan(fields: readonly string[], stored: Date | null | undefined, body: unknown): { write: boolean; value: Date | null; fields: string[] } {
+  const none = { write: false, value: null, fields: [...fields] };
+  if (typeof body !== 'object' || body == null || !('deliveryDeadline' in body)) return none;
+  const raw = (body as { deliveryDeadline?: unknown }).deliveryDeadline;
+  let value: Date | null;
+  if (raw == null || raw === '') value = null;
+  else {
+    const d = new Date(raw as string);
+    if (!Number.isFinite(d.getTime())) return none;
+    value = d;
+  }
+  const day = (d: Date | null | undefined) => (d && Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : null);
+  if (day(value) === day(stored)) return none;
+  return { write: true, value, fields: fields.includes('deliveryDeadline') ? [...fields] : [...fields, 'deliveryDeadline'] };
+}
+
+/** BG commitment statuses that give no deadline: the deal is gone. */
+export const BG_DEAD_STATUSES: readonly string[] = ['VOIDED', 'EXPIRED'];
+/** BigSky commitment statuses that give no deadline (its live ones are UNFULFILLED / FULFILLED / EXCEEDED). */
+export const BIGSKY_DEAD_STATUSES: readonly string[] = ['CANCELLED', 'CANCELED', 'EXPIRED', 'CLOSED'];
+const deadIn = (list: readonly string[], status: string | null | undefined) => list.includes(String(status ?? '').trim().toUpperCase());
+export const bgLive = (status: string | null | undefined) => !deadIn(BG_DEAD_STATUSES, status);
+export const bigskyLive = (status: string | null | undefined) => !deadIn(BIGSKY_DEAD_STATUSES, status);
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**

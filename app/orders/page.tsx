@@ -26,7 +26,7 @@ import type { PendingLookup } from '@/lib/pendingLookups';
 import DeliveryBadge from '@/components/DeliveryBadge';
 import { isNoTrackingOnly, type DeliveryDisplay } from '@/lib/deliveryVsReceived';
 import { commandTarget, commandWorker } from '@/lib/commandWorker';
-import { shipChip, orderStage } from '@/lib/shipChip';
+import { shipChipFor, orderStage } from '@/lib/shipChip';
 import { summarizeBulk, type BulkItemResult } from '@/lib/bulkResult';
 
 /** The tracker's own order number (the id in /orders/<id>), typed as "1056" or "#1056". */
@@ -273,12 +273,14 @@ function StatusBadges({ o }: { o: Order }) {
   if (o.cancelled) return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Cancelled</span>;
   // One status tag per row: until the group has the item the delivery badge is the status, so a plain "Pending" is dropped.
   // Paid, processed, lost and the like: the group has the item, so a Ships By date is old news (the backfill skips them too).
-  const chip = pastDelivery(o) ? null : shipChip({
+  const chip = pastDelivery(o) ? null : shipChipFor({
     group: showNoTracking(o) && !pastDelivery(o),
-    hasTracking: hasTracking || stage === 'delivered' || stage === 'received' || stage === 'processed',
-    received: o.bfmrReceived === true,
-    shippedSignal: !!o.shippedAt,
+    hasTracking,
+    stage,
+    shippedAt: o.shippedAt,
     deliveryDeadline: o.deliveryDeadline,
+    orderDate: o.orderDate,
+    expectedLate: o.delivery?.expected?.late === true,
   });
   // For a group order the chip below (Pending shipment / Shipped, no tracking # / Ships By) stands in for the old red "No tracking".
   const groupChip = chip != null && showNoTracking(o) && !pastDelivery(o);

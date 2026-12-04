@@ -19,14 +19,28 @@ export type ShipChipInput = {
   received: boolean;
   /** A shipping or delivery email said the merchant shipped (Order.shippedAt is set). */
   shippedSignal: boolean;
+  /** A carrier or merchant delivery row says delivered. */
+  delivered?: boolean;
   deliveryDeadline: string | Date | null | undefined;
+  /** The order date. Older shippedAt-less rows are judged by age (see NO_TRACKING_ALERT_DAYS). */
+  orderDate?: string | Date | null;
+  /** The merchant's expected delivery day has passed with no delivery. */
+  expectedLate?: boolean;
   now?: number;
 };
+
+/**
+ * A group order with no tracking number older than this is red "No tracking" even when no email said shipped.
+ * Main flagged every such order red at once; this keeps the alert for old rows (shippedAt is null on every row that
+ * predates it) without nagging on a day-old order.
+ */
+export const NO_TRACKING_ALERT_DAYS = 3;
 
 export type ShipChip =
   | { kind: 'ships_by'; label: string; tone: 'normal' | 'near' | 'overdue'; title: string }
   | { kind: 'pending_shipment'; label: string; tone: 'neutral'; title: string }
-  | { kind: 'shipped_no_tracking'; label: string; tone: 'alert'; title: string };
+  | { kind: 'shipped_no_tracking'; label: string; tone: 'alert'; title: string }
+  | { kind: 'no_tracking'; label: string; tone: 'overdue'; title: string };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -36,12 +50,21 @@ export function shipChip(i: ShipChipInput): ShipChip | null {
   if (i.hasTracking || i.received) return null;
   const dl = i.deliveryDeadline ? new Date(i.deliveryDeadline) : null;
   const dlOk = dl != null && Number.isFinite(dl.getTime());
+  const now = i.now ?? Date.now();
+  if (i.group && i.delivered) {
+    return { kind: 'shipped_no_tracking', label: 'Delivered, no tracking #', tone: 'alert', title: 'This order was delivered but no tracking number has reached it; the group needs one' };
+  }
   if (i.group && i.shippedSignal) {
     return { kind: 'shipped_no_tracking', label: 'Shipped, no tracking #', tone: 'alert', title: 'The merchant shipped this order but no tracking number has reached it' };
   }
+  const od = i.orderDate ? new Date(i.orderDate) : null;
+  const stale = i.group && (i.expectedLate === true || (od != null && Number.isFinite(od.getTime()) && now - od.getTime() >= NO_TRACKING_ALERT_DAYS * DAY_MS));
   if (dlOk) {
-    const daysLeft = Math.ceil((dl.getTime() - (i.now ?? Date.now())) / DAY_MS);
+    const daysLeft = Math.ceil((dl.getTime() - now) / DAY_MS);
     const overdue = daysLeft < 0;
+    if (stale && !overdue && daysLeft > 3) {
+      return { kind: 'no_tracking', label: 'No tracking', tone: 'overdue', title: `No tracking number yet. Group delivery deadline: ${shortDay(dl)}` };
+    }
     return {
       kind: 'ships_by',
       label: `Ships By ${shortDay(dl)}${overdue ? ' · Overdue' : ''}`,
@@ -49,6 +72,7 @@ export function shipChip(i: ShipChipInput): ShipChip | null {
       title: `Group delivery deadline: ${shortDay(dl)}`,
     };
   }
+  if (stale) return { kind: 'no_tracking', label: 'No tracking', tone: 'overdue', title: 'No tracking number yet' };
   if (i.group) return { kind: 'pending_shipment', label: 'Pending shipment', tone: 'neutral', title: 'Not shipped yet' };
   return null;
 }
@@ -81,4 +105,34 @@ export function orderStage(i: StageInput): OrderStage {
   if (i.hasTracking) return 'shipped';
   if (i.shippedSignal) return 'shipped_no_tracking';
   return 'pending_shipment';
+}
+
+export type ShipChipFacts = {
+  group: boolean;
+  hasTracking: boolean;
+  stage: OrderStage;
+  shippedAt: string | Date | null | undefined;
+  deliveryDeadline: string | Date | null | undefined;
+  orderDate: string | Date | null | undefined;
+  expectedLate: boolean;
+  now?: number;
+};
+
+/**
+ * The chip for an order row, from facts the page derives. The real tracking flag is passed through (a delivered
+ * order with no number must still say so); only a group-received or processed order shows no chip.
+ */
+export function shipChipFor(f: ShipChipFacts): ShipChip | null {
+  if (f.stage === 'received' || f.stage === 'processed') return null;
+  return shipChip({
+    group: f.group,
+    hasTracking: f.hasTracking,
+    received: false,
+    shippedSignal: !!f.shippedAt,
+    delivered: f.stage === 'delivered',
+    deliveryDeadline: f.deliveryDeadline,
+    orderDate: f.orderDate,
+    expectedLate: f.expectedLate,
+    now: f.now,
+  });
 }

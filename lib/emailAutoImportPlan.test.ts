@@ -189,7 +189,7 @@ test('only a shipping or delivery email marks an order shipped: not an order con
   const delayed = planAutoImport([email({ uid: 'm:d', kind: 'delayed', expected })], known);
   assert.deepEqual(delayed.shipped, []);
   const shipped = planAutoImport([email({ uid: 'm:s', kind: 'shipped', trackingNumbers: ['1Z999AA10123456784'] })], known);
-  assert.deepEqual(shipped.shipped, [{ userId: 1, order: '111-2223334-4445556', date: '2026-11-15T19:00:00Z' }]);
+  assert.deepEqual(shipped.shipped, [{ userId: 1, platform: 'Amazon', order: '111-2223334-4445556', date: '2026-11-15T19:00:00Z' }]);
 });
 
 test('an undated shipping email does not mark the order shipped (its date is only when the cache read it)', () => {

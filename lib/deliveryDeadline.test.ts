@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bfmrTrackingDeadline, deadlineRefresh, withDeadlineEdit, deadlineToFill, deadlinePassed, overdueCutoff } from './deliveryDeadline.ts';
+import { bfmrTrackingDeadline, deadlineRefresh, withDeadlineEdit, deadlineSavePlan, bgLive, bigskyLive, deadlineToFill, deadlinePassed, overdueCutoff } from './deliveryDeadline.ts';
 
 const D = (s: string) => new Date(`${s}T00:00:00Z`);
 const bfmr = (td: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ tracking_deadline: td, order_deadline: 1765600000, ...extra });
@@ -71,4 +71,28 @@ test('a form save that changes the deadline marks it as the user\'s; one that le
   assert.deepEqual(withDeadlineEdit([], null, D('2026-03-30')), ['deliveryDeadline']);
   assert.deepEqual(withDeadlineEdit(['memberReward'], D('2026-01-05'), null), ['memberReward', 'deliveryDeadline']);
   assert.deepEqual(withDeadlineEdit(['memberReward'], D('2026-01-05'), D('2026-01-05')), ['memberReward']);
+});
+
+test('form save: a body without the key, or with the stored day, leaves the deadline and the field list alone', () => {
+  const stored = D('2026-03-30');
+  for (const body of [{}, { deliveryDeadline: '2026-03-30' }, { deliveryDeadline: '2026-03-30T00:00:00.000Z' }, { deliveryDeadline: 'junk' }]) {
+    const p = deadlineSavePlan(['memberReward'], stored, body);
+    assert.equal(p.write, false);
+    assert.deepEqual(p.fields, ['memberReward']);
+  }
+  // A blank form field for a deadline a link filled in after the form opened: sent as '' only by an old client; the stored value is a day, so it would clear. A current form omits the key.
+  assert.equal(deadlineSavePlan([], null, { deliveryDeadline: '' }).write, false);
+});
+
+test('form save: a new value is written and recorded; clearing a stored one is an edit too', () => {
+  const p = deadlineSavePlan(['memberReward'], D('2026-03-30'), { deliveryDeadline: '2026-04-02' });
+  assert.deepEqual([p.write, p.value?.toISOString(), p.fields], [true, '2026-04-02T00:00:00.000Z', ['memberReward', 'deliveryDeadline']]);
+  const c = deadlineSavePlan([], D('2026-03-30'), { deliveryDeadline: '' });
+  assert.deepEqual([c.write, c.value, c.fields], [true, null, ['deliveryDeadline']]);
+  assert.deepEqual(deadlineSavePlan(['deliveryDeadline'], null, { deliveryDeadline: '2026-04-02' }).fields, ['deliveryDeadline']);
+});
+
+test('dead link statuses: BG voided / expired, BigSky cancelled / expired / closed give no deadline', () => {
+  assert.deepEqual(['ACTIVE', 'VOIDED', 'EXPIRED', 'expired'].map(bgLive), [true, false, false, false]);
+  assert.deepEqual(['UNFULFILLED', 'FULFILLED', 'EXCEEDED', 'CANCELLED', 'Expired', 'closed'].map(bigskyLive), [true, true, true, false, false, false]);
 });

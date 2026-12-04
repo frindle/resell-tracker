@@ -6,7 +6,7 @@ import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { requireOrderUnlocked } from '@/lib/orderLock';
 import { resolveOrderPatchDecision, loadAndMergeUserEditedFields, parseUserEditedFields } from '@/lib/orderFieldSync';
 import { planTitleSave } from '@/lib/orderTitleEdit';
-import { withDeadlineEdit } from '@/lib/deliveryDeadline';
+import { deadlineSavePlan } from '@/lib/deliveryDeadline';
 import { cleanSubtotal } from '@/lib/costcoReward';
 import { syncMemberReward } from '@/lib/memberRewardSync';
 import { movePhotosToPool } from '@/lib/unassignedMove';
@@ -112,8 +112,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     editedFields: afterReward,
   });
   // A ship-by date typed here is the user's: link refills (lib/deliveryDeadlineDb.ts) leave it alone.
-  const deadlineIn = body.deliveryDeadline ? new Date(body.deliveryDeadline) : null;
-  const editedFields = withDeadlineEdit(titlePlan.editedFields, before?.deliveryDeadline, deadlineIn);
+  // Only a changed value is written and recorded; a save that leaves it (or omits it) keeps what a link filled in.
+  const deadlinePlan = deadlineSavePlan(titlePlan.editedFields, before?.deliveryDeadline, body);
+  const editedFields = deadlinePlan.fields;
   const fieldsChanged = JSON.stringify(editedFields) !== JSON.stringify(parseUserEditedFields(before?.userEditedFields));
   const rewardFields = {
     ...(typedReward != null ? { memberReward: typedReward } : {}),
@@ -146,7 +147,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       trackingValues: body.trackingValues || null,
       trackingNumbers: incomingTracking,
       overdueAt: body.overdueAt ? new Date(body.overdueAt) : null,
-      deliveryDeadline: deadlineIn,
+      ...(deadlinePlan.write ? { deliveryDeadline: deadlinePlan.value } : {}),
       ...(trackingChanged ? { trackingSubmittedToBg: false } : {}),
       // Stamp interactive saves (form sends __ifUnmodifiedSince) so the
       // next optimistic-lock check has a user-edit baseline to compare.
