@@ -1,3 +1,4 @@
+import type { Prisma } from '@/app/generated/prisma/client';
 import { prisma } from '@/lib/db';
 import { deadlineToFill, deadlineRefresh, stillOwesShipmentWhere } from '@/lib/deliveryDeadline';
 import { BFMR_TERMINAL_STATUSES } from '@/lib/bfmr';
@@ -12,7 +13,7 @@ const LINKS = {
   commitmentLinks: { select: { commitment: { select: { expiryDay: true, status: true } } } },
   bigSkyLinks: { select: { commitment: { select: { dealExpiration: true } } } },
   bfmrLinks: { where: { reservation: { status: { notIn: [...BFMR_TERMINAL_STATUSES] } } }, select: { reservation: { select: { raw: true } } } },
-} as const;
+} satisfies Prisma.OrderSelect;
 
 /** Fill the blank deadline of every order matching `where` that has links. Returns how many were filled. */
 export async function fillDeadlines(where: Record<string, unknown>): Promise<number> {
