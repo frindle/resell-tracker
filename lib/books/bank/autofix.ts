@@ -160,7 +160,7 @@ export function transferAutoPicks(pairs: TransferPair[], txns: MatchTxn[], accou
 }
 
 /** Words that say a row is a card payment. Bare "pay" is left out: "AMAZON PAY", "APPLE PAY" are wallets. */
-const PAY_WORDS = new Set(['payment', 'payments', 'pymt', 'pmt', 'autopay', 'epay']);
+const PAY_WORDS = new Set(['payment', 'payments', 'pymt', 'pmt', 'autopay', 'epay', 'directpay']);
 /** A description says payment: a pay word, or a word ending in "payment" ("EPAYMENT", "ONETIMEPAYMENT"). */
 export const saysPayment = (description: string) => normDesc(description).split(' ').some(w => PAY_WORDS.has(w) || w.endsWith('payment'));
 const TRANSFER_WORDS = new Set(['transfer', 'xfer', 'trnsfr', 'tfr']);
@@ -193,33 +193,51 @@ export function cardPaymentPicks(txns: MatchTxn[], accounts: MatchAccount[], his
   for (const [cid, n] of cardNames) addName(`card:${cid}`, n);
   const words = new Map([...nameSets].map(([k, sets]) => [k, new Set(sets.flatMap(w => [...w]))]));
   const own = new Map([...words].map(([k, w]) => [k, new Set([...w].filter(x => ![...words].some(([k2, w2]) => k2 !== k && w2.has(x))))]));
-  const known = (d: MatchTxn, c: MatchTxn) => {
-    if (!isCard(c.accountId) || isCard(d.accountId) || !saysPayment(c.description)) return false;
+  // Per card, a name that is a strict subset of another of its names whose extra words are the issuer's, ones another card has
+  // too ("Gold Card" next to "Nimbus Gold": "gold" alone is a tier, not the card), is no name of its own.
+  const shared = (k: string, x: string) => [...words].some(([k2, w2]) => k2 !== k && w2.has(x));
+  for (const [k, sets] of nameSets) nameSets.set(k, sets.filter(w => !sets.some(o => o.size > w.size && [...w].every(x => o.has(x)) && [...o].some(x => !w.has(x) && shared(k, x)))));
+  // "FROM ACCOUNT ENDING IN 2222": the card credit names the bank account whether or not it says payment.
+  const endingIn = (c: MatchTxn, bank: MatchAccount | undefined) => /\bfrom\s+(?:\w+\s+)?account\s+ending\s+in\b/i.test(c.description) && namesAccount(c, bank);
+  const creditOk = (d: MatchTxn, c: MatchTxn) => saysPayment(c.description) || (!notCardPayment(d.description) && endingIn(c, acct.get(d.accountId)));
+  // 'strong': the debit names the card. 'weak': the card names the bank, or learned text.
+  const known = (d: MatchTxn, c: MatchTxn): 'strong' | 'weak' | false => {
+    if (!isCard(c.accountId) || isCard(d.accountId) || !creditOk(d, c)) return false;
     const dn = normDesc(d.description), toks = new Set(dn.split(' ')), key = cardKey(c.accountId);
+    let weak = false;
     if (!notCardPayment(d.description)) {
       const pays = saysPayment(d.description);
-      if ((pays || saysTransfer(d.description)) && namesAccount(d, acct.get(c.accountId))) return true;
-      if (pays && namesAccount(c, acct.get(d.accountId))) return true;
+      if ((pays || saysTransfer(d.description)) && namesAccount(d, acct.get(c.accountId))) return 'strong';
       const hasOwn = (k: string) => [...(own.get(k) ?? [])].some(w => toks.has(w));
       const fullName = (nameSets.get(key) ?? []).some(w => [...w].every(x => toks.has(x)));
-      if (pays && fullName && hasOwn(key) && ![...own.keys()].some(k => k !== key && hasOwn(k))) return true;
+      if (pays && fullName && hasOwn(key) && ![...own.keys()].some(k => k !== key && hasOwn(k))) return 'strong';
+      if ((pays && namesAccount(c, acct.get(d.accountId))) || endingIn(c, acct.get(d.accountId))) weak = true;
     }
-    if (!/[a-z]{3}/.test(dn)) return false;
-    const to = new Set(history.filter(h => !isCard(h.debitAccountId) && normDesc(h.debitDesc) === dn).map(h => cardKey(h.creditAccountId)));
-    return to.size === 1 && to.has(key);
+    if (!weak && /[a-z]{3}/.test(dn)) {
+      // a 4-digit number that is not a date and not this card's last four names some other account
+      const last4 = acct.get(c.accountId)?.last4;
+      const other = ((d.description.match(/(?<![\d#])\d{4}(?!\d)/g) ?? []) as string[]).some(n => n !== last4 && !dateLike(n, d.postedDate));
+      const to = new Set(history.filter(h => !isCard(h.debitAccountId) && normDesc(h.debitDesc) === dn).map(h => cardKey(h.creditAccountId)));
+      if (!other && to.size === 1 && to.has(key)) weak = true;
+    }
+    return weak ? 'weak' : false;
   };
   const cands = transferCandidates(txns, accounts);
   const kn = new Map<number, number>(), isKnown = new Map<string, boolean>(), toBank = new Set<number>();
   for (const p of cands) {
     const d = byId.get(p.aId), c = byId.get(p.bId);
-    const k = !!d && !!c && known(d, c);
+    let k = !!d && !!c && known(d, c) !== false;
+    if (k && known(d!, c!) === 'weak') {
+      // weak evidence counts only when no other card has a payment credit that could be this debit's
+      k = !cands.some(q => q.aId === p.aId && q.bId !== p.bId && (() => { const c2 = byId.get(q.bId); return !!c2 && isCard(c2.accountId) && cardKey(c2.accountId) !== cardKey(c!.accountId) && creditOk(d!, c2); })());
+    }
     isKnown.set(`${p.aId}:${p.bId}`, k);
     if (c && !isCard(c.accountId)) toBank.add(p.aId);
     if (k) for (const id of [p.aId, p.bId]) kn.set(id, (kn.get(id) ?? 0) + 1);
   }
   return cands.filter(p => {
     const d = byId.get(p.aId), c = byId.get(p.bId);
-    if (!d || !c || noRule.has(d.id) || noRule.has(c.id) || isCard(d.accountId) || !isCard(c.accountId) || !saysPayment(c.description)) return false;
+    if (!d || !c || noRule.has(d.id) || noRule.has(c.id) || isCard(d.accountId) || !isCard(c.accountId) || !creditOk(d, c)) return false;
     return isKnown.get(`${p.aId}:${p.bId}`)! && kn.get(d.id) === 1 && kn.get(c.id) === 1 && !toBank.has(d.id);
   }).map(({ aId, bId, days }) => ({ aId, bId, days }));
 }
