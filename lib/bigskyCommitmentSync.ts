@@ -2,6 +2,7 @@ import { prisma, getSetting } from '@/lib/db';
 import { fetchUserFulfillment, fetchScanItems } from '@/lib/bigsky';
 import { parseFulfillmentRows, attachScanTracking } from '@/lib/bigskyCommitments';
 import { recalcBigSkySalePrice } from '@/lib/bigskySalePriceRecalc';
+import { linkBigSkyByTracking } from '@/lib/bigskyTrackingLinkRun';
 
 // Read-only copy of the user's BigSky commitments, each fulfillment tied to
 // the tracking number of the scan that filled it. Upsert by commitmentId;
@@ -58,6 +59,9 @@ export async function syncBigSkyCommitments(uid: number): Promise<Response> {
 
   if (skipped > 0) console.warn(`[bigsky/sync-commitments] uid=${uid} skipped ${skipped} unreadable rows`);
 
+  // Orders whose tracking number a scan filled a commitment with get linked (adds links only).
+  const auto = await linkBigSkyByTracking(uid);
+
   // Orders set aside for a commitment follow its deal price (and get one if
   // they were linked before linking priced orders). Background run: locked
   // orders and prices the user typed are left alone.
@@ -75,7 +79,7 @@ export async function syncBigSkyCommitments(uid: number): Promise<Response> {
     if (!r.skipped) repriced++;
   }
 
-  return Response.json({ synced: rows.length, skipped, fulfillmentsWithTracking: withTracking, fulfillmentsWithoutTracking: withoutTracking, repriced });
+  return Response.json({ synced: rows.length, skipped, fulfillmentsWithTracking: withTracking, fulfillmentsWithoutTracking: withoutTracking, repriced, autoLinked: auto.linked, autoLinkUnplaced: auto.unplaced });
   } catch (e) {
     return Response.json({ error: String(e) }, { status: 500 });
   }
