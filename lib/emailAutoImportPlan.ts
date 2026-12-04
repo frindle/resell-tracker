@@ -73,6 +73,10 @@ export type AutoImportPlan = {
   users: Map<number, UserBatch>; held: HeldEmail[]; shippedNoTracking: ShippedNoTracking[]; cancels: CancelEmail[];
   /** Walmart refund emails about a return: recorded on the order's returns (lib/emailAutoImport.ts applyRefunds). */
   refunds: RefundEmail[];
+  /** Walmart refund emails with no stated reason, held: the order's page is read to see whether it was cancelled (lib/walmartRefundCheck.ts). */
+  refundChecks: { id: string; userId: number; order: string }[];
+  /** Walmart refund emails with no stated reason whose order the page read has since marked cancelled: applied, removed from the inbox. */
+  refundDone: string[];
   /** Amazon order and shipping emails, for the targeted visit queue (lib/amazonVisitQueue.ts). */
   amazonVisits: AmazonVisitHint[];
   /** BuyingGroup receipt emails: they trigger the receipt sync, they are never imported. */
@@ -95,6 +99,8 @@ export type PlanContext = {
   onlyUserId: number | null;
   /** Normalized (digits only) order numbers each user already has. */
   knownOrders: (userId: number) => ReadonlySet<string>;
+  /** Normalized order numbers each user has cancelled. Absent: none. */
+  cancelledOrders?: (userId: number) => ReadonlySet<string>;
   /** Shipping-address rules for a user, to pre-fill the buyer like the Email tab does. */
   shippingRules: (userId: number) => readonly { pattern: string; buyerId: number }[];
   /** Stores a person confirmed on the Email tab. */
@@ -130,6 +136,8 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
   const shippedNoTracking: ShippedNoTracking[] = [];
   const cancels: CancelEmail[] = [];
   const refunds: RefundEmail[] = [];
+  const refundChecks: { id: string; userId: number; order: string }[] = [];
+  const refundDone: string[] = [];
   const amazonVisits: AmazonVisitHint[] = [];
   const receipts: BgReceiptEmail[] = [];
   const payments: PaymentEmail[] = [];
@@ -187,7 +195,14 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     if (email.kind === 'refund' && email.platform === 'Walmart' && email.refund) {
       const num = digitsOf(email.orderNumber);
       const r = email.refund;
-      if (r.reason === 'unknown' || !num || !ctx.knownOrders(owner).has(num)) {
+      if (r.reason === 'unknown' && num && ctx.knownOrders(owner).has(num)) {
+        // The order's own page decides. Once it reads cancelled this refund is that cancel's money back: applied.
+        if (ctx.cancelledOrders?.(owner)?.has(num)) refundDone.push(id);
+        else {
+          held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'needs-review', refund: r.reason });
+          refundChecks.push({ id, userId: owner, order: num });
+        }
+      } else if (r.reason === 'unknown' || !num || !ctx.knownOrders(owner).has(num)) {
         held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'needs-review', refund: r.reason });
       } else if (r.reason === 'not_delivered_or_cancelled') {
         cancels.push({ id, userId: owner, platform: email.platform, order: num, amount: r.amount, whole: r.whole, item: email.itemDescription, ...(email.undated ? {} : { date: email.date }), refund: true });
@@ -280,7 +295,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     users.set(userId, batch);
   }
 
-  return { users, held, shippedNoTracking, cancels, refunds, amazonVisits, receipts, delays, expected, expiries, priceChanges, noise, payments, remittances };
+  return { users, held, shippedNoTracking, cancels, refunds, refundChecks, refundDone, amazonVisits, receipts, delays, expected, expiries, priceChanges, noise, payments, remittances };
 }
 
 export type CancelTarget = { id: number; cost: number; cancelled: boolean; locked: boolean };
