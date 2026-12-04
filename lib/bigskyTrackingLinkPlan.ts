@@ -57,7 +57,7 @@ export function planTrackingLinks(
   const matched = new Map<number, Set<number>>();
   for (const c of commitments) for (const f of c.fulfillments) {
     if (!f.trackingNumbers?.length) continue;
-    for (const o of ordersForTracking(withTracking, f.trackingNumbers)) {
+    for (const o of ordersForTracking(withTracking, f.trackingNumbers, true)) {
       if (!matched.has(o.id)) matched.set(o.id, new Set());
       matched.get(o.id)!.add(c.id);
     }
@@ -67,7 +67,7 @@ export function planTrackingLinks(
     if (c.dismissed) continue;
     for (const f of c.fulfillments) {
       if (!f.trackingNumbers?.length) continue;
-      const hit = ordersForTracking(withTracking, f.trackingNumbers);
+      const hit = ordersForTracking(withTracking, f.trackingNumbers, true);
       if (hit.length === 0) continue;
       // An order that cannot be linked (locked, cancelled, linked elsewhere) is the person's: skip quietly.
       if (hit.length === 1 && !open(hit[0])) continue;
