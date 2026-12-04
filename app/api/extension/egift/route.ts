@@ -1,3 +1,4 @@
+import { dropReconciled } from '@/lib/ccReconciledDb';
 import { prisma, getSetting } from '@/lib/db';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { decryptSetting } from '@/lib/secrets';
@@ -100,6 +101,7 @@ export async function POST(req: Request) {
       const row = await prisma.giftCard.create({
         data: { orderId, merchant: canonicalGiftBrand(card.merchant), value: card.value, cardNumber: card.cardNumber, pin: card.pin, codeSource: card.codeSource },
       });
+      await dropReconciled(userId);
       await saveImage(row.id).catch(() => undefined); // the code is saved either way
       return { duplicateId: null, created: row, filled: false };
     });

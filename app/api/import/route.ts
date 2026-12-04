@@ -15,7 +15,9 @@ import { loadImportCards } from '@/lib/importCardLoad';
 import { resolveOrderSyncFields, parseUserEditedFields } from '@/lib/orderFieldSync';
 import { isPlaceholderDescription, isReplaceableDescription } from '@/lib/gapFill';
 import { cancelledOrderMoney } from '@/lib/orderNotes';
-import { releaseCancelledOrder, type ReleasedLink } from '@/lib/orderCancel';
+import { cancelOrder, type ReleasedLink } from '@/lib/orderCancel';
+import { planBfmrCancel } from '@/lib/bfmrCancelPlan';
+import { bfmrLinesFor, cancelOnBfmr } from '@/lib/bfmrCancelRun';
 import { reduceAfterCancel } from '@/lib/cancelReduceRun';
 import { NextRequest } from 'next/server';
 import { serializeOrderImports } from '@/lib/orderCreateOnce';
@@ -400,16 +402,21 @@ async function importOrders(req: NextRequest) {
     ),
   ]);
 
-  // Unlocked orders this import just flipped to cancelled: release their group links like a cancel email
-  // does, then lower BG once for the whole import, after the writes.
+  // Unlocked orders this import just flipped to cancelled: cancel them the way a cancel email does (links released,
+  // money zeroed, total noted, order locked, books reconciled, BFMR reservations cancelled), then lower BG once
+  // for the whole import, after the writes.
   if (userId != null) {
     const released: ReleasedLink[] = [];
     for (const { id, existing, row } of toUpdate) {
       if (row.cancelled !== true || existing.cancelled === true || existing.locked) continue;
       try {
-        released.push(...await releaseCancelledOrder(id));
+        // Read the BFMR side before the cancel drops the links.
+        const bfmrPlan = planBfmrCancel({ id, orderNumber: existing.orderNumber, cost: existing.cost }, await bfmrLinesFor(id, userId));
+        const res = await cancelOrder(id, userId, { total: row.cost });
+        released.push(...res.released);
+        if (res.released.some(l => l.group === 'BFMR')) await cancelOnBfmr(id, userId, bfmrPlan);
       } catch (e) {
-        console.error('[import] releasing cancelled order links failed:', String(e).slice(0, 160));
+        console.error('[import] cancelling order failed:', String(e).slice(0, 160));
       }
     }
     if (released.length) await reduceAfterCancel(userId, released).catch(() => []);
