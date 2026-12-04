@@ -214,6 +214,24 @@ test('card payment: undoing one linked by hand also keeps the pair out of the au
   assert.deepEqual((await w.state(out.id, into.id)).map(s => s[1]), [false, false]);
 });
 
+test('card payment: undoing a hand card_payment link keeps the debit and the card\'s own credit out of the auto step', async () => {
+  const w = await payWorld('cpcard');
+  const d = await w.mk(w.checking.id, -30000, '2027-02-05', 'ONLINE PAYMENT');
+  const c = await w.mk(w.acct.id, 30000, '2027-02-06', 'PAYMENT FROM CHK 9999');
+  // the card's credits that are not this payment's: another amount, out of the window
+  const other = await w.mk(w.acct.id, 30100, '2027-02-06', 'PAYMENT THANK YOU');
+  const far = await w.mk(w.acct.id, 30000, '2027-03-20', 'PAYMENT THANK YOU');
+  await svc.applyMatchAction(w.userId, d.id, { action: 'card_payment', cardAccountId: w.acct.id });
+  assert.deepEqual(await w.links(d.id), [['card_payment', w.acct.id, 'user']]);
+  await svc.applyMatchAction(w.userId, d.id, { action: 'reset' });
+  assert.deepEqual((await w.state(d.id, c.id)).map(s => s[1]), [true, true]);
+  assert.deepEqual((await w.state(other.id, far.id)).map(s => s[1]), [false, false]);
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(d.id), []);
+  assert.deepEqual(await w.links(c.id), []);
+  assert.deepEqual((await w.state(d.id, c.id)).map(x => x[0]), ['suggested', 'suggested']); // offered, never linked again
+});
+
 test('card payment: another payment of the amount still pending is a rival; the pending copy of the debit itself is not', async () => {
   const w = await payWorld('cppend');
   const d = await w.mk(w.checking.id, -30000, '2027-02-05', 'ONLINE PAYMENT');

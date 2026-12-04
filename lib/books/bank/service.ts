@@ -32,7 +32,7 @@ import { loadCancelledCharges, returnOrderIds } from './cancelRefundLoad.ts';
 import { cancelRefundKind } from './cancelRefund.ts';
 import { parseOfx, looksLikeOfx, MAX_OFX_BYTES } from './ofx.ts';
 import {
-  suggestAll, cancelRefundAutoPicks, uniqueTransferPairs, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName, BONUS_MAX_CENTS_PER_ORDER,
+  suggestAll, cancelRefundAutoPicks, uniqueTransferPairs, dayDiff, TRANSFER_DAYS, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName, BONUS_MAX_CENTS_PER_ORDER,
   type MatchPayout, type MatchGroupPayment, type DepositPart, type DepositOption, type MatchTxn, type MatchAccount, type MatchOrder, type MatchReturn, type MatchRecv, type CardLastFours, type CashbackOption, type MatchReceipt, type Suggestion,
 } from '../match.ts';
 import { closedOnRefusal, isPostClose, leftoverCents, leftoverMessage } from './closed.ts';
@@ -1306,6 +1306,16 @@ async function assertNoDependentRefund(userId: number, txnId: number) {
   }
 }
 
+/** Open credits on the card (any of its accounts) that could be the card side of debit `txnId` paid to card accounts `cardAccountIds`. */
+async function cardSideRows(userId: number, txnId: number, cardAccountIds: number[]): Promise<number[]> {
+  const d = await prisma.bankTransaction.findFirst({ where: { userId, id: txnId }, select: { postedDate: true, amountCents: true } });
+  if (!d) return [];
+  const cardIds = (await prisma.bankAccount.findMany({ where: { userId, id: { in: cardAccountIds } }, select: { creditCardId: true } })).flatMap(a => a.creditCardId != null ? [a.creditCardId] : []);
+  const accts = (await prisma.bankAccount.findMany({ where: { userId, OR: [{ id: { in: cardAccountIds } }, { creditCardId: { in: cardIds } }] }, select: { id: true } })).map(a => a.id);
+  const credits = await prisma.bankTransaction.findMany({ where: { userId, bankAccountId: { in: accts }, amountCents: Math.abs(d.amountCents), matchStatus: { in: ['unmatched', 'suggested'] } }, select: { id: true, postedDate: true } });
+  return credits.filter(c => Math.abs(dayDiff(c.postedDate, d.postedDate)) <= TRANSFER_DAYS).map(c => c.id);
+}
+
 /**
  * Undo: delete the row's links and those of its partner (transfer / pair), back to unmatched. Charges for one order undo
  * one at a time: the order is then paid in part again and the rest is offered to other charges.
@@ -1321,12 +1331,18 @@ async function resetLinks(userId: number, txnId: number): Promise<boolean> {
   // Undoing a rule or auto match must stick: the rows are kept out of the rules until the user links them again. So must
   // undoing any link between a bank row and a card row (a card payment), by hand or not: the card-payment step never relinks it.
   const byRule = await prisma.bankMatch.count({ where: { userId, txnId: { in: ids }, OR: [{ matchedBy: { startsWith: 'rule:' } }, { matchedBy: { startsWith: 'auto:' } }] } });
+  // A card payment is a transfer link between a bank row and a card row, or a card_payment link (refId: the card's account).
   const partners = mine.filter(l => l.kind === 'transfer').map(l => l.refId);
   const onCard = partners.length ? new Map((await prisma.bankTransaction.findMany({ where: { userId, id: { in: [txnId, ...partners] } }, select: { id: true, account: { select: { creditCardId: true } } } })).map(r => [r.id, r.account.creditCardId != null])) : new Map<number, boolean>();
-  const cardPay = partners.some(id => onCard.has(id) && onCard.has(txnId) && onCard.get(id) !== onCard.get(txnId));
+  const cardLinks = mine.filter(l => l.kind === 'card_payment');
+  const cardPay = cardLinks.length > 0 || partners.some(id => onCard.has(id) && onCard.has(txnId) && onCard.get(id) !== onCard.get(txnId));
+  // A card_payment link has no partner row, but the card's own credit for it may be there (open, same card, same amount, within
+  // TRANSFER_DAYS): it is kept out of the auto steps as well, so the pair is only offered.
+  const cardSide = cardLinks.length ? await cardSideRows(userId, txnId, cardLinks.map(l => l.refId)) : [];
   await prisma.$transaction([
     prisma.bankMatch.deleteMany({ where: { userId, txnId: { in: ids } } }),
     prisma.bankTransaction.updateMany({ where: { userId, id: { in: ids } }, data: { matchStatus: 'unmatched', suggestion: null, matchedOrderId: null, matchedTxnId: null, ...(byRule > 0 || cardPay ? { noRule: true } : {}) } }),
+    ...(cardSide.length ? [prisma.bankTransaction.updateMany({ where: { userId, id: { in: cardSide } }, data: { noRule: true } })] : []),
     // A cost entry made from this row goes with the link (voided, so its entry is reversed), or undo then re-doing would count it twice.
     ...(costIds.length ? [prisma.costEntry.updateMany({ where: { userId, id: { in: costIds }, voidedAt: null }, data: { voidedAt: new Date() } })] : []),
   ]);
