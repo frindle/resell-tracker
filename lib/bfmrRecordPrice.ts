@@ -5,24 +5,30 @@ import { prisma } from '@/lib/db';
 import { bfmrOwnsPayout } from '@/lib/groupPayoutOwnership';
 import { emailCentsByOrder, recordRaise } from '@/lib/bfmrRecordRaise';
 
+// SQLite caps the bound values in one statement, and a user with years of BFMR orders has thousands of ids.
+const CHUNK = 500;
+export function chunks<T>(xs: T[], n = CHUNK): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n));
+  return out;
+}
+
 /** Raise paid BFMR orders to their email amount; returns how many changed. Scope: one user's orders, or the given orders. */
 export async function applyBfmrRecordPrices(scope: { userId: number } | { orderIds: number[] }): Promise<number> {
   if ('orderIds' in scope && scope.orderIds.length === 0) return 0;
-  const rows = await prisma.groupPaymentOrder.findMany({
-    where: {
-      ...('orderIds' in scope ? { orderId: { in: scope.orderIds } } : {}),
-      payment: { group: 'bfmr', ...('userId' in scope ? { userId: scope.userId } : {}) },
-    },
-    select: { orderId: true, amountCents: true, payment: { select: { externalRef: true, paidDate: true } } },
-  });
+  const payment = { group: 'bfmr', ...('userId' in scope ? { userId: scope.userId } : {}) };
+  const select = { orderId: true, amountCents: true, payment: { select: { externalRef: true, paidDate: true } } } as const;
+  const rows = 'orderIds' in scope
+    ? (await Promise.all(chunks([...new Set(scope.orderIds)]).map(ids => prisma.groupPaymentOrder.findMany({ where: { orderId: { in: ids }, payment }, select })))).flat()
+    : await prisma.groupPaymentOrder.findMany({ where: { payment }, select });
   const email = emailCentsByOrder(rows.map(r => ({ orderId: r.orderId, amountCents: r.amountCents, externalRef: r.payment.externalRef, paidDate: r.payment.paidDate })));
   if (email.size === 0) return 0;
   // Paid in full: the paid amount is the sale price (a split order with a leg unpaid has paid < sale price, and salePriceSynced
   // alone does not say so). No return: a return nets the price below the email's gross, and the email must not undo that.
-  const orders = await prisma.order.findMany({
-    where: { id: { in: [...email.keys()] }, cancelled: false, salePriceSynced: true, bgPaidAmount: { not: null }, returns: { none: { status: { not: 'cancelled' } } } },
+  const orders = (await Promise.all(chunks([...email.keys()]).map(ids => prisma.order.findMany({
+    where: { id: { in: ids }, cancelled: false, salePriceSynced: true, bgPaidAmount: { not: null }, returns: { none: { status: { not: 'cancelled' } } } },
     select: { id: true, salePrice: true, bgPaidAmount: true, buyer: { select: { name: true } } },
-  });
+  })))).flat();
   let changed = 0;
   for (const o of orders) {
     if (!bfmrOwnsPayout(o.buyer?.name) || o.salePrice == null || Math.round(o.salePrice * 100) !== Math.round((o.bgPaidAmount ?? 0) * 100)) continue;

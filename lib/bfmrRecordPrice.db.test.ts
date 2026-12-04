@@ -76,6 +76,19 @@ test('scoped to the orders named, and to the user', async () => {
   assert.equal(await applyBfmrRecordPrices({ orderIds: [] }), 0);
 });
 
+test('a scope of tens of thousands of ids still works (queries go in chunks)', async () => {
+  const w = await world('k');
+  const a = await w.paid(100), b = await w.paid(200);
+  await w.pay('PAYK', [[a.id, 10100], [b.id, 20200]]);
+  const many = [a.id, ...Array.from({ length: 40000 }, (_, i) => 50_000_000 + i), b.id, a.id];
+  assert.equal(await applyBfmrRecordPrices({ orderIds: many }), 2);
+  assert.equal((await get(a.id)).salePrice, 101);
+  assert.equal((await get(b.id)).salePrice, 202);
+  const { chunks } = await import('./bfmrRecordPrice.ts');
+  assert.deepEqual(chunks([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+  assert.deepEqual(chunks([], 2), []);
+});
+
 test('recording a BFMR payment email raises its orders', async () => {
   const w = await world('d');
   const a = await w.paid(1164), b = await w.paid(264);
