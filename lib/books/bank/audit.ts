@@ -353,13 +353,15 @@ export function auditLinks(inp: AuditInput): Finding[] {
     if (!o || creditCovered.has(o.id)) continue;
     // A refund that posted before the card's bank history starts cannot have been imported: informational, not a miss.
     const start = o.cardId != null ? inp.feedStart.get(o.cardId) : null;
-    const refundDay = r.refundedDay ?? dayOf(o);
-    if (start && refundDay < start) {
+    // No stored refund date: the refund came after the order, so only an order old enough that even the latest plausible refund
+    // (order + REFUND_MAX_DAYS) predates the feed start can be called "before history"; otherwise it stays a check.
+    const beforeHistory = !!start && (r.refundedDay ? r.refundedDay < start : dayDiff(dayOf(o), start) > REFUND_MAX_DAYS);
+    if (beforeHistory) {
       add({ kind: 'refund_unlinked', code: 'return_before_history', severity: 'info', orderIds: [o.id], returnIds: [r.id],
-        reason: `The return on ${tag(o)}: refunded ${r.refundedDay ? r.refundedDay : `about ${refundDay} (the refund date is not stored, so the order date is used)`}, before this card's bank history starts (${start}). Upload an older statement (Books > Bank > import OFX/QFX) to link it, or dismiss.` });
+        reason: `The return on ${tag(o)}: refunded ${r.refundedDay ?? `on an unknown date (not stored; at the latest about ${REFUND_MAX_DAYS} days after the order)`}, before this card's bank history starts (${start}). Upload an older statement (Books > Bank > import OFX/QFX) to link it, or dismiss.` });
       continue;
     }
-    add({ kind: 'refund_unlinked', code: 'return_no_link', severity: 'check', orderIds: [o.id], returnIds: [r.id], reason: `The return on ${tag(o)} is marked refunded but no bank credit is linked to it.` });
+    add({ kind: 'refund_unlinked', code: 'return_no_link', severity: 'check', orderIds: [o.id], returnIds: [r.id], reason: `The return on ${tag(o)} is marked refunded but no bank credit is linked to it${!r.refundedDay && start ? ' (the refund date is not stored, so it may have posted after this card\'s bank history starts)' : ''}.` });
   }
 
   // ---- uncharged orders whose card is imported ----

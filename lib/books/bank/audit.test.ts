@@ -151,12 +151,35 @@ test('a refund before the card feed starts is informational, dismissible, and no
   assert.equal(f.length, 1);
   assert.equal(f[0].code, 'return_before_history');
   assert.equal(f[0].severity, 'info');
-  assert.match(f[0].reason, /before this card's bank history starts \(2027-02-20\)/);
+  assert.match(f[0].reason, /refunded 2027-02-10, before this card's bank history starts \(2027-02-20\)/);
   assert.ok(f[0].actions.some(a => a.dismiss));
-  // no stored refund date: the order date stands in and the wording says so
-  const noDate = of(auditLinks(base({ txns: [ch], orders: [o], links: l, returns: [{ ...ret, refundedDay: null }], feedStart })), 'refund_unlinked');
-  assert.equal(noDate[0].code, 'return_before_history');
-  assert.match(noDate[0].reason, /order date is used/);
+});
+
+const noDateRefund = (orderDate: string, start: string) => {
+  const o = order({ orderDate }), ch = matched(-10000);
+  const ret = { id: 9, orderId: o.id, status: 'refunded', refundCents: 10000, refundedDay: null };
+  return of(auditLinks(base({ txns: [ch], orders: [o], links: [link(ch.id, 'order_charge', o.id, 10000)], returns: [ret], feedStart: new Map<number, string | null>([[1, start], [2, '2027-01-01']]) })), 'refund_unlinked');
+};
+
+test('no refund date stored, order 200 days before the feed start: info', () => {
+  const f = noDateRefund('2026-08-04', '2027-02-20');
+  assert.equal(f.length, 1);
+  assert.equal(f[0].code, 'return_before_history');
+  assert.equal(f[0].severity, 'info');
+  assert.match(f[0].reason, /unknown date/);
+});
+
+test('no refund date stored, order 30 days before the feed start: check that says the date is unknown', () => {
+  const f = noDateRefund('2027-01-21', '2027-02-20');
+  assert.equal(f.length, 1);
+  assert.equal(f[0].code, 'return_no_link');
+  assert.equal(f[0].severity, 'check');
+  assert.match(f[0].reason, /refund date is not stored/);
+});
+
+test('no refund date stored, boundary: order exactly 120 days before the feed start is a check, 121 is info', () => {
+  assert.equal(noDateRefund('2026-10-23', '2027-02-20')[0].severity, 'check'); // 120 days
+  assert.equal(noDateRefund('2026-10-22', '2027-02-20')[0].severity, 'info'); // 121 days
 });
 
 test('a refund after the feed starts with no linked credit stays a check', () => {
