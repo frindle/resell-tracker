@@ -85,3 +85,16 @@ test('couldNotGet: a read Walmart order with no card (paid by gift card) is not 
   assert.deepEqual(couldNotGet([{ status: 'done', orderNumbers: ['1000000000001'] }], [o({ cardId: null, shippingAddress: null })]),
     [{ kind: 'get', orderNumber: '1000000000001', missing: ['address'] }]);
 });
+
+test('planFillPush: scanned-tracking reasons are counted, never named', () => {
+  const t: FillFailure[] = [
+    { kind: 'link', orderNumber: '1000555', reason: 'tracking-several' },
+    { kind: 'link', orderNumber: '1000556', reason: 'tracking-too-many' },
+    { kind: 'link', orderNumber: '1000557', reason: 'several' },
+  ];
+  const p = planFillPush(t, new Set());
+  assert.equal(p.keys.length, 3);
+  assert.ok(!p.text!.includes('1000555') && !p.text!.includes('1000556'));
+  assert.ok(p.text!.includes('Order 1000557: could not link'));
+  assert.ok(p.text!.includes('2 orders have a scanned tracking number'));
+});

@@ -16,8 +16,8 @@ import { fillableGaps, type Gap, type GapOrder } from './gapFill.ts';
 // commitment at all (personal buys), so it is not a failure. Only the cases
 // where the person has to decide are: several candidates, too few units, or an
 // "(xN)" name with no real quantity.
-export type LinkFailure = 'several' | 'too-many' | 'qty-unknown';
-export const LINK_FAILURES: readonly string[] = ['several', 'too-many', 'qty-unknown'];
+export type LinkFailure = 'several' | 'too-many' | 'qty-unknown' | 'tracking-several' | 'tracking-too-many';
+export const LINK_FAILURES: readonly string[] = ['several', 'too-many', 'qty-unknown', 'tracking-several', 'tracking-too-many'];
 
 export type FillFailure =
   | { kind: 'get'; orderNumber: string; missing: Gap[] }
@@ -64,6 +64,8 @@ const REASON: Record<LinkFailure, string> = {
   several: 'several open items match',
   'too-many': 'more units than any match has left',
   'qty-unknown': 'the name says several units and the count is unknown',
+  'tracking-several': 'the scanned tracking fits more than one order, or one scan covers several boxes',
+  'tracking-too-many': 'the scanned units would pass what the commitment has left',
 };
 const MAX_LISTED = 5;
 
@@ -86,8 +88,13 @@ export function planFillPush(failures: readonly FillFailure[], alerted: Readonly
     fresh.push(f);
   }
   if (!fresh.length) return { text: null, keys: [] };
-  const lines = fresh.slice(0, MAX_LISTED).map(failureLine);
-  if (fresh.length > MAX_LISTED) lines.push(`and ${fresh.length - MAX_LISTED} more`);
+  // The scanned-tracking reasons are counted only: the note never carries an order or tracking number for them.
+  const byTracking = (f: FillFailure) => f.kind === 'link' && (f.reason === 'tracking-several' || f.reason === 'tracking-too-many');
+  const named = fresh.filter(f => !byTracking(f));
+  const counted = fresh.length - named.length;
+  const lines = named.slice(0, MAX_LISTED).map(failureLine);
+  if (named.length > MAX_LISTED) lines.push(`and ${named.length - MAX_LISTED} more`);
+  if (counted) lines.push(`${counted} ${counted === 1 ? 'order has' : 'orders have'} a scanned tracking number that could not be linked on its own`);
   const head = fresh.length === 1 ? '1 order needs a look' : `${fresh.length} orders need a look`;
   return { text: `${head}\n${lines.join('\n')}`, keys };
 }

@@ -416,6 +416,8 @@ model OrderBigSkyLink {
   commitmentId Int
   commitment   BigSkyCommitment @relation(fields: [commitmentId], references: [id], onDelete: Cascade)
   quantity     Int              @default(1)
+  /// Made by the tracking auto-linker; cleared when a person or a partial cancel sets the quantity (only auto links are ever raised).
+  autoLinked   Boolean          @default(false)
   createdAt    DateTime         @default(now())
 
   @@unique([orderId, commitmentId])

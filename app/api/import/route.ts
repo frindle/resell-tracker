@@ -7,6 +7,7 @@ import { autoSubmitTrackingForOrders } from '@/lib/autoSubmitTracking';
 import { isFedExNumber } from '@/lib/carrier';
 import { autoLinkBfmrReservations } from '@/lib/bfmrAutoLink';
 import { matchOrdersToCommitments } from '@/lib/commitmentMatchRun';
+import { linkBigSkyByTracking } from '@/lib/bigskyTrackingLinkRun';
 import { resyncCommitmentSources } from '@/lib/importResyncRun';
 import { alertCouldNotLink } from '@/lib/fillFailureRun';
 import { fillGroups } from '@/lib/groupFillRun';
@@ -588,6 +589,8 @@ async function importOrders(req: NextRequest) {
         // sources first (throttled, capped, never blocks the match).
         const toMatch = [...created.map(o => o.id), ...named.keys()];
         if (userId != null && toMatch.length > 0) await resyncCommitmentSources(userId);
+        // A scanned package's tracking number is certain evidence: it goes before the item match.
+        if (userId != null && toMatch.length > 0) await linkBigSkyByTracking(userId);
         const matched = await matchOrdersToCommitments(userId ?? null, [...created.map(o => o.id), ...named.keys()], undefined, undefined, itemCounts)
           .catch(e => { console.warn('[import] commitment match failed:', String(e).slice(0, 160)); return null; });
         if (matched) await alertCouldNotLink(userId ?? null, matched);
