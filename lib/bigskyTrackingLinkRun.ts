@@ -88,7 +88,7 @@ async function run(userId: number): Promise<{ linked: number; unplaced: number }
     }
   }
   if (unplaced.length) {
-    await alertCouldNotLink(userId, { linked, unplaced, lines: [] });
+    await alertCouldNotLink(userId, { unplaced });
   }
   console.log('[bigsky-track-link] done:', userId, linked, unplaced.length);
   return { linked, unplaced: unplaced.length };
