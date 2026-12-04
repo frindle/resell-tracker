@@ -354,3 +354,46 @@ test('an undeliverable Amazon cancel is a cancel (not held for review) and carri
   const text = cancelNoteText([{ platform: 'Amazon', orderId: 7, wasCost: 20.58, released: [], undeliverable: true }]);
   assert.equal(text, 'Amazon package undeliverable, cancelled order #7 (was $20.58): marked cancelled.');
 });
+
+import { actionNeededText, splitActed, ACTED_HOLD_REASONS } from './emailAutoImportPlan.ts';
+
+test('an action-needed email is held, never a cancel or an import, and is listed for its push', () => {
+  const plan = planAutoImport([
+    email({ uid: 'm:q', kind: 'action-needed', subject: 'Action needed: keep or cancel your order', cost: 40, action: { deadline: 'by Dec 6' } }),
+  ], ctx({ knownOrders: () => new Set(['11122233344445556']) }));
+  assert.deepEqual(plan.held.map(h => [h.id, h.reason, h.userId, h.kind]), [['m:q', 'action-needed', 1, 'action-needed']]);
+  assert.deepEqual(plan.actionNeeded, [{ id: 'm:q', userId: 1, platform: 'Amazon', order: '11122233344445556', deadline: 'by Dec 6' }]);
+  assert.equal(plan.cancels.length, 0);
+  assert.equal(plan.users.size, 0);
+  assert.equal(needsAttention('action-needed'), true);
+  assert.match(heldSummary(plan.held), /Amazon action-needed: the store needs an answer/);
+  // Even an email no user claims is pushed (to everyone).
+  const lost = planAutoImport([email({ uid: 'm:l', kind: 'action-needed', recipients: ['x@else.test'], senders: ['x@y.test'] })], ctx());
+  assert.deepEqual(lost.actionNeeded.map(a => [a.id, a.userId]), [['m:l', null]]);
+});
+
+test('actionNeededText: store, tracker order id and item when matched, deadline when given, no retailer order number', () => {
+  const t = actionNeededText({ platform: 'Amazon', deadline: 'by Dec 6' }, { id: 1025, item: 'Acme Desk Lamp' });
+  assert.equal(t, 'Amazon needs an answer about order #1025 (Acme Desk Lamp). Deadline: by Dec 6. Answer the store. The tracker did not change the order.');
+  const bare = actionNeededText({ platform: 'Unknown', deadline: '' });
+  assert.equal(bare, 'A store needs an answer. Answer the store. The tracker did not change the order.');
+  assert.ok(!/111-|\$/.test(t));
+});
+
+test('a cancel email with no cancel wording is held as needs-review, never a cancel, and listed for the report', () => {
+  const plan = planAutoImport([
+    email({ uid: 'm:u', kind: 'cancelled', subject: 'Need to cancel your order?', rawSnippet: 'use the link to cancel', cancel: { amount: 40, whole: false, confirmed: false } }),
+    email({ uid: 'm:ok', kind: 'cancelled', cancel: { amount: 0, whole: true } }),
+  ], ctx({ knownOrders: () => new Set(['11122233344445556']) }));
+  assert.deepEqual(plan.held.map(h => [h.id, h.reason, h.kind]), [['m:u', 'needs-review', 'cancelled']]);
+  assert.deepEqual(plan.cancels.map(c => c.id), ['m:ok']);
+  assert.deepEqual(plan.unconfirmedCancels.map(u => [u.id, u.platform, u.subject]), [['m:u', 'Amazon', 'Need to cancel your order?']]);
+});
+
+test('splitActed: a cancel email already acted on is set aside, the rest is applied', () => {
+  const a = { id: 'm:1' }, b = { id: 'm:2' };
+  assert.deepEqual(splitActed([a, b], new Set(['m:1'])), { fresh: [b], repeats: [a] });
+  assert.deepEqual(splitActed([a, b], new Set()), { fresh: [a, b], repeats: [] });
+  assert.ok(ACTED_HOLD_REASONS.has('partial-cancel') && ACTED_HOLD_REASONS.has('partial-cancel-applied'));
+  assert.ok(!ACTED_HOLD_REASONS.has('locked-order'), 'a locked order may be unlocked: its email is read again');
+});

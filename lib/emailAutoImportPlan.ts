@@ -23,6 +23,7 @@ export type HoldReason =
   | 'unassigned'        // no user's Email Routing address matches
   | 'ambiguous'         // more than one user's address matches
   | 'needs-review'      // refund or other kind: a person decides
+  | 'action-needed'     // the store asked the owner a question (keep or cancel, do you still want it): the order is never changed
   | 'no-commitment'     // a BuyingGroup notice for a commitment the tracker doesn't have
   | 'partial-cancel'    // a cancellation that doesn't cover the whole order
   | 'partial-cancel-applied' // the same, and the cancelled line's units were already released: only the order's cost is left
@@ -41,6 +42,12 @@ export type ShippedNoTracking = { id: string; userId: number; platform: string; 
 
 /** A cancellation email for an order the user has (or that this run imports). */
 export type CancelEmail = { id: string; userId: number; platform: string; order: string; amount: number; whole: boolean; /** Item name(s) the email gives, to fill an order that has none. */ item?: string; /** The email's date, for the order note a partial cancel leaves. */ date?: string; /** Amazon could not deliver the package: the item never arrived. */ undeliverable?: boolean; /** A Walmart refund email read as a cancel: logged as [email-refund], and an order already cancelled is held, not released again. */ refund?: boolean };
+
+/** A store asking the owner to answer. `userId` is null when no user claims the email. `deadline` is '' when the email gives none. */
+export type ActionNeededEmail = { id: string; userId: number | null; platform: string; order: string; deadline: string };
+
+/** A "cancel" email that never says anything was cancelled: held, and reported (counts and shapes only) so its wording can be read. */
+export type UnconfirmedCancel = { id: string; platform: string; subject: string; snippet: string; date: string };
 
 /** A Walmart refund email for a return the user's order has (or that this run creates). `date` is the email's, '' when undated. */
 export type RefundEmail = { id: string; messageId: string; userId: number; platform: string; order: string; amount: number; date: string; item?: string };
@@ -88,6 +95,10 @@ export type AutoImportPlan = {
   priceChanges: BgPriceChangeEmail[];
   /** Not orders (promos, sign-in alerts, surveys, notices): deleted from the inbox. */
   noise: NoiseEmail[];
+  /** Stores asking the owner a question: pushed once each, held, never applied to an order. */
+  actionNeeded: ActionNeededEmail[];
+  /** Cancel-looking emails with no cancel wording (held as needs-review). */
+  unconfirmedCancels: UnconfirmedCancel[];
   /** A buying group's payment emails: recorded as group payments, never imported, left in the inbox (so they can be re-read). */
   remittances: RemittanceEmail[];
   /** PayPal receipts: linked to an order afterwards (paypalMatch), never imported. */
@@ -135,6 +146,8 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
   const held: HeldEmail[] = [];
   const shippedNoTracking: ShippedNoTracking[] = [];
   const cancels: CancelEmail[] = [];
+  const actionNeeded: ActionNeededEmail[] = [];
+  const unconfirmedCancels: UnconfirmedCancel[] = [];
   const refunds: RefundEmail[] = [];
   const refundChecks: { id: string; userId: number; order: string }[] = [];
   const refundDone: string[] = [];
@@ -174,6 +187,12 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     // A BuyingGroup notice names its commitment, so the commitment's owner is
     // the user whatever address BuyingGroup sent it to.
     const owner = r.userId ?? bgNoticeOwner(email, ctx);
+    // A store asking the owner a question changes nothing on the order, whoever it is routed to: it is held and pushed.
+    if (email.kind === 'action-needed') {
+      held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'action-needed' });
+      actionNeeded.push({ id, userId: owner, platform: email.platform, order: digitsOf(email.orderNumber), deadline: email.action?.deadline ?? '' });
+      continue;
+    }
     if (owner == null) {
       held.push({ id, userId: null, platform: email.platform, kind: email.kind, reason: r.via === 'ambiguous' ? 'ambiguous' : 'unassigned' });
       continue;
@@ -209,6 +228,12 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
       } else {
         refunds.push({ id, messageId: email.messageId, userId: owner, platform: email.platform, order: num, amount: r.amount, date: email.undated ? '' : email.date, ...(email.itemDescription ? { item: email.itemDescription } : {}) });
       }
+      continue;
+    }
+    // A cancel-looking email that never says anything was cancelled ("cancel your order" as a link, "we will cancel") is not a cancel.
+    if (email.kind === 'cancelled' && email.cancel?.confirmed === false) {
+      held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'needs-review' });
+      unconfirmedCancels.push({ id, platform: email.platform, subject: email.subject, snippet: email.rawSnippet, date: email.date });
       continue;
     }
     if (!IMPORT_KINDS.has(email.kind) && email.kind !== 'delayed') {
@@ -295,7 +320,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     users.set(userId, batch);
   }
 
-  return { users, held, shippedNoTracking, cancels, refunds, refundChecks, refundDone, amazonVisits, receipts, delays, expected, expiries, priceChanges, noise, payments, remittances };
+  return { users, held, shippedNoTracking, cancels, actionNeeded, unconfirmedCancels, refunds, refundChecks, refundDone, amazonVisits, receipts, delays, expected, expiries, priceChanges, noise, payments, remittances };
 }
 
 export type CancelTarget = { id: number; cost: number; cancelled: boolean; locked: boolean };
@@ -393,6 +418,28 @@ export function cancelNoteText(notes: readonly CancelNote[]): string {
   return lines.join('\n');
 }
 
+/** Hold reasons that mean this code already acted on the cancel email (cut links, left a note, or found nothing to cut). */
+export const ACTED_HOLD_REASONS: ReadonlySet<HoldReason> = new Set<HoldReason>(['partial-cancel', 'partial-cancel-applied']);
+
+/**
+ * Splits cancel emails into those to apply and those this code already acted on in an earlier run (and left held for a
+ * person): the second kind must do nothing and log nothing, however many times the inbox is read again.
+ */
+export function splitActed<T extends { id: string }>(cancels: readonly T[], acted: ReadonlySet<string>): { fresh: T[]; repeats: T[] } {
+  return { fresh: cancels.filter(c => !acted.has(c.id)), repeats: cancels.filter(c => acted.has(c.id)) };
+}
+
+/**
+ * Pushover text for a store asking the owner to answer. The tracker's order id and item only when the order was found;
+ * the deadline only when the email gives one. Never a retailer order number or an amount.
+ */
+export function actionNeededText(a: Pick<ActionNeededEmail, 'platform' | 'deadline'>, order?: { id: number; item?: string | null }): string {
+  const store = a.platform && a.platform !== 'Unknown' ? a.platform : 'A store';
+  const item = order?.item ? String(order.item).trim() : '';
+  const what = order ? ` about order #${order.id}${item ? ` (${item.length > 60 ? `${item.slice(0, 57)}…` : item})` : ''}` : '';
+  return `${store} needs an answer${what}.${a.deadline ? ` Deadline: ${a.deadline}.` : ''} Answer the store. The tracker did not change the order.`;
+}
+
 /**
  * One log line per email the import could not take, with no names,
  * addresses, order numbers or item titles, so the error digest can count
@@ -406,6 +453,7 @@ const REASON_TEXT: Record<HoldReason, string> = {
   unassigned: 'no Email Routing address matches',
   ambiguous: 'more than one user matches',
   'needs-review': 'needs a person (refund or unknown kind)',
+  'action-needed': 'the store needs an answer',
   'no-commitment': 'no matching BuyingGroup commitment',
   'partial-cancel': 'some items cancelled: adjust the order and its links',
   'partial-cancel-applied': 'some items cancelled: its links are reduced, fix the order cost',

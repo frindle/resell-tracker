@@ -15,7 +15,16 @@ import { isPayPalSender, parsePayPalReceipt, type PayPalReceipt } from './paypal
 
 export type EmailPlatform = 'Amazon' | 'Walmart' | 'BuyingGroup' | 'Costco' | 'Lenovo' | 'Unknown';
 // 'payment' is a PayPal receipt: it says which card paid, not what was ordered.
-export type EmailKind = 'ordered' | 'shipped' | 'delivered' | 'cancelled' | 'refund' | 'delayed' | 'payment' | 'other';
+// 'action-needed' is a store asking the owner a question ("keep or cancel your order"): it never changes the order.
+export type EmailKind = 'ordered' | 'shipped' | 'delivered' | 'cancelled' | 'refund' | 'delayed' | 'payment' | 'action-needed' | 'other';
+
+// BFMR mails from buyformeretail.com as well as bfmr.com (its payment emails come from the former).
+export const GROUP_SENDER = /@(?:[a-z0-9-]+\.)*(?:bigskybuyers|buyinggroup|bfmr|buyformeretail)\.com$/i;
+
+/** True when any address is a buying group's (or a subdomain's). */
+export function isGroupSender(addresses: readonly string[]): boolean {
+  return addresses.some(a => GROUP_SENDER.test(a.trim()));
+}
 
 // ---------------------------------------------------------------------------
 // Addresses
@@ -174,8 +183,27 @@ export function detectPlatform(from: string, subject: string): EmailPlatform {
   return 'Unknown';
 }
 
-/** What happened to the order, from the subject. Most specific first. */
-export function emailKind(subject: string): EmailKind {
+// A store asking the owner to answer: the order is not changed by the email, only by the answer.
+// Tight on purpose: each shape is a question or a deadline, never a plain status.
+const ACTION_NEEDED_RE = new RegExp([
+  String.raw`\baction (?:is )?(?:needed|required)\b`,
+  String.raw`\bkeep or cancel\b`,
+  String.raw`\bcancel or keep\b`,
+  String.raw`\bdo you still (?:want|need|wish)\b`,
+  String.raw`\bconfirm (?:that )?you (?:still )?(?:want|need|wish)\b`,
+  String.raw`\b(?:respond|reply|response|answer) (?:is )?(?:needed )?by\b`,
+  String.raw`\bletting us know if you(?:'d| would)? (?:still )?(?:want|like|need)\b`,
+  String.raw`\blet us know if you(?:'d| would)? (?:still )?(?:want|like|need)\b`,
+].join('|'), 'i');
+
+/**
+ * Body wording that asks the owner to answer. Stricter than the subject's: a cancel email's own text says
+ * "cancel" in places that are not a question, so only a keep-or-cancel question or a reply deadline counts.
+ */
+const ACTION_NEEDED_BODY_RE = /\bkeep or cancel\b|\bcancel or keep\b|\bdo you still (?:want|need|wish)\b|\bconfirm (?:that )?you (?:still )?(?:want|need|wish)\b|\b(?:respond|reply|response|answer) (?:is )?(?:needed )?by\b|\blet us know if you(?:'d| would)? (?:still )?(?:want|like|need)\b|\baction (?:is )?(?:needed|required)\b/i;
+
+/** What happened to the order, from the subject. Most specific first. `store` false (buying-group mail) never gives 'action-needed'. */
+export function emailKind(subject: string, store = true): EmailKind {
   const s = stripFwdPrefix(subject).toLowerCase();
   // Cancel/refund words count only outside the item title: a quoted title, or
   // whatever follows a status prefix ("Shipped: Sony Noise Cancelling...",
@@ -183,6 +211,7 @@ export function emailKind(subject: string): EmailKind {
   const unquoted = s.replace(/["“][^"”]*["”]/g, ' ');
   const status = unquoted.match(/^(?:ordered|shipped|delivered|arrived|out for delivery|delivery estimate update)\b[^:]{0,20}:/);
   const head = status ? status[0] : unquoted;
+  if (store && ACTION_NEEDED_RE.test(head)) return 'action-needed';
   if (/\bcancel(?:l?ed|l?ations?|s)?\b/.test(head)) return 'cancelled';
   // Walmart's pickup notices ("Return pickup confirmation: ...", "Reminder: Your return will be picked up tomorrow")
   // are about a return in progress, not a refund. The label email path (walmartReturnLabel) reads them on its own.
@@ -580,7 +609,7 @@ export function amazonOrderParts(body: string): { orderNumber: string; itemDescr
 
 /** Kinds whose tracking numbers are the order's own shipment (a refund's are a return label). */
 export function carriesOrderTracking(kind: EmailKind): boolean {
-  return kind !== 'cancelled' && kind !== 'refund' && kind !== 'delayed';
+  return kind !== 'cancelled' && kind !== 'refund' && kind !== 'delayed' && kind !== 'action-needed';
 }
 
 /** A delay notice: the new delivery estimate when the email gives one (Amazon's "Now Arriving ..."). */
@@ -599,11 +628,55 @@ export type CancelInfo = {
   whole: boolean;
   /** Amazon could not deliver the package (the "Undeliverable:" email, or the refund that says the carrier is returning it). */
   undeliverable?: boolean;
+  /**
+   * Set to false only when the email never says something was cancelled (see cancelStated): it only mentions cancelling
+   * ("cancel your order" as a link, "we will cancel"), so it must not act as a cancel. Absent means it does say so.
+   */
+  confirmed?: boolean;
 };
 
 const WHOLE_CANCEL_RE = /\b(?:your|the|this) (?:entire |whole )?order (?:has been|was|is|has) (?:been )?cancel+ed\b|\bcancel+ed your (?:entire |whole )?order\b|\border cancel+ation confirmed\b/i;
 const PARTIAL_CANCEL_RE = /\bsome (?:of (?:your|the) )?items?\b|\bone or more items?\b|\bpartial(?:ly)?\b|\bremaining items?\b|\bstill (?:be )?(?:ship|arriv)/i;
 const RELEASED_RE = /(?:hold\s+released|released\s+the\s+(?:temporary\s+)?hold|refund(?:ed)?(?:\s+total|\s+amount)?|won.t\s+be\s+charged|not\s+been\s+charged|credit(?:ed)?)[^$]{0,200}?\$\s*([\d,]+\.\d{2})/i;
+
+// Wording that says something WAS cancelled. "will cancel", "can cancel", "cancel your order" (a link or an instruction) and
+// "request to cancel" are not in it: they talk about cancelling, they do not report it.
+const CANCEL_STATED_RES: readonly RegExp[] = [
+  WHOLE_CANCEL_RE,
+  /\b(?:has|have|had|was|were|been|got) (?:been )?cancel+ed\b/i,
+  /\bwe(?:'ve|\u2019ve| have| had to| did)? cancel+ed\b/i,
+  /\bcancel+ation (?:is |was |has been )?confirmed\b/i,
+  /\bitems? (?:was |were |has been |have been )?cancel+ed\b/i,
+  /\bsuccessfully cancel+ed\b|\bcancel+ed successfully\b/i,
+];
+// Walmart's cancel subject is a status prefix: "Canceled: delivery of <item>...".
+const CANCEL_PREFIX_RE = /^\s*cancel+ed\b/i;
+
+/** True when the email's subject or body says that something was cancelled. */
+export function cancelStated(subject: string, body: string): boolean {
+  const s = stripFwdPrefix(String(subject ?? ''));
+  if (CANCEL_PREFIX_RE.test(s)) return true;
+  const t = `${s}\n${String(body ?? '')}`.replace(/\s+/g, ' ');
+  return CANCEL_STATED_RES.some(re => re.test(t));
+}
+
+/** What an action-needed email gives: the deadline as the email states it ('by Dec 6', 'within 2 days'), or ''. */
+export type ActionInfo = { deadline: string };
+
+const MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
+const DEADLINE_DATE_RE = new RegExp(String.raw`\b(?:by|before|no later than)\s+(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)[a-z]*,?\s+)?(?:(${MONTH})\.?\s+(\d{1,2})(?:st|nd|rd|th)?|(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?)`, 'i');
+const DEADLINE_WITHIN_RE = /\bwithin\s+(?:the next\s+)?(\d{1,3}|one|two|three|four|five|seven)\s+(hours?|days?|business days?)\b/i;
+
+export function actionDetails(subject: string, body: string): ActionInfo {
+  const t = `${subject}\n${body}`.replace(/\s+/g, ' ');
+  const d = t.match(DEADLINE_DATE_RE);
+  if (d) {
+    const label = d[1] ? `${d[1].slice(0, 1).toUpperCase()}${d[1].slice(1, 3).toLowerCase()} ${Number(d[2])}` : `${Number(d[3])}/${Number(d[4])}`;
+    return { deadline: `by ${label}` };
+  }
+  const w = t.match(DEADLINE_WITHIN_RE);
+  return { deadline: w ? `within ${w[1].toLowerCase()} ${w[2].toLowerCase()}` : '' };
+}
 
 export function cancelDetails(subject: string, body: string, undeliverable = false): CancelInfo {
   const t = `${subject}\n${body}`;
@@ -615,7 +688,7 @@ export function cancelDetails(subject: string, body: string, undeliverable = fal
     const figures = [...new Set([...body.matchAll(/\$\s*([\d,]+\.\d{2})/g)].map(m => money(m[1])))];
     if (figures.length === 1) amount = figures[0];
   }
-  return { amount, whole, ...(undeliverable ? { undeliverable: true } : {}) };
+  return { amount, whole, ...(undeliverable ? { undeliverable: true } : cancelStated(subject, body) ? {} : { confirmed: false }) };
 }
 
 /** What a refund email is about: the item never arrived or the order was cancelled, a return came back, or we can't tell. */
@@ -716,6 +789,7 @@ export type ParsedOrderFields = {
   cancel?: CancelInfo; // cancellation emails only
   refund?: RefundInfo; // Walmart refund emails only
   delay?: DelayInfo; // delay notices only
+  action?: ActionInfo; // action-needed emails only
   extraOrders?: ExtraOrder[]; // a shipping/delivery email that covers more than one order: the others
   payment?: PayPalReceipt; // PayPal payment receipts only (kind 'payment')
   orderLink?: string; // Amazon order/shipping emails: a safe link to the order's detail page
@@ -739,7 +813,11 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
   const payment = isPayPalSender(from) ? parsePayPalReceipt(subject, body) : null;
   const platform = payment ? 'Unknown' : detectPlatform(from, subject);
   const undeliverable = platform === 'Amazon' && isAmazonUndeliverable(subject, body);
-  const kind: EmailKind = payment ? 'payment' : undeliverable ? 'cancelled' : emailKind(subject);
+  // Buying-group mail has its own path (lib/escalation.ts): it never becomes 'action-needed'.
+  const store = platform !== 'BuyingGroup' && !isGroupSender(emailAddresses(from));
+  let kind: EmailKind = payment ? 'payment' : undeliverable ? 'cancelled' : emailKind(subject, store);
+  // A cancel-looking subject whose body asks a question and states no cancellation is the store asking, not a cancel.
+  if (kind === 'cancelled' && !payment && !undeliverable && store && ACTION_NEEDED_BODY_RE.test(body) && !cancelStated(subject, body)) kind = 'action-needed';
 
   const recipients: string[] = [];
   const add = (list: string[]) => { for (const a of list) if (!recipients.includes(a)) recipients.push(a); };
@@ -788,6 +866,7 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
     senders: emailAddresses(from),
     body,
     ...(kind === 'cancelled' ? { cancel: cancelDetails(subject, body, undeliverable) } : {}),
+    ...(kind === 'action-needed' ? { action: actionDetails(subject, body) } : {}),
     ...(kind === 'refund' && platform === 'Walmart' ? { refund: walmartRefundDetails(subject, body) } : {}),
     ...(kind === 'delayed' ? { delay: delayDetails(body) } : {}),
     ...(parts.length ? { extraOrders: parts.slice(1) } : {}),
