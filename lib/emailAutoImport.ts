@@ -113,12 +113,12 @@ async function notify(userIds: number[], message: string, opts?: PushoverOptions
   for (const uid of userIds) {
     const [key, token] = await Promise.all([getSetting(uid, 'pushover_user_key'), getSetting(uid, 'pushover_app_token')]);
     if (!key?.value || !token?.value) continue;
-    await sendPushover(key.value, token.value, message, opts?.priority === 2 ? 'Order email: answer needed' : 'Order email', opts).catch(e => console.error('[email-auto-import] pushover failed:', String(e).slice(0, 160)));
+    await sendPushover(key.value, token.value, message, opts?.priority != null && opts.priority >= 1 ? 'Order email: answer needed' : 'Order email', opts).catch(e => console.error('[email-auto-import] pushover failed:', String(e).slice(0, 160)));
   }
 }
 
 /**
- * A store asked the owner a question. One highest-priority push per email (deduped by email id with the held alerts),
+ * A store asked the owner a question. One high-priority push per email (sounds through quiet hours, never repeats; deduped by email id with the held alerts),
  * with the tracker's order id and item when the order is found. The order itself is never touched.
  */
 async function alertActionNeeded(list: ActionNeededEmail[], allUserIds: number[]): Promise<void> {
@@ -134,7 +134,7 @@ async function alertActionNeeded(list: ActionNeededEmail[], allUserIds: number[]
       if (hit) order = { id: hit.id, item: hit.itemDescription };
     }
     console.log(`[email-action-needed] platform=${a.platform} order=${order ? 'matched' : 'unmatched'} deadline=${a.deadline ? 'yes' : 'no'} user=${a.userId ?? 'none'}`);
-    await notify(a.userId == null ? allUserIds : [a.userId], actionNeededText(a, order), { priority: 2 });
+    await notify(a.userId == null ? allUserIds : [a.userId], actionNeededText(a, order), { priority: 1 });
   }
   // Inbox mail expires after 30 days, so the newest ids are all that matter.
   await upsertSetting(null, ALERTED_KEY, JSON.stringify([...seen, ...fresh.map(a => a.id)].slice(-ALERTED_MAX)));

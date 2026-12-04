@@ -79,7 +79,8 @@ test('keep-or-cancel question: order untouched, one emergency push, email stays 
     'Do you still want this item? Please reply by December 6, 2026.', "If we don't hear from you, we will cancel your order.", ''].join('\r\n'));
   await run('q1', raw);
   assert.equal(pushes.length, 1);
-  assert.equal(pushes[0].get('priority'), '2');
+  assert.equal(pushes[0].get('priority'), '1');
+  assert.equal(pushes[0].get('retry'), null);
   assert.ok(pushes[0].get('retry') && pushes[0].get('expire'));
   const msg = pushes[0].get('message')!;
   assert.match(msg, new RegExp(`order #${o.id} \\(Acme Desk Lamp\\)`));
