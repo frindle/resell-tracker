@@ -13,6 +13,7 @@ import { cents } from '../money.ts';
 import { isGiftCardOrder } from '../orderPostings.ts';
 import { isMapped, accountRef, parseCashbackNote, cashbackNote } from '../bankPostings.ts';
 import { labeller } from './accountLabel.ts';
+import { bridgeOrigin, carryFirstSeen, feedErrorHelp } from './feedErrorHelp.ts';
 import { COST_CATEGORIES } from '../chart.ts';
 import { MOVE_ACTIONS, isMove, moveRefusal, type MoveAction } from './moves.ts';
 import { darkbloomAutoPick, personalOrderAutoPick } from '../../darkbloomPurchase.ts';
@@ -162,6 +163,10 @@ export async function disconnect(userId: number) {
   await prisma.bankConnection.deleteMany({ where: { userId, provider: 'simplefin' } }); // accounts and rows stay (connectionId -> null)
 }
 
+function parseErrors(raw: string | null): FeedError[] {
+  try { const v = raw ? JSON.parse(raw) : []; return Array.isArray(v) ? v : []; } catch { return []; }
+}
+
 export type SyncSummary = { inserted: number; updated: number; removed: number; moved: number; accounts: number; errors: FeedError[]; requests: number };
 
 export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; manual?: boolean } = {}): Promise<SyncSummary> {
@@ -194,9 +199,10 @@ export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; m
     }
     const back = await backfillHistory(userId, conn.id, accessUrl!, result.accounts.map(a => a.providerAccountId), range.startDay, [...log, ...Array(result.requests).fill(now.getTime())], now, opts);
     sum.inserted += back.inserted; sum.requests += back.requests;
+    const stamped = carryFirstSeen(parseErrors(conn.lastErrors), result.errors, now);
     await prisma.bankConnection.update({
       where: { id: conn.id },
-      data: { lastSyncAt: now, lastError: null, lastErrors: result.errors.length ? JSON.stringify(result.errors) : null },
+      data: { lastSyncAt: now, lastError: null, lastErrors: stamped.length ? JSON.stringify(stamped) : null },
     });
     await runMatchingInner(userId);
     await postAfterChange(userId);
@@ -1593,14 +1599,17 @@ export class HttpError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
 
-/** What the UI shows about the connection. Never includes the Access URL. */
+/** What the UI shows about the connection. Never includes the Access URL: only its scheme and host, as the bridge link. */
 export async function connectionStatus(userId: number) {
-  const c = await prisma.bankConnection.findFirst({ where: { userId, provider: 'simplefin' }, select: { id: true, lastSyncAt: true, lastError: true, lastErrors: true } });
-  let errors: FeedError[] = [];
-  try { errors = c?.lastErrors ? JSON.parse(c.lastErrors) : []; } catch { errors = []; }
+  const c = await prisma.bankConnection.findFirst({ where: { userId, provider: 'simplefin' }, select: { id: true, lastSyncAt: true, lastError: true, lastErrors: true, accessUrlEnc: true } });
+  const errors = parseErrors(c?.lastErrors ?? null);
+  let bridge = bridgeOrigin(null);
+  const accounts = c && errors.length ? await prisma.bankAccount.findMany({ where: { userId, connectionId: c.id }, select: { providerAccountId: true, name: true, last4: true, orgName: true } }) : [];
+  if (c && errors.length) { try { bridge = bridgeOrigin(decryptRequired(c.accessUrlEnc)); } catch { /* no key or unreadable: public bridge */ } }
+  const now = new Date();
   return {
     encryptionConfigured: hasEncryptionKey(),
-    connection: c ? { id: c.id, lastSyncAt: c.lastSyncAt, lastError: c.lastError, errors } : null,
+    connection: c ? { id: c.id, lastSyncAt: c.lastSyncAt, lastError: c.lastError, errors: errors.map(e => ({ ...e, help: feedErrorHelp(e, accounts, bridge, now) })) } : null,
   };
 }
 

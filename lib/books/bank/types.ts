@@ -21,4 +21,4 @@ export type BankAcctIn = {
   transactions: BankTxnIn[];
 };
 
-export type FeedError = { code: string; msg: string; connId: string | null; accountId: string | null };
+export type FeedError = { code: string; msg: string; connId: string | null; accountId: string | null; connName?: string | null; firstSeenAt?: string };
