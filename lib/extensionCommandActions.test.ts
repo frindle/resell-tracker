@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planRetry, retryType, retryTarget, canCancel, type QueueRow } from './extensionCommandActions.ts';
+import { planRetry, retryType, retryTarget, retryTargetFor, retryQueuedMessage, canCancel, type QueueRow } from './extensionCommandActions.ts';
 
 const row = (o: Partial<QueueRow> & { id: number }): QueueRow => ({
   type: 'SYNC_AMAZON_PAGES', payload: null, status: 'pending', targetBrowser: 'chrome', ...o,
@@ -88,4 +88,18 @@ test('BFMR retry keeps its original target', () => {
   assert.deepEqual(planRetry(pend, [pend]), { kind: 'already', id: 23 });
   const failed = row({ id: 24, type: 'SYNC_BFMR', status: 'failed', targetBrowser: 'chrome' });
   assert.deepEqual(planRetry(failed, []), { kind: 'create', type: 'SYNC_BFMR', payload: null, targetBrowser: 'chrome' });
+});
+
+test('retryTargetFor: fixed-worker types use their worker, SYNC_BFMR keeps the row target', () => {
+  assert.equal(retryTargetFor({ type: 'SYNC_WALMART', targetBrowser: null }), 'sidecar');
+  assert.equal(retryTargetFor({ type: 'SYNC_AMAZON', targetBrowser: null }), 'chrome');
+  assert.equal(retryTargetFor({ type: 'SYNC_BFMR', targetBrowser: 'sidecar' }), 'sidecar');
+  assert.equal(retryTargetFor({ type: 'SYNC_BFMR', targetBrowser: 'chrome' }), 'chrome');
+});
+
+test('retryQueuedMessage names the target the server used, not a guess', () => {
+  assert.equal(retryQueuedMessage({ action: 'queued', id: 7, target: 'sidecar' }), 'Queued for the sidecar (#7)');
+  assert.equal(retryQueuedMessage({ action: 'already-queued', id: 8, target: 'chrome' }), 'Already queued for the browser extension (#8)');
+  assert.equal(retryQueuedMessage({ action: 'queued', id: 9, target: null }), 'Queued for a worker (#9)');
+  assert.equal(retryQueuedMessage({}), 'Queued for a worker (#?)');
 });

@@ -431,8 +431,11 @@ async function extractDetailInBrowser() {
     } catch { /* not JSON */ }
   }
 
+  // Each fulfillment group's status type as the page's own order data gives it (CANCELLED, RETURN, DELIVERED ...).
+  let groupStatuses = [];
   if (ndOrder) {
     const groupsKey0 = Object.keys(ndOrder).find(k => k.startsWith('groups_'));
+    groupStatuses = (groupsKey0 && Array.isArray(ndOrder[groupsKey0]) ? ndOrder[groupsKey0] : []).map(g => String(g?.status?.statusType ?? '').toUpperCase());
     const allItems = (groupsKey0 && Array.isArray(ndOrder[groupsKey0]) ? ndOrder[groupsKey0] : [])
       .filter(g => !/CANCEL|RETURN|REFUND/i.test(String(g?.status?.statusType ?? '')))
       .flatMap(g => (Array.isArray(g?.items) ? g.items : []));
@@ -606,7 +609,7 @@ async function extractDetailInBrowser() {
 
   return {
     address, tracking: [...numbers], isStoreDelivery, isDelivered, deliveredText, orderDate, cost, taxAmount, itemDescription, hasInternalTracking,
-    paymentLast4, quantity, pageOrderIds, deliveryPhotoUrl, deliveryPhotoBase64, deliveryPhotoMime, photoHints,
+    paymentLast4, quantity, pageOrderIds, groupStatuses, deliveryPhotoUrl, deliveryPhotoBase64, deliveryPhotoMime, photoHints,
   };
 }
 
@@ -841,6 +844,13 @@ async function syncWalmart(page, { lastSyncIso }) {
 // the page we opened, so the row always names the order that was asked for.
 // Empty fields stay empty (the import only fills what is blank), and a
 // delivery photo is not read here: syncWalmartOrders adds it for a delivered order.
+// True only when the order's page shows at least one group and every group is cancelled. A returned or refunded group
+// is not a cancel (the item was delivered first), and neither is a mix.
+const CANCEL_STATUS_RE = /^(CANCEL|CANCELED|CANCELLED)$/;
+function allGroupsCancelled(statuses) {
+  return Array.isArray(statuses) && statuses.length > 0 && statuses.every(s => CANCEL_STATUS_RE.test(String(s ?? '').trim().toUpperCase()));
+}
+
 function walmartRowFromDetail(orderNumber, detail) {
   const d = detail || {};
   const tracking = resolveWalmartTracking({
@@ -861,6 +871,7 @@ function walmartRowFromDetail(orderNumber, detail) {
     trackingNumbers: tracking,
     sourceUrl: `https://www.walmart.com/orders/${orderNumber}`,
   };
+  if (allGroupsCancelled(d.groupStatuses)) row.cancelled = true;
   if (d.paymentLast4) row.paymentLast4 = d.paymentLast4;
   if (d.quantity) row.quantity = d.quantity;
   if (d.isDelivered && d.deliveredText) row.deliveredText = d.deliveredText;
@@ -944,4 +955,4 @@ async function syncWalmartOrders(page, orderNumbers) {
   return orders;
 }
 
-module.exports = { syncWalmart, syncWalmartOrders, walmartRowFromDetail, isLoggedOut, loggedOutFromSignals, ORDERS_URL, computeWalmartSinceDate, walmartOrdersFromPurchaseHistory, mergeWalmartPage, PHOTO_BUTTON_RE, extractDetailInBrowser };
+module.exports = { syncWalmart, syncWalmartOrders, walmartRowFromDetail, allGroupsCancelled, isLoggedOut, loggedOutFromSignals, ORDERS_URL, computeWalmartSinceDate, walmartOrdersFromPurchaseHistory, mergeWalmartPage, PHOTO_BUTTON_RE, extractDetailInBrowser };
