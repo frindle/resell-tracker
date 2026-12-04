@@ -10,7 +10,7 @@ const ord = (id: number, trackingNumbers: string | null, eligible = true): Track
 
 test('one order with the scanned tracking links for the fulfillment quantity', () => {
   const r = planTrackingLinks([com()], [ord(10, '1ZTEST0000000001'), ord(11, '1ZTEST0000000002')]);
-  assert.deepEqual(r.links, [{ orderId: 10, commitmentId: 1, quantity: 2 }]);
+  assert.deepEqual(r.links, [{ orderId: 10, commitmentId: 1, quantity: 2, existing: 0 }]);
   assert.deepEqual(r.unplaced, []);
 });
 
@@ -50,11 +50,25 @@ test('never past commitmentAmount: reported, not clamped', () => {
 test('two fulfillments of one order add up; the second order that no longer fits is reported', () => {
   const c = com({ commitmentAmount: 3, fulfillments: [ful(1, ['1ZTEST0000000001'], 'a'), ful(1, ['1ZTEST0000000001'], 'b'), ful(2, ['1ZTEST0000000003'], 'c')] });
   const r = planTrackingLinks([c], [ord(10, '1ZTEST0000000001'), ord(12, '1ZTEST0000000003')]);
-  assert.deepEqual(r.links, [{ orderId: 10, commitmentId: 1, quantity: 2 }]);
+  assert.deepEqual(r.links, [{ orderId: 10, commitmentId: 1, quantity: 2, existing: 0 }]);
   assert.deepEqual(r.unplaced, [{ orderId: 12, commitmentId: 1, reason: 'tracking-too-many' }]);
 });
 
 test('fulfillments without tracking and orders without tracking link nothing', () => {
   const r = planTrackingLinks([com({ fulfillments: [ful(1, [])] })], [ord(10, null), ord(11, '')]);
   assert.deepEqual(r, { links: [], unplaced: [] });
+});
+
+test('a later scan of the order\'s other tracking raises its link, and a settled link is not touched', () => {
+  const two = [ful(1, ['1ZTEST0000000001'], 'f1'), ful(1, ['1ZTEST0000000002'], 'f2')];
+  const o = (q: number): TrackOrder => ({ id: 10, trackingNumbers: '1ZTEST0000000001,1ZTEST0000000002', eligible: true, bigSky: [{ commitmentId: 1, quantity: q }] });
+  assert.deepEqual(planTrackingLinks([com({ fulfillments: two, linkedQty: 1 })], [o(1)]).links, [{ orderId: 10, commitmentId: 1, quantity: 2, existing: 1 }]);
+  assert.deepEqual(planTrackingLinks([com({ fulfillments: two, linkedQty: 2 })], [o(2)]).links, []);
+  const r = planTrackingLinks([com({ fulfillments: two, linkedQty: 4, commitmentAmount: 4 })], [o(1)]);
+  assert.deepEqual(r.unplaced, [{ orderId: 10, commitmentId: 1, reason: 'tracking-too-many' }]);
+});
+
+test('a link to a commitment the order\'s tracking does not match blocks it', () => {
+  const o: TrackOrder = { id: 10, trackingNumbers: '1ZTEST0000000001', eligible: true, bigSky: [{ commitmentId: 9, quantity: 1 }] };
+  assert.deepEqual(planTrackingLinks([com()], [o]).links, []);
 });
