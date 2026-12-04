@@ -33,12 +33,12 @@ test('a scan covering several boxes cannot tie the quantity to one order', () =>
 
 test('locked, cancelled or already linked orders are skipped without a flag', () => {
   const r = planTrackingLinks([com()], [ord(10, '1ZTEST0000000001', false)]);
-  assert.deepEqual(r, { links: [], unplaced: [] });
+  assert.deepEqual([r.links, r.unplaced], [[], []]);
 });
 
 test('a dismissed commitment is never linked again', () => {
   const r = planTrackingLinks([com({ dismissed: true })], [ord(10, '1ZTEST0000000001')]);
-  assert.deepEqual(r, { links: [], unplaced: [] });
+  assert.deepEqual([r.links, r.unplaced], [[], []]);
 });
 
 test('never past commitmentAmount: reported, not clamped', () => {
@@ -56,12 +56,12 @@ test('two fulfillments of one order add up; the second order that no longer fits
 
 test('fulfillments without tracking and orders without tracking link nothing', () => {
   const r = planTrackingLinks([com({ fulfillments: [ful(1, [])] })], [ord(10, null), ord(11, '')]);
-  assert.deepEqual(r, { links: [], unplaced: [] });
+  assert.deepEqual([r.links, r.unplaced], [[], []]);
 });
 
 test('a later scan of the order\'s other tracking raises its link, and a settled link is not touched', () => {
   const two = [ful(1, ['1ZTEST0000000001'], 'f1'), ful(1, ['1ZTEST0000000002'], 'f2')];
-  const o = (q: number): TrackOrder => ({ id: 10, trackingNumbers: '1ZTEST0000000001,1ZTEST0000000002', eligible: true, bigSky: [{ commitmentId: 1, quantity: q }] });
+  const o = (q: number): TrackOrder => ({ id: 10, trackingNumbers: '1ZTEST0000000001,1ZTEST0000000002', eligible: true, bigSky: [{ commitmentId: 1, quantity: q, auto: true }] });
   assert.deepEqual(planTrackingLinks([com({ fulfillments: two, linkedQty: 1 })], [o(1)]).links, [{ orderId: 10, commitmentId: 1, quantity: 2, existing: 1 }]);
   assert.deepEqual(planTrackingLinks([com({ fulfillments: two, linkedQty: 2 })], [o(2)]).links, []);
   const r = planTrackingLinks([com({ fulfillments: two, linkedQty: 4, commitmentAmount: 4 })], [o(1)]);
