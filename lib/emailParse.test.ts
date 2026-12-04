@@ -874,7 +874,7 @@ test('cancelStated: wording that reports a cancellation counts; talk of cancelli
     ['Your order has been cancelled', ''], ['Item canceled successfully', ''], ['Canceled: delivery of Acme Laptop... +1 item', ''],
     ['2 items cancelled successfully: Consoles', ''], ['Update', 'We’ve cancelled your order.'], ['Update', 'We have cancelled the item.'],
     ['Update', 'Cancellation confirmed for order 123.'], ['Update', 'Some items were canceled'], ['Update', 'Your order was cancelled.'],
-    ['Item(s) canceled', ''], ['Order canceled', ''], ['Re: Order cancelled', 'Details inside.'],
+    ['Item(s) canceled', ''], ['Order canceled', ''], ['Fwd: Order cancelled', 'Details inside.'],
   ] as const) assert.equal(cancelStated(s, b), true, `${s} / ${b}`);
   for (const [s, b] of [
     ['Cancel your order', 'Use this link to cancel your order.'], ['Update', 'We will cancel your order if we do not hear from you.'],
