@@ -491,7 +491,7 @@ export type PrecedentPlan = { auto: number[]; suggest: Map<number, number> };
  * long number (an order or a reference), almost no letters, or a shop the user has orders with. Links made by auto:precedent
  * or a rule are not precedents.
  */
-export function precedentPlan(open: MatchTxn[], history: PrecedentRow[], platforms: string[]): PrecedentPlan {
+export function precedentPlan(open: MatchTxn[], history: PrecedentRow[], platforms: string[], namesOther?: (accountId: number, description: string) => boolean): PrecedentPlan {
   const plan: PrecedentPlan = { auto: [], suggest: new Map() };
   const prec = new Map<string, { id: number; amountCents: number }[]>(), bad = new Set<string>();
   for (const h of history) {
@@ -503,6 +503,7 @@ export function precedentPlan(open: MatchTxn[], history: PrecedentRow[], platfor
   for (const t of open) {
     if (t.amountCents === 0 || /\d{8,}/.test(t.description) || (normDesc(t.description).match(/[a-z]/g) ?? []).length < 3) continue;
     if (platforms.some(p => retailerHit(p, t.description))) continue;
+    if (namesOther?.(t.accountId, t.description)) continue; // it names another account's or card's number: not a plain Personal row
     // Same text but another amount is another purchase: a precedent counts only within 10% of the row's amount or $5, whichever is more.
     const k = keyOf(t.accountId, t.amountCents, t.description), tol = Math.max(500, Math.round(Math.abs(t.amountCents) * 0.1));
     const ids = (prec.get(k) ?? []).filter(p => Math.abs(p.amountCents - t.amountCents) <= tol).map(p => p.id);

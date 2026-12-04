@@ -523,3 +523,57 @@ test('card payment round 10: loadDebitLinks reads every hand and rule link of a 
     [ignored.id, 'ignore', null, '', true],
   ]);
 });
+
+test('round 12: a debit naming another tracked card\'s number is never Personal by precedent (B1), also with a learned card (B1b)', async () => {
+  const w = await payWorld('r12b1');
+  await prisma.creditCard.create({ data: { userId: w.userId, name: 'Freedom', last4: '5555' } }); // tracked, no account
+  for (const day of ['2027-01-05', '2027-02-05']) {
+    const p = await w.mk(w.checking.id, -30000, day, 'TEST AUTOPAY 7777');
+    await svc.applyMatchAction(w.userId, p.id, { action: 'personal' });
+  }
+  const d = await w.mk(w.checking.id, -30000, '2027-03-05', 'TEST AUTOPAY 5555');
+  const control = await w.mk(w.checking.id, -30000, '2027-03-06', 'TEST AUTOPAY 7777');
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(d.id), []);
+  assert.notEqual((await w.state(d.id))[0][0], 'matched');
+  assert.deepEqual(await w.links(control.id), [['personal', 0, 'auto:precedent']]); // the same text with an untracked number still links
+  // B1b: another bank account taught the card's second number (Savings 8888 -> this card)
+  const w2 = await payWorld('r12b1b');
+  await prisma.creditCard.create({ data: { userId: w2.userId, name: 'Freedom', last4: '5555' } });
+  const savings = await prisma.bankAccount.create({ data: { userId: w2.userId, provider: 'ofx', providerAccountId: 'ofx:r12b1b-sav', name: 'Savings', last4: '8888' } });
+  const d0 = await w2.mk(savings.id, -10000, '2027-01-10', 'ISSUER AUTOPAY 4444');
+  const c0 = await w2.mk(w2.acct.id, 10000, '2027-01-11', 'PAYMENT THANK YOU');
+  await svc.applyMatchAction(w2.userId, d0.id, { action: 'transfer', partnerId: c0.id });
+  for (const day of ['2027-01-05', '2027-02-05']) {
+    const p = await w2.mk(w2.checking.id, -30000, day, 'ISSUER AUTOPAY 7777');
+    await svc.applyMatchAction(w2.userId, p.id, { action: 'personal' });
+  }
+  const e = await w2.mk(w2.checking.id, -30000, '2027-03-05', 'ISSUER AUTOPAY 5555');
+  await svc.runMatching(w2.userId);
+  assert.deepEqual(await w2.links(e.id), []);
+});
+
+test('round 12: undoing a hand card payment marks no unrelated credit of the same amount (B2)', async () => {
+  const w = await payWorld('r12b2');
+  const d = await w.mk(w.checking.id, -30000, '2027-02-05', 'SAMPLE BANK ONLINE PMT');
+  const refund = await w.mk(w.acct.id, 30000, '2027-02-07', 'ACME STORE REFUND');
+  const pay = await w.mk(w.acct.id, 30000, '2027-02-06', 'PAYMENT THANK YOU');
+  await svc.applyMatchAction(w.userId, d.id, { action: 'card_payment', cardAccountId: w.acct.id });
+  await svc.applyMatchAction(w.userId, d.id, { action: 'reset' });
+  assert.deepEqual((await w.state(refund.id, pay.id)).map(s => s[1]), [false, true]); // the card's payment credit stays marked, the refund does not
+  await prisma.matchRule.create({ data: { userId: w.userId, pattern: 'ACME STORE REFUND', action: 'personal' } });
+  await svc.runMatching(w.userId);
+  assert.deepEqual((await w.links(refund.id)).map(l => l[0]), ['personal']);
+});
+
+test('round 12: a debit with another tracked card\'s number inside a long reference stays a suggestion, never an auto link (M2c)', async () => {
+  for (const [i, text] of ['ONLINE PAYMENT 12345555-01 TO CARD 4242', 'ONLINE PAYMENT 5555-01 TO CARD 4242', 'ONLINE PAYMENT 12345555 01 TO CARD 4242'].entries()) {
+    const w = await payWorld(`r12m2c${i}`);
+    await prisma.creditCard.create({ data: { userId: w.userId, name: 'Freedom', last4: '5555' } });
+    const d = await w.mk(w.checking.id, -30000, '2027-02-05', text);
+    await w.mk(w.acct.id, 30000, '2027-02-06', 'PAYMENT THANK YOU');
+    await svc.runMatching(w.userId);
+    assert.deepEqual(await w.links(d.id), [], text);
+    assert.equal((await w.state(d.id))[0][0], 'suggested', text);
+  }
+});

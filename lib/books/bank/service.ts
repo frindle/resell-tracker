@@ -23,10 +23,10 @@ import { claimSetupToken, fetchAccounts, SimpleFinError, dateWindows, type Clien
 import { pruneRequestLog, budgetAllows, syncRange, MIN_MANUAL_SYNC_GAP_MS, scheduleSlot, scheduledSyncDue, historyGap, historyStart } from './window.ts';
 import { planIngest, postedCopies, pairCrossSource } from './dedupe.ts';
 import { transferRefusal } from './transferPair.ts';
-import { cardPaymentRefusal, cardPaymentAuto, cardAccountIdOf } from './cardPayments.ts';
+import { cardPaymentRefusal, cardPaymentAuto, cardAccountIdOf, lastFoursIn } from './cardPayments.ts';
 import { loadCardPaymentPicks, loadCardSideFlags, loadDebitLinks, type DebitLink } from './cardPaymentsLoad.ts';
 import { amazonPaymentPicks } from './amazonCharges.ts';
-import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, cardPaymentPicks, cardStepOpen, cardStepRivals, precedentPlan, type PastTransfer } from './autofix.ts';
+import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, cardPaymentPicks, cardStepOpen, cardStepRivals, precedentPlan, saysPayment, type PastTransfer } from './autofix.ts';
 import { groupMerchants } from './merchants.ts';
 import { loadCancelledCharges, returnOrderIds } from './cancelRefundLoad.ts';
 import { cancelRefundKind } from './cancelRefund.ts';
@@ -687,7 +687,17 @@ async function runMatchingInner(userId: number) {
         where: { userId, matchStatus: { in: ['matched', 'ignored'] }, bankAccountId: { in: [...new Set(rest.map(t => t.accountId))] } },
         select: { id: true, bankAccountId: true, amountCents: true, description: true, matchStatus: true, links: { select: { kind: true, refId: true, amountCents: true, matchedBy: true } } },
       });
-      const plan = precedentPlan(rest, hist.map(h => ({ id: h.id, accountId: h.bankAccountId, amountCents: h.amountCents, description: h.description, matchStatus: h.matchStatus, links: h.links })), [...new Set(orders.map(o => o.platform))]);
+      // Whose each last four is (an account's, a card's); a text naming a number owned by anyone but the row's own account or its card
+      // is never Personal by precedent (a payment to another card: the card-payment step may have refused it).
+      const owned = new Map<string, Set<string>>();
+      const own = (n: string, k: string) => (owned.get(n) ?? owned.set(n, new Set()).get(n)!).add(k);
+      for (const a of accts) if (a.last4) own(a.last4, a.creditCardId != null ? `c:${a.creditCardId}` : `a:${a.id}`);
+      for (const [cid, fs] of plainLastFours) for (const f of fs) own(f, `c:${cid}`);
+      const namesOther = (accountId: number, description: string) => {
+        const me = accts.find(a => a.id === accountId), mine = me?.creditCardId != null ? `c:${me.creditCardId}` : `a:${accountId}`;
+        return lastFoursIn(description).some(n => [...(owned.get(n) ?? [])].some(k => k !== mine));
+      };
+      const plan = precedentPlan(rest, hist.map(h => ({ id: h.id, accountId: h.bankAccountId, amountCents: h.amountCents, description: h.description, matchStatus: h.matchStatus, links: h.links })), [...new Set(orders.map(o => o.platform))], namesOther);
       for (const [id, prev] of plan.suggest) sug.set(id, { kind: 'personal_like', txnId: prev, count: 1 });
       for (const id of plan.auto) {
         const t = hitTxn.get(id);
@@ -1306,8 +1316,9 @@ async function cardSideRows(userId: number, txnId: number, cardAccountIds: numbe
   if (!d) return [];
   const cardIds = (await prisma.bankAccount.findMany({ where: { userId, id: { in: cardAccountIds } }, select: { creditCardId: true } })).flatMap(a => a.creditCardId != null ? [a.creditCardId] : []);
   const accts = (await prisma.bankAccount.findMany({ where: { userId, OR: [{ id: { in: cardAccountIds } }, { creditCardId: { in: cardIds } }] }, select: { id: true } })).map(a => a.id);
-  const credits = await prisma.bankTransaction.findMany({ where: { userId, bankAccountId: { in: accts }, amountCents: Math.abs(d.amountCents), matchStatus: { in: ['unmatched', 'suggested'] } }, select: { id: true, postedDate: true } });
-  return credits.filter(c => Math.abs(dayDiff(c.postedDate, d.postedDate)) <= TRANSFER_DAYS).map(c => c.id);
+  const credits = await prisma.bankTransaction.findMany({ where: { userId, bankAccountId: { in: accts }, amountCents: Math.abs(d.amountCents), matchStatus: { in: ['unmatched', 'suggested'] } }, select: { id: true, postedDate: true, description: true } });
+  // Only a credit whose text says payment can be this payment's card side: a refund of the same amount is not involved.
+  return credits.filter(c => Math.abs(dayDiff(c.postedDate, d.postedDate)) <= TRANSFER_DAYS && saysPayment(c.description)).map(c => c.id);
 }
 
 /**

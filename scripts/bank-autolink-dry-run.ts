@@ -8,11 +8,16 @@
  *   npm ci && npx prisma generate
  *   npm run books:autolink-dry-run -- /path/to/copy-of-live.db [--user 1]
  *
- * No network: the ledger address and key are cleared and fetch throws, so nothing outside the temp copy is touched.
+ * No network: the ledger address and key are cleared and fetch throws, so nothing outside the temp copy is touched; the
+ * `prisma migrate deploy` child runs with CHECKPOINT_DISABLE=1, so it does not phone home either.
+ *
+ * Cleanup of earlier runs: at start, `autolink-dry-*` folders in the temp directory left by a run that was killed (SIGKILL) are
+ * removed, but only a folder that holds this script's marker file (.autolink-dry), is owned by the current user, is a real
+ * directory (not a link) and is older than this run. Nothing else in the temp directory is touched.
  */
 import Database from 'better-sqlite3';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -25,7 +30,21 @@ if (!src || !existsSync(src) || (userAt >= 0 && !Number.isInteger(userArg))) {
   process.exit(2);
 }
 
+const MARK = '.autolink-dry';
+try {
+  const me = process.getuid?.();
+  const startedAt = Date.now();
+  for (const d of readdirSync(tmpdir(), { withFileTypes: true })) {
+    if (!d.isDirectory() || !d.name.startsWith('autolink-dry-')) continue;
+    const old = path.join(tmpdir(), d.name);
+    try {
+      const st = lstatSync(old), mark = lstatSync(path.join(old, MARK));
+      if (st.isDirectory() && !st.isSymbolicLink() && st.uid === me && mark.isFile() && st.mtimeMs < startedAt) rmSync(old, { recursive: true, force: true });
+    } catch { /* no marker, not ours or already gone: leave it */ }
+  }
+} catch { /* an unreadable temp directory is not a reason to stop */ }
 const dir = mkdtempSync(path.join(tmpdir(), 'autolink-dry-'));
+writeFileSync(path.join(dir, MARK), '');
 const copy = path.join(dir, 'copy.db');
 // The copy holds private data: it goes however the run ends (an error, Ctrl-C, a closed pipe).
 process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
@@ -49,7 +68,7 @@ try {
   const missing = known.filter(n => !applied.includes(n));
   if (missing.length) {
     console.log(`the copy lacks ${missing.length} migration(s) of this checkout; applying them to the copy only`);
-    execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 'pipe' });
+    execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: { ...process.env, CHECKPOINT_DISABLE: '1', PRISMA_HIDE_UPDATE_MESSAGE: '1' }, stdio: 'pipe' });
   }
 
   const { prisma } = await import('../lib/db.ts');

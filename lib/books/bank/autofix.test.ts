@@ -724,3 +724,16 @@ test('precedent: the amount must be near the precedent rows (10% or $5, whicheve
   assert.deepEqual(precedentPlan([row({ amountCents: -21900 })], big, []).auto, [900]);       // 1900 away: inside 10%
   assert.equal(precedentPlan([row({ amountCents: -23000 })], big, []).auto.length, 0);        // 3000 away: more than 10%
 });
+
+test('card payments: round 12: another tracked card\'s number inside a long reference refuses the auto link (M2c)', () => {
+  for (const d of ['ONLINE PAYMENT 12345555-01 TO CARD 4444', 'ONLINE PAYMENT 5555-01 TO CARD 4444', 'ONLINE PAYMENT 12345555 01 TO CARD 4444'])
+    assert.deepEqual(cpPick(cpPair(d, 'PAYMENT THANK YOU')), [], d);
+  assert.deepEqual(cpPick(cpPair('ONLINE PAYMENT 12341111-01 TO CARD 4444', 'PAYMENT THANK YOU')), [[1, 2]]);
+});
+
+test('precedent: round 12: a text naming a number that another account or card owns is never planned', () => {
+  const h = [hist(1, 'user'), hist(2, 'user')];
+  const other = (accountId: number, d: string) => accountId !== 4 && d.includes('5555');
+  assert.deepEqual(precedentPlan([row({ description: 'CAFE LUNA 5555' })], [hist(1, 'user', { description: 'CAFE LUNA 5555' }), hist(2, 'user', { description: 'CAFE LUNA 5555' })], [], other).auto, []);
+  assert.deepEqual(precedentPlan([row()], h, [], other).auto, [900]);
+});
