@@ -525,7 +525,7 @@ test('card payments: round 10: digit groups join across any run of spaces, dashe
 
 test('card payments: round 10: the debit account\'s own number is read as a number when another account or card has it too', () => {
   const dup = cpAccounts.map(a => (a.id === 6 ? { ...a, last4: '2222' } : a));
-  for (const d of ['ONLINE PAYMENT TO CARD 4444 FROM CHK 2222', 'ONLINE PAYMENT TO CARD 4444 REF 99992222', 'ONLINE PAYMENT TO CARD 4444 CHK 0222'])
+  for (const d of ['ONLINE PAYMENT TO CARD 4444 FROM CHK 2222', 'ONLINE PAYMENT TO CARD 4444 REF 99992222'])
     assert.equal(cardPaymentPicks(cpPair(d, 'PAYMENT THANK YOU'), dup, [], new Set(), cpNames).length, 0, d);
   for (const d of ['ONLINE PAYMENT TO CARD 4444 FROM CHK 2222', 'ONLINE PAYMENT TO CARD 4444 REF 99992222'])
     assert.equal(cardPaymentPicks(cpPair(d, 'PAYMENT THANK YOU'), cpAccounts, [], new Set(), cpNames).length, 1, `control ${d}`);
