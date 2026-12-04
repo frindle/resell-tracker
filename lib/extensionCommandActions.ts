@@ -56,13 +56,29 @@ export type RetryPlan =
   | { kind: 'merge'; deleteId: number; keepId: number }          // drop this pending row, a copy exists on the target
   | { kind: 'create'; type: string; payload: string | null; targetBrowser: string | null };
 
+/** The target a retry of this row goes to (the row's own target when the type has no fixed worker, e.g. SYNC_BFMR). */
+export function retryTargetFor(cmd: Pick<QueueRow, 'type' | 'targetBrowser'>): string | null {
+  const type = retryType(cmd.type);
+  return (type ? retryTarget(type) : null) ?? cmd.targetBrowser;
+}
+
+/** Who a target name refers to, for the popup text. */
+export function workerLabel(target: string | null | undefined): string {
+  return target === 'sidecar' ? 'the sidecar' : target === 'chrome' ? 'the browser extension' : 'a worker';
+}
+
+/** The one-line result of a successful retry, from the route's response body. */
+export function retryQueuedMessage(body: { action?: string; id?: number; target?: string | null }): string {
+  return `${body.action === 'already-queued' ? 'Already queued for' : 'Queued for'} ${workerLabel(body.target)} (#${body.id ?? '?'})`;
+}
+
 export function planRetry(cmd: QueueRow, pending: QueueRow[]): RetryPlan {
   const type = retryType(cmd.type);
   if (!type) return { kind: 'unsupported' };
   if (cmd.status === 'running') return { kind: 'busy' };
 
   // Types with no known worker keep the row's own target.
-  const target = retryTarget(type) ?? cmd.targetBrowser;
+  const target = retryTargetFor(cmd);
 
   const sameWork = (o: QueueRow) =>
     o.id !== cmd.id && o.status === 'pending' && (o.type === type || o.type === cmd.type) && (o.payload ?? null) === (cmd.payload ?? null);
