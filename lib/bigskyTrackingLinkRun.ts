@@ -6,6 +6,7 @@ import { withKeyedLock } from '@/lib/keyedLock';
 import { planTrackingLinks, type TrackLink } from '@/lib/bigskyTrackingLinkPlan';
 import { LIVE_COMMITMENT } from '@/lib/commitmentMatchRun';
 import { alertCouldNotLink } from '@/lib/fillFailureRun';
+import { recalcSalePrice } from '@/lib/commitmentSalePrice';
 
 // Links orders to the BigSky commitments whose scanned package carries the order's tracking number
 // (rules in lib/bigskyTrackingLinkPlan.ts). Adds links only: no BigSky call, no order is edited except
@@ -95,6 +96,12 @@ async function run(userId: number, dryRun: boolean): Promise<TrackRunResult> {
         else await prisma.orderBigSkyLink.create({ data: { orderId: l.orderId, commitmentId: l.commitmentId, quantity: l.quantity, autoLinked: true } });
         await recalcBigSkySalePrice(l.orderId, { respectLock: true });
         await syncOrderFromLinks(l.orderId, { keepItem: true });
+        // Links to commitments BG voided hold nothing; the new link takes their place (as the commitment match does).
+        const stale = await prisma.orderCommitmentLink.deleteMany({ where: { orderId: l.orderId, commitment: { status: 'VOIDED' } } });
+        if (stale.count > 0) {
+          console.log('[bigsky-track-link] dropped', stale.count, 'link(s) to voided BG commitments:', l.orderId);
+          await recalcSalePrice(l.orderId);
+        }
         linked++;
         console.log('[bigsky-track-link] linked by tracking:', l.orderId, l.commitmentId, l.quantity);
       });

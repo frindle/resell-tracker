@@ -17,6 +17,7 @@ import { planGapFill, gapFillLine, isUselessDescription, type GapOrder } from '@
 import { withDelayNote, withCancelledTotal, hasCancelledTotal, addLine } from '@/lib/orderNotes';
 import { CANCEL_REDUCE_KEY, cancelReduceOn, cancelledItem, planPartialCancel, planBfmrPartial, partialNoteLine, partialItemNoted, undeliverableNoteLine, undeliverableNoted, undeliverableIsWholeOrder, type PartialLine } from '@/lib/cancelReducePlan';
 import { bgReduceLines } from '@/lib/cancelReduceRun';
+import { cutPartialLink } from '@/lib/partialCancelLink';
 import { planCommitmentExpiry, EXPIRED, type CommitmentRow } from '@/lib/commitmentExpiry';
 import { backfillTargets, fillsFromArchive, backfillLine, runBackfillOnce, digits as backfillDigits } from '@/lib/cancelledBackfill';
 import { REFUND_CHECK_PURPOSE, refundCheckOrdersOf, planRefundChecks } from '@/lib/walmartRefundCheck';
@@ -265,7 +266,7 @@ async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, 
   const [bg, bfmr, bigsky] = await Promise.all([
     prisma.orderCommitmentLink.findMany({ where: { orderId: o.id }, select: { id: true, quantity: true, commitmentId: true, commitment: { select: { dealTitle: true } } } }),
     prisma.orderBfmrLink.findMany({ where: { orderId: o.id }, select: { id: true, quantity: true, reservationId: true, reservation: { select: { reserveId: true, itemName: true, dealTitle: true } } } }),
-    prisma.orderBigSkyLink.findMany({ where: { orderId: o.id }, select: { id: true, quantity: true, commitmentId: true, commitment: { select: { itemName: true } } } }),
+    prisma.orderBigSkyLink.findMany({ where: { orderId: o.id }, select: { id: true, quantity: true, commitmentId: true, autoLinked: true, commitment: { select: { itemName: true } } } }),
   ]);
   const lines: PartialLine[] = [
     ...bg.map(l => ({ group: 'BuyingGroup' as const, linkId: l.id, name: l.commitment.dealTitle, quantity: l.quantity, targetId: l.commitmentId })),
@@ -298,14 +299,8 @@ async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, 
   }
 
   await prisma.$transaction(async tx => {
-    const left = line.quantity - units;
-    const where = { id: line.linkId, quantity: line.quantity };
-    const n = line.group === 'BuyingGroup'
-      ? (left > 0 ? await tx.orderCommitmentLink.updateMany({ where, data: { quantity: left } }) : await tx.orderCommitmentLink.deleteMany({ where }))
-      : line.group === 'BFMR'
-        ? (left > 0 ? await tx.orderBfmrLink.updateMany({ where, data: { quantity: left } }) : await tx.orderBfmrLink.deleteMany({ where }))
-        : (left > 0 ? await tx.orderBigSkyLink.updateMany({ where, data: { quantity: left, autoLinked: false } }) : await tx.orderBigSkyLink.deleteMany({ where }));
-    if (n.count !== 1) throw new Error('link changed under the cancel');
+    const changed = await cutPartialLink(tx, line, units, line.group === 'BigSky' && (bigsky.find(l => l.id === line.linkId)?.autoLinked ?? false));
+    if (changed !== 1) throw new Error('link changed under the cancel');
     const cur = await tx.order.findUnique({ where: { id: o.id }, select: { notes: true } });
     await tx.order.update({ where: { id: o.id }, data: { notes: addLine(cur?.notes, note) } });
   });
