@@ -51,7 +51,7 @@ export async function cancelOnBfmr(orderId: number, userId: number, plan: BfmrCa
         userId, group: 'BFMR', action: 'cancel_reservation', orderId, source: 'auto', ...groupActionOutcome(e),
         summary: `${countSummary(plan.cancel.length, 'reservation')} cancel failed`, detail: { reserveIds: plan.cancel },
       });
-      console.error(`[email-auto-cancel] bfmr cancel failed for user ${userId}:`, String(e).slice(0, 160));
+      console.error('[email-auto-cancel] bfmr cancel failed for user %d: %s', userId, String(e).slice(0, 160));
     }
   }
   console.log(`[email-auto-cancel] bfmr cancelled=${cancelled} left=${left.length} user=${userId}`);
