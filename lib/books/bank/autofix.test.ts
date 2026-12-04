@@ -322,6 +322,34 @@ test('card payments: a reference number or a date is not a last four', () => {
   assert.deepEqual(pick('CARD PMT 2027', '2027-03-02', 10), []);
 });
 
+test('card payments: round 11: another account\'s number split into digit groups on the debit refuses; "/" never joins; dates keep the date rule', () => {
+  const ok = 'PAYMENT TO CARD 4444';
+  assert.deepEqual(cpPick(cpPair(ok, 'PAYMENT THANK YOU')), [[1, 2]]);
+  // card 15 is 5555, savings 3333: the split number is the other account's
+  for (const text of ['TO 55 55', 'TO 55-55', 'ACCT 55.55', 'TO 5 5 5 5', 'TO 555-5', 'TO 5 555', 'TO 5-5-5-5'])
+    assert.deepEqual(cpPick(cpPair(`${ok} ${text}`, 'PAYMENT THANK YOU')), [], text);
+  assert.deepEqual(cpPick(cpPair('TRANSFER TO CARD 4444 FROM 33 33', 'PAYMENT THANK YOU')), [], 'savings FROM 33 33');
+  // a split that is the target card's own number, or nobody's, does not refuse; "/" never joins
+  assert.deepEqual(cpPick(cpPair('PAYMENT TO CARD 44 44', 'PAYMENT THANK YOU')), [[1, 2]]);
+  assert.deepEqual(cpPick(cpPair(`${ok} 55/55`, 'PAYMENT THANK YOU')), [[1, 2]]);
+  assert.deepEqual(cpPick(cpPair(`${ok} TO 12 34`, 'PAYMENT THANK YOU')), [[1, 2]]);
+  // a date-like joined run refuses only when another account owns it
+  const acc: MatchAccount[] = [{ id: 2, last4: '2222', creditCardId: null }, { id: 4, last4: '4444', creditCardId: 14 }, { id: 9, last4: '0302', creditCardId: 19 }];
+  const own = (text: string, a: MatchAccount[]) => cardPaymentPicks(cpPair(text, 'PAYMENT THANK YOU'), a, [], new Set(), new Map()).map(p => [p.aId, p.bId]);
+  assert.deepEqual(own(`${ok} 03 02`, acc), []);
+  assert.deepEqual(own(`${ok} 03.02`, acc), []);
+  assert.deepEqual(own(`${ok} 03 02`, acc.slice(0, 2)), [[1, 2]]);
+  assert.deepEqual(own(`${ok} 03.02`, acc.slice(0, 2)), [[1, 2]]);
+});
+
+test('card payments: round 11: any number character outside 0-9 on the credit refuses (kills dropping hasOddDigits in creditNumbersOk)', () => {
+  assert.equal(creditNumbersOk('PAYMENT THANK YOU', '2222'), true);
+  for (const s of ['PAYMENT THANK YOU \u0665', 'PAYMENT THANK YOU \u0665\u0665', 'PAYMENT THANK YOU \u0665\u0666', 'PAYMENT THANK YOU ❺❺❺❺', 'PAYMENT THANK YOU ፭፭፭፭'])
+    assert.equal(creditNumbersOk(s, '2222'), false, s);
+  for (const s of ['PAYMENT THANK YOU \u0665', 'PAYMENT THANK YOU ❺❺❺❺', 'PAYMENT THANK YOU ፭፭፭፭'])
+    assert.deepEqual(cpPick(cpPair('PAYMENT TO CARD 4444', s)), [], s);
+});
+
 test('card payments: person-to-person, wallet, loan, insurance and tax debits never link, last four or not', () => {
   assert.equal(notCardPayment('ZELLE PAYMENT TO FRIEND'), true);
   assert.equal(notCardPayment('CASH APP*FRIEND'), true);

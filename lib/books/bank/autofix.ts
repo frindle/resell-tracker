@@ -219,6 +219,10 @@ const TRANSFER_WORDS = new Set(['transfer', 'xfer', 'trnsfr', 'tfr']);
 const saysTransfer = (description: string) => plain(description).split(' ').some(w => TRANSFER_WORDS.has(w));
 /** Every run of 4 or more digits in a description, as written: "#9090", "XXXX9090", "CRD9090" and "12349090" included. */
 const digitRuns = (description: string) => (readable(description).match(/\d{4,}/g) ?? []) as string[];
+/** Digit groups split by any run of anything but letters, digits and "/" joined into one number ("55 55", "55-55", "55.55" are 5555). */
+const joinGroups = (text: string) => text.replace(/(\p{Nd})[^\p{L}\p{M}\p{Nd}/]+(?=\p{Nd})/gu, '$1');
+/** The 4-digit runs of a description after joining split groups: the last four of each joined run of 4 or more digits. */
+const joinedRuns = (description: string) => (joinGroups(readable(description)).match(/\d{4,}/g) ?? []).map(r => r.slice(-4));
 /**
  * Words any payment debit can carry whatever it pays: pay and transfer words, the channel, the account, references and
  * connectors. Not "auto", "bank", "check" or savings words: "CAPITAL ONE AUTO PMT" is a car loan, "TO SAV" a transfer.
@@ -318,7 +322,7 @@ export function cardCreditForm(s: string): string | null {
 export function creditNumbersOk(description: string, bankLast4: string | null | undefined): boolean {
   if (hasOddDigits(description)) return false;
   const text = readable(description);
-  const joined = text.replace(/(\p{Nd})[^\p{L}\p{M}\p{Nd}/]+(?=\p{Nd})/gu, '$1');
+  const joined = joinGroups(text);
   const ok = (r: string) => !!bankLast4 && r.length <= bankLast4.length && bankLast4.endsWith(r);
   return [...(joined.match(/\p{Nd}{3,}/gu) ?? []), ...(text.match(/\p{Nd}{3,}/gu) ?? [])].every(ok);
 }
@@ -413,7 +417,9 @@ export function cardPaymentPicks(
     const key = [...byNumber][0];
     if (!key.startsWith('card:')) return null; // a bank account's number: a transfer
     // "#6666", "12346666": not a last four, but one that is another account's may still mean it
-    if (digitRuns(d.description).map(r => r.slice(-4)).filter(n => n !== own).some(n => owners.has(n) && only(n) !== key)) return null;
+    // The same for digit groups split by spaces, dashes or dots ("TO 55 55", "ACCT 55.55", "TO 5 5 5 5"); a "/" never joins.
+    // A joined run that is a date-like number refuses only when another account owns it (the check is by owner).
+    if ([...digitRuns(d.description).map(r => r.slice(-4)), ...joinedRuns(d.description)].filter(n => n !== own).some(n => owners.has(n) && only(n) !== key)) return null;
     return leftover(d.description, nameToks.get(key)).length ? null : key;
   };
   const target = (d: MatchTxn) => { if (!targets.has(d.id)) targets.set(d.id, findTarget(d)); return targets.get(d.id)!; };

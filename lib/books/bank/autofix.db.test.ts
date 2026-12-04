@@ -447,6 +447,21 @@ test('card payment round 10: the card\'s credit for a debit already linked as a 
   assert.deepEqual(await w.links(d0.id), [['card_payment', w.acct.id, 'user']]);
 });
 
+test('card payment round 11: another card\'s number split into digit groups on the debit is not auto-linked', async () => {
+  const w = await payWorld('r11split');
+  await r10Orbit(w, 'r11split');
+  const d = await w.mk(w.checking.id, -30000, '2027-03-05', 'ONLINE PAYMENT TO CARD 4242 TO 55 55');
+  const c = await w.mk(w.acct.id, 30000, '2027-03-06', 'PAYMENT THANK YOU');
+  await svc.runMatching(w.userId);
+  assert.deepEqual(await w.links(d.id), []);
+  assert.deepEqual(await w.links(c.id), []);
+  const v = await payWorld('r11splitb'); // control: no split number
+  const d2 = await v.mk(v.checking.id, -30000, '2027-03-05', 'ONLINE PAYMENT TO CARD 4242');
+  const c2 = await v.mk(v.acct.id, 30000, '2027-03-06', 'PAYMENT THANK YOU');
+  await svc.runMatching(v.userId);
+  assert.deepEqual(await v.links(d2.id), [['transfer', c2.id, 'auto:card_payment']]);
+});
+
 test('card payment round 10: a learned debit dated inside the card\'s history is only suggested (main path)', async () => {
   const w = await payWorld('r10m17');
   await r10Twice(w, 'ONLINE PMTS'); // the card's history starts 2027-02-06

@@ -67,8 +67,8 @@ export function debitKey(s: string): string | null {
 }
 /** A text as every rule reads it: NFKC (fullwidth digits become 0-9), format characters (zero-width spaces and the like) removed. */
 export function readable(s: string): string { return s.normalize('NFKC').replace(/\p{Cf}/gu, ''); }
-/** A decimal digit outside 0-9 survives readable(): Arabic-Indic and other scripts' digits. Such a number cannot be read with certainty: refuse. */
-export const hasOddDigits = (s: string): boolean => /(?![0-9])\p{Nd}/u.test(readable(s));
+/** A number character outside 0-9 survives readable(): Arabic-Indic and other scripts' digits, dingbat and Ethiopic numerals (any \p{N}). Such a number cannot be read with certainty: refuse. */
+export const hasOddDigits = (s: string): boolean => /(?![0-9])\p{N}/u.test(readable(s));
 /** The last four of every run of 4 or more digits in a text: "CARD 4242", "XXXX4242", "#4242", "12344242". */
 export const lastFoursIn = (s: string): string[] => (readable(s).match(/\p{Nd}{4,}/gu) ?? []).map(r => r.slice(-4));
 
