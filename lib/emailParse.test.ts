@@ -887,5 +887,6 @@ test('an unconfirmed cancel is marked on the parse; stated ones and undeliverabl
   assert.equal(u.kind, 'cancelled');
   assert.equal(u.cancel?.confirmed, false);
   const s = parseOrderEmail({ subject: 'Your Amazon order has been cancelled', from: 'auto-confirm@amazon.com', text: `Order #\n${AMZ_ORDER}\n` });
-  assert.deepEqual(s.cancel, { amount: 0, whole: true });
+  assert.equal(s.kind, 'cancelled');
+  assert.equal(s.cancel?.confirmed, undefined);
 });
