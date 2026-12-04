@@ -11,6 +11,7 @@
  * DORMANT: 404s unless GIFTCARD_OCR_ENABLED === 'true'.
  */
 
+import { dropReconciled } from '@/lib/ccReconciledDb';
 import { reportRouteFailure } from '@/lib/escalationFailures';
 import { NextRequest } from 'next/server';
 import { linkPhotoToCard } from '@/lib/cardcenterImagesDeps';
@@ -54,6 +55,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       linkAttachment: (attachmentId, giftCardId) => linkPhotoToCard(attachmentId, giftCardId),
     }, codes);
 
+    if (created.length) await dropReconciled(userId);
     return Response.json({ ok: true, created, skipped });
   } catch (e) {
     reportRouteFailure('app/api/giftcard-ocr/orders/[id]/apply/route.ts', e);
