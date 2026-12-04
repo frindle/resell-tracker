@@ -5,7 +5,7 @@ import { watchLines, parseWatchState } from './bgPayoutWatch.ts';
 import { gated } from './primaryFlag.ts';
 import { classifyActionOrders, ACTION_WINDOW_DAYS, type ActionGroups, type ActionOrder, type ActionDelivery } from './orderActions.ts';
 import { auditCountsFor } from './books/bank/auditLoad.ts';
-import { openDepositShortfalls } from './books/payoutReview.ts';
+import { loadOpenOrderShortfalls } from './books/bank/payouts.ts';
 import { loadDeliveryVsReceived } from './deliveryVsReceivedDb';
 import { OPEN_RETURN_STATUSES } from './returnStatus.ts';
 import { getOwnerUserId } from './owner.ts';
@@ -66,12 +66,8 @@ const STALE_RETURN_DAYS = 14; // as lib/deadlineReminders.ts
 export async function actionGroupsFor(now: Date, ownerId: number | null): Promise<ActionGroups> {
   const since = new Date(now.getTime() - ACTION_WINDOW_DAYS * 86400000);
   const staleBefore = new Date(now.getTime() - STALE_RETURN_DAYS * 86400000);
-  const links = await prisma.bankMatch.findMany({ where: { kind: { in: ['payout', 'payout_shortfall'] } } });
-  const plain = links.map(l => ({ txnId: l.txnId, kind: l.kind, refId: l.refId, amountCents: l.amountCents, note: l.note }));
-  const shortfalls = new Map<number, number>();
-  for (const d of openDepositShortfalls(plain)) for (const o of d.orders) shortfalls.set(o.orderId, (shortfalls.get(o.orderId) ?? 0) + o.shortCents);
-  // "More coming" clears nothing, so it stays on the list until it arrives.
-  for (const l of links) if (l.kind === 'payout_shortfall' && l.note === 'shortfall:more') shortfalls.set(l.refId, (shortfalls.get(l.refId) ?? 0) + l.amountCents);
+  // Per order, across all its deposits, and only once 2 business days have passed since the group paid.
+  const shortfalls = await loadOpenOrderShortfalls(undefined, now);
   const rows = await prisma.order.findMany({
     where: mineAnd(ownerId, { cancelled: false, ignoredByRule: false, blockedAddressPattern: null, OR: [{ orderDate: { gte: since } }, { id: { in: [...shortfalls.keys()] } }] }),
     select: {

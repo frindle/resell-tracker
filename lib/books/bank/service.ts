@@ -38,8 +38,8 @@ import {
 import { closedOnRefusal, isPostClose, leftoverCents, leftoverMessage } from './closed.ts';
 import { checkSplit, mergeLinks, type SplitPart } from './split.ts';
 import { loadPayoutOrders, loadGroupPayments } from './payoutOrders.ts';
-import { learnAlias, loadAliases, listAliases, setAlias } from './payouts.ts';
-import { shortNote, parseShort } from '../payoutReview.ts';
+import { learnAlias, loadAliases, listAliases, setAlias, loadDepositShortfall } from './payouts.ts';
+import { shortNote } from '../payoutReview.ts';
 import type { BankAcctIn, BankTxnIn, FeedError } from './types.ts';
 import { loadTies, orderCardOkForAccount } from '../cardTiesLoad.ts';
 import { withTies } from '../cardTies.ts';
@@ -1079,8 +1079,8 @@ async function writeDepositLinks(userId: number, txnId: number, abs: number, des
 /** Classify a deposit's shortfall (replaces an earlier choice): fee, returns, or more coming. Wrong match is the ordinary undo. */
 async function classifyShortfall(userId: number, txnId: number, choice: string) {
   if (choice !== 'fee' && choice !== 'returns' && choice !== 'more') throw new HttpError(400, 'choose fee, returns or more coming');
-  const links = await prisma.bankMatch.findMany({ where: { userId, txnId, kind: 'payout' } });
-  const shorts = links.map(l => ({ orderId: l.refId, short: parseShort(l.note) })).filter(x => x.short > 0);
+  // The open amounts per order (all deposits counted), not the notes written when the deposit was matched.
+  const shorts = ((await loadDepositShortfall(userId, txnId))?.orders ?? []).map(x => ({ orderId: x.orderId, short: x.shortCents }));
   if (shorts.length === 0) throw new HttpError(409, 'this deposit has no shortfall');
   await prisma.$transaction([
     prisma.bankMatch.deleteMany({ where: { userId, txnId, kind: 'payout_shortfall' } }),

@@ -1,6 +1,6 @@
 // Payout review (Books P3 step 3c). Pure: no database. Deposits link to orders with `payout` links (amount = cash that
 // cleared that order). A deposit that covers less than the orders' open amounts keeps the difference in the link's note
-// (`short=<cents>`); the user then classifies it, which writes a `payout_shortfall` link per order (note
+// (`short=<cents>`, history only: what is still short is worked out per order, see openOrderShortfalls); the user then classifies it, which writes a `payout_shortfall` link per order (note
 // `shortfall:fee|returns|more`, amount = that short). A distinct kind, because BankMatch is unique on (txn, kind, order) and
 // the order already has its `payout` link on that row; it also keeps the payout links adding up to the deposit exactly.
 import { dayDiff } from './match.ts';
@@ -26,19 +26,47 @@ export function clearedByOrder(links: PayoutLink[]): Map<number, number> {
 
 export type DepositShortfall = { txnId: number; shortCents: number; orders: { orderId: number; shortCents: number }[] };
 
-/** Deposits whose payout links carry a short that no `payout_shortfall` link has classified yet. */
-export function openDepositShortfalls(links: PayoutLink[]): DepositShortfall[] {
+/** A shortfall of this many cents or less is rounding, not a gap (the same 5 cents as paidShortBy in lib/orderActions.ts). */
+export const SHORT_TOLERANCE_CENTS = 5;
+
+/**
+ * order id -> cents still short: what the order is owed by deposit (`owedCents`: the group-paid figure) less everything its
+ * payout links (and fee / returns shortfalls) have cleared across ALL deposits, floored at 0 and within the rounding tolerance.
+ * Only orders that already have a payout link: an order with no deposit yet is undeposited, not short. The stored `short=`
+ * notes are history and are never read here. "More coming" clears nothing, so such an order stays open.
+ */
+export function openOrderShortfalls(links: PayoutLink[], owedCents: ReadonlyMap<number, number>): Map<number, number> {
+  const cleared = clearedByOrder(links);
+  const out = new Map<number, number>();
+  for (const l of links) {
+    if (l.kind !== 'payout' || out.has(l.refId) || !owedCents.has(l.refId)) continue;
+    const open = owedCents.get(l.refId)! - (cleared.get(l.refId) ?? 0);
+    if (open > SHORT_TOLERANCE_CENTS) out.set(l.refId, open);
+  }
+  return out;
+}
+
+/**
+ * Deposits that leave orders short, for the Shortfalls tab and the lock gate. Each order's open shortfall is attributed once,
+ * to the latest deposit linked to it (highest txn id), and listed only while that deposit has no `payout_shortfall` choice for
+ * the order (`classified: true` lists those too, for reclassifying; `exclude` drops orders still inside the grace).
+ */
+export function openDepositShortfalls(links: PayoutLink[], owedCents: ReadonlyMap<number, number>, opts: { classified?: boolean; exclude?: ReadonlySet<number> } = {}): DepositShortfall[] {
+  const open = openOrderShortfalls(links, owedCents);
+  for (const id of opts.exclude ?? []) open.delete(id); // inside the deposit grace: pending, not short
+  const latest = new Map<number, number>();
+  for (const l of links) if (l.kind === 'payout' && open.has(l.refId) && l.txnId > (latest.get(l.refId) ?? -1)) latest.set(l.refId, l.txnId);
   const resolved = new Set(links.filter(l => l.kind === 'payout_shortfall').map(l => `${l.txnId}:${l.refId}`));
   const byTxn = new Map<number, DepositShortfall>();
-  for (const l of links) {
-    if (l.kind !== 'payout') continue;
-    const short = parseShort(l.note);
-    if (short <= 0 || resolved.has(`${l.txnId}:${l.refId}`)) continue;
-    const d = byTxn.get(l.txnId) ?? { txnId: l.txnId, shortCents: 0, orders: [] };
+  for (const [orderId, txnId] of latest) {
+    if (!opts.classified && resolved.has(`${txnId}:${orderId}`)) continue;
+    const short = open.get(orderId)!;
+    const d = byTxn.get(txnId) ?? { txnId, shortCents: 0, orders: [] };
     d.shortCents += short;
-    d.orders.push({ orderId: l.refId, shortCents: short });
-    byTxn.set(l.txnId, d);
+    d.orders.push({ orderId, shortCents: short });
+    byTxn.set(txnId, d);
   }
+  for (const d of byTxn.values()) d.orders.sort((a, b) => a.orderId - b.orderId);
   return [...byTxn.values()].sort((a, b) => a.txnId - b.txnId);
 }
 

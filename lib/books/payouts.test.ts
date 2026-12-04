@@ -257,7 +257,7 @@ test('shortfall notes round-trip; a deposit is an open shortfall until each shor
     { txnId: 2, kind: 'payout', refId: 9, amountCents: 800, note: 'short=50' },
     { txnId: 2, kind: 'payout_shortfall', refId: 9, amountCents: 50, note: 'shortfall:fee' },
   ];
-  assert.deepEqual(openDepositShortfalls(links), [{ txnId: 1, shortCents: 100, orders: [{ orderId: 7, shortCents: 100 }] }]);
+  assert.deepEqual(openDepositShortfalls(links, new Map([[7, 1000], [8, 500], [9, 850]])), [{ txnId: 1, shortCents: 100, orders: [{ orderId: 7, shortCents: 100 }] }]);
 });
 
 test('aging: orders paid over 21 days ago with an open amount, grouped by buyer, oldest group first', () => {
