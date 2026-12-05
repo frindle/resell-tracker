@@ -92,3 +92,8 @@ function groupProblem(orderId: number, orderNo: string, group: readonly BfmrLine
   }
   return null;
 }
+
+/** Import-response warnings for reservations BFMR left open after an order was cancelled. Tracker ids only, no order numbers. */
+export function bfmrLeftWarnings(orderId: number, left: readonly string[]): string[] {
+  return [...new Set(left)].map(why => `Order #${orderId}: still open on BFMR (${why}). Cancel it there.`);
+}

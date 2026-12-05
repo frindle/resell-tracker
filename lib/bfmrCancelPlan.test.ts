@@ -45,3 +45,12 @@ test('two reservations: the price check uses their combined retail', () => {
 test('no BFMR links: nothing to do', () => {
   assert.deepEqual(planBfmrCancel(ORDER, [line({ links: [{ orderId: 99, quantity: 2 }] })]), { cancel: [], left: [] });
 });
+
+test('bfmrLeftWarnings: one line per distinct reason, tracker order id only', async () => {
+  const { bfmrLeftWarnings } = await import('./bfmrCancelPlan.ts');
+  assert.deepEqual(bfmrLeftWarnings(7, []), []);
+  assert.deepEqual(
+    bfmrLeftWarnings(7, ['BFMR refused the cancel (already purchased or closed there)', 'BFMR refused the cancel (already purchased or closed there)', 'no BFMR API key in Settings']),
+    ['Order #7: still open on BFMR (BFMR refused the cancel (already purchased or closed there)). Cancel it there.', 'Order #7: still open on BFMR (no BFMR API key in Settings). Cancel it there.'],
+  );
+});
