@@ -38,7 +38,7 @@ export async function loadCommitmentRisks(userId: number, now: Date = new Date()
       },
     }),
   ]);
-  // The deadline key names are unconfirmed: say so once per run (a count only) when open reservations show neither.
+  // The deadline key names are unconfirmed: say so once per run (count and ids) when open reservations show neither.
   const warn = bfmrDeadlineWarning(bfmr);
   if (warn) console.warn(warn);
   // Orders a BigSky scan may have filled (as app/api/bigsky/commitments/route.ts: placed from 60 days before the oldest commitment).

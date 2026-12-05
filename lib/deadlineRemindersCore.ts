@@ -1,4 +1,4 @@
-import { riskPushLinesFitting, type CommitmentRisk } from './commitmentExpiryRisk.ts';
+import { riskPushLine, type CommitmentRisk } from './commitmentExpiryRisk.ts';
 
 // The daily deadline digest with every outside call (database, settings, Pushover, clock) passed in, so the unit tests
 // drive the real logic. lib/deadlineReminders.ts wires the real ones.
@@ -10,6 +10,40 @@ import { riskPushLinesFitting, type CommitmentRisk } from './commitmentExpiryRis
 export const NEAR_DAYS = 3;
 export const PUSHOVER_MAX_MESSAGE = 1024;
 export const STALE_RETURN_DAYS = 14; // return shipped this long ago with no refund -> nag
+
+/** A line of the digest and how many items it stands for ("…and 3 more" stands for 3). */
+export type DigestItem = { text: string; weight: number };
+
+/**
+ * Whole lines only, never cut mid-line, in the order given, within `budget` characters. When anything is dropped
+ * (`extraDropped` counts items the caller already left out) the message ends with "+N more", N the items not shown.
+ * If `atRisk` risk items exist and none of them fits, the last order lines give way to `riskSummary`, so the title's
+ * "at risk" claim is always visible in the body.
+ */
+export function fitDigestLines(items: readonly DigestItem[], budget: number, extraDropped = 0, riskSummary: string | null = null, riskFrom = items.length): string {
+  const total = items.reduce((s, i) => s + i.weight, 0) + extraDropped;
+  const tail = (n: number) => `+${n} more`;
+  const render = (kept: readonly string[], shown: number, summary: string | null) => {
+    const lines = summary ? [...kept, summary] : [...kept];
+    const n = total - shown;
+    if (n > 0) lines.push(tail(n));
+    return lines.join('\n');
+  };
+  const kept: string[] = []; let shown = 0; let riskShown = 0;
+  for (let i = 0; i < items.length; i++) {
+    const next = [...kept, items[i].text];
+    const left = total - shown - items[i].weight;
+    if ([...next, ...(left > 0 ? [tail(left)] : [])].join('\n').length > budget) break;
+    kept.push(items[i].text); shown += items[i].weight; if (i >= riskFrom) riskShown++;
+  }
+  if (riskSummary && riskFrom < items.length && riskShown === 0) {
+    // Make room for the summary by dropping the last kept line(s).
+    const w = items.slice(0, kept.length).map(i => i.weight);
+    while (kept.length && render(kept, shown, riskSummary).length > budget) { kept.pop(); shown -= w[kept.length]; }
+    return render(kept, shown, riskSummary);
+  }
+  return render(kept, shown, null);
+}
 
 export function localDateStr(d: Date = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -98,24 +132,28 @@ export async function runDeadlineCheckWith(deps: DeadlineDeps): Promise<void> {
 
       const overdue = list.filter(o => o.deliveryDeadline!.getTime() < now);
       const near = list.filter(o => o.deliveryDeadline!.getTime() >= now);
-      const lines: string[] = [];
+      const items: DigestItem[] = [];
+      const add = (text: string, weight = 1) => items.push({ text, weight });
       for (const o of overdue.slice(0, 5)) {
-        lines.push(`OVERDUE: ${(o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60)} (was due ${localDateStr(o.deliveryDeadline!)})`);
+        add(`OVERDUE: ${(o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60)} (was due ${localDateStr(o.deliveryDeadline!)})`);
       }
       for (const o of near.slice(0, 5)) {
-        lines.push(`Due ${localDateStr(o.deliveryDeadline!)}: ${(o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60)}`);
+        add(`Due ${localDateStr(o.deliveryDeadline!)}: ${(o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60)}`);
       }
       const more = list.length - Math.min(overdue.length, 5) - Math.min(near.length, 5);
-      if (more > 0) lines.push(`…and ${more} more`);
+      if (more > 0) add(`…and ${more} more`, more);
       for (const o of stale.slice(0, 5)) {
         const days = o.openedAt ? Math.floor((now - o.openedAt.getTime()) / (24 * 60 * 60 * 1000)) : STALE_RETURN_DAYS;
-        lines.push(`NO REFUND YET: ${(o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60)} (return opened ${days}d ago)`);
+        add(`NO REFUND YET: ${(o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60)} (return opened ${days}d ago)`);
       }
-      if (stale.length > 5) lines.push(`…and ${stale.length - 5} more stale returns`);
+      if (stale.length > 5) add(`…and ${stale.length - 5} more stale returns`, stale.length - 5);
 
-      // Pushover rejects messages over 1024 characters, and a failed send loses the order alerts too: the order lines
-      // above go first, risk lines only while they fit.
-      lines.push(...riskPushLinesFitting(atRisk, 5, PUSHOVER_MAX_MESSAGE, lines.join('\n').length));
+      // Pushover rejects messages over 1024 characters, and a failed send loses the order alerts too. Whole lines only:
+      // order lines first, then risk lines while they fit, then "+N more". The title says "at risk" only because the
+      // body always shows a risk line or the risk summary line.
+      const riskFrom = items.length;
+      for (const r of atRisk.slice(0, 5)) add(riskPushLine(r));
+      const body = fitDigestLines(items, PUSHOVER_MAX_MESSAGE, Math.max(0, atRisk.length - 5), atRisk.length ? `${atRisk.length} commitment(s) at risk` : null, riskFrom);
 
       const titleParts: string[] = [];
       if (overdue.length) titleParts.push(`${overdue.length} overdue`);
@@ -125,7 +163,7 @@ export async function runDeadlineCheckWith(deps: DeadlineDeps): Promise<void> {
       await deps.send(
         userKey.value,
         appToken.value,
-        lines.join('\n').slice(0, PUSHOVER_MAX_MESSAGE),
+        body,
         `Resell Tracker — ${titleParts.join(', ')}`,
       );
       await deps.upsertSetting(userId, 'deadline_reminder_sent_on', today);

@@ -169,8 +169,17 @@ export function commitmentRisk(it: RiskInput, now: Date, windowDays: number = DE
 
 /** Risks for many rows, the soonest deadline first. */
 export function commitmentRisks(items: readonly RiskInput[], now: Date, windowDays: number = DEFAULT_RISK_WINDOW_DAYS): CommitmentRisk[] {
-  const out: CommitmentRisk[] = [];
-  for (const it of items) { const r = commitmentRisk(it, now, windowDays); if (r) out.push(r); }
+  // A BFMR reservation can bring two inputs (order deadline, tracking deadline): it shows once, on its soonest deadline (units add up when both fall on the same day).
+  const best = new Map<string, CommitmentRisk>();
+  for (const it of items) {
+    const r = commitmentRisk(it, now, windowDays);
+    if (!r) continue;
+    const key = `${r.group}:${r.id}`;
+    const have = best.get(key);
+    if (!have || r.daysLeft < have.daysLeft) best.set(key, r);
+    else if (r.daysLeft === have.daysLeft) best.set(key, { ...have, unitsNeeded: have.unitsNeeded + r.unitsNeeded });
+  }
+  const out = [...best.values()];
   return out.sort((a, b) => a.daysLeft - b.daysLeft || a.group.localeCompare(b.group) || a.id - b.id);
 }
 
@@ -191,25 +200,29 @@ export type BfmrRiskRow = {
 };
 
 /**
- * One reservation as a RiskInput. No order linked yet: BFMR's order deadline (the tracking deadline when it has no
- * order deadline). Linked but BFMR has no tracking yet: the tracking deadline. Otherwise nothing is outstanding.
+ * One reservation as 0-2 RiskInputs, one per deadline that applies. Units not yet ordered (qty minus the units on linked
+ * orders, none when BFMR already shows it purchased) are judged against BFMR's order deadline (the tracking deadline when
+ * it has no order deadline). Units ordered but not yet tracked at BFMR are judged against the tracking deadline. A
+ * reservation missing one deadline is still judged on the other; with neither, it yields nothing (the caller counts it).
  */
-export function bfmrRiskInput(r: BfmrRiskRow): RiskInput | null {
+export function bfmrRiskInputs(r: BfmrRiskRow): RiskInput[] {
   const remaining = r.qty - Math.max(0, r.submittedQty ?? 0);
-  if (r.trackingSubmitted || remaining <= 0) return null;
-  const base = { group: 'bfmr' as const, id: r.id, label: r.label, status: r.status, committed: remaining, fulfilled: 0 };
+  if (r.trackingSubmitted || remaining <= 0) return [];
+  const base = { group: 'bfmr' as const, id: r.id, label: r.label, status: r.status, fulfilled: 0 };
   // `shipped`/`processed`/`pkg_received` mean the buyer already sent it on (processed and pkg_received are already done above).
   const ordered = BFMR_ORDERED.has(lower(r.status)) || !!r.bfmrOrderId?.trim();
-  if (r.linked.length === 0 && ordered) {
-    return r.trackingDeadline ? { ...base, deadline: r.trackingDeadline, deadlineKind: 'tracking', linked: [], trackedCounts: false, ordered: true } : null;
+  const linkedUnits = r.linked.reduce((s, l) => s + l.units, 0);
+  const unordered = ordered ? 0 : Math.max(0, remaining - linkedUnits);
+  const inTransit = remaining - unordered;
+  const out: RiskInput[] = [];
+  if (unordered > 0) {
+    if (r.orderDeadline) out.push({ ...base, committed: unordered, deadline: r.orderDeadline, deadlineKind: 'order', linked: [], ordered: false });
+    else if (r.trackingDeadline) out.push({ ...base, committed: unordered, deadline: r.trackingDeadline, deadlineKind: 'tracking', linked: [], trackedCounts: false, ordered: false });
   }
-  if (r.linked.length === 0) {
-    if (r.orderDeadline) return { ...base, deadline: r.orderDeadline, deadlineKind: 'order', linked: [] };
-    if (r.trackingDeadline) return { ...base, deadline: r.trackingDeadline, deadlineKind: 'tracking', linked: [], trackedCounts: false };
-    return null;
+  if (inTransit > 0 && r.trackingDeadline) {
+    out.push({ ...base, committed: inTransit, deadline: r.trackingDeadline, deadlineKind: 'tracking', linked: r.linked, trackedCounts: false, ordered: true });
   }
-  if (!r.trackingDeadline) return null;
-  return { ...base, deadline: r.trackingDeadline, deadlineKind: 'tracking', linked: r.linked, trackedCounts: false, ordered };
+  return out;
 }
 
 const GROUP_LABEL: Record<RiskGroup, string> = { buyinggroup: 'BuyingGroup', bigsky: 'BigSky', bfmr: 'BFMR' };
@@ -232,35 +245,12 @@ export function riskDigestLine(risks: readonly CommitmentRisk[]): string | null 
   return `ALERT ${n} ${n === 1 ? 'commitment' : 'commitments'} may miss the deadline (${parts.join(', ')})${past ? `, ${past} already past` : ''}. Open the group commitment pages.`;
 }
 
-/** Pushover lines, one per risk (at most `max`), then "and N more". */
-export function riskPushLines(risks: readonly CommitmentRisk[], max = 5): string[] {
-  return riskPushLinesFitting(risks, max, Infinity);
-}
+/** One Pushover line for a risk. */
+export const riskPushLine = (r: CommitmentRisk) => `${GROUP_LABEL[r.group]} ${r.label.slice(0, 50)}: ${riskText(r).replace(/^Due in /, 'due in ')}`;
 
-/**
- * Like riskPushLines, but the lines only fit while the whole message (`used` characters already, plus a newline before
- * each line here) stays within `budget`. A "+N more" line closes the list when some are cut.
- */
-export function riskPushLinesFitting(risks: readonly CommitmentRisk[], max: number, budget: number, used = 0): string[] {
-  const all = risks.slice(0, max).map(r => `${GROUP_LABEL[r.group]} ${r.label.slice(0, 50)}: ${riskText(r).replace(/^Due in /, 'due in ')}`);
-  const tail = (n: number) => `+${n} more at-risk commitments`;
-  const out: string[] = [];
-  let len = used;
-  for (const l of all) {
-    const cost = (len > 0 ? 1 : 0) + l.length;
-    const rest = risks.length - out.length - 1;
-    const reserve = rest > 0 ? 1 + tail(rest).length : 0;
-    if (len + cost + reserve > budget) break;
-    out.push(l); len += cost;
-  }
-  const cut = risks.length - out.length;
-  if (cut > 0) {
-    // Make room for the tail by dropping lines until it fits (a tail is always shorter than any risk line).
-    while (out.length && len + (len > 0 ? 1 : 0) + tail(risks.length - out.length).length > budget) {
-      len -= out.pop()!.length + 1;
-    }
-    const t = tail(risks.length - out.length);
-    if (len + (len > 0 ? 1 : 0) + t.length <= budget) out.push(t);
-  }
+/** Pushover lines, one per risk (at most `max`), then "+N more". */
+export function riskPushLines(risks: readonly CommitmentRisk[], max = 5): string[] {
+  const out = risks.slice(0, max).map(riskPushLine);
+  if (risks.length > max) out.push(`+${risks.length - max} more at-risk commitments`);
   return out;
 }

@@ -1,5 +1,5 @@
 import { ordersForTracking, storedFulfillments } from './bigskyCommitments.ts';
-import { bfmrRiskInput, parseDeadline, type RiskInput, type RiskLinkedOrder } from './commitmentExpiryRisk.ts';
+import { bfmrRiskInputs, parseDeadline, type RiskInput, type RiskLinkedOrder } from './commitmentExpiryRisk.ts';
 
 // Shapes the rows lib/commitmentExpiryRiskDb.ts reads into RiskInputs. Pure (no prisma), so the unit tests run it.
 
@@ -22,18 +22,37 @@ export function trackingKeys(rows: readonly { orderLinks: readonly RowLink[] }[]
 }
 
 /**
- * Linked orders that are neither cancelled nor lost, minus returned units (a return that is not cancelled, for this link
- * or for the whole order), with the carrier's delivered flag. `delivered` holds the tracking keys the carrier delivered.
+ * Linked orders that are neither cancelled nor lost, minus returned units, with the carrier's delivered flag.
+ * `delivered` holds the tracking keys the carrier delivered. A return that names this link comes off this link. A
+ * whole-order return (no link id) is spread over the order's links once: the newest link (highest link id) loses units
+ * first, each link giving up at most what it still has, so the units removed in total equal the return's units.
  */
 export function linkedOf(links: readonly RowLink[], kind: 'commitment' | 'bfmr', delivered: ReadonlySet<string>): RiskLinkedOrder[] {
+  const own = (l: RowLink) => l.order.returns
+    .filter(r => r.status !== 'cancelled' && (kind === 'commitment' ? r.commitmentLinkId : r.bfmrLinkId) === l.id)
+    .reduce((s, r) => s + r.quantity, 0);
+  // Whole-order returns, spread per order over the live links on it.
+  const wholeTaken = new Map<number, number>();
+  const byOrder = new Map<number, RowLink[]>();
+  for (const l of links) {
+    if (l.order.cancelled || l.order.lost) continue;
+    (byOrder.get(l.order.id) ?? byOrder.set(l.order.id, []).get(l.order.id)!).push(l);
+  }
+  for (const group of byOrder.values()) {
+    let left = group[0].order.returns
+      .filter(r => r.status !== 'cancelled' && r.commitmentLinkId == null && r.bfmrLinkId == null)
+      .reduce((s, r) => s + r.quantity, 0);
+    for (const l of [...group].sort((a, b) => b.id - a.id)) {
+      const take = Math.min(left, Math.max(0, l.quantity - own(l)));
+      wholeTaken.set(l.id, take);
+      left -= take;
+    }
+  }
   const out: RiskLinkedOrder[] = [];
   for (const l of links) {
     const o = l.order;
     if (o.cancelled || o.lost) continue;
-    const returned = o.returns
-      .filter(r => r.status !== 'cancelled' && ((kind === 'commitment' ? r.commitmentLinkId : r.bfmrLinkId) === l.id || (r.commitmentLinkId == null && r.bfmrLinkId == null)))
-      .reduce((s, r) => s + r.quantity, 0);
-    const units = l.quantity - returned;
+    const units = l.quantity - own(l) - (wholeTaken.get(l.id) ?? 0);
     if (units <= 0) continue;
     const keys = keysOf(o);
     out.push({
@@ -60,13 +79,16 @@ function bfmrDeadlines(raw: string | null): { tracking: Date | null; order: Date
 }
 
 /**
- * The key names tracking_deadline / order_deadline are unconfirmed in the repo, so when open reservations exist but none
- * carries either, return one log line (a count only) so the silence is visible; otherwise null.
+ * The key names tracking_deadline / order_deadline are unconfirmed in the repo. Open reservations that still have units
+ * outstanding but carry neither (so they can never be flagged) give one log line: a count and their tracker ids (no
+ * names); otherwise null.
  */
-export function bfmrDeadlineWarning(rows: readonly { raw: string | null }[]): string | null {
-  if (rows.length === 0) return null;
-  const none = rows.filter(r => { const d = bfmrDeadlines(r.raw); return !d.tracking && !d.order; }).length;
-  return none === rows.length ? `[commitment-risk] ${none} open BFMR reservations have no tracking_deadline or order_deadline in raw` : null;
+export function bfmrDeadlineWarning(rows: readonly { id?: number; raw: string | null; trackingNumber?: string | null; qty?: number; submittedShipments?: readonly { qty: number }[] }[]): string | null {
+  const open = rows.filter(r => !r.trackingNumber && (r.qty ?? 1) - (r.submittedShipments ?? []).reduce((s, x) => s + x.qty, 0) > 0);
+  const none = open.filter(r => { const d = bfmrDeadlines(r.raw); return !d.tracking && !d.order; });
+  if (none.length === 0) return null;
+  const ids = none.slice(0, 20).map(r => r.id).filter((i): i is number => i != null);
+  return `[commitment-risk] ${none.length} of ${open.length} open BFMR reservations have no tracking_deadline or order_deadline in raw, so they are not checked${ids.length ? ` (ids ${ids.join(',')}${none.length > ids.length ? ',...' : ''})` : ''}`;
 }
 
 export type BgRow = { id: number; dealTitle: string; status: string; count: number; fulfilled: number; expiryDay: Date | null; orderLinks: RowLink[] };
@@ -94,12 +116,11 @@ export function buildRiskInputs(
   }
   for (const r of rows.bfmr) {
     const d = bfmrDeadlines(r.raw);
-    const input = bfmrRiskInput({
+    inputs.push(...bfmrRiskInputs({
       id: r.id, label: r.itemName || r.dealTitle || `reservation ${r.id}`, status: r.status, qty: r.qty,
       trackingSubmitted: !!r.trackingNumber, submittedQty: r.submittedShipments.reduce((s, x) => s + x.qty, 0), bfmrOrderId: r.bfmrOrderId,
       trackingDeadline: d.tracking, orderDeadline: d.order, linked: linkedOf(r.orderLinks, 'bfmr', delivered),
-    });
-    if (input) inputs.push(input);
+    }));
   }
   return inputs;
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  commitmentRisk, commitmentRisks, bfmrRiskInput, parseRiskWindow, riskDigestLine, riskText, riskPushLines, riskPushLinesFitting, parseDeadline,
+  commitmentRisk, commitmentRisks, bfmrRiskInputs, parseRiskWindow, riskDigestLine, riskText, riskPushLines, parseDeadline,
   type RiskInput, type RiskLinkedOrder,
 } from './commitmentExpiryRisk.ts';
 import { buildDigestLines } from './digestLines.ts';
@@ -111,7 +111,10 @@ test('past deadlines only flag within the window; older ones are dropped', () =>
   assert.equal(commitmentRisk(bg({ deadline: day('2026-12-05') }), NOW, 0), null);
 });
 
-const bfmr = (o: Partial<Parameters<typeof bfmrRiskInput>[0]> = {}) => bfmrRiskInput({
+type BfmrIn = Parameters<typeof bfmrRiskInputs>[0];
+/** The single input a plain (not mixed) reservation gives, or null. */
+const bfmrRiskInput = (r: BfmrIn) => { const l = bfmrRiskInputs(r); assert.ok(l.length <= 1, 'one input'); return l[0] ?? null; };
+const bfmr = (o: Partial<BfmrIn> = {}) => bfmrRiskInput({
   id: 7, label: 'Test Headphones', status: 'reserved', qty: 2, trackingSubmitted: false,
   trackingDeadline: new Date('2026-12-06T07:59:59Z'), orderDeadline: new Date('2026-12-05T07:59:59Z'), linked: [], ...o,
 });
@@ -206,25 +209,6 @@ test('BFMR deadline fields: numbers are not guessed at', () => {
   assert.equal(parseDeadline('2026-12-05T07:59:59Z')?.toISOString(), '2026-12-05T07:59:59.000Z');
 });
 
-test('push message: order lines stay, risk lines only while they fit in 1024 characters', () => {
-  const many = commitmentRisks(Array.from({ length: 12 }, (_, i) => bg({ id: i + 1, label: 'X'.repeat(80) })), NOW);
-  const orderLines = Array.from({ length: 10 }, (_, i) => `Due 2026-12-05: ${'Y'.repeat(60)} ${i}`);
-  const used = orderLines.join('\n').length;
-  const risk = riskPushLinesFitting(many, 5, 1024, used);
-  const msg = [...orderLines, ...risk].join('\n');
-  assert.ok(msg.length <= 1024, String(msg.length));
-  assert.deepEqual(msg.split('\n').slice(0, 10), orderLines);
-  assert.match(risk[risk.length - 1], /^\+\d+ more at-risk commitments$/);
-  // Plenty of room: first 5 lines plus the tail for the rest.
-  const roomy = riskPushLinesFitting(many, 5, 1024, 0);
-  assert.equal(roomy.length, 6);
-  assert.equal(roomy[5], '+7 more at-risk commitments');
-  // No room at all: nothing, not a bare tail that overflows.
-  assert.deepEqual(riskPushLinesFitting(many, 5, 10, 0), []);
-  // Few risks: no tail.
-  assert.equal(riskPushLinesFitting(many.slice(0, 2), 5, 1024, 0).length, 2);
-});
-
 test('BigSky: scans that matched no order plus an on-time linked order cover the commitment', () => {
   const c = sky({ committed: 10, fulfilled: 5, deadline: day('2026-12-06'), linked: [link(30, 5, true, '2026-12-05T00:00:00Z')], filledOrderIds: new Set() });
   assert.equal(commitmentRisk(c, NOW), null);
@@ -270,7 +254,9 @@ test('BFMR: the linked-order branch carries ordered through', () => {
   assert.equal(bfmrRiskInput(row)!.ordered, true);
   const r = commitmentRisk(bfmrRiskInput(row)!, NOW)!;
   assert.equal(r.cause, 'tracking_not_submitted');
-  assert.equal(bfmrRiskInput({ ...row, status: 'reserved' })!.ordered, false);
+  // Reserved with an order linked: the unordered units and the ordered one are judged separately.
+  const reserved = bfmrRiskInputs({ ...row, status: 'reserved' });
+  assert.deepEqual(reserved.map(i => [i.deadlineKind, i.committed, i.ordered]), [['tracking', 2, false], ['tracking', 1, true]]);
 });
 
 test('window of 0 days flags only items due today, nothing past', () => {
@@ -283,4 +269,61 @@ test('BFMR: a shipped reservation with no tracking and no order id is not "not o
   const r = commitmentRisk(bfmr({ status: 'shipped' })!, NOW)!;
   assert.notEqual(r.cause, 'not_ordered');
   assert.equal(r.deadlineKind, 'tracking');
+});
+
+// BFMR with both deadlines: units not yet ordered use the order deadline, ordered-but-untracked units the tracking one.
+const T = (iso: string) => new Date(`${iso}T07:59:59Z`);
+const mixedRow = (o: Partial<BfmrIn> = {}): BfmrIn => ({
+  id: 9, label: 'Test Item', status: 'reserved', qty: 3, trackingSubmitted: false,
+  trackingDeadline: T('2026-12-14'), orderDeadline: T('2026-12-05'), linked: [], ...o,
+});
+
+test('BFMR probe: qty 3, one unit ordered, order deadline tomorrow, tracking in 10 days: flagged on the order deadline', () => {
+  const ins = bfmrRiskInputs(mixedRow({ linked: [link(30, 1, false)] }));
+  const r = commitmentRisks(ins, NOW);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].deadlineKind, 'order');
+  assert.equal(r[0].cause, 'not_ordered');
+  assert.equal(r[0].unitsNeeded, 2);
+  // Nothing linked flags the same way.
+  assert.equal(commitmentRisks(bfmrRiskInputs(mixedRow()), NOW)[0].deadlineKind, 'order');
+});
+
+test('BFMR mixed: ordered units are judged on the tracking deadline, unordered on the order deadline, one row shows once', () => {
+  const row = mixedRow({ linked: [link(30, 1, false)], trackingDeadline: T('2026-12-06'), orderDeadline: T('2026-12-07') });
+  const ins = bfmrRiskInputs(row);
+  assert.deepEqual(ins.map(i => [i.deadlineKind, i.committed]), [['order', 2], ['tracking', 1]]);
+  const r = commitmentRisks(ins, NOW);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].deadlineKind, 'tracking');
+  assert.equal(r[0].cause, 'ordered_not_shipped');
+  assert.equal(r[0].unitsNeeded, 1);
+  // Order deadline far off, tracking near: only the tracking flag. Reverse: only the order flag.
+  assert.equal(commitmentRisks(bfmrRiskInputs(mixedRow({ linked: [link(30, 1, true)], orderDeadline: T('2026-12-20'), trackingDeadline: T('2026-12-05') })), NOW)[0].cause, 'tracking_not_submitted');
+  assert.equal(commitmentRisks(bfmrRiskInputs(mixedRow({ linked: [link(30, 1, true)], trackingDeadline: T('2026-12-20') })), NOW)[0].deadlineKind, 'order');
+  // Fully ordered: the order deadline no longer applies.
+  const full = commitmentRisks(bfmrRiskInputs(mixedRow({ linked: [link(30, 3, true)] })), NOW);
+  assert.equal(full.length, 0);
+});
+
+test('BFMR tracking-only: no order deadline, nothing linked flags on the tracking deadline; linked judged on it too', () => {
+  const t = commitmentRisks(bfmrRiskInputs(mixedRow({ orderDeadline: null, trackingDeadline: T('2026-12-05') })), NOW);
+  assert.equal(t[0].deadlineKind, 'tracking');
+  assert.equal(t[0].cause, 'not_ordered');
+  const l = commitmentRisks(bfmrRiskInputs(mixedRow({ orderDeadline: null, trackingDeadline: T('2026-12-05'), linked: [link(30, 1, false)] })), NOW);
+  assert.deepEqual(l.map(x => x.unitsNeeded), [3]); // 2 unordered + 1 in transit, same day
+});
+
+test('BFMR order-only: a missing tracking deadline does not drop a reservation with unordered units', () => {
+  const o = commitmentRisks(bfmrRiskInputs(mixedRow({ trackingDeadline: null, orderDeadline: T('2026-12-05'), linked: [link(30, 1, false)] })), NOW);
+  assert.equal(o.length, 1);
+  assert.equal(o[0].deadlineKind, 'order');
+  assert.equal(o[0].unitsNeeded, 2);
+  // Everything ordered and only an order deadline: nothing is outstanding on it.
+  assert.deepEqual(bfmrRiskInputs(mixedRow({ trackingDeadline: null, linked: [link(30, 3, false)] })), []);
+});
+
+test('BFMR with neither deadline gives no input (the caller counts it)', () => {
+  assert.deepEqual(bfmrRiskInputs(mixedRow({ trackingDeadline: null, orderDeadline: null })), []);
+  assert.deepEqual(bfmrRiskInputs(mixedRow({ trackingDeadline: null, orderDeadline: null, linked: [link(30, 1, false)] })), []);
 });

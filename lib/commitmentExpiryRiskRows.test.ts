@@ -61,9 +61,51 @@ test('BFMR: qty 3 with one submitted shipment of 1 flags 2 units', () => {
   assert.equal(commitmentRisks(buildRiskInputs({ bg: [], sky: [], bfmr: [bfmrRow({ trackingNumber: 'ROW1' })] }, [], new Set()), NOW).length, 0);
 });
 
-test('BFMR: open reservations with neither deadline key give one count-only warning', () => {
-  const none = bfmrRow({ raw: JSON.stringify({ other: 1 }) });
-  assert.equal(bfmrDeadlineWarning([none, bfmrRow({ raw: null })]), '[commitment-risk] 2 open BFMR reservations have no tracking_deadline or order_deadline in raw');
-  assert.equal(bfmrDeadlineWarning([none, bfmrRow()]), null);
+test('BFMR: open reservations with neither deadline key give one warning with a count and ids', () => {
+  const none = bfmrRow({ id: 4, raw: JSON.stringify({ other: 1 }) });
+  assert.equal(
+    bfmrDeadlineWarning([none, bfmrRow({ id: 5, raw: null })]),
+    '[commitment-risk] 2 of 2 open BFMR reservations have no tracking_deadline or order_deadline in raw, so they are not checked (ids 4,5)',
+  );
+  // One reservation with a key does not hide the one without.
+  assert.match(bfmrDeadlineWarning([none, bfmrRow()])!, /^\[commitment-risk\] 1 of 2 .*\(ids 4\)$/);
+  // Rows with nothing outstanding (tracking at BFMR) need no deadline.
+  assert.equal(bfmrDeadlineWarning([bfmrRow({ trackingNumber: 'ROW1', raw: null })]), null);
+  assert.equal(bfmrDeadlineWarning([bfmrRow()]), null);
   assert.equal(bfmrDeadlineWarning([]), null);
+});
+
+test('BFMR probe: one unit ordered of 3, order deadline tomorrow, tracking in 10 days is flagged', () => {
+  const row = bfmrRow({
+    raw: JSON.stringify({ order_deadline: '2026-12-05', tracking_deadline: '2026-12-14' }),
+    orderLinks: [lnk(1, 1, order(1))],
+  });
+  const r = commitmentRisks(buildRiskInputs({ bg: [], sky: [], bfmr: [row] }, [], new Set()), NOW);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].deadlineKind, 'order');
+  assert.equal(r[0].unitsNeeded, 2);
+  // A reservation with only an order deadline is still judged on it.
+  const only = bfmrRow({ raw: JSON.stringify({ order_deadline: '2026-12-05' }), orderLinks: [lnk(1, 1, order(1))] });
+  assert.equal(commitmentRisks(buildRiskInputs({ bg: [], sky: [], bfmr: [only] }, [], new Set()), NOW).length, 1);
+});
+
+test('a whole-order return is spread over the links once, newest link first', () => {
+  // 1-unit return on a 2+2 split order: 1 unit comes off, not 2 per link.
+  const o = order(1, { returns: [{ quantity: 1, status: 'requested', commitmentLinkId: null, bfmrLinkId: null }] });
+  const out = linkedOf([lnk(7, 2, o), lnk(8, 2, o)], 'commitment', new Set());
+  assert.deepEqual(out.map(x => x.units), [2, 1]);
+  assert.equal(out.reduce((s, x) => s + x.units, 0), 3);
+  // Larger than one link: spills to the next; still the return's units in total.
+  const big = order(2, { returns: [{ quantity: 3, status: 'received', commitmentLinkId: null, bfmrLinkId: null }] });
+  const out2 = linkedOf([lnk(7, 2, big), lnk(8, 2, big)], 'commitment', new Set());
+  assert.equal(out2.reduce((s, x) => s + x.units, 0), 1);
+  // A link-specific return plus a whole-order one: each comes off once.
+  const both = order(3, { returns: [
+    { quantity: 1, status: 'received', commitmentLinkId: 7, bfmrLinkId: null },
+    { quantity: 1, status: 'received', commitmentLinkId: null, bfmrLinkId: null },
+  ] });
+  assert.equal(linkedOf([lnk(7, 2, both), lnk(8, 2, both)], 'commitment', new Set()).reduce((s, x) => s + x.units, 0), 2);
+  // Probe through the risk path: the 2+2 order with a 1-unit return still covers 3 of 4, not 0.
+  const rows = { bg: [{ id: 1, dealTitle: 'Deal', status: 'ACTIVE', count: 3, fulfilled: 0, expiryDay: day('2026-12-06'), orderLinks: [lnk(7, 2, o), lnk(8, 2, o)] }], sky: [], bfmr: [] };
+  assert.equal(commitmentRisks(buildRiskInputs(rows, [], new Set()), NOW).length, 0);
 });
