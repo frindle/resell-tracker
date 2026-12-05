@@ -1,7 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { centsPerPoint, type PeriodKey } from '@/lib/analytics';
+import { mergeBloomMonthly, type BloomPart } from '@/lib/analyticsBloom';
+import { OWED_COLUMNS, type OwedByGroup, type OwedCell, type OwedColumn } from '@/lib/owedByGroup';
 
 const PERIOD_LABELS: Record<PeriodKey, string> = {
   current_month:   'This Month',
@@ -15,8 +18,7 @@ const PERIOD_LABELS: Record<PeriodKey, string> = {
 const PERIODS = Object.keys(PERIOD_LABELS) as PeriodKey[];
 
 type Stats = { revenue: number; cost: number; cashback: number; profit: number; orderCount: number; miles: number; milesByProgram: Record<string, number>; costcoCash: number; pointCost: number; pointCostByProgram: Record<string, number>; loanInterest: number };
-type BloomPnl = { grossCents: number; otherIncomeCents: number; feesCents: number; costsCents: number; netCents: number; months: number; toDate?: number };
-type PeriodResult = { period: PeriodKey; label: string; range: { start: string; end: string }; current: Stats; comparison: Stats; bloom?: { current: BloomPnl; comparison: BloomPnl } };
+type PeriodResult = { period: PeriodKey; label: string; range: { start: string; end: string }; current: Stats; comparison: Stats };
 type MonthBucket = { month: string; revenue: number; cost: number; cashback: number; interest: number; profit: number; miles: number; count: number; bloomNet?: number; bloomToDate?: boolean; combined?: number };
 
 const MULTI_MONTH_PERIODS = new Set<PeriodKey>(['current_quarter', 'last_quarter', 'ytd', 'last_year']);
@@ -67,6 +69,62 @@ function StatCard({ label, value, prior, accent }: { label: string; value: numbe
           <span className="text-gray-600 text-xs">(prior: {fmt(prior)})</span>
         )}
       </div>
+    </div>
+  );
+}
+
+const OWED_LABELS: Record<OwedColumn | 'total', string> = {
+  received: 'Received by group', delivered: 'Delivered', transit: 'In transit', overdue: 'Overdue', partial: 'Partly paid', total: 'Total',
+};
+
+function OwedCellView({ cell, bold }: { cell: OwedCell; bold?: boolean }) {
+  if (!cell.count) return <span className="text-gray-700">—</span>;
+  return (
+    <span className={bold ? 'font-medium text-white' : 'text-gray-300'}>
+      {cell.count} · {fmtExact(cell.amount)}
+      {cell.noAmount > 0 && <span className="block text-[10px] text-amber-500">{cell.noAmount} with no amount</span>}
+    </span>
+  );
+}
+
+// What each buying group still owes, over every open order (not the period buttons). Same status logic as the Orders badges.
+function OwedPanel({ owed }: { owed: OwedByGroup | null | 'failed' }) {
+  if (owed === 'failed') return <p className="text-xs text-amber-400">Owed by group could not be loaded.</p>;
+  if (!owed) return <p className="text-xs text-gray-500">Loading owed by group…</p>;
+  if (!owed.rows.length && !owed.short.count) return null;
+  return (
+    <div className="rounded-lg border border-gray-800 overflow-hidden">
+      <div className="px-4 py-2 bg-gray-900 flex items-baseline justify-between gap-2">
+        <p className="text-gray-300 text-sm font-medium">Owed by group <span className="text-gray-500 text-xs font-normal">all open orders, not the period</span></p>
+        <Link href="/orders?status=pending,overdue,partial" className="text-xs text-blue-400 hover:underline">Open orders</Link>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-gray-400 text-xs uppercase">
+            <tr>
+              <th className="px-4 py-2 text-left">Group</th>
+              {[...OWED_COLUMNS, 'total' as const].map(c => <th key={c} className="px-3 py-2 text-right whitespace-nowrap">{OWED_LABELS[c]}</th>)}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-800">
+            {owed.rows.map(r => (
+              <tr key={r.group} className="hover:bg-gray-900/40">
+                <td className="px-4 py-1.5 text-gray-300 whitespace-nowrap">{r.group}</td>
+                {OWED_COLUMNS.map(c => <td key={c} className="px-3 py-1.5 text-right whitespace-nowrap"><OwedCellView cell={r[c]} /></td>)}
+                <td className="px-3 py-1.5 text-right whitespace-nowrap"><OwedCellView cell={r.total} bold /></td>
+              </tr>
+            ))}
+            <tr className="bg-gray-900/60">
+              <td className="px-4 py-1.5 font-medium text-white">All groups</td>
+              {OWED_COLUMNS.map(c => <td key={c} className="px-3 py-1.5 text-right whitespace-nowrap"><OwedCellView cell={owed.totals[c]} /></td>)}
+              <td className="px-3 py-1.5 text-right whitespace-nowrap"><OwedCellView cell={owed.totals.total} bold /></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      {owed.short.count > 0 && (
+        <p className="px-4 py-2 text-xs text-gray-500">{owed.short.count} short-paid order{owed.short.count === 1 ? '' : 's'} ({fmtExact(owed.short.amount)} paid short) are finished and not counted as owed.</p>
+      )}
     </div>
   );
 }
@@ -144,7 +202,11 @@ function MonthBreakdown({ months, label }: { months: MonthBucket[]; label: strin
 }
 
 export default function AnalyticsPage() {
-  const [data, setData] = useState<{ periods: PeriodResult[]; monthly: MonthBucket[]; bloomInvoiceCount?: number; bloomStatus?: { state: 'off' | 'ok' | 'none' | 'stale' | 'unavailable'; asOf: string | null } } | null>(null);
+  // The reselling figures load at once; Bloom Ledger is read live and slow, so it comes from its own request and fills in later.
+  const [data, setData] = useState<{ periods: PeriodResult[]; monthly: MonthBucket[]; bloomPossible?: boolean; storedInvoiceCount?: number } | null>(null);
+  const [bloom, setBloom] = useState<BloomPart | null>(null);
+  const [bloomFailed, setBloomFailed] = useState(false);
+  const [owed, setOwed] = useState<OwedByGroup | null | 'failed'>(null);
   const [loading, setLoading] = useState(true);
   const [activePeriod, setActivePeriod] = useState<PeriodKey>('current_month');
 
@@ -153,10 +215,25 @@ export default function AnalyticsPage() {
       .then(r => r.json())
       .then(setData)
       .finally(() => setLoading(false));
+    fetch('/api/analytics/owed')
+      .then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
+      .then(setOwed)
+      .catch(() => setOwed('failed'));
+    fetch('/api/analytics/bloom')
+      .then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
+      .then(setBloom)
+      .catch(() => setBloomFailed(true));
   }, []);
 
   const active = data?.periods.find(p => p.period === activePeriod);
-  const bloomState = data?.bloomStatus?.state;
+  const bloomLoading = !bloom && !bloomFailed;
+  const bloomState = bloom?.bloomStatus.state ?? (bloomFailed ? 'unavailable' : undefined);
+  const bloomInvoiceCount = bloom ? bloom.bloomInvoiceCount : (data?.storedInvoiceCount ?? 0);
+  const activeBloom = bloom?.periods.find(p => p.period === activePeriod)?.bloom;
+  // Reselling rows joined with Bloom once it has answered (the same combined figure as always).
+  const monthly = data?.monthly
+    ? (bloom ? mergeBloomMonthly(data.monthly, bloom.months, month => ({ month, revenue: 0, cost: 0, cashback: 0, interest: 0, profit: 0, miles: 0, count: 0 })) as MonthBucket[] : data.monthly)
+    : undefined;
 
   return (
     <div className="space-y-6">
@@ -165,6 +242,8 @@ export default function AnalyticsPage() {
         <p className="text-gray-400 text-sm mt-1">All figures include cashback. Profit = Sale − Cost − Shipping + Cashback − loan interest and fees (counted on the date they post).</p>
         <p className="text-gray-500 text-xs mt-1">Cost/pt = what the points cost after resale and cashback (−Profit ÷ points earned), in cents. Negative means the spend made money, so the points were free.</p>
       </div>
+
+      <OwedPanel owed={owed} />
 
       {/* Period selector */}
       <div className="flex flex-wrap gap-2">
@@ -231,11 +310,11 @@ export default function AnalyticsPage() {
           </div>
 
           {/* Side hustles: reselling, Bloom Ledger (monthly invoices) and the combined total, with the per-source split */}
-          {(!!data?.bloomInvoiceCount || (!!bloomState && bloomState !== 'off' && bloomState !== 'ok')) && active.bloom && (() => {
-            const b = active.bloom.current;
+          {(!!data?.bloomPossible || !!bloomInvoiceCount || (!!bloomState && bloomState !== 'off' && bloomState !== 'ok')) && (activeBloom || bloomLoading || bloomFailed) && (() => {
+            const b = activeBloom?.current ?? { grossCents: 0, otherIncomeCents: 0, feesCents: 0, costsCents: 0, netCents: 0, months: 0, toDate: 0 };
             // A failed read is never shown as $0: dashes when there is nothing to show, "as of" when it is an older figure.
-            const bloomDown = bloomState === 'unavailable' && !data?.bloomInvoiceCount;
-            const asOf = data?.bloomStatus?.asOf ? new Date(data.bloomStatus.asOf).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : null;
+            const bloomDown = bloomState === 'unavailable' && !bloomInvoiceCount;
+            const asOf = bloom?.bloomStatus.asOf ? new Date(bloom.bloomStatus.asOf).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : null;
             const bloomNote = bloomState === 'stale' ? `Bloom Ledger could not be read just now. Its live month is shown as of ${asOf ?? 'an earlier read'}.`
               : bloomState === 'unavailable' ? 'Bloom Ledger could not be read just now, so its live month is left out rather than counted as $0.'
               : bloomState === 'none' ? 'Bloom Ledger reports no earnings yet.' : '';
@@ -246,7 +325,7 @@ export default function AnalyticsPage() {
               ['Reselling', active.current.revenue, active.current.revenue - active.current.profit, active.current.profit, `${active.current.orderCount} orders`],
               ['Bloom Ledger', bRev, bCost, bNet, [
                 b.months ? `${b.months} monthly invoice${b.months === 1 ? '' : 's'}` : '',
-                b.toDate ? (bloomState === 'stale' ? `month to date, as of ${asOf ?? 'an earlier read'}` : 'month to date (live, not final)') : '',
+                b.toDate ? (bloomState === 'stale' || asOf ? `month to date, as of ${asOf ?? 'an earlier read'}${bloomState === 'stale' ? '' : ' (refreshing)'}` : 'month to date (live, not final)') : '',
               ].filter(Boolean).join(' + ') || (bloomDown ? 'Bloom Ledger not reachable' : bloomState === 'none' ? 'no earnings' : 'nothing from Bloom in this period')],
             ];
             return (
@@ -269,7 +348,9 @@ export default function AnalyticsPage() {
                     {rows.map(([name, rev, cost, profit, basis]) => (
                       <tr key={name}>
                         <td className="px-4 py-2 text-gray-300">{name}</td>
-                        {name === 'Bloom Ledger' && bloomDown ? (
+                        {name === 'Bloom Ledger' && bloomLoading ? (
+                          <td colSpan={3} className="px-4 py-2 text-right text-gray-500">reading Bloom Ledger…</td>
+                        ) : name === 'Bloom Ledger' && bloomDown ? (
                           <td colSpan={3} className="px-4 py-2 text-right text-gray-500">— not reachable</td>
                         ) : (<>
                           <td className="px-4 py-2 text-right text-gray-300">{fmtExact(rev)}</td>
@@ -281,9 +362,11 @@ export default function AnalyticsPage() {
                     ))}
                     <tr className="bg-gray-900/60">
                       <td className="px-4 py-2 font-medium text-white">Combined</td>
+                      {bloomLoading ? <td colSpan={3} className="px-4 py-2 text-right text-gray-500">reading Bloom Ledger…</td> : (<>
                       <td className="px-4 py-2 text-right text-gray-300">{fmtExact(active.current.revenue + bRev)}</td>
                       <td className="px-4 py-2 text-right text-gray-300">{fmtExact(rows[0][2] + bCost)}</td>
                       <td className={`px-4 py-2 text-right font-semibold ${active.current.profit + bNet >= 0 ? 'text-green-400' : 'text-red-400'}`}>{fmtExact(active.current.profit + bNet)}</td>
+                      </>)}
                       <td className="hidden sm:table-cell px-4 py-2 text-gray-500 text-xs"></td>
                     </tr>
                   </tbody>
@@ -375,10 +458,10 @@ export default function AnalyticsPage() {
       )}
 
       {/* Period monthly breakdown — shown for multi-month periods */}
-      {active && MULTI_MONTH_PERIODS.has(activePeriod) && data?.monthly && (() => {
+      {active && MULTI_MONTH_PERIODS.has(activePeriod) && monthly && (() => {
         const start = active.range.start.slice(0, 7);
         const end = active.range.end.slice(0, 7);
-        const periodMonths = data.monthly.filter(m => m.month >= start && m.month <= end);
+        const periodMonths = monthly.filter(m => m.month >= start && m.month <= end);
         return periodMonths.length >= 2 ? (
           <div className="rounded-lg border border-gray-800 bg-gray-900/40 p-4">
             <MonthBreakdown months={periodMonths} label={PERIOD_LABELS[activePeriod]} />
@@ -387,7 +470,7 @@ export default function AnalyticsPage() {
       })()}
 
       {/* Monthly table: Interest column so each month's profit matches the home page */}
-      {data?.monthly && data.monthly.length > 0 && (
+      {monthly && monthly.length > 0 && (
         <div className="rounded-lg border border-gray-800 overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-gray-900 text-gray-400 text-xs uppercase">
@@ -398,12 +481,12 @@ export default function AnalyticsPage() {
                 <th className="px-4 py-2 text-right">Cashback</th>
                 <th className="px-4 py-2 text-right">Loan interest &amp; fees</th>
                 <th className="px-4 py-2 text-right">Profit</th>
-                {!!data.bloomInvoiceCount && <th className="px-4 py-2 text-right">Bloom</th>}
-                {!!data.bloomInvoiceCount && <th className="px-4 py-2 text-right">Combined</th>}
+                {!!bloomInvoiceCount && <th className="px-4 py-2 text-right">Bloom</th>}
+                {!!bloomInvoiceCount && <th className="px-4 py-2 text-right">Combined</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-800">
-              {[...data.monthly.slice(-13)].reverse().map(m => (
+              {[...monthly.slice(-13)].reverse().map(m => (
                 <tr key={m.month} className="hover:bg-gray-900/40">
                   <td className="px-4 py-2 text-gray-300">{m.month}</td>
                   <td className="px-4 py-2 text-right text-gray-300">{fmtExact(m.revenue)}</td>
@@ -411,8 +494,8 @@ export default function AnalyticsPage() {
                   <td className="px-4 py-2 text-right text-gray-300">{fmtExact(m.cashback)}</td>
                   <td className="px-4 py-2 text-right text-gray-400">{m.interest ? fmtExact(m.interest) : '—'}</td>
                   <td className={`px-4 py-2 text-right font-medium ${m.profit >= 0 ? 'text-green-400' : 'text-red-400'}`}>{fmtExact(m.profit)}</td>
-                  {!!data.bloomInvoiceCount && <td className="px-4 py-2 text-right text-gray-300">{m.bloomNet ? fmtExact(m.bloomNet) : '—'}{m.bloomToDate && <span className="block text-[10px] text-gray-500">to date</span>}</td>}
-                  {!!data.bloomInvoiceCount && <td className="px-4 py-2 text-right font-medium text-white">{fmtExact(m.combined ?? m.profit)}</td>}
+                  {!!bloomInvoiceCount && <td className="px-4 py-2 text-right text-gray-300">{bloomLoading ? '…' : m.bloomNet ? fmtExact(m.bloomNet) : '—'}{m.bloomToDate && <span className="block text-[10px] text-gray-500">to date</span>}</td>}
+                  {!!bloomInvoiceCount && <td className="px-4 py-2 text-right font-medium text-white">{bloomLoading ? '…' : fmtExact(m.combined ?? m.profit)}</td>}
                 </tr>
               ))}
             </tbody>
@@ -421,9 +504,9 @@ export default function AnalyticsPage() {
       )}
 
       {/* Monthly profit chart — always visible */}
-      {data?.monthly && data.monthly.length > 0 && (
+      {monthly && monthly.length > 0 && (
         <div className="rounded-lg border border-gray-800 bg-gray-900/40 p-4">
-          <MonthChart months={data.monthly.slice(-13)} />
+          <MonthChart months={monthly.slice(-13)} />
         </div>
       )}
     </div>
