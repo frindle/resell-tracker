@@ -23,11 +23,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     name: Build all-in-one image
-    # The owner's own CI runner: a throwaway VM per job (fork pull requests are refused inside the VM).
-    runs-on: [self-hosted, unraid]
+    # The owner's own CI runner: a throwaway VM per job. Fork pull requests and CI_HOSTED=true go to GitHub-hosted.
+    runs-on: ${{ (vars.CI_HOSTED != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","unraid"]') || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
