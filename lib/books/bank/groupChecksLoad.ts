@@ -13,11 +13,12 @@ const parse = (s: string | null): Record<string, unknown> | null => {
 
 /**
  * Which group payments the paid-vs-unpaid check may judge. 'all' is the page; a sync's push passes what the sync has also marked paid:
- * 'bfmr' after sync-orders (it stamps BFMR's paid days on the orders), 'none' after a sync that only stored payments.
+ * 'bfmr' after sync-orders (it stamps BFMR's paid days on the orders it matched: only those, passed as trackerOrderIds),
+ * 'none' after a sync that only stored payments.
  */
 export type PaidScope = 'all' | 'bfmr' | 'none';
 
-export async function loadGroupChecksInput(userId: number, now = new Date(), paidScope: PaidScope = 'all'): Promise<GroupChecksInput> {
+export async function loadGroupChecksInput(userId: number, now = new Date(), paidScope: PaidScope = 'all', trackerOrderIds?: ReadonlySet<number>): Promise<GroupChecksInput> {
   const [bfmr, commitments] = await Promise.all([
     prisma.bfmrReservation.findMany({
       where: { userId, orderLinks: { some: {} } },
@@ -40,10 +41,12 @@ export async function loadGroupChecksInput(userId: number, now = new Date(), pai
   // The paid check covers any order a group payment names, not only linked ones; a failure there leaves the rest of the checks.
   let paid: GroupChecksInput['paid'] = [];
   try {
-    if (paidScope !== 'none') {
+    // 'bfmr' judges only the orders whose tracker row was in the run's own items: a run that saw part of the list has not marked the rest paid.
+    if (paidScope === 'all' || (paidScope === 'bfmr' && trackerOrderIds && trackerOrderIds.size > 0)) {
       const { all } = await loadPayoutOrders(userId, now);
       const payments = (await loadGroupPayments(userId)).filter(p => paidScope === 'all' || p.group === 'bfmr');
       paid = paidMismatches(payments, all, todayLA());
+      if (paidScope === 'bfmr') paid = paid.filter(m => trackerOrderIds!.has(m.orderId));
     }
   } catch (e) { console.warn('[group-checks] paid check failed:', String(e).slice(0, 160)); }
   return {
@@ -54,6 +57,6 @@ export async function loadGroupChecksInput(userId: number, now = new Date(), pai
 }
 
 /** The group cross-check findings for a user. */
-export async function loadGroupFindings(userId: number, now = new Date(), paidScope: PaidScope = 'all'): Promise<Finding[]> {
-  return groupFindings(await loadGroupChecksInput(userId, now, paidScope));
+export async function loadGroupFindings(userId: number, now = new Date(), paidScope: PaidScope = 'all', trackerOrderIds?: ReadonlySet<number>): Promise<Finding[]> {
+  return groupFindings(await loadGroupChecksInput(userId, now, paidScope, trackerOrderIds));
 }

@@ -186,6 +186,8 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // The orders whose tracker row is in this run's items: the only ones this run can say are paid or unpaid.
+  const trackerOrderIds = new Set<number>();
   let updated = 0;
   let unmatched = 0;
   let created = 0;
@@ -304,6 +306,7 @@ export async function POST(req: NextRequest) {
       Date.now() - receivedAt.getTime() > 14 * 24 * 60 * 60 * 1000 &&
       !isPaid;
 
+    trackerOrderIds.add(order.id);
     if (order.lost) continue;
 
     const patch: Record<string, unknown> = {};
@@ -513,7 +516,7 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // This sync has just marked BFMR's paid orders paid, so the group checks may now judge paid-vs-unpaid. Never delays the answer.
-  if (uid != null) void alertGroupChecks(uid, 'bfmr');
+  // This sync has just marked the paid orders among its own items paid, so the group checks may judge paid-vs-unpaid for those orders only. Never delays the answer.
+  if (uid != null) void alertGroupChecks(uid, 'bfmr', trackerOrderIds);
   return Response.json({ updated, created, unmatched, total: items.length, withOrderNo: withOrderNo.length });
 }

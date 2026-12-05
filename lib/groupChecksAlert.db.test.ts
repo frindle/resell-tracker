@@ -40,20 +40,34 @@ async function seed(name: string) {
 }
 
 test('a reservation-only sync with a newly paid order pushes nothing; a sync-orders run with the order still unpaid does, once', async () => {
-  const { userId } = await seed('paidscope');
+  const { userId, order } = await seed('paidscope');
   pushes = [];
   assert.equal(await alertGroupChecks(userId, 'none'), 0);
   assert.equal(pushes.length, 0);
-  assert.equal(await alertGroupChecks(userId, 'bfmr'), 1);
+  assert.equal(await alertGroupChecks(userId, 'bfmr', new Set([order.id])), 1);
   assert.equal(pushes.length, 1);
+  assert.equal(await alertGroupChecks(userId, 'bfmr', new Set([order.id])), 0);
+  assert.equal(pushes.length, 1);
+});
+
+test('an order paid at BFMR that is not in this run\'s items is never pushed by that run; once it is in the items and still unpaid, one push', async () => {
+  const { userId, order } = await seed('notinitems');
+  pushes = [];
+  assert.equal(await alertGroupChecks(userId, 'bfmr', new Set<number>()), 0);
+  assert.equal(await alertGroupChecks(userId, 'bfmr', new Set([order.id + 1000])), 0);
   assert.equal(await alertGroupChecks(userId, 'bfmr'), 0);
+  assert.equal(pushes.length, 0);
+  // the page still lists it
+  assert.ok((await openFindings(userId)).findings.some(f => f.code === 'paid_mismatch'));
+  assert.equal(await alertGroupChecks(userId, 'bfmr', new Set([order.id])), 1);
   assert.equal(pushes.length, 1);
 });
 
 test('two alerts at once tell a finding once', async () => {
-  const { userId } = await seed('concurrent');
+  const { userId, order } = await seed('concurrent');
   pushes = [];
-  const r = await Promise.all([alertGroupChecks(userId, 'bfmr'), alertGroupChecks(userId, 'bfmr')]);
+  const ids = new Set([order.id]);
+  const r = await Promise.all([alertGroupChecks(userId, 'bfmr', ids), alertGroupChecks(userId, 'bfmr', ids)]);
   assert.equal(pushes.length, 1);
   assert.equal(r[0] + r[1], 1);
 });

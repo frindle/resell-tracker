@@ -2,8 +2,7 @@
 // bank-link audit returns, dismissed the same way). Pure over loaded rows; the loader is lib/books/bank/groupChecksLoad.ts.
 // Everything here reads data the group syncs already stored (raw JSON and columns), so a finding exists as soon as a sync
 // has written the figures, with no page open and no extra call to a group. Report only: nothing here changes an order.
-import { createHash } from 'node:crypto';
-import type { Finding, AuditAction, Severity } from './books/bank/audit.ts';
+import { fingerprintHolds, type Finding, type AuditAction, type Severity } from './books/bank/audit.ts';
 import type { PaidMismatch } from './books/bank/paidCheck.ts';
 
 /** The kind every finding here carries (the bank audit's own kinds are a closed union; the UI and counts only read `severity`). */
@@ -51,14 +50,18 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 const DISMISS = (key: string): AuditAction => ({ label: 'Mark reviewed', dismiss: true, steps: [{ method: 'POST', url: '/api/books/bank/audit/dismiss', body: { key } }] });
 
-function make(code: string, ref: string, severity: Severity, orderIds: number[], reason: string, facts: (string | number | null)[]): Finding {
+/**
+ * One rule for every code. The key names the check and what it is about (code + ref), never the orders, which change as they get
+ * paid. The fingerprint is `w1:<severity rank>:<worse>`: `worse` is a per-code number that only rises when the problem grows (units
+ * short, units on unpaid orders, items not sent, deadline passed). A finding is pushed again, or returns after a dismissal, only
+ * when its severity rises or `worse` rises above what was recorded; progress (orders paid, units counted) changes neither.
+ */
+function make(code: string, ref: string, severity: Severity, orderIds: number[], reason: string, worse: number): Finding {
   const ids = [...new Set(orderIds)].sort((a, b) => a - b);
-  const key = `${GROUP_KIND}:${code}:${ref}:o${ids.join('.')}`;
+  const key = `${GROUP_KIND}:${code}:${ref}`;
   return {
     kind: GROUP_KIND, code, severity, key,
-    // A dismissal (and a push already told) holds only while the figures it rested on, and its severity, are unchanged: a check that
-    // becomes a problem is a new finding. The group's status word is left out of `facts` unless it changes what is wrong.
-    fingerprint: createHash('sha1').update([severity, ...facts].join('|')).digest('hex').slice(0, 16),
+    fingerprint: `w1:${severity === 'problem' ? 1 : 0}:${Math.max(0, Math.round(worse))}`,
     txnIds: [], orderIds: ids, returnIds: [], accountIds: [], reason, actions: [DISMISS(key)],
   };
 }
@@ -71,7 +74,7 @@ export function paidFindings(paid: readonly PaidMismatch[]): Finding[] {
     const t = m.trackerCents == null ? 'the tracker has it unpaid' : `the tracker has ${money(m.trackerCents)} paid`;
     return make('paid_mismatch', `p${m.orderId}`, 'problem', [m.orderId],
       `Paid amount differs: ${t}, the group payments name ${money(m.groupCents)} (${m.diffCents >= 0 ? '+' : ''}${money(m.diffCents)}), paid ${days}.`,
-      [m.trackerCents, m.groupCents, days]);
+      Math.abs(m.diffCents));
   });
 }
 
@@ -105,9 +108,11 @@ export function receivedFindings(input: GroupChecksInput): Finding[] {
     const rejected = rejectedCount(r.raw);
     const parts: string[] = [];
     let severity: Severity = 'check';
+    let shortage = 0;
     if (received != null && FINISHED.has(status) && received < shipped) {
       parts.push(`BFMR counted ${received} of ${shipped} shipped (we linked ${linked})`);
       severity = 'problem';
+      shortage = shipped - received;
     }
     // A return already open on every order is the person's handling of it.
     if (rejected > 0 && !live.every(l => order.get(l.orderId)?.hasReturn)) {
@@ -115,7 +120,7 @@ export function receivedFindings(input: GroupChecksInput): Finding[] {
       severity = 'problem';
     }
     if (!parts.length) continue;
-    out.push(make('bfmr_received', `r${r.id}`, severity, orderIds, `BFMR ${status}: ${parts.join('; ')}.`, [received, shipped, linked, rejected]));
+    out.push(make('bfmr_received', `r${r.id}`, severity, orderIds, `BFMR ${status}: ${parts.join('; ')}.`, shortage + rejected));
   }
   return out;
 }
@@ -144,15 +149,15 @@ export function commitmentFindings(input: GroupChecksInput): Finding[] {
       if (c.fulfilled < shipped && unpaid.length > 0) {
         out.push(make('commitment_short', `c${c.id}`, 'problem', unpaid.map(l => l.orderId),
           `BuyingGroup ${where}: it counts ${c.fulfilled} of ${c.count} fulfilled, we shipped ${shipped} (linked ${linked}); ${plural(unpaidUnits, 'unit')} on unpaid orders.`,
-          [c.count, c.fulfilled, shipped, linked, unpaidUnits]));
+          shipped - c.fulfilled));
       } else if (c.fulfilled < shipped) {
         out.push(make('commitment_short', `c${c.id}`, 'check', orderIds,
           `BuyingGroup ${where}: it counts ${c.fulfilled} of ${c.count} fulfilled, we shipped ${shipped} (linked ${linked}).`,
-          [c.count, c.fulfilled, shipped, linked, 0]));
+          shipped - c.fulfilled));
       } else if (unpaid.length > 0 && status !== 'FULFILLED' && !(shipped > 0 && counted)) {
         out.push(make('commitment_closed_unpaid', `c${c.id}`, 'problem', unpaid.map(l => l.orderId),
           `BuyingGroup ${where} with ${plural(unpaidUnits, 'unit')} still on unpaid orders (it counts ${c.fulfilled} of ${c.count} fulfilled).`,
-          [c.count, c.fulfilled, unpaidUnits]));
+          unpaidUnits));
       }
       continue;
     }
@@ -161,7 +166,7 @@ export function commitmentFindings(input: GroupChecksInput): Finding[] {
     if (pastDay && c.fulfilled < shipped) {
       out.push(make('commitment_short', `c${c.id}`, 'check', orderIds,
         `BuyingGroup ${where}, past its expiry day: it counts ${c.fulfilled} of ${c.count} fulfilled, we shipped ${shipped} (linked ${linked}).`,
-        [c.count, c.fulfilled, shipped, linked, 0]));
+        shipped - c.fulfilled));
     }
   }
   return out;
@@ -201,7 +206,7 @@ export function trackingFindings(input: GroupChecksInput): Finding[] {
     const mine = notSent.length ? `; ${plural(notSent.length, 'linked order')} with tracking not submitted to BG` : '';
     out.push(make('tracking_link', `c${c.id}`, state === 'EXPIRED' || near ? 'problem' : 'check', live.map(l => l.orderId),
       `BuyingGroup ${c.commitmentId} needs tracking linked: state ${state || 'unknown'}${when}; it counts ${c.fulfilled} of ${c.count} fulfilled${mine}.`,
-      [state, expiry?.toISOString() ?? null, c.fulfilled, c.count, notSent.length]));
+      notSent.length + (msLeft != null && msLeft < 0 ? 1 : 0)));
   }
   return out;
 }
@@ -222,14 +227,14 @@ export function statusFindings(input: GroupChecksInput): Finding[] {
     if (cancelled.length === rs.length && !input.commitments.some(c => c.links.some(l => l.orderId === orderId))) {
       out.push(make('bfmr_cancelled', `o${orderId}`, 'check', [orderId],
         `BFMR cancelled ${plural(cancelled.length, 'reservation')} (${cancelled.reduce((n, r) => n + r.qty, 0)} units) on this order, but the order is not marked cancelled.`,
-        [cancelled.map(r => `${r.id}:${r.qty}`).sort().join(',')]));
+        cancelled.reduce((n, r) => n + r.qty, 0)));
     }
     const away = rs.filter(r => st(r) === 'returned' || st(r) === 'set_aside');
     if (away.length && !o.hasReturn) {
       const what = [...new Set(away.map(st))].join(' / ').replace('_', ' ');
       out.push(make('bfmr_returned', `o${orderId}`, 'check', [orderId],
         `BFMR has ${plural(away.length, 'reservation')} ${what} (${away.reduce((n, r) => n + r.qty, 0)} units) on this order, but the order has no return recorded.`,
-        [away.map(r => `${r.id}:${st(r)}:${r.qty}`).sort().join(',')]));
+        away.reduce((n, r) => n + r.qty, 0)));
     }
   }
   return out;
@@ -246,12 +251,23 @@ export function groupFindings(input: GroupChecksInput): Finding[] {
 
 const MAX_LISTED = 5;
 
-/** One note for the findings not told before (a finding told again only when its figures change), and the keys to remember. */
+/** Split a told entry `key@fingerprint` (keys hold no '@'); an entry in any older form just never matches. */
+const splitTold = (e: string): [string, string] | null => { const i = e.lastIndexOf('@'); return i > 0 ? [e.slice(0, i), e.slice(i + 1)] : null; };
+
+/** One note for the findings not told before (told again only when worse), and the entries to remember. */
 export function planGroupPush(findings: readonly Finding[], told: ReadonlySet<string>): { text: string | null; keys: string[] } {
-  const fresh = findings.filter(f => !told.has(`${f.key}@${f.fingerprint}`));
+  const recorded = new Map<string, string[]>();
+  for (const e of told) { const p = splitTold(e); if (p) recorded.set(p[0], [...(recorded.get(p[0]) ?? []), p[1]]); }
+  const fresh = findings.filter(f => !(recorded.get(f.key) ?? []).some(fp => fingerprintHolds(fp, f.fingerprint)));
   if (!fresh.length) return { text: null, keys: [] };
   const lines = fresh.slice(0, MAX_LISTED).map(f => `${f.orderIds.slice(0, 3).map(i => `#${i}`).join(', ')}: ${f.reason}`);
   if (fresh.length > MAX_LISTED) lines.push(`and ${fresh.length - MAX_LISTED} more`);
   const head = fresh.length === 1 ? '1 group check needs a look' : `${fresh.length} group checks need a look`;
   return { text: `${head}\n${lines.join('\n')}`, keys: fresh.map(f => `${f.key}@${f.fingerprint}`) };
+}
+
+/** The told list after a push: a key keeps only its latest entry (what was last told), so a rise is judged against that. */
+export function mergeTold(told: readonly string[], added: readonly string[]): string[] {
+  const addedKeys = new Set(added.map(e => splitTold(e)?.[0]));
+  return [...told.filter(e => !addedKeys.has(splitTold(e)?.[0])), ...added];
 }

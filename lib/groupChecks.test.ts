@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { applyDismissals } from './books/bank/audit.ts';
 import {
-  paidFindings, receivedFindings, commitmentFindings, trackingFindings, statusFindings, groupFindings, planGroupPush, rejectedCount, parseBgStamp,
+  paidFindings, receivedFindings, commitmentFindings, trackingFindings, statusFindings, groupFindings, planGroupPush, mergeTold, rejectedCount, parseBgStamp,
   type CheckOrder, type CheckBfmr, type CheckCommitment, type GroupChecksInput,
 } from './groupChecks.ts';
 
@@ -199,4 +200,64 @@ test('a status change that leaves what is wrong the same keeps the fingerprint (
   const x = commitmentFindings(input({ commitments: [cm(1, { fulfilled: 2, status: 'EXPIRED' })] }))[0];
   const y = commitmentFindings(input({ commitments: [cm(1, { fulfilled: 2, status: 'FULFILLED' })] }))[0];
   assert.equal(x.fingerprint, y.fingerprint);
+});
+
+// fix round 2: one rule, key = code + ref, push/return only when worse
+const push = (fs: Parameters<typeof planGroupPush>[0], told: string[]) => { const p = planGroupPush(fs, new Set(told)); return { text: p.text, told: mergeTold(told, p.keys) }; };
+test('an expired commitment 2 units short, 2 orders paid one at a time: exactly 1 push', () => {
+  const links = [{ orderId: 1, quantity: 1 }, { orderId: 2, quantity: 1 }, { orderId: 3, quantity: 2 }];
+  const at = (p1: boolean, p2: boolean) => commitmentFindings(input({
+    orders: [order(1, { paid: p1 }), order(2, { paid: p2 }), order(3, { paid: true })],
+    commitments: [cm(1, { count: 4, fulfilled: 2, status: 'EXPIRED', links })],
+  }));
+  let told: string[] = []; let pushes = 0;
+  for (const fs of [at(false, false), at(true, false), at(true, true), at(true, true)]) {
+    const r = push(fs, told); told = r.told; if (r.text) pushes++;
+  }
+  assert.equal(pushes, 1);
+  assert.equal(at(false, false)[0].key, at(true, true)[0].key);
+  assert.equal(at(true, true)[0].severity, 'check');
+});
+test('tracking_link: fulfilled rising 1 to 2 to 3 near the deadline pushes once', () => {
+  const at = (fulfilled: number) => trackingFindings(input({ now: new Date('2026-12-19T12:00:00Z'), commitments: [cm(1, { status: 'ACTIVE', fulfilled, raw: trk({ tracking_link_expiry_date: '12-20-2026, 23:59:59' }) })] }));
+  let told: string[] = []; let pushes = 0;
+  for (const f of [1, 2, 3]) { const r = push(at(f), told); told = r.told; if (r.text) pushes++; }
+  assert.equal(pushes, 1);
+});
+test('a dismissed finding stays dismissed through progress and comes back only when worse', () => {
+  const short = (fulfilled: number, paid: boolean) => commitmentFindings(input({ orders: [order(1, { paid })], commitments: [cm(1, { count: 4, fulfilled, status: 'EXPIRED' })] }))[0];
+  const dismissed = new Map([[short(1, false).key, short(1, false).fingerprint]]);
+  assert.equal(applyDismissals([short(2, false)], dismissed).length, 0, 'a unit counted: still dismissed');
+  assert.equal(applyDismissals([short(2, true)], dismissed).length, 0, 'paid (problem to check): still dismissed');
+  assert.equal(applyDismissals([short(0, false)], dismissed).length, 1, 'more units short: back');
+  // severity up: a dismissed check comes back as a problem
+  const check = short(1, true);
+  assert.equal(check.severity, 'check');
+  assert.equal(applyDismissals([short(1, false)], new Map([[check.key, check.fingerprint]])).length, 1, 'check to problem: back');
+});
+test('each code names a worse number that rises only when the problem grows', () => {
+  const pf = (cents: number) => paidFindings([{ orderId: 7, trackerCents: null, groupCents: cents, diffCents: cents, payments: [{ group: 'bg', paidDay: '2026-11-20', cents }] }])[0];
+  assert.equal(pf(500).key, pf(900).key);
+  assert.equal(applyDismissals([pf(500)], new Map([[pf(900).key, pf(900).fingerprint]])).length, 0);
+  assert.equal(applyDismissals([pf(900)], new Map([[pf(500).key, pf(500).fingerprint]])).length, 1);
+  const rej = (n: number) => receivedFindings(input({ bfmr: [bfmr(10, { raw: { qty_received: 3, issue_with_item: { rejected_items: n } } })] }))[0];
+  assert.equal(applyDismissals([rej(2)], new Map([[rej(1).key, rej(1).fingerprint]])).length, 1);
+  const unpaid = (n: number) => commitmentFindings(input({ orders: [order(1, { hasTracking: false })], commitments: [cm(1, { fulfilled: 0, status: 'VOIDED', count: 4, links: [{ orderId: 1, quantity: n }] })] }))[0];
+  assert.equal(applyDismissals([unpaid(3)], new Map([[unpaid(2).key, unpaid(2).fingerprint]])).length, 1);
+  assert.equal(applyDismissals([unpaid(1)], new Map([[unpaid(2).key, unpaid(2).fingerprint]])).length, 0);
+  const notSent = (n: number) => trackingFindings(input({ orders: Array.from({ length: n }, (_, i) => order(i + 1)), commitments: [cm(1, { status: 'ACTIVE', fulfilled: 0, raw: trk(), links: Array.from({ length: n }, (_, i) => ({ orderId: i + 1, quantity: 1 })) })] }))[0];
+  assert.equal(applyDismissals([notSent(2)], new Map([[notSent(1).key, notSent(1).fingerprint]])).length, 1);
+  assert.equal(applyDismissals([notSent(1)], new Map([[notSent(2).key, notSent(2).fingerprint]])).length, 0);
+});
+test('a check that becomes a problem pushes once; old-form told entries do not crash or block', () => {
+  const at = (now: string) => trackingFindings(input({ now: new Date(now), commitments: [cm(1, { status: 'ACTIVE', fulfilled: 0, raw: trk({ tracking_link_expiry_date: '12-20-2026, 23:59:59' }) })] }))[0];
+  let r = push([at('2026-12-04T12:00:00Z')], ['legacy-entry-without-at', 'group_check:x:c1:o1@abcdef0123456789']);
+  assert.ok(r.text);
+  r = push([at('2026-12-04T12:00:00Z')], r.told);
+  assert.equal(r.text, null);
+  r = push([at('2026-12-19T12:00:00Z')], r.told);
+  assert.ok(r.text, 'check to problem pushes');
+  r = push([at('2026-12-19T12:00:00Z')], r.told);
+  assert.equal(r.text, null, 'and once');
+  assert.equal(r.told.filter(e => e.startsWith(at('2026-12-19T12:00:00Z').key + '@')).length, 1);
 });
