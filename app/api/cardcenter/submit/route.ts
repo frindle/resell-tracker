@@ -1,3 +1,4 @@
+import { dropReconciled } from '@/lib/ccReconciledDb';
 import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
@@ -68,6 +69,7 @@ export async function POST(req: NextRequest) {
           },
         });
       }
+      if (idMatches.length) await dropReconciled(userId);
       const firstReceivedOn = result.ccGiftCardIds[0]?.paymentReceivedOn;
       const orderUpdate: Record<string, unknown> = {};
       // CC sends bare "YYYY-MM-DD" — anchor at noon UTC so the date

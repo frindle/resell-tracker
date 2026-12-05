@@ -146,8 +146,13 @@ export async function syncBgCommitments(uid: number): Promise<Response> {
   // That's the most likely cause of "I edited the count but it didn't update"
   // — BG silently stops returning the commitment (status filter? expiry?).
   const missing = existing.filter(e => !seenCmIds.has(e.commitmentId));
-  for (const m of missing) {
-    console.log(`[bg/sync-commitments] ${m.commitmentId} MISSING from BG response (was count=${m.count}, status=${m.status})`);
+  if (missing.length > 0) {
+    console.log(`[bg/sync-commitments] ${missing.length} commitment(s) MISSING from BG response`);
+    if (process.env.LOG_LEVEL === 'debug') {
+      for (const m of missing) {
+        console.debug(`[bg/sync-commitments] ${m.commitmentId} MISSING from BG response (was count=${m.count}, status=${m.status})`);
+      }
+    }
   }
 
   const day = new Date().toISOString().slice(0, 10);
