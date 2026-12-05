@@ -58,8 +58,8 @@ async function reservationPaid(scope: { userId: number } | { orderIds: number[] 
   for (const userId of users) {
     const loaded = await loadBfmrPaidRes(userId, 'userId' in scope ? { connected: true, orderIds: emailOrderIds } : { orderIds: scope.orderIds });
     const { rs, lockedCents } = await pricedPaidRes(loaded);
-    for (const [o, cents] of bfmrBatches(rs).paidByOrder) out.byOrder.set(o, cents);
-    const itemCents = bfmrPaidCents(rs);
+    for (const [o, cents] of bfmrBatches(rs, true).paidByOrder) out.byOrder.set(o, cents);
+    const itemCents = bfmrPaidCents(rs, true);
     for (const b of bfmrSharedBoxTotals(rs)) {
       const counted = rs.filter(r => r.links.length > 0 && bfmrBoxKey(r) === b.key).reduce((a, r) => a + (itemCents.get(r.id) ?? 0), 0);
       out.boxes.push({ ...b, counted });
@@ -113,16 +113,19 @@ export async function applyBfmrRecordPrices(scope: { userId: number } | { orderI
   if ('orderIds' in scope && scope.orderIds.length === 0) return 0;
   const payment = { group: 'bfmr', ...('userId' in scope ? { userId: scope.userId } : {}) };
   const select = { orderId: true, amountCents: true, payment: { select: { externalRef: true, paidDate: true } } } as const;
-  // A user's sync reads every emailed order's reservations too (seeds beside the window's), so it prices each order it touches
+  // A user's sync reads the reservations of every order with a real email too (seeds beside the window's), so it prices each order it touches
   // from the same connected set an order scope reads, even one whose packages are all outside the window.
   const allEmails = 'userId' in scope ? await prisma.groupPaymentOrder.findMany({ where: { payment }, select }) : null;
-  const res = await reservationPaid(scope, allEmails ? [...new Set(allEmails.map(r => r.orderId))] : []);
+  // Only a real email seeds: the `bfmr-YYYY-MM-DD` rows the payment-day recorder builds from reservations are never pruned and would pull
+  // a user's whole BFMR history into every sync.
+  const toEmailRows = (rs: NonNullable<typeof allEmails>) => rs.map(r => ({ orderId: r.orderId, amountCents: r.amountCents, externalRef: r.payment.externalRef, paidDate: r.payment.paidDate }));
+  const res = await reservationPaid(scope, allEmails ? [...emailCentsByOrder(toEmailRows(allEmails)).keys()] : []);
   // Emails for every order of the packages touched, so a package reads the same whichever way the run is scoped.
   const emailIds = 'orderIds' in scope ? [...new Set([...scope.orderIds, ...res.orderIds])] : null;
   const rows = emailIds
     ? (await Promise.all(chunks(emailIds).map(ids => prisma.groupPaymentOrder.findMany({ where: { orderId: { in: ids }, payment }, select })))).flat()
     : allEmails!;
-  const email = emailCentsByOrder(rows.map(r => ({ orderId: r.orderId, amountCents: r.amountCents, externalRef: r.payment.externalRef, paidDate: r.payment.paidDate })));
+  const email = emailCentsByOrder(toEmailRows(rows));
   // An email is not tied to a package, so an order in more than one payment cannot be compared with one package: its reservations decide.
   for (const o of [...email.keys()]) if ((res.units.get(o)?.size ?? 0) > 1) email.delete(o);
   const inScope = 'orderIds' in scope ? new Set(scope.orderIds) : null;

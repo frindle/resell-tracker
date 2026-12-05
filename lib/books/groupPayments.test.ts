@@ -158,7 +158,7 @@ test('bfmr package: weights in cents split the payment exactly; the packages pay
     res(4, '2027-03-06', 50, [[4, 1]], { box: 'pkg-11' }),
     res(5, '2027-03-06', 60, [[5, 1], [6, 1]]),
   ];
-  const c = bfmrPaidCents(rs);
+  const c = bfmrPaidCents(rs, true);
   assert.deepEqual([c.get(1), c.get(2), c.get(3)], [37278, 60398, 82794]);
   assert.deepEqual(bfmrSharedBoxes(rs), [[1, 2, 3]]);
 });
@@ -168,14 +168,26 @@ test('bfmr package: a box with one item missing its weight splits on one basis (
   const c = bfmrPaidCents([
     res(1, '2027-03-05', 400, [[1, 1]], { box: 'pkg-12', weight: 100, totalPayout: 50 }),
     res(2, '2027-03-05', 400, [[2, 1]], { box: 'pkg-12', totalPayout: 150 }),
-  ]);
+  ], true);
   assert.deepEqual([c.get(1), c.get(2)], [10000, 30000]);
   // no total_payout on one item either: quantity for all
   const q = bfmrPaidCents([
     res(3, '2027-03-05', 300, [[3, 1]], { box: 'pkg-13', weight: 100, totalPayout: 100 }),
     res(4, '2027-03-05', 300, [[4, 2]], { box: 'pkg-13' }),
-  ]);
+  ], true);
   assert.deepEqual([q.get(3), q.get(4)], [10000, 20000]);
+});
+
+test('bfmr package: the default split (stored payment days, deposit matcher) is the one main always used, per item', () => {
+  // weight on item 1, only total_payout on item 2: main weighs 100 : 150 (mixed), the sale-price path (exact) weighs total_payout 50 : 150
+  const rs = [
+    res(1, '2027-03-05', 400, [[1, 1]], { box: 'pkg-14', weight: 100, totalPayout: 50 }),
+    res(2, '2027-03-05', 400, [[2, 1]], { box: 'pkg-14', totalPayout: 150 }),
+  ];
+  const d = bfmrPaidCents(rs);
+  assert.deepEqual([d.get(1), d.get(2)], [16000, 24000]);
+  assert.deepEqual([...bfmrBatches(rs).batches[0].orders.map(o => o.cents)], [16000, 24000]);
+  assert.deepEqual([...bfmrBatches(rs, true).batches[0].orders.map(o => o.cents)], [10000, 30000]);
 });
 
 test('bfmr batch: a batch paid across midnight is also offered as the two days together', () => {

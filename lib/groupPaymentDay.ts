@@ -94,7 +94,7 @@ export function bfmrSharedBoxes(rs: BfmrPaidRes[]): number[][] {
  * received (weight, then total_payout, then quantity); an item with its own amount (an adjustment line) or no package counts alone.
  * Returns cents per reservation id, for reservations with a positive amount_paid only.
  */
-export function bfmrPaidCents(rs: BfmrPaidRes[]): Map<number, number> {
+export function bfmrPaidCents(rs: BfmrPaidRes[], exact = false): Map<number, number> {
   const out = new Map<number, number>();
   const boxes = new Map<string, { cents: number; items: BfmrPaidRes[] }>();
   for (const r of rs) {
@@ -104,15 +104,16 @@ export function bfmrPaidCents(rs: BfmrPaidRes[]): Map<number, number> {
     if (!k) { out.set(r.id, cents); continue; }
     (boxes.get(k) ?? boxes.set(k, { cents, items: [] }).get(k)!).items.push(r);
   }
-  // Weights in whole cents, so the shares are exact: 1804.70 split over 372.78 / 603.98 / 827.94 gives back those three amounts.
   const pos = (n: number | null | undefined) => (n != null && n > 0 ? n : 0);
+  // exact (the sale-price path only): weights in whole cents on one basis for the whole package. The default is the split the stored
+  // payment days and the deposit matcher always used (per item: weight, else total_payout, else quantity), unchanged.
   const inCents = (n: number | null | undefined) => Math.round(pos(n) * 100);
   for (const { cents, items } of boxes.values()) {
     const sorted = [...items].sort((a, b) => a.id - b.id);
-    // One basis for the whole package (cents or quantity must not be mixed): weights when every item has one, else total_payout when
-    // every item has one, else quantity.
     const basis = (f: (r: BfmrPaidRes) => number) => (sorted.every(r => f(r) > 0) ? sorted.map(f) : null);
-    let w = basis(r => inCents(r.weight)) ?? basis(r => inCents(r.totalPayout)) ?? sorted.map(r => pos(r.qty));
+    let w = exact
+      ? basis(r => inCents(r.weight)) ?? basis(r => inCents(r.totalPayout)) ?? sorted.map(r => pos(r.qty))
+      : sorted.map(r => pos(r.weight) || pos(r.totalPayout) || pos(r.qty));
     const sum = w.reduce((a, x) => a + x, 0);
     if (!(sum > 0)) w = sorted.map(() => 1);
     const total = sum > 0 ? sum : sorted.length;
@@ -133,12 +134,12 @@ export function bfmrPaidCents(rs: BfmrPaidRes[]): Map<number, number> {
  * paid per order (only orders whose reservations are all paid, with amount_paid, and fully linked). date_paid is a timestamp,
  * so a batch that crosses midnight is also offered as the two days together (day = the later one).
  */
-export function bfmrBatches(rs: BfmrPaidRes[]): { batches: BfmrBatch[]; paidByOrder: Map<number, number> } {
+export function bfmrBatches(rs: BfmrPaidRes[], exact = false): { batches: BfmrBatch[]; paidByOrder: Map<number, number> } {
   type Day = { cents: number; fallback: boolean; orders: Map<number, number> };
   const days = new Map<string, Day>();
   const paidByOrder = new Map<number, number>();
   const unclean = new Set<number>();
-  const paidCents = bfmrPaidCents(rs);
+  const paidCents = bfmrPaidCents(rs, exact);
   for (const r of rs) {
     const hasPaid = paidCents.has(r.id);
     const cents = hasPaid ? paidCents.get(r.id)! : r.totalPayout != null && r.totalPayout > 0 ? Math.round(r.totalPayout * 100) : null;
