@@ -62,9 +62,12 @@ export const addDays = (day: string, n: number): string => new Date(Date.parse(`
  * The package a paid reservation's amount_paid belongs to: same paid day, tracking number and amount. null without a positive
  * amount_paid or a tracking number (the item then counts alone).
  */
+/** A package's identity: its tracking number trimmed and upper-cased ('' when there is none). Every grouping and lookup uses this one. */
+export const normBox = (t: string | null | undefined): string => String(t ?? '').trim().toUpperCase();
+
 export function bfmrBoxKey(r: BfmrPaidRes): string | null {
   if (r.amountPaid == null || !(r.amountPaid > 0)) return null;
-  const box = String(r.box ?? '').trim().toUpperCase();
+  const box = normBox(r.box);
   return box ? JSON.stringify([r.day, box, Math.round(r.amountPaid * 100)]) : null;
 }
 

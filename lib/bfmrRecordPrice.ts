@@ -50,13 +50,13 @@ async function pricedPaidRes(rs: BfmrPaidRes[]): Promise<{ rs: BfmrPaidRes[]; lo
  * orders of each package paid as one. A user's sync takes the reservations paid in the last 200 days as seeds, an order-id scope takes its orders; both then read the
  * same connected set (every reservation of the packages those belong to, and the orders linked there, however old), so an order is judged the same way in both.
  */
-async function reservationPaid(scope: { userId: number } | { orderIds: number[] }): Promise<ResPaid> {
+async function reservationPaid(scope: { userId: number } | { orderIds: number[] }, emailOrderIds: number[] = []): Promise<ResPaid> {
   const users: number[] = 'userId' in scope ? [scope.userId]
     : [...new Set((await Promise.all(chunks([...new Set(scope.orderIds)]).map(c => prisma.order.findMany({ where: { id: { in: c } }, select: { userId: true } })))).flat()
       .map(o => o.userId).filter((u): u is number => u != null))];
   const out: ResPaid = { byOrder: new Map(), boxes: [], lockedCents: new Map(), orderIds: new Set(), units: new Map() };
   for (const userId of users) {
-    const loaded = await loadBfmrPaidRes(userId, 'userId' in scope ? {} : { orderIds: scope.orderIds });
+    const loaded = await loadBfmrPaidRes(userId, 'userId' in scope ? { connected: true, orderIds: emailOrderIds } : { orderIds: scope.orderIds });
     const { rs, lockedCents } = await pricedPaidRes(loaded);
     for (const [o, cents] of bfmrBatches(rs).paidByOrder) out.byOrder.set(o, cents);
     const itemCents = bfmrPaidCents(rs);
@@ -111,14 +111,17 @@ function preRaiseCents(paid: number, expected: number | null): number {
 /** Raise paid BFMR orders to what BFMR paid; returns how many changed. Scope: one user's orders, or the given orders. */
 export async function applyBfmrRecordPrices(scope: { userId: number } | { orderIds: number[] }): Promise<number> {
   if ('orderIds' in scope && scope.orderIds.length === 0) return 0;
-  const res = await reservationPaid(scope);
-  // Emails for every order of the packages touched, so a package reads the same whichever way the run is scoped.
-  const emailIds = 'orderIds' in scope ? [...new Set([...scope.orderIds, ...res.orderIds])] : null;
   const payment = { group: 'bfmr', ...('userId' in scope ? { userId: scope.userId } : {}) };
   const select = { orderId: true, amountCents: true, payment: { select: { externalRef: true, paidDate: true } } } as const;
+  // A user's sync reads every emailed order's reservations too (seeds beside the window's), so it prices each order it touches
+  // from the same connected set an order scope reads, even one whose packages are all outside the window.
+  const allEmails = 'userId' in scope ? await prisma.groupPaymentOrder.findMany({ where: { payment }, select }) : null;
+  const res = await reservationPaid(scope, allEmails ? [...new Set(allEmails.map(r => r.orderId))] : []);
+  // Emails for every order of the packages touched, so a package reads the same whichever way the run is scoped.
+  const emailIds = 'orderIds' in scope ? [...new Set([...scope.orderIds, ...res.orderIds])] : null;
   const rows = emailIds
     ? (await Promise.all(chunks(emailIds).map(ids => prisma.groupPaymentOrder.findMany({ where: { orderId: { in: ids }, payment }, select })))).flat()
-    : await prisma.groupPaymentOrder.findMany({ where: { payment }, select });
+    : allEmails!;
   const email = emailCentsByOrder(rows.map(r => ({ orderId: r.orderId, amountCents: r.amountCents, externalRef: r.payment.externalRef, paidDate: r.payment.paidDate })));
   // An email is not tied to a package, so an order in more than one payment cannot be compared with one package: its reservations decide.
   for (const o of [...email.keys()]) if ((res.units.get(o)?.size ?? 0) > 1) email.delete(o);

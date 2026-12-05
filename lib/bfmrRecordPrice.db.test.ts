@@ -462,12 +462,21 @@ test('over generated layouts (multi-package siblings, shared boxes, missing amou
       return Math.round(total * (100 + pick(4))) / 100;
     });
     for (const i of items) {
-      await paidRes(w, orders[i.order].id, { amountPaid: pick(8) === 0 ? null : boxPaid[i.box], totalPayout: i.payout, weight: i.payout, day: boxOld[i.box] ? OLD_DAY : NOW_DAY, box: `1ZBOX-G${seed}-${i.box}` });
+      // The same package may be written in another case or with spaces round it: it is one package.
+      const v = pick(4), base = `1ZBOX-G${seed}-${i.box}`, box = v === 0 ? base.toLowerCase() : v === 1 ? ` ${base} ` : base;
+      await paidRes(w, orders[i.order].id, { amountPaid: pick(8) === 0 ? null : boxPaid[i.box], totalPayout: i.payout, weight: i.payout, day: boxOld[i.box] ? OLD_DAY : NOW_DAY, box });
+    }
+    // Some orders have a payment email too (alone it reaches an order whose packages are all outside the window).
+    const emailed = new Set<number>();
+    for (let o = 0; o < nOrders; o++) if (pick(3) === 0) {
+      const price = items.filter(i => i.order === o).reduce((a, i) => a + i.payout, 0);
+      await w.pay(`PAYG${seed}-${o}`, [[orders[o].id, Math.round(price * (100 + pick(4)))]]);
+      emailed.add(o);
     }
     const ids = orders.map(o => o.id);
     const { full, scoped } = await bothScopes(w, ids);
-    // The sync only touches orders with a reservation paid inside its window; for those it must give the order scope's result.
-    const touched = ids.filter((_, o) => items.some(i => i.order === o && !boxOld[i.box]));
+    // The sync touches orders with a reservation paid inside its window or with an email; for those it must give the order scope's result.
+    const touched = ids.filter((_, o) => emailed.has(o) || items.some(i => i.order === o && !boxOld[i.box]));
     assert.deepEqual(touched.map(id => [id, scoped.get(id)]), touched.map(id => [id, full.get(id)]), `layout ${seed}: order scope equals the sync`);
   }
 });
@@ -499,4 +508,77 @@ test('an email raises an order whose reservations have no amount_paid, one reser
   assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 3);
   for (const o of [one, two, mixed]) assert.equal((await get(o.id)).salePrice, 1007.3);
   assert.equal(await applyBfmrRecordPrices({ orderIds: [one.id, two.id, mixed.id] }), 0, 'a second run changes nothing');
+});
+
+test('an emailed order whose packages are all past the sync window: sync, save and sync give one price', async () => {
+  const w = await world('old2');
+  const o = await w.paid(1000);
+  await paidRes(w, o.id, { amountPaid: 600, totalPayout: 600, weight: 600, day: OLD_DAY, box: '1ZBOX-OLD2-A' });
+  await paidRes(w, o.id, { amountPaid: 400, totalPayout: 400, weight: 400, day: OLD_DAY, box: '1ZBOX-OLD2-B' });
+  await w.pay('PAYOLD2', [[o.id, 101000]]);
+  // Two payments, 600 + 400: the email (1010) is not compared with one package, so the reservations decide (1000).
+  const seen: (number | null)[] = [];
+  for (const run of [{ userId: w.userId }, { orderIds: [o.id] }, { userId: w.userId }, { orderIds: [o.id] }, { userId: w.userId }]) {
+    await applyBfmrRecordPrices(run);
+    seen.push((await get(o.id)).salePrice);
+  }
+  assert.deepEqual(seen, [1000, 1000, 1000, 1000, 1000]);
+});
+
+test('one package tracked as 1ZCASE and 1zcase is one package: save, sync and save agree', async () => {
+  // A (600) and B (400) share one package paid 1020.10; B's item is written 1zcase, and its stored paid date is past the window
+  // (its raw date_paid is not), so A's run can only reach it by the package.
+  const layout = async (name: string, boxB: string) => {
+    const w = await world(name);
+    const a = await w.paid(600), b = await w.paid(400);
+    await paidRes(w, a.id, { amountPaid: 1020.1, totalPayout: 600, weight: 600, day: NOW_DAY, box: '1ZCASE' });
+    await paidRes(w, b.id, { amountPaid: 1020.1, totalPayout: 400, weight: 400, day: NOW_DAY, box: boxB });
+    await prisma.bfmrReservation.updateMany({ where: { userId: w.userId, trackingNumber: boxB }, data: { datePaid: new Date(`${OLD_DAY}T17:00:00Z`) } });
+    return { w, a, b };
+  };
+  const same = await layout('case0', '1ZCASE');
+  const expected = (await bothScopes(same.w, [same.a.id, same.b.id])).scoped;
+  for (const boxB of ['1zcase', ' 1ZCase ']) {
+    const { w, a } = await layout(`case${boxB.length}`, boxB);
+    const seen: (number | null)[] = [];
+    for (const run of [{ orderIds: [a.id] }, { userId: w.userId }, { orderIds: [a.id] }]) {
+      await applyBfmrRecordPrices(run);
+      seen.push((await get(a.id)).salePrice);
+    }
+    assert.deepEqual(seen, [expected.get(same.a.id), expected.get(same.a.id), expected.get(same.a.id)], `box written as '${boxB}'`);
+  }
+});
+
+// ---- the stored payment days are not the sale-price run's business ----
+
+test('a stored BFMR payment day older than the window is not rebuilt from part of its reservations', async () => {
+  const { recordBfmrPaymentGroups } = await import('./bfmrPaymentGroups.ts');
+  const w = await world('day1');
+  const o = await w.paid(1000), x = await w.paid(500);
+  await paidRes(w, o.id, { amountPaid: 612, totalPayout: 600, weight: 600, day: OLD_DAY, box: '1ZBOX-DAY1-A' });
+  await paidRes(w, o.id, { amountPaid: 408, totalPayout: 400, weight: 400, day: NOW_DAY, box: '1ZBOX-DAY1-B' });
+  await paidRes(w, x.id, { amountPaid: 500, totalPayout: 500, weight: 500, day: OLD_DAY, box: '1ZBOX-DAY1-C' });
+  await w.pay(`bfmr-${OLD_DAY}`, [[o.id, 61200], [x.id, 50000]]);
+  const stored = async () => (await prisma.groupPayment.findMany({ where: { userId: w.userId, externalRef: `bfmr-${OLD_DAY}` }, include: { orders: true } }))
+    .map(p => ({ amountCents: p.amountCents, orders: p.orders.map(r => [r.orderId, r.amountCents]).sort() }));
+  const before = await stored();
+  assert.equal(before[0].amountCents, 111200);
+  await applyBfmrRecordPrices({ userId: w.userId });
+  await recordBfmrPaymentGroups(w.userId);
+  assert.deepEqual(await stored(), before, 'after a full sync');
+  await applyBfmrRecordPrices({ orderIds: [o.id] });
+  await recordBfmrPaymentGroups(w.userId);
+  assert.deepEqual(await stored(), before, 'after an order save');
+});
+
+test('a payment day inside the window is recorded from its reservations', async () => {
+  const { recordBfmrPaymentGroups } = await import('./bfmrPaymentGroups.ts');
+  const w = await world('day2');
+  const a = await w.paid(1000), b = await w.paid(500);
+  await paidRes(w, a.id, { amountPaid: 1010, totalPayout: 1000, weight: 1000, day: NOW_DAY, box: '1ZBOX-DAY2-A' });
+  await paidRes(w, b.id, { amountPaid: 505, totalPayout: 500, weight: 500, day: NOW_DAY, box: '1ZBOX-DAY2-B' });
+  await recordBfmrPaymentGroups(w.userId);
+  const p = await prisma.groupPayment.findFirstOrThrow({ where: { userId: w.userId, externalRef: `bfmr-${NOW_DAY}` }, include: { orders: true } });
+  assert.equal(p.amountCents, 151500);
+  assert.deepEqual(p.orders.map(r => [r.orderId, r.amountCents]).sort(), [[a.id, 101000], [b.id, 50500]].sort());
 });
