@@ -79,11 +79,20 @@ export async function matchOrdersToCommitments(
       };
     },
     link: async (c, orderId, quantity) => {
+      // Links to commitments BG voided hold nothing; the new link takes their place. Dropped right after the
+      // new link is written and before the recalc: the recalc owns the price, and a BG recalc after the drop
+      // would reset bgExpectedPayout to 0.
+      const dropVoided = async () => {
+        const stale = await prisma.orderCommitmentLink.deleteMany({ where: { orderId, commitment: { status: 'VOIDED' } } });
+        if (stale.count > 0) console.log(`[commitment-match] order ${orderId}: dropped ${stale.count} link(s) to voided BG commitments`);
+      };
       if (c.group === 'BG') {
         await prisma.orderCommitmentLink.create({ data: { orderId, commitmentId: c.id, quantity } });
+        await dropVoided();
         await recalcSalePrice(orderId);
       } else if (c.group === 'BigSky') {
         await prisma.orderBigSkyLink.create({ data: { orderId, commitmentId: c.id, quantity } });
+        await dropVoided();
         await recalcBigSkySalePrice(orderId);
       } else {
         const r = await prisma.bfmrReservation.findUnique({ where: { id: c.id }, select: { qty: true, totalPayout: true } });
@@ -91,17 +100,11 @@ export async function matchOrdersToCommitments(
         await prisma.orderBfmrLink.create({
           data: { orderId, reservationId: c.id, quantity, value: expectedLinkValue(r.totalPayout, r.qty, quantity) },
         });
+        await dropVoided();
         await recalcBfmrSalePrice(orderId, { respectLock: true });
       }
       // keepItem: the order's own item name stays; only a blank buyer is filled.
       await syncOrderFromLinks(orderId, { keepItem: true });
-      // Links to commitments BG voided hold nothing; the new link takes their place. Last, so a failure
-      // above leaves them (and the replacesDeals they give the next sweep) in place.
-      const stale = await prisma.orderCommitmentLink.deleteMany({ where: { orderId, commitment: { status: 'VOIDED' } } });
-      if (stale.count > 0) {
-        console.log(`[commitment-match] order ${orderId}: dropped ${stale.count} link(s) to voided BG commitments`);
-        await recalcSalePrice(orderId);
-      }
     },
     unlink: async (c, orderId) => {
       if (c.group === 'BG') {

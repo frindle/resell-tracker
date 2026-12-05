@@ -26,7 +26,8 @@ permissions:
 jobs:
   build:
     name: Build all-in-one image
-    runs-on: ubuntu-latest
+    # The owner's own CI runner: a throwaway VM per job (fork pull requests are refused inside the VM).
+    runs-on: [self-hosted, unraid]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
