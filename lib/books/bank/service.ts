@@ -205,7 +205,9 @@ export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; m
       where: { id: conn.id },
       data: { lastSyncAt: now, lastError: null, lastErrors: stamped.length ? JSON.stringify(stamped) : null },
     });
-    await upsertSetting(userId, ERROR_HISTORY_KEY, JSON.stringify(updateHistory(parseHistory((await getSetting(userId, ERROR_HISTORY_KEY))?.value), stamped, now)));
+    try { // the record of past problems is only for display: failing to save it must not stop matching
+      await upsertSetting(userId, ERROR_HISTORY_KEY, JSON.stringify(updateHistory(parseHistory((await getSetting(userId, ERROR_HISTORY_KEY))?.value), stamped, now)));
+    } catch { console.warn('[bank/sync] could not save the problem history'); }
     console.log(syncLogLine(result.accounts.length, stamped));
     await runMatchingInner(userId);
     await postAfterChange(userId);
@@ -1630,10 +1632,11 @@ export async function connectionStatus(userId: number) {
     const detail = e.code.startsWith('act.') && e.accountId ? await missingDetail(userId, e.accountId, e.firstSeenAt) : null;
     withHelp.push({ ...e, help: feedErrorHelp(e, accounts, bridge, now), detail });
   }
-  const recentOut = recent.map(h => {
+  const dayOf = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso.slice(0, 10) : laDay(d); };
+  const recentOut = [...recent].sort((a, b) => b.clearedAt!.localeCompare(a.clearedAt!)).map(h => {
     const help = feedErrorHelp({ code: h.code, msg: '', connId: h.connId, accountId: h.accountId, connName: h.connName, firstSeenAt: h.firstSeenAt }, accounts, bridge, now);
-    return { code: h.code, who: help.who, meaning: help.meaning, from: h.firstSeenAt.slice(0, 10), to: h.clearedAt!.slice(0, 10) };
-  }).reverse();
+    return { code: h.code, who: help.who, meaning: help.meaning, from: dayOf(h.firstSeenAt), to: dayOf(h.clearedAt!) };
+  });
   return {
     encryptionConfigured: hasEncryptionKey(),
     connection: c ? { id: c.id, lastSyncAt: c.lastSyncAt, lastError: c.lastError, errors: withHelp, recent: recentOut } : null,

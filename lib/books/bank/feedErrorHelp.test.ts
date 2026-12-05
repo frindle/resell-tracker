@@ -41,6 +41,8 @@ test('con.auth: names the bank and links to the bridge at once', () => {
 test('gen.auth: new Setup Token link', () => {
   const h = feedErrorHelp(err({ code: 'gen.auth', accountId: null, connId: null, connName: null }), accts, BRIDGE, NOW);
   assert.match(h.action, /new Setup Token/);
+  assert.match(h.action, /click Disconnect on this page/);
+  assert.doesNotMatch(h.action, /below/);
   assert.equal(h.link?.url, `${BRIDGE}/simplefin/create`);
 });
 test('anything else shows the raw message and the bridge link', () => {
@@ -85,4 +87,8 @@ test('errors stored before firstSeenAt existed get now, and show no since line u
   const h = feedErrorHelp(err({}), accts, BRIDGE, NOW);
   assert.equal(h.since, null);
   assert.equal(h.days, null);
+});
+test('"since" is the Los Angeles day: 02:00 UTC is still the day before', () => {
+  const h = feedErrorHelp(err({ firstSeenAt: '2026-11-12T02:00:00.000Z' }), accts, BRIDGE, NOW);
+  assert.equal(h.since, '2026-11-11');
 });

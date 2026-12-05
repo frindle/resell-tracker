@@ -1,6 +1,7 @@
 // What a SimpleFIN problem means and what to do about it. Pure, no I/O.
 // Codes per https://www.simplefin.org/protocol.html: act.missingdata / act.failed (try again later), con.* (a
 // connection needs attention at the bridge), gen.auth (access to SimpleFIN itself is revoked or broken).
+import { laDay } from '../dates.ts';
 import type { FeedError } from './types.ts';
 
 export const DEFAULT_BRIDGE = 'https://bridge.simplefin.org';
@@ -46,13 +47,13 @@ export function feedErrorHelp(e: FeedError, accounts: HelpAccount[], bridge: str
   const first = e.firstSeenAt ? new Date(e.firstSeenAt) : null;
   const ok = first && !Number.isNaN(first.getTime());
   const days = ok ? Math.max(0, Math.floor((now.getTime() - first.getTime()) / DAY_MS)) : null;
-  const since = ok ? first.toISOString().slice(0, 10) : null;
+  const since = ok ? laDay(first) : null;
   const signIn = { url: bridge, label: 'Open SimpleFIN Bridge' };
   const base = { code: e.code, who, since, days };
   const family = e.code.split('.')[0];
 
   if (e.code.startsWith('gen.auth')) {
-    return { ...base, meaning: 'SimpleFIN access was revoked or is broken.', action: 'Make a new Setup Token at the bridge and paste it below.', link: { url: `${bridge}/simplefin/create`, label: 'Make a new Setup Token' } };
+    return { ...base, meaning: 'SimpleFIN access was revoked or is broken.', action: 'Make a new Setup Token at the bridge, then click Disconnect on this page (saved accounts and transactions stay) and paste the new Setup Token.', link: { url: `${bridge}/simplefin/create`, label: 'Make a new Setup Token' } };
   }
   if (family === 'con') {
     const name = bank ?? 'this bank';
