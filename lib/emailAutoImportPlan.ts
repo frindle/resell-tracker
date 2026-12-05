@@ -73,6 +73,10 @@ export type AutoImportPlan = {
   users: Map<number, UserBatch>; held: HeldEmail[]; shippedNoTracking: ShippedNoTracking[]; cancels: CancelEmail[];
   /** Walmart refund emails about a return: recorded on the order's returns (lib/emailAutoImport.ts applyRefunds). */
   refunds: RefundEmail[];
+  /** Walmart refund emails with no stated reason, held: the order's page is read to see whether it was cancelled (lib/walmartRefundCheck.ts). */
+  refundChecks: { id: string; userId: number; order: string }[];
+  /** Walmart refund emails with no stated reason whose order the page read has since marked cancelled: applied, removed from the inbox. */
+  refundDone: string[];
   /** Amazon order and shipping emails, for the targeted visit queue (lib/amazonVisitQueue.ts). */
   amazonVisits: AmazonVisitHint[];
   /** BuyingGroup receipt emails: they trigger the receipt sync, they are never imported. */
@@ -95,6 +99,8 @@ export type PlanContext = {
   onlyUserId: number | null;
   /** Normalized (digits only) order numbers each user already has. */
   knownOrders: (userId: number) => ReadonlySet<string>;
+  /** Normalized order numbers each user has cancelled. Absent: none. */
+  cancelledOrders?: (userId: number) => ReadonlySet<string>;
   /** Shipping-address rules for a user, to pre-fill the buyer like the Email tab does. */
   shippingRules: (userId: number) => readonly { pattern: string; buyerId: number }[];
   /** Stores a person confirmed on the Email tab. */
@@ -117,6 +123,22 @@ const IMPORT_KINDS: ReadonlySet<EmailKind> = new Set(['ordered', 'shipped', 'del
 /** A shipping note that arrives before its order email waits this long before it is flagged. */
 export const WAIT_FOR_ORDER_MS = 2 * 24 * 60 * 60 * 1000;
 
+/**
+ * Order numbers whose every order is cancelled, per user. A number shared by a cancelled order and a live one is left out:
+ * a no-reason refund for it may belong to the live order, so it is not counted as that cancel's money back.
+ */
+export function cancelledOnlyNumbers(orders: readonly { userId: number | null; orderNumber: string | null; cancelled: boolean }[]): Map<number, Set<string>> {
+  const live = new Set<string>();
+  for (const o of orders) { const d = digitsOf(o.orderNumber); if (o.userId != null && d && !o.cancelled) live.add(`${o.userId}:${d}`); }
+  const out = new Map<number, Set<string>>();
+  for (const o of orders) {
+    const d = digitsOf(o.orderNumber);
+    if (o.userId == null || !d || !o.cancelled || live.has(`${o.userId}:${d}`)) continue;
+    out.set(o.userId, (out.get(o.userId) ?? new Set<string>()).add(d));
+  }
+  return out;
+}
+
 export const digitsOf = (s: string | null | undefined) => String(s ?? '').replace(/\D/g, '');
 
 /** Reasons worth telling a person about. A short wait for the order email is not one. */
@@ -130,6 +152,8 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
   const shippedNoTracking: ShippedNoTracking[] = [];
   const cancels: CancelEmail[] = [];
   const refunds: RefundEmail[] = [];
+  const refundChecks: { id: string; userId: number; order: string }[] = [];
+  const refundDone: string[] = [];
   const amazonVisits: AmazonVisitHint[] = [];
   const receipts: BgReceiptEmail[] = [];
   const payments: PaymentEmail[] = [];
@@ -187,7 +211,14 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     if (email.kind === 'refund' && email.platform === 'Walmart' && email.refund) {
       const num = digitsOf(email.orderNumber);
       const r = email.refund;
-      if (r.reason === 'unknown' || !num || !ctx.knownOrders(owner).has(num)) {
+      if (r.reason === 'unknown' && num && ctx.knownOrders(owner).has(num)) {
+        // The order's own page decides. Once it reads cancelled this refund is that cancel's money back: applied.
+        if (ctx.cancelledOrders?.(owner)?.has(num)) refundDone.push(id);
+        else {
+          held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'needs-review', refund: r.reason });
+          refundChecks.push({ id, userId: owner, order: num });
+        }
+      } else if (r.reason === 'unknown' || !num || !ctx.knownOrders(owner).has(num)) {
         held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'needs-review', refund: r.reason });
       } else if (r.reason === 'not_delivered_or_cancelled') {
         cancels.push({ id, userId: owner, platform: email.platform, order: num, amount: r.amount, whole: r.whole, item: email.itemDescription, ...(email.undated ? {} : { date: email.date }), refund: true });
@@ -280,7 +311,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     users.set(userId, batch);
   }
 
-  return { users, held, shippedNoTracking, cancels, refunds, amazonVisits, receipts, delays, expected, expiries, priceChanges, noise, payments, remittances };
+  return { users, held, shippedNoTracking, cancels, refunds, refundChecks, refundDone, amazonVisits, receipts, delays, expected, expiries, priceChanges, noise, payments, remittances };
 }
 
 export type CancelTarget = { id: number; cost: number; cancelled: boolean; locked: boolean };

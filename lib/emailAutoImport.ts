@@ -5,13 +5,11 @@ import { cloudflareCreds, INBOX_MODE_KEY } from '@/lib/emailCreds';
 import { extractLabelPdf } from '@/lib/walmartLabelPdf';
 import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessages, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
 import { mergeEmailImportRows } from '@/lib/emailParse';
-import { planAutoImport, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail } from '@/lib/emailAutoImportPlan';
+import { planAutoImport, cancelledOnlyNumbers, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail } from '@/lib/emailAutoImportPlan';
 import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
 import { cancelOrder, releaseCancelledOrder } from '@/lib/orderCancel';
-import { planBfmrCancel, type BfmrLine, type BfmrCancelPlan } from '@/lib/bfmrCancelPlan';
-import { getBfmrRestCreds, cancelReservationsRest } from '@/lib/bfmrDeals';
-import { recordGroupAction } from '@/lib/groupActionLog';
-import { groupActionOutcome, countSummary } from '@/lib/groupActionLabels';
+import { planBfmrCancel, type BfmrCancelPlan } from '@/lib/bfmrCancelPlan';
+import { bfmrLinesFor, cancelOnBfmr } from '@/lib/bfmrCancelRun';
 import { MERCHANTS_KEY, parseLearnedMerchants } from '@/lib/merchants';
 import { queueEmailVisits } from '@/lib/amazonVisitQueue';
 import { trackingUserId } from '@/lib/amazonTracking';
@@ -19,8 +17,10 @@ import { planGapFill, gapFillLine, isUselessDescription, type GapOrder } from '@
 import { withDelayNote, withCancelledTotal, hasCancelledTotal, addLine } from '@/lib/orderNotes';
 import { CANCEL_REDUCE_KEY, cancelReduceOn, cancelledItem, planPartialCancel, planBfmrPartial, partialNoteLine, partialItemNoted, undeliverableNoteLine, undeliverableNoted, undeliverableIsWholeOrder, type PartialLine } from '@/lib/cancelReducePlan';
 import { bgReduceLines } from '@/lib/cancelReduceRun';
+import { cutPartialLink } from '@/lib/partialCancelLink';
 import { planCommitmentExpiry, EXPIRED, type CommitmentRow } from '@/lib/commitmentExpiry';
 import { backfillTargets, fillsFromArchive, backfillLine, runBackfillOnce, digits as backfillDigits } from '@/lib/cancelledBackfill';
+import { REFUND_CHECK_PURPOSE, refundCheckOrdersOf, planRefundChecks } from '@/lib/walmartRefundCheck';
 import { kickSidecarPoll } from '@/lib/sidecarKick';
 import { commandTarget } from '@/lib/commandWorker';
 import { alertCouldNotGet } from '@/lib/fillFailureRun';
@@ -188,6 +188,27 @@ async function queueOrderDetails(type: 'SYNC_COSTCO_ORDER' | 'SYNC_WALMART_ORDER
   if (merged.length !== had.length) await prisma.extensionCommand.update({ where: { id: waiting.id }, data: { payload: JSON.stringify({ orderNumbers: merged, userId: uid }) } });
 }
 
+/** One page read per held no-reason Walmart refund's order, at most once per order per day (lib/walmartRefundCheck.ts). */
+async function queueRefundChecks(checks: readonly { userId: number; order: string }[]): Promise<void> {
+  const now = new Date();
+  const past = await prisma.extensionCommand.findMany({
+    where: { type: 'SYNC_WALMART_ORDER', createdAt: { gte: new Date(now.getTime() - 24 * 60 * 60 * 1000) } },
+    select: { createdAt: true, payload: true },
+  });
+  const history = past.map(c => ({ createdAt: c.createdAt, orderNumbers: refundCheckOrdersOf(c.payload) })).filter(h => h.orderNumbers.length);
+  const byUser = new Map<number, string[]>();
+  for (const c of checks) byUser.set(c.userId, [...(byUser.get(c.userId) ?? []), c.order]);
+  let queued = 0;
+  for (const [userId, wanted] of byUser) {
+    const orderNumbers = planRefundChecks(wanted, history, now);
+    if (!orderNumbers.length) continue;
+    const targetBrowser = commandTarget('SYNC_WALMART_ORDER');
+    await prisma.extensionCommand.create({ data: { type: 'SYNC_WALMART_ORDER', targetBrowser, payload: JSON.stringify({ orderNumbers, userId, purpose: REFUND_CHECK_PURPOSE }) } });
+    queued += orderNumbers.length;
+  }
+  if (queued) { console.log(`[email-refund-check] queued ${queued} order page read(s)`); kickSidecarPoll(); }
+}
+
 // `cancelled` names cancelled orders (digits only) to fill like live ones: item,
 // card and address from the order page, never tracking. Other cancelled orders
 // are left alone.
@@ -231,57 +252,6 @@ export async function queueGapFill(uid: number, orders: readonly GapOrder[]): Pr
 // released. Locked orders wait for a person; so do partial cancellations, after
 // the one line they name (when they name exactly one) has its units released.
 // Returns the email ids that are done with.
-/** Every BFMR line sharing a reserve id with the order's linked reservations. */
-async function bfmrLinesFor(orderId: number, userId: number): Promise<BfmrLine[]> {
-  const linked = await prisma.orderBfmrLink.findMany({ where: { orderId }, select: { reservationId: true, reservation: { select: { reserveId: true } } } });
-  if (!linked.length) return [];
-  const reserveIds = [...new Set(linked.map(l => l.reservation.reserveId).filter((r): r is string => !!r))];
-  const rows = await prisma.bfmrReservation.findMany({
-    where: { userId, OR: [{ id: { in: linked.map(l => l.reservationId) } }, ...(reserveIds.length ? [{ reserveId: { in: reserveIds } }] : [])] },
-    select: { reserveId: true, status: true, qty: true, retailPrice: true, bfmrOrderId: true, orderLinks: { select: { orderId: true, quantity: true } } },
-  });
-  return rows.map(r => ({ reserveId: r.reserveId, status: r.status, qty: r.qty, retailPrice: r.retailPrice, bfmrOrderId: r.bfmrOrderId, links: r.orderLinks }));
-}
-
-/** Cancels the reservations that matched on BFMR; never throws. */
-async function cancelOnBfmr(orderId: number, userId: number, plan: BfmrCancelPlan, opts: { wholeOrder?: boolean } = {}): Promise<{ cancelled: number; left: string[] }> {
-  const left = [...plan.left];
-  let cancelled = 0;
-  if (plan.cancel.length) {
-    try {
-      const creds = await getBfmrRestCreds(userId);
-      if (!creds) {
-        left.push(...plan.cancel.map(() => 'no BFMR API key in Settings'));
-      } else {
-        const refused = new Set(await cancelReservationsRest(creds, plan.cancel));
-        const ok = plan.cancel.filter(r => !refused.has(r));
-        await recordGroupAction({
-          userId, group: 'BFMR', action: 'cancel_reservation', orderId, source: 'auto',
-          result: ok.length === plan.cancel.length ? 'ok' : 'error',
-          summary: `${ok.length} of ${countSummary(plan.cancel.length, 'reservation')} cancelled`,
-          detail: { reserveIds: plan.cancel, refused: plan.cancel.filter(r => refused.has(r)) },
-        });
-        left.push(...plan.cancel.filter(r => refused.has(r)).map(() => 'BFMR refused the cancel (already purchased or closed there)'));
-        if (ok.length) {
-          await prisma.bfmrReservation.updateMany({ where: { userId, reserveId: { in: ok } }, data: { status: 'cancelled' } });
-          // A partial cancel leaves the order's other lines alone.
-          if (opts.wholeOrder !== false) await prisma.order.update({ where: { id: orderId }, data: { bfmrStatus: 'cancelled' } });
-        }
-        cancelled = ok.length;
-      }
-    } catch (e) {
-      left.push(...plan.cancel.map(() => 'the BFMR call failed'));
-      await recordGroupAction({
-        userId, group: 'BFMR', action: 'cancel_reservation', orderId, source: 'auto', ...groupActionOutcome(e),
-        summary: `${countSummary(plan.cancel.length, 'reservation')} cancel failed`, detail: { reserveIds: plan.cancel },
-      });
-      console.error(`[email-auto-cancel] bfmr cancel failed for user ${userId}:`, String(e).slice(0, 160));
-    }
-  }
-  console.log(`[email-auto-cancel] bfmr cancelled=${cancelled} left=${left.length} user=${userId}`);
-  return { cancelled, left };
-}
-
 type PartialOrder = { id: number; orderNumber: string | null; cost: number; notes: string | null };
 
 /**
@@ -329,14 +299,8 @@ async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, 
   }
 
   await prisma.$transaction(async tx => {
-    const left = line.quantity - units;
-    const where = { id: line.linkId, quantity: line.quantity };
-    const n = line.group === 'BuyingGroup'
-      ? (left > 0 ? await tx.orderCommitmentLink.updateMany({ where, data: { quantity: left } }) : await tx.orderCommitmentLink.deleteMany({ where }))
-      : line.group === 'BFMR'
-        ? (left > 0 ? await tx.orderBfmrLink.updateMany({ where, data: { quantity: left } }) : await tx.orderBfmrLink.deleteMany({ where }))
-        : (left > 0 ? await tx.orderBigSkyLink.updateMany({ where, data: { quantity: left } }) : await tx.orderBigSkyLink.deleteMany({ where }));
-    if (n.count !== 1) throw new Error('link changed under the cancel');
+    const changed = await cutPartialLink(tx, line, units);
+    if (changed !== 1) throw new Error('link changed under the cancel');
     const cur = await tx.order.findUnique({ where: { id: o.id }, select: { notes: true } });
     await tx.order.update({ where: { id: o.id }, data: { notes: addLine(cur?.notes, note) } });
   });
@@ -822,8 +786,9 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       getSetting(null, MERCHANTS_KEY),
     ]);
     const userIds = users.map(u => u.id);
-    const orders = await prisma.order.findMany({ where: { userId: { in: userIds }, orderNumber: { not: null } }, select: { userId: true, orderNumber: true } });
+    const orders = await prisma.order.findMany({ where: { userId: { in: userIds }, orderNumber: { not: null } }, select: { userId: true, orderNumber: true, cancelled: true } });
     const known = new Map<number, Set<string>>();
+    const cancelledBy = cancelledOnlyNumbers(orders);
     for (const o of orders) {
       if (o.userId == null) continue;
       const set = known.get(o.userId) ?? new Set<string>();
@@ -846,6 +811,7 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       rules: senderRules,
       onlyUserId: userIds.length === 1 ? userIds[0] : null,
       knownOrders: uid => known.get(uid) ?? new Set(),
+      cancelledOrders: uid => cancelledBy.get(uid) ?? new Set(),
       shippingRules: uid => shippingRules.filter(s => s.userId === uid && s.buyerId != null) as { pattern: string; buyerId: number }[],
       learnedMerchants: parseLearnedMerchants(merchants?.value),
       commitmentOwners: id => commitmentOwners.get(id) ?? [],
@@ -906,6 +872,9 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
         return [] as string[];
       }));
     }
+    // A refund with no stated reason whose order page read as cancelled is applied; the rest wait for a read.
+    done.push(...plan.refundDone);
+    if (plan.refundChecks.length) await queueRefundChecks(plan.refundChecks).catch(e => console.warn('[email-refund-check] queue failed:', String(e).slice(0, 160)));
     if (plan.payments.length) {
       done.push(...await applyPayments(prisma as unknown as PayPalDb, plan.payments, plan.held, Date.now(), { log: console.log, error: console.error }, uid => scheduleBooksReconcile(uid)).catch(e => {
         console.error('[email-auto-paypal] run failed:', String(e).slice(0, 160));
