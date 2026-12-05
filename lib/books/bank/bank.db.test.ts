@@ -101,6 +101,33 @@ test('sync inserts, a re-sync adds nothing, and a pending row that posts is upda
   assert.equal(bal.balanceCents, 10000);
 });
 
+test('after a sync that records a sign-in error: no credential reaches the status, the link is the bridge origin, first-seen survives later syncs', async () => {
+  const st = await svc.connectionStatus(u1);
+  const json = JSON.stringify(st);
+  for (const bad of ['fake-pass', 'fake-user', '/simplefin']) assert.ok(!json.includes(bad), `status leaked ${bad}`);
+  const e = st.connection!.errors[0];
+  assert.equal(e.code, 'con.auth');
+  assert.equal(e.help.link?.url, 'https://bridge.example.test');
+  // three syncs recorded the same error; the first one's time is kept
+  assert.equal(e.firstSeenAt, '2026-11-12T20:00:00.000Z');
+  assert.equal(e.help.since, '2026-11-12');
+  const raw = (await prisma.bankConnection.findFirstOrThrow({ where: { userId: u1 } })).lastErrors ?? '';
+  assert.ok(!raw.includes('fake-pass') && !raw.includes('fake-user'));
+});
+
+test('a null or non-object entry in the stored error list is skipped; the sync still completes and keeps valid entries', async () => {
+  const c = await prisma.bankConnection.findFirstOrThrow({ where: { userId: u1 } });
+  const kept = '2026-11-01T00:00:00.000Z';
+  await prisma.bankConnection.update({ where: { id: c.id }, data: { lastSyncAt: null, lastErrors: JSON.stringify([null, 5, 'x', { msg: 'no code' }, { code: 'con.auth', msg: 'old', connId: 'C1', firstSeenAt: kept }]) } });
+  const before = await svc.connectionStatus(u1); // must not throw either
+  assert.equal(before.connection!.errors.length, 1);
+  const now = new Date('2026-11-13T20:00:00Z');
+  await svc.syncSimpleFin(u1, { fetch: fakeFetch, now });
+  const after = await svc.connectionStatus(u1);
+  assert.equal(after.connection!.errors[0].firstSeenAt, kept);
+  assert.ok((await prisma.bankConnection.findFirstOrThrow({ where: { userId: u1 } })).lastSyncAt);
+});
+
 test('sync respects the manual gap and the encrypted URL is decrypted only in memory', async () => {
   const c = await prisma.bankConnection.findFirstOrThrow({ where: { userId: u1 } });
   await prisma.bankConnection.update({ where: { id: c.id }, data: { lastSyncAt: new Date() } });

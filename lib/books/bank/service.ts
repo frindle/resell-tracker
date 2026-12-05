@@ -165,7 +165,7 @@ export async function disconnect(userId: number) {
 }
 
 function parseErrors(raw: string | null): FeedError[] {
-  try { const v = raw ? JSON.parse(raw) : []; return Array.isArray(v) ? v : []; } catch { return []; }
+  try { const v = raw ? JSON.parse(raw) : []; return Array.isArray(v) ? v.filter((e): e is FeedError => !!e && typeof e === 'object' && typeof (e as FeedError).code === 'string') : []; } catch { return []; }
 }
 
 export type SyncSummary = { inserted: number; updated: number; removed: number; moved: number; accounts: number; errors: FeedError[]; requests: number };
