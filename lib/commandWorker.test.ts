@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { commandWorker, commandTarget, isCostcoCommand } from './commandWorker.ts';
 
 test('Costco and Amazon commands go to the extension', () => {
-  for (const t of ['SYNC_COSTCO', 'SYNC_COSTCO_ORDER', 'SYNC_AMAZON_PAGES', 'TRACK_AMAZON', 'VISIT_AMAZON']) {
+  for (const t of ['SYNC_COSTCO', 'SYNC_COSTCO_ORDER', 'SYNC_AMAZON_PAGES', 'TRACK_AMAZON', 'VISIT_AMAZON', 'REFRESH_PORTAL_RATES']) {
     assert.equal(commandWorker(t), 'extension');
     assert.equal(commandTarget(t), 'chrome');
   }

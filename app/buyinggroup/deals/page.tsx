@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { useHideCashback } from '@/lib/useHideCashback';
 import { goHref } from '@/lib/portalPicker';
-import { CrossGroupBadge, SkippedNote, useCrossGroup } from '@/components/CrossGroupBadge';
+import { CrossGroupBadge, DismissedToggle, SkippedNote, useCrossGroup } from '@/components/CrossGroupBadge';
 
 type ItemStore = {
   store_slug: string;
@@ -351,6 +351,7 @@ export default function BgDealsPage() {
           <h1 className="text-2xl font-bold">Deals</h1>
           <p className="text-gray-400 text-sm mt-1">{filtered.length} of {onlineDeals.length} deals</p>
           <SkippedNote skipped={cross.skipped} />
+          <DismissedToggle count={cross.dismissedCount} show={cross.showDismissed} onChange={cross.setShowDismissed} />
         </div>
       </div>
       {focus && (
@@ -432,7 +433,7 @@ export default function BgDealsPage() {
                     <td className="px-4 py-2.5 text-gray-200 font-medium max-w-xs">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="min-w-0 break-words sm:truncate">{deal.title.replace(/-/g, ' ')}</span>
-                        <CrossGroupBadge flags={cross.flags} group="bg" id={deal.key} />
+                        <CrossGroupBadge flags={cross.flags} group="bg" id={deal.key} showDismissed={cross.showDismissed} onDismiss={cross.dismiss} onRestore={cross.restore} />
                         {hasStock && <span className="shrink-0 text-xs text-green-400">●</span>}
                         {deal.is_special && <span className="shrink-0 text-xs bg-purple-900/50 text-purple-300 px-1 rounded">special</span>}
                       </div>

@@ -12,7 +12,7 @@ import { AMAZON_COMMAND_TYPES, AMAZON_EXTENSION_TARGET, COSTCO_COMMAND_TYPES } f
 
 export type CommandWorker = 'extension' | 'sidecar';
 
-const EXTENSION_TYPES: ReadonlySet<string> = new Set([...AMAZON_COMMAND_TYPES, ...COSTCO_COMMAND_TYPES]);
+const EXTENSION_TYPES: ReadonlySet<string> = new Set([...AMAZON_COMMAND_TYPES, ...COSTCO_COMMAND_TYPES, 'REFRESH_PORTAL_RATES']);
 const SIDECAR_TYPES: ReadonlySet<string> = new Set([
   'SYNC_WALMART', 'SYNC_WALMART_ORDER', 'SYNC_BFMR', 'SCRAPE_CBM', 'SCRAPE_MGCP',
 ]);
