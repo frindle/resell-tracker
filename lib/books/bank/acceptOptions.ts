@@ -4,7 +4,7 @@
 export type Suggestion =
   | { kind: 'transfer'; txnId: number } | { kind: 'card_payment'; accountId: number; before: boolean } | { kind: 'card_side'; paymentTxnId: number } | { kind: 'order'; orderIds: number[]; late?: boolean } | { kind: 'darkbloom_cost'; orderIds: number[]; exact: boolean } | { kind: 'personal_order'; orderIds: number[]; numbers: (string | null)[]; exact: boolean }
   | { kind: 'split'; orderId: number; subsets: number[][]; amounts: Record<string, number> }
-  | { kind: 'receipt_split'; orderId: number; orderCents: number; personalCents: number; certain: boolean; from: 'total' | 'warehouse' }
+  | { kind: 'receipt_split'; orderId: number; orderCents: number; personalCents: number; certain: boolean; from: 'total' | 'warehouse'; bare?: true }
   | { kind: 'refund'; returns: { returnId: number; orderId: number; partial?: boolean }[] }
   | { kind: 'pair'; txnId: number }
   | { kind: 'cancel_refund'; orders: { orderId: number; darkbloom: boolean }[] }

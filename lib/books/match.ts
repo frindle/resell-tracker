@@ -389,7 +389,7 @@ export function suggestLateCharges(
 export type MatchReceipt = { orderId: number; totalCents: number; date: string | null };
 
 /** A charge that is a whole receipt: `orderCents` to the order, `personalCents` (the rest of the trip) Personal. */
-export type ReceiptSplit = { txnId: number; orderId: number; orderCents: number; personalCents: number; certain: boolean; from: 'total' | 'warehouse' };
+export type ReceiptSplit = { txnId: number; orderId: number; orderCents: number; personalCents: number; certain: boolean; from: 'total' | 'warehouse'; bare?: true };
 
 /** A Costco warehouse receipt number: 21, warehouse (4), register (3), transaction (4), YYMMDD, HHMM. */
 export function costcoReceiptNumber(orderNumber: string | null | undefined): { warehouse: string; day: string } | null {
@@ -400,6 +400,11 @@ export function costcoReceiptNumber(orderNumber: string | null | undefined): { w
 /** The warehouse number on a Costco charge: "COSTCO WHSE #1320", "COSTCO WHSE#1320". */
 export function costcoWarehouseOf(description: string): string | null {
   return description.match(/\bcostco\s+whse\s*#?\s*(\d{4})\b/i)?.[1] ?? null;
+}
+
+/** A charge that names only the shop: "Costco", "COSTCO WHOLESALE" (no warehouse number, not gas or the website). */
+export function isBareCostco(description: string): boolean {
+  return /^\s*costco(\s+wholesale)?\s*$/i.test(description);
 }
 
 /** Days a warehouse charge posts after its receipt when no TOTAL was read (they post the next day). */
@@ -414,6 +419,7 @@ export const WAREHOUSE_CHARGE_MAX_DAYS = 3;
  *    order and no other open row fits its receipt: it then links without asking.
  *  - 'warehouse': no TOTAL was read. A "COSTCO WHSE #NNNN" charge from the warehouse in the order's receipt number, on
  *    its card, 0-3 days after the receipt's day. Offered, never certain (the trip may have been two receipts).
+ *    A charge whose description is only "Costco" (isBareCostco) fits a receipt from any warehouse, same card and window.
  * Orders in `takenOrderIds` are skipped; a row gets one order, the nearest in days, then the lowest id.
  */
 export function suggestReceiptCharges(
@@ -424,13 +430,14 @@ export function suggestReceiptCharges(
   const byId = new Map(orders.map(o => [o.id, o]));
   const usable = (o: MatchOrder | undefined): o is MatchOrder => !!o && !o.cancelled && o.cardId != null && !takenOrderIds.has(o.id) && !orderCovered(o);
   const receiptDay = (o: MatchOrder) => costcoReceiptNumber(o.orderNumber)?.day ?? o.day ?? o.orderDate;
-  const fits: { t: MatchTxn; o: MatchOrder; part: number; d: number }[] = [];
+  const fits: { t: MatchTxn; o: MatchOrder; part: number; d: number; bare: boolean }[] = [];
   for (const t of txns) {
     if (!open(t) || t.amountCents >= 0) continue;
     const a = acct.get(t.accountId);
     if (!a || (a.creditCardId == null && !a.last4)) continue;
     const charge = -t.amountCents;
     const seen = new Set<number>();
+    const bare = from === 'warehouse' && !costcoWarehouseOf(t.description);
     const consider = (o: MatchOrder, day: string, maxDays: number) => {
       if (seen.has(o.id) || !sameCard(a, o.cardId!, cardLastFours)) return;
       const d = dayDiff(day, t.postedDate);
@@ -439,7 +446,7 @@ export function suggestReceiptCharges(
       const rem = remainingChargeCents(o), part = rem.min;
       if (part <= 0 || charge <= rem.max) return;
       seen.add(o.id);
-      fits.push({ t, o, part, d });
+      fits.push({ t, o, part, d, bare });
     };
     if (from === 'total') {
       for (const r of receipts) {
@@ -449,10 +456,11 @@ export function suggestReceiptCharges(
       }
     } else {
       const wh = costcoWarehouseOf(t.description);
-      if (!wh) continue;
+      // A bare "Costco" row has no warehouse: any open Costco warehouse receipt on the same card in the window fits.
+      if (!wh && !isBareCostco(t.description)) continue;
       for (const o of orders) {
         const rc = costcoReceiptNumber(o.orderNumber);
-        if (rc?.warehouse === wh && usable(o)) consider(o, rc.day, WAREHOUSE_CHARGE_MAX_DAYS);
+        if (rc && (!wh || rc.warehouse === wh) && usable(o)) consider(o, rc.day, WAREHOUSE_CHARGE_MAX_DAYS);
       }
     }
   }
@@ -465,11 +473,14 @@ export function suggestReceiptCharges(
   const done = new Set<number>();
   for (const f of [...fits].sort((x, y) => x.t.id - y.t.id || x.d - y.d || x.o.id - y.o.id)) {
     if (done.has(f.t.id)) continue;
+    // A bare row has no warehouse to tie it to a receipt: offer it only when the fit is unique both ways.
+    if (f.bare && (ordersOf.get(f.t.id) !== 1 || rowsOf.get(f.o.id) !== 1)) continue;
     done.add(f.t.id);
     const charge = -f.t.amountCents;
     out.push({
       txnId: f.t.id, orderId: f.o.id, orderCents: f.part, personalCents: charge - f.part, from,
       certain: from === 'total' && ordersOf.get(f.t.id) === 1 && rowsOf.get(f.o.id) === 1,
+      ...(f.bare ? { bare: true as const } : {}),
     });
   }
   return out;
@@ -1444,7 +1455,7 @@ export type Suggestion =
   /** Several charges for one order. `subsets` are alternatives (more than one means the user picks). `amounts`: txnId -> cents. */
   | { kind: 'split'; orderId: number; subsets: number[][]; amounts: Record<number, number> }
   /** A whole store receipt (suggestReceiptCharges): `orderCents` to the order, `personalCents` Personal. `certain` links without asking. */
-  | { kind: 'receipt_split'; orderId: number; orderCents: number; personalCents: number; certain: boolean; from: 'total' | 'warehouse' }
+  | { kind: 'receipt_split'; orderId: number; orderCents: number; personalCents: number; certain: boolean; from: 'total' | 'warehouse'; bare?: true }
   /** A refund; `partial` when the credit is only part of what is left of that return's refund. */
   | { kind: 'refund'; returns: { returnId: number; orderId: number; partial: boolean }[] }
   /** A charge and the refund of it on the same card (the other row). */
@@ -1518,7 +1529,7 @@ export function suggestAll(
   const receiptTaken = new Set(takenOrderIds);
   if (extras.receipts?.length) {
     for (const r of suggestReceiptCharges(left(), accounts, orders, extras.receipts, cardLastFours, takenOrderIds, 'total')) {
-      out.set(r.txnId, { kind: 'receipt_split', orderId: r.orderId, orderCents: r.orderCents, personalCents: r.personalCents, certain: r.certain, from: r.from });
+      out.set(r.txnId, { kind: 'receipt_split', orderId: r.orderId, orderCents: r.orderCents, personalCents: r.personalCents, certain: r.certain, from: r.from, ...(r.bare ? { bare: true as const } : {}) });
       if (r.certain) receiptTaken.add(r.orderId);
     }
   }
@@ -1559,7 +1570,7 @@ export function suggestAll(
   // 2d. a Costco warehouse charge with no TOTAL read: the receipt from that warehouse 0-3 days before, its part and the rest Personal
   for (const v of out.values()) if (v.kind === 'order' || v.kind === 'receipt_split') for (const id of v.kind === 'order' ? v.orderIds : [v.orderId]) offered.add(id);
   for (const r of suggestReceiptCharges(left(), accounts, orders, [], cardLastFours, offered, 'warehouse')) {
-    out.set(r.txnId, { kind: 'receipt_split', orderId: r.orderId, orderCents: r.orderCents, personalCents: r.personalCents, certain: false, from: r.from });
+    out.set(r.txnId, { kind: 'receipt_split', orderId: r.orderId, orderCents: r.orderCents, personalCents: r.personalCents, certain: false, from: r.from, ...(r.bare ? { bare: true as const } : {}) });
   }
   // 2e. a charge left out of an order it fitted because it names another order: say which, so the wrong link can be found
   for (const [txnId, fit] of namedOther) {

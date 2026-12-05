@@ -21,7 +21,7 @@ export async function loadAuditInput(userId: number): Promise<AuditInput> {
       where: { userId },
       include: { bfmrLinks: { select: { quantity: true } }, commitmentLinks: { select: { quantity: true } }, bigSkyLinks: { select: { quantity: true } } },
     }),
-    prisma.orderReturn.findMany({ where: { order: { userId } }, select: { id: true, orderId: true, status: true, refundAmount: true } }),
+    prisma.orderReturn.findMany({ where: { order: { userId } }, select: { id: true, orderId: true, status: true, refundAmount: true, refundedAt: true } }),
     prisma.creditCard.findMany({ where: { userId }, select: { id: true, last4: true, lastFours: { select: { last4: true } } } }),
     getGoLive(userId),
   ]);
@@ -46,7 +46,7 @@ export async function loadAuditInput(userId: number): Promise<AuditInput> {
       cancelled: o.cancelled, ignoredByRule: o.ignoredByRule, costIsTotal: costIsChargeTotal(o.platform, o.sourceUrl), item: o.itemDescription,
       units: [...o.bfmrLinks, ...o.commitmentLinks, ...o.bigSkyLinks].reduce((s, l) => s + l.quantity, 0),
     })),
-    returns: returns.map(r => ({ id: r.id, orderId: r.orderId, status: r.status, refundCents: r.refundAmount == null ? 0 : cents(r.refundAmount) })),
+    returns: returns.map(r => ({ id: r.id, orderId: r.orderId, status: r.status, refundCents: r.refundAmount == null ? 0 : cents(r.refundAmount), refundedDay: r.refundedAt ? laDay(r.refundedAt) : null })),
   };
 }
 

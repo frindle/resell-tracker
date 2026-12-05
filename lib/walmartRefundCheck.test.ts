@@ -59,3 +59,22 @@ test('the return pickup subjects are not refund emails', () => {
   assert.notEqual(emailKind('Return pickup confirmation for your Walmart.com order'), 'refund');
   assert.notEqual(emailKind('Reminder: Your return will be picked up tomorrow'), 'refund');
 });
+
+import { cancelledOnlyNumbers } from './emailAutoImportPlan.ts';
+
+test('a number shared by a cancelled order and a live one is not cancelled: its no-reason refund stays held', () => {
+  const orders = [
+    { userId: 1, orderNumber: ORDER, cancelled: true },
+    { userId: 1, orderNumber: ORDER, cancelled: false },
+    { userId: 1, orderNumber: '200099999999999', cancelled: true },
+    { userId: 2, orderNumber: ORDER, cancelled: true },
+  ];
+  const by = cancelledOnlyNumbers(orders);
+  assert.equal(by.get(1)?.has(ORDER), false);
+  assert.equal(by.get(1)?.has('200099999999999'), true, 'a number with only cancelled orders still counts');
+  assert.equal(by.get(2)?.has(ORDER), true, 'another user is unaffected');
+  const plan = planAutoImport([refundEmail()], ctx({ cancelledOrders: uid => by.get(uid) ?? new Set() }));
+  assert.equal(plan.refundDone.length, 0, 'not applied');
+  assert.deepEqual(plan.refundChecks, [{ id: 'm:r', userId: 1, order: ORDER }]);
+  assert.equal(plan.held.length, 1);
+});

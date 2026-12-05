@@ -108,6 +108,14 @@ test('sameTracking: equal, or a 12+ character number at the end of a longer one'
   assert.ok(!sameTracking('42089101123456789012', '123456789012'.slice(1)));
   assert.ok(!sameTracking('', ''));
   assert.ok(!sameTracking('ABC', 'XABC'));
+  // A short exact match still matches by default (display and lookup callers).
+  assert.ok(sameTracking('ABC123', 'abc-123'));
+  assert.ok(sameTracking('1234567890', '1234567890'));
+  // Strict (the auto-linker): the 12-character minimum holds for an exact match too.
+  assert.ok(!sameTracking('ABC123', 'abc-123', true));
+  assert.ok(!sameTracking('12345678901', '12345678901', true));
+  assert.ok(sameTracking('123456789012', '1234-5678-9012', true));
+  assert.ok(sameTracking('420891019400111899223344556677', '9400111899223344556677', true));
 });
 
 test('ordersForTracking finds orders carrying any of the numbers, in order', () => {
