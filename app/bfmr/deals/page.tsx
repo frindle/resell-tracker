@@ -4,7 +4,7 @@ import { useEffect, useState, useMemo, useRef } from 'react';
 import { useHideCashback } from '@/lib/useHideCashback';
 import CommitNumberInput from '@/components/CommitNumberInput';
 import { goHref } from '@/lib/portalPicker';
-import { CrossGroupBadge, SkippedNote, useCrossGroup } from '@/components/CrossGroupBadge';
+import { CrossGroupBadge, DismissedToggle, SkippedNote, useCrossGroup } from '@/components/CrossGroupBadge';
 
 type Deal = {
   id: number;
@@ -469,6 +469,7 @@ export default function DealsPage() {
           <h1 className="text-2xl font-bold">Deals</h1>
           <p className="text-gray-400 text-sm mt-1">{filtered.length} of {deals.length} deals</p>
           <SkippedNote skipped={cross.skipped} />
+          <DismissedToggle count={cross.dismissedCount} show={cross.showDismissed} onChange={cross.setShowDismissed} />
         </div>
       </div>
       {focus && (
@@ -601,7 +602,7 @@ export default function DealsPage() {
                     <td className={`px-4 text-gray-200 font-medium max-w-xs ${hasSubRow ? 'pt-2.5 pb-0' : 'py-2.5'}`}>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="min-w-0 break-words sm:truncate">{deal.title}</span>
-                        <CrossGroupBadge flags={cross.flags} group="bfmr" id={deal.slug} />
+                        <CrossGroupBadge flags={cross.flags} group="bfmr" id={deal.slug} showDismissed={cross.showDismissed} onDismiss={cross.dismiss} onRestore={cross.restore} />
                       </div>
                       {loadingItems && !items && (
                         <span className="text-xs text-gray-600 mt-1 block">loading merchants…</span>

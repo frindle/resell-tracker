@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  normalizeUpc, normalizeModel, computeFlags, badgeText, parseThreshold, collectGroups, TtlCache,
+  normalizeUpc, normalizeModel, computeFlags, byStableId, badgeText, parseThreshold, collectGroups, TtlCache,
   type GroupEntry,
 } from './crossGroup.ts';
 
@@ -147,4 +147,19 @@ test('collectGroups counts per-deal failures in skipped but keeps the entries', 
   ]);
   assert.equal(r.entries.length, 1);
   assert.deepEqual(r.skipped, [{ group: 'bfmr', reason: '3 deal(s) could not be read' }]);
+});
+
+test('equal payouts: the pick and the flag do not depend on load order', () => {
+  const a = e({ group: 'bfmr', id: 's1', payout: 50, upcs: ['194253397601'] });
+  const x = e({ group: 'bg', id: 'k2', payout: 80, upcs: ['194253397601'] });
+  const y = e({ group: 'bg', id: 'k1', payout: 80, upcs: ['194253397601'] });
+  const one = computeFlags([a, x, y]);
+  const two = computeFlags([y, a, x]);
+  assert.equal(one['bfmr:s1'].id, 'k1');
+  assert.deepEqual(one, two);
+});
+
+test('byStableId orders by group then id', () => {
+  const list = [e({ group: 'bg', id: 'b', payout: 1 }), e({ group: 'bfmr', id: 'z', payout: 1 }), e({ group: 'bg', id: 'a', payout: 1 })];
+  assert.deepEqual(list.sort(byStableId).map(x => `${x.group}:${x.id}`), ['bfmr:z', 'bg:a', 'bg:b']);
 });

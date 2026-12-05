@@ -57,3 +57,23 @@ test('a bfmr bundle deal is never indexed by its component upcs', () => {
   assert.equal(bfmrEntryFor(deal, { is_bundle: true, items: [{ upc: ['194253397601'] }] }), null);
   assert.deepEqual(bfmrEntryFor(deal, { is_bundle: false, items: [{ upc: ['194253397601'] }] })?.upcs, ['194253397601']);
 });
+
+test('bg entry reads the UPC from item_payouts on the deal list (tiered-payout deals)', () => {
+  const e = bgEntry({
+    key: 'k', title: 't', price: '99.00', commission: '1.00',
+    item_payouts: [{ key: 'i1', upc: '990000000011', payout_tiers: [{ label: 'Base', total: '100.00' }] }],
+  });
+  assert.deepEqual(e?.upcs, ['990000000011']);
+  assert.equal(e?.payout, 100);
+});
+
+test('bg entry with empty item_payouts has no upc and does not throw', () => {
+  const e = bgEntry({ key: 'k', title: 't', price: '10', commission: '1', item_payouts: [] });
+  assert.deepEqual(e?.upcs, []);
+});
+
+test('a bg tiered deal flags against a cheaper bfmr deal with the same upc', () => {
+  const b = bfmrEntry({ slug: 's', title: 'a', value: '90' }, [{ upc: ['990000000012'] }]);
+  const g = bgEntry({ key: 'k', title: 'a', price: '95.00', commission: '5.00', item_payouts: [{ key: 'i', upc: '990000000012' }] })!;
+  assert.equal(computeFlags([b, g])['bfmr:s'].diff, 10);
+});
