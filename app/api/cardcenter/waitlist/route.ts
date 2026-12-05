@@ -1,3 +1,4 @@
+import { dropReconciled } from '@/lib/ccReconciledDb';
 import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
@@ -228,7 +229,10 @@ export async function POST(req: NextRequest) {
   try {
     const userId = resolveExtensionUserId(req, await getSessionUserId());
     const body = await req.json().catch(() => ({})) as { dryRun?: boolean };
-    return Response.json(await runWaitlistForUser(userId, { dryRun: body.dryRun === true }));
+    const out = await runWaitlistForUser(userId, { dryRun: body.dryRun === true });
+    // The run reserves and submits cards (through the reserve / fulfill routes): payments may now match differently.
+    if (body.dryRun !== true) await dropReconciled(userId);
+    return Response.json(out);
   } catch (e) {
     reportRouteFailure('app/api/cardcenter/waitlist/route.ts', e);
     return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
