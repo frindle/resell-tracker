@@ -40,8 +40,8 @@ test('changing the business changes the entry content, so the reconciler replace
 });
 
 test('interest text', () => {
-  for (const d of ['INTEREST PAID', 'Monthly Interest Payment', 'dividend credit', 'INT PYMT 0227', 'Int Pd']) assert.ok(INTEREST_TEXT.test(d), d);
-  for (const d of ['Interesting Books', 'PAYMENT THANK YOU', 'POINTS', 'international transfer']) assert.ok(!INTEREST_TEXT.test(d), d);
+  for (const d of ['INTEREST PAID', 'Monthly Interest Payment', 'Interest Earned', 'INTEREST CREDIT', 'INT PYMT 0227', 'Int Pd', 'INT PAID']) assert.ok(INTEREST_TEXT.test(d), d);
+  for (const d of ['Interesting Books', 'PAYMENT THANK YOU', 'POINTS', 'international transfer', 'dividend credit', 'HIGH INTEREST SAVINGS', 'INTEREST', 'INTEREST SAVINGS']) assert.ok(!INTEREST_TEXT.test(d), d);
 });
 
 const t = (id: number, accountId: number, amountCents: number, description = 'Interest paid') => ({ id, accountId, amountCents, description });
@@ -73,4 +73,21 @@ test('interest accounts: asset ledger, no card link, no card last 4', () => {
   const assets = new Set([11, 12, 13, 14]);
   const got = interestAccountIds([a(1), a(2, { creditCardId: 5 }), a(3, { last4: '4242' }), a(4, { ledgerAccountId: null }), a(5, { ledgerAccountId: 99 }), a(6, { last4: '1111', ledgerAccountId: 14 })], new Set(['4242']), assets);
   assert.deepEqual([...got].sort(), [1, 6]);
+});
+
+test('auto picks: a transfer-looking row never links as interest, even when its text has an interest phrase', () => {
+  for (const d of ['ONLINE TRANSFER FROM HIGH INTEREST SAVINGS', 'XFER INTEREST PAID', 'INTEREST PAID FROM SAVINGS', 'ZELLE INTEREST PAID', 'INTEREST PAID ACCT 9876', 'ACH TRANSFER INTEREST EARNED', 'INTEREST PAID x1234'])
+    assert.deepEqual(interestAutoPicks([t(1, 1, 500000, d)], opts()), [], d);
+});
+test('auto picks: a row naming another of the user accounts (name or last 4) stays open; the row own account name does not exclude it', () => {
+  const accounts = [{ id: 1, name: 'Everyday Checking', last4: null }, { id: 2, name: 'Reserve Savings', last4: '7788' }];
+  assert.deepEqual(interestAutoPicks([t(1, 1, 2500, 'INTEREST PAID RESERVE SAVINGS')], opts({ accounts })), []);
+  assert.deepEqual(interestAutoPicks([t(1, 1, 2500, 'INTEREST PAID 7788')], opts({ accounts })), []);
+  assert.deepEqual(interestAutoPicks([t(1, 1, 2500, 'INTEREST PAID EVERYDAY CHECKING')], opts({ accounts })), [1]);
+});
+test('auto picks: ambiguous text (the word interest alone, or inside a name) stays open', () => {
+  assert.deepEqual(interestAutoPicks([t(1, 1, 2500, 'INTEREST'), t(2, 1, 2500, 'CHECKING INTEREST SAVINGS')], opts()), []);
+});
+test('auto picks: a dividend credit is not interest (Schedule B Part II) and stays open', () => {
+  assert.deepEqual(interestAutoPicks([t(1, 1, 2500, 'DIVIDEND'), t(2, 1, 2500, 'DIVIDEND PAID'), t(3, 1, 2500, 'Brokerage dividend credit')], opts()), []);
 });

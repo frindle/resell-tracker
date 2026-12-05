@@ -180,3 +180,21 @@ test('mutant: a row a user rule already linked is not re-linked as interest', as
   await svc.runMatching(u);
   assert.deepEqual((await links(r.id)).map(l => [l.kind, l.matchedBy.startsWith('rule:')]), [['personal', true]]);
 });
+
+test('transfer and double-credit probes stay open; real interest still links; dividends stay open; ambiguous text stays open', async () => {
+  const { row } = await setup('shared');
+  const checking = await extraAcct('Checking');
+  // Probe 1: a large credit from a hidden or unconnected account, no transfer suggestion in the run.
+  const big = await row('p1', 500000, 'ONLINE TRANSFER FROM HIGH INTEREST SAVINGS');
+  // Probe 2: savings interest, and the checking side of an interest-named move imported before the savings debit.
+  const earned = await row('p2', 2500, 'INTEREST PAID');
+  const checkingSide = await checking.row('p3', 2500, 'ONLINE TRANSFER FROM INTEREST SAVINGS');
+  const checkingAmbiguous = await checking.row('p4', 2500, 'HIGH INTEREST SAVINGS');
+  const div = await row('p5', 4100, 'BROKERAGE DIVIDEND');
+  await svc.runMatching(u);
+  assert.deepEqual(await kinds(earned.id), ['interest']);
+  for (const r of [big, checkingSide, checkingAmbiguous, div]) assert.ok(!(await kinds(r.id)).includes('interest'), `row ${r.id}`);
+  await books.runReconcile(u, NOW);
+  const income = (await live()).flatMap(e => e.lines).filter(l => l.account.systemKey?.startsWith('interest')).reduce((s, l) => s - l.amountCents, 0);
+  assert.equal(income, 2500);
+});

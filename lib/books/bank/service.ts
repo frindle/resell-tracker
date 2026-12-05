@@ -307,7 +307,7 @@ export async function importOfx(userId: number, bytes: Uint8Array, bankAccountId
 async function runMatchingInner(userId: number) {
   const [allTxnRows, accts, orderRows, dbOrderRows, dbChargeSums, blockedRows, personalSums, cards, chargeSums, refundSums, returnRows, cbOrders, cbLinks, rules, mappedAccts] = await Promise.all([
     prisma.bankTransaction.findMany({ where: { userId, matchStatus: { in: ['unmatched', 'suggested'] }, account: { hidden: false } } }),
-    prisma.bankAccount.findMany({ where: { userId }, select: { id: true, last4: true, creditCardId: true, ledgerAccountId: true, closedOn: true } }),
+    prisma.bankAccount.findMany({ where: { userId }, select: { id: true, name: true, last4: true, creditCardId: true, ledgerAccountId: true, closedOn: true } }),
     prisma.order.findMany({ where: { userId, cardId: { not: null }, darkbloomCategory: null, blockedAddressPattern: null } }), // cancelled ones too: they block a twin auto-accept
     prisma.order.findMany({ where: { userId, cancelled: false, cardId: { not: null }, darkbloomCategory: { not: null } } }),
     prisma.bankMatch.groupBy({ by: ['refId'], where: { userId, kind: 'darkbloom_cost', refId: { gt: 0 } }, _sum: { amountCents: true } }),
@@ -721,7 +721,7 @@ async function runMatchingInner(userId: number) {
     const prior = eligList.length ? await prisma.bankMatch.findMany({ where: { userId, matchedBy: 'user', kind: { not: 'interest' }, txn: { bankAccountId: { in: eligList }, amountCents: { gt: 0 } } }, select: { txn: { select: { bankAccountId: true, description: true } } } }) : [];
     const declined = new Set(prior.filter(p => INTEREST_TEXT.test(p.txn.description)).map(p => p.txn.bankAccountId));
     const skip = new Set<number>([...noRule, ...ruled, ...cardSideIds, ...sug.keys()]);
-    for (const id of interestAutoPicks(txns, { mappedIds: eligible, skip, declinedAccountIds: declined })) {
+    for (const id of interestAutoPicks(txns, { mappedIds: eligible, skip, declinedAccountIds: declined, accounts: accts })) {
       const t = hitTxn.get(id);
       if (!t) continue;
       try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'interest', refId: 0, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:interest'); ruled.add(id); } catch { /* stays open */ }

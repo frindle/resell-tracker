@@ -12,20 +12,40 @@ export function interestBusiness(business: string | null | undefined): InterestB
   return business === 'resell' || business === 'darkbloom' ? business : 'shared';
 }
 
-export const INTEREST_TEXT = /\b(interest|dividend|int pymt|int pd)\b/i;
+/**
+ * An interest POSTING, not the word "interest": a whole phrase at word boundaries ("INTEREST PAID", "Interest Earned", "INT PD").
+ * "Interest" alone, or inside a longer name ("HIGH INTEREST SAVINGS"), does not qualify. Dividends are not interest (Schedule B
+ * Part II, not Part I): they never qualify.
+ */
+export const INTEREST_TEXT = /\b(interest\s+(paid|earned|credit(ed)?|charge|payment|pymt|pmt)|(paid|earned|credit)\s+interest|int\s+(paid|pd|pymt|pmt|earned|credit))\b/i;
+
+/** Wording of a move between accounts: such a row is never interest, whatever else its text says. */
+export const TRANSFER_TEXT = /\b(transfers?|xfers?|trnsfr|trf|zelle|ach\s+(pull|push|credit|debit)|wire|sweep|from|to)\b|(?:\bacct|\baccount|ending|\bx+|\*+|#)\s*\d{3,}/i;
+
+/** A row names another of the user's accounts (by name or last 4): an internal move, not income. */
+export function namesOtherAccount(description: string, accountId: number, accounts: { id: number; name?: string | null; last4: string | null }[]): boolean {
+  const d = description.toLowerCase();
+  const digits = d.match(/\d{4,}/g) ?? [];
+  return accounts.some(a => a.id !== accountId && (
+    (a.last4 != null && a.last4.length >= 4 && digits.some(n => n.endsWith(a.last4!))) ||
+    (a.name != null && a.name.trim().length >= 4 && new RegExp(`\\b${a.name.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(d))));
+}
+
+/** The row's text is an interest posting and nothing about it looks like a transfer. Ambiguous text stays open. */
+export const isInterestPosting = (description: string): boolean => INTEREST_TEXT.test(description) && !TRANSFER_TEXT.test(description);
 
 export type InterestTxn = { id: number; accountId: number; amountCents: number; description: string };
 
 /**
- * Open credits that should link as interest: a credit on a mapped account whose text says interest, not already ruled, not
+ * Open credits that should link as interest: a credit on a mapped account whose text is an interest posting (never a transfer, never a dividend), not already ruled, not
  * undone (noRule), and on an account where the user has never linked an interest-text credit as something else.
  */
 export function interestAutoPicks(
   txns: InterestTxn[],
-  o: { mappedIds: Set<number>; skip: Set<number>; declinedAccountIds: Set<number> },
+  o: { mappedIds: Set<number>; skip: Set<number>; declinedAccountIds: Set<number>; accounts?: { id: number; name?: string | null; last4: string | null }[] },
 ): number[] {
   return txns
-    .filter(t => t.amountCents > 0 && o.mappedIds.has(t.accountId) && !o.skip.has(t.id) && !o.declinedAccountIds.has(t.accountId) && INTEREST_TEXT.test(t.description))
+    .filter(t => t.amountCents > 0 && o.mappedIds.has(t.accountId) && !o.skip.has(t.id) && !o.declinedAccountIds.has(t.accountId) && isInterestPosting(t.description) && !namesOtherAccount(t.description, t.accountId, o.accounts ?? []))
     .map(t => t.id);
 }
 
