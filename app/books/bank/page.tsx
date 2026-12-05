@@ -23,10 +23,14 @@ type Acct = {
   closedOn?: string | null; leftoverCents?: number | null; leftoverMessage?: string | null; postCloseRows?: number; lastPostedDate?: string | null;
   counts: Record<string, number>;
 };
-type FeedError = { code: string; msg: string; connId: string | null; accountId: string | null };
+type FeedError = {
+  code: string; msg: string; connId: string | null; accountId: string | null;
+  detail: { lastCleanBalanceDate: string | null; newestPostedDate: string | null; balanceDate: string | null; unaccountedCents: number | null; unaccountedSince: string | null } | null;
+  help: { code: string; who: string; meaning: string; action: string; since: string | null; days: number | null; link: { url: string; label: string } | null };
+};
 type Overview = {
   encryptionConfigured: boolean;
-  connection: { id: number; lastSyncAt: string | null; lastError: string | null; errors: FeedError[] } | null;
+  connection: { id: number; lastSyncAt: string | null; lastError: string | null; errors: FeedError[]; recent: { code: string; who: string; meaning: string; from: string; to: string }[] } | null;
   accounts: Acct[]; cards: { id: number; name: string; last4: string | null; closedOn?: string | null }[]; ledger: { id: number; code: string; name: string; closedOn?: string | null }[];
 };
 type PayoutRow = { orderId: number; orderNumber: string | null; platform: string; item: string | null; buyer: string | null; paidDay: string; openCents: number; preFeed?: boolean };
@@ -194,9 +198,25 @@ export default function BankPage() {
         {c?.lastError && <div className="text-sm text-red-400">Last sync failed: {c.lastError}</div>}
         {c && c.errors.length > 0 && (
           <div className="text-sm text-amber-300 border border-amber-700 rounded-md p-3 space-y-1">
-            <div className="font-medium">SimpleFIN reported problems (a bank may need you to sign in again at the bridge):</div>
-            {c.errors.map((e, i) => <div key={i}><code className="text-xs">{e.code}</code> {e.msg}</div>)}
+            <div className="font-medium">SimpleFIN reported problems:</div>
+            {c.errors.map((e, i) => (
+              <div key={i} className="space-y-0.5">
+                <div><span className="font-medium">{e.help.who}</span>: {e.help.meaning}{e.help.since && <span className="text-amber-200/70"> Since {e.help.since} ({e.help.days} day{e.help.days === 1 ? '' : 's'}).</span>}</div>
+                <div>{e.help.action}{e.help.link && <> <a href={e.help.link.url} target="_blank" rel="noopener noreferrer" className="inline-block ml-1 border border-amber-600 text-amber-200 px-2 py-0.5 rounded-md">{e.help.link.label}</a></>}</div>
+                {e.detail && <div className="text-xs text-amber-200/70">
+                  Last clean balance {e.detail.lastCleanBalanceDate ?? 'unknown'}; newest transaction held {e.detail.newestPostedDate ?? 'none'}; balance as of {e.detail.balanceDate ?? 'unknown'}.
+                  {e.detail.unaccountedCents != null && <> About {money(Math.abs(e.detail.unaccountedCents))} unaccounted for since {e.detail.unaccountedSince}.</>}
+                </div>}
+                <div className="text-xs text-gray-500"><code>{e.code}</code> {e.msg}</div>
+              </div>
+            ))}
           </div>
+        )}
+        {c && c.recent.length > 0 && (
+          <details className="text-xs text-gray-400">
+            <summary className="cursor-pointer">Recent problems (30 days)</summary>
+            <ul className="mt-1 space-y-0.5">{c.recent.map((r, i) => <li key={i}>{r.who}: {r.meaning} {r.from} → {r.to} <code className="text-gray-500">{r.code}</code></li>)}</ul>
+          </details>
         )}
       </div>
 

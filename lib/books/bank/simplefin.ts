@@ -125,7 +125,8 @@ export function normalizeAccountSet(body: unknown): { accounts: BankAcctIn[]; er
   if (Array.isArray(b.errlist)) {
     for (const e of b.errlist as Record<string, unknown>[]) {
       const msg = String(e?.msg ?? '');
-      errors.push({ code: String(e?.code ?? 'gen'), msg, connId: e?.conn_id != null ? String(e.conn_id) : null, accountId: e?.account_id != null ? String(e.account_id) : null });
+      const connId = e?.conn_id != null ? String(e.conn_id) : null;
+      errors.push({ code: String(e?.code ?? 'gen'), msg, connId, accountId: e?.account_id != null ? String(e.account_id) : null, connName: connId ? (orgByConn.get(connId) || null) : null });
       seenMsg.add(msg);
     }
   }
