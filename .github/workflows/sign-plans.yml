@@ -38,7 +38,7 @@ jobs:
   refuse:
     name: Refuse outside main
     if: github.ref != 'refs/heads/main'
-    runs-on: [self-hosted, unraid]
+    runs-on: ubuntu-latest
     steps:
       - name: Plans are signed from main only
         run: |
@@ -49,7 +49,7 @@ jobs:
     name: Sign plans
     if: github.ref == 'refs/heads/main'
     environment: plans-signing
-    runs-on: [self-hosted, unraid]
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:

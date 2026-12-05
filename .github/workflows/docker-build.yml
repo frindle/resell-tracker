@@ -27,7 +27,7 @@ jobs:
   build:
     name: Build all-in-one image
     # The owner's own CI runner: a throwaway VM per job (fork pull requests are refused inside the VM).
-    runs-on: [self-hosted, unraid]
+    runs-on: ${{ vars.CI_HOSTED != 'true' && fromJSON('["self-hosted","unraid"]') || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
