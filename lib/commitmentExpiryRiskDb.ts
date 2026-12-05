@@ -2,7 +2,7 @@ import { prisma, getSetting } from './db';
 import {
   commitmentRisks, parseRiskWindow, BG_OPEN, BIGSKY_OPEN, BFMR_DONE, RISK_WINDOW_SETTING, type CommitmentRisk,
 } from './commitmentExpiryRisk.ts';
-import { buildRiskInputs, trackingKeys } from './commitmentExpiryRiskRows.ts';
+import { buildRiskInputs, bfmrDeadlineWarning, trackingKeys } from './commitmentExpiryRiskRows.ts';
 
 const DAY_MS = 86_400_000;
 
@@ -30,7 +30,7 @@ export async function loadCommitmentRisks(userId: number, now: Date = new Date()
       select: { id: true, itemName: true, status: true, commitmentAmount: true, fulfilled: true, fulfillments: true, creationDate: true, dealCreated: true, dealExpiration: true, orderLinks: { select: { id: true, quantity: true, order: { select: orderSelect } } } },
     }),
     prisma.bfmrReservation.findMany({
-      where: { userId, status: { notIn: [...BFMR_DONE] }, raw: { contains: 'deadline' } },
+      where: { userId, status: { notIn: [...BFMR_DONE] } },
       select: {
         id: true, itemName: true, dealTitle: true, status: true, qty: true, trackingNumber: true, bfmrOrderId: true, raw: true,
         orderLinks: { select: { id: true, quantity: true, order: { select: orderSelect } } },
@@ -38,6 +38,9 @@ export async function loadCommitmentRisks(userId: number, now: Date = new Date()
       },
     }),
   ]);
+  // The deadline key names are unconfirmed: say so once per run (a count only) when open reservations show neither.
+  const warn = bfmrDeadlineWarning(bfmr);
+  if (warn) console.warn(warn);
   // Orders a BigSky scan may have filled (as app/api/bigsky/commitments/route.ts: placed from 60 days before the oldest commitment).
   const starts = sky.map(r => (r.creationDate ?? r.dealCreated)?.getTime()).filter((t): t is number => t != null);
   const since = starts.length ? new Date(Math.min(...starts) - 60 * DAY_MS) : null;

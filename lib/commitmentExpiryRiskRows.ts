@@ -59,6 +59,16 @@ function bfmrDeadlines(raw: string | null): { tracking: Date | null; order: Date
   } catch { return { tracking: null, order: null }; }
 }
 
+/**
+ * The key names tracking_deadline / order_deadline are unconfirmed in the repo, so when open reservations exist but none
+ * carries either, return one log line (a count only) so the silence is visible; otherwise null.
+ */
+export function bfmrDeadlineWarning(rows: readonly { raw: string | null }[]): string | null {
+  if (rows.length === 0) return null;
+  const none = rows.filter(r => { const d = bfmrDeadlines(r.raw); return !d.tracking && !d.order; }).length;
+  return none === rows.length ? `[commitment-risk] ${none} open BFMR reservations have no tracking_deadline or order_deadline in raw` : null;
+}
+
 export type BgRow = { id: number; dealTitle: string; status: string; count: number; fulfilled: number; expiryDay: Date | null; orderLinks: RowLink[] };
 export type SkyRow = { id: number; itemName: string; status: string; commitmentAmount: number; fulfilled: number; fulfillments: string | null; dealExpiration: Date | null; orderLinks: RowLink[] };
 export type BfmrRow = {

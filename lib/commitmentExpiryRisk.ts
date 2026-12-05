@@ -94,6 +94,9 @@ export const BFMR_DONE = new Set([
   'paid', 'payment_sent', 'complete', 'completed', 'processed', 'pkg received', 'pkg_received', 'received',
 ]);
 
+/** BFMR statuses that mean the units are already bought (the open ones; the rest are in BFMR_DONE). */
+export const BFMR_ORDERED = new Set(['purchased', 'shipped', 'processed', 'pkg_received']);
+
 export function isOpenStatus(group: RiskGroup, status: string): boolean {
   if (group === 'buyinggroup') return BG_OPEN.has(upper(status));
   if (group === 'bigsky') return BIGSKY_OPEN.has(upper(status));
@@ -195,7 +198,8 @@ export function bfmrRiskInput(r: BfmrRiskRow): RiskInput | null {
   const remaining = r.qty - Math.max(0, r.submittedQty ?? 0);
   if (r.trackingSubmitted || remaining <= 0) return null;
   const base = { group: 'bfmr' as const, id: r.id, label: r.label, status: r.status, committed: remaining, fulfilled: 0 };
-  const ordered = lower(r.status) === 'purchased' || !!r.bfmrOrderId?.trim();
+  // `shipped`/`processed`/`pkg_received` mean the buyer already sent it on (processed and pkg_received are already done above).
+  const ordered = BFMR_ORDERED.has(lower(r.status)) || !!r.bfmrOrderId?.trim();
   if (r.linked.length === 0 && ordered) {
     return r.trackingDeadline ? { ...base, deadline: r.trackingDeadline, deadlineKind: 'tracking', linked: [], trackedCounts: false, ordered: true } : null;
   }

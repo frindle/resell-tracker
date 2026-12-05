@@ -51,3 +51,14 @@ test('nothing to report sends nothing', async () => {
   await runDeadlineCheckWith(deps);
   assert.equal(sent.length, 0);
 });
+
+test('one user whose risk load throws does not drop the later users risk lines', async () => {
+  const { deps, sent } = harness({
+    loadUserIds: async () => [1, 2],
+    loadRisks: async (id) => { if (id === 1) throw new TypeError('boom'); return [risk(2, 'Second User Thing')]; },
+  });
+  const orig = console.error; console.error = () => {};
+  try { await runDeadlineCheckWith(deps); } finally { console.error = orig; }
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].message, /Second User Thing/);
+});

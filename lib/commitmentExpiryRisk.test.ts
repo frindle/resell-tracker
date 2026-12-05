@@ -278,3 +278,9 @@ test('window of 0 days flags only items due today, nothing past', () => {
   assert.equal(commitmentRisk(bg({ deadline: day('2026-12-05') }), NOW, 0), null);
   assert.equal(commitmentRisk(bg({ deadline: day('2026-12-03') }), NOW, 0), null);
 });
+
+test('BFMR: a shipped reservation with no tracking and no order id is not "not ordered yet"', () => {
+  const r = commitmentRisk(bfmr({ status: 'shipped' })!, NOW)!;
+  assert.notEqual(r.cause, 'not_ordered');
+  assert.equal(r.deadlineKind, 'tracking');
+});

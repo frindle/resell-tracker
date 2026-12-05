@@ -56,13 +56,19 @@ export async function runDeadlineCheckWith(deps: DeadlineDeps): Promise<void> {
   });
   // Open commitments and reservations that will miss their group deadline, per user.
   const riskByUser = new Map<number | null, CommitmentRisk[]>();
+  let riskUserIds: number[] = [];
   try {
-    for (const id of await deps.loadUserIds()) {
-      const risks = await deps.loadRisks(id, new Date(now));
-      if (risks.length) riskByUser.set(id, risks);
-    }
+    riskUserIds = await deps.loadUserIds();
   } catch (e) {
     console.error('[deadline-reminder] commitment risk query failed:', e);
+  }
+  for (const id of riskUserIds) {
+    try {
+      const risks = await deps.loadRisks(id, new Date(now));
+      if (risks.length) riskByUser.set(id, risks);
+    } catch (e) {
+      console.error('[deadline-reminder] commitment risk query failed:', e instanceof Error ? e.constructor.name : typeof e);
+    }
   }
   if (actionable.length === 0 && staleReturns.length === 0 && riskByUser.size === 0) return;
 

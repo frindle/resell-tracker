@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRiskInputs, linkedOf, scanFilledOrderIds, trackingKeys, type RowLink, type RowOrder, type BfmrRow } from './commitmentExpiryRiskRows.ts';
+import { bfmrDeadlineWarning, buildRiskInputs, linkedOf, scanFilledOrderIds, trackingKeys, type RowLink, type RowOrder, type BfmrRow } from './commitmentExpiryRiskRows.ts';
 import { commitmentRisks } from './commitmentExpiryRisk.ts';
 
 // Made-up data only.
@@ -59,4 +59,11 @@ test('BFMR: qty 3 with one submitted shipment of 1 flags 2 units', () => {
   assert.equal(r[0].unitsNeeded, 2);
   assert.equal(commitmentRisks(buildRiskInputs({ bg: [], sky: [], bfmr: [bfmrRow({ submittedShipments: [{ qty: 3 }] })] }, [], new Set()), NOW).length, 0);
   assert.equal(commitmentRisks(buildRiskInputs({ bg: [], sky: [], bfmr: [bfmrRow({ trackingNumber: 'ROW1' })] }, [], new Set()), NOW).length, 0);
+});
+
+test('BFMR: open reservations with neither deadline key give one count-only warning', () => {
+  const none = bfmrRow({ raw: JSON.stringify({ other: 1 }) });
+  assert.equal(bfmrDeadlineWarning([none, bfmrRow({ raw: null })]), '[commitment-risk] 2 open BFMR reservations have no tracking_deadline or order_deadline in raw');
+  assert.equal(bfmrDeadlineWarning([none, bfmrRow()]), null);
+  assert.equal(bfmrDeadlineWarning([]), null);
 });
