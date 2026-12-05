@@ -66,6 +66,8 @@ async function reservationPaid(scope: { userId: number } | { orderIds: number[] 
     }
     for (const [o, c] of lockedCents) out.lockedCents.set(o, c);
     for (const r of rs) {
+      // A reservation with no amount_paid is no known payment (an email may name it), so it must not split an order into two.
+      if (!(r.amountPaid != null && r.amountPaid > 0)) { for (const l of r.links) out.orderIds.add(l.orderId); continue; }
       const unit = bfmrBoxKey(r) ?? `res:${r.id}`;
       for (const l of r.links) { out.orderIds.add(l.orderId); (out.units.get(l.orderId) ?? out.units.set(l.orderId, new Set()).get(l.orderId)!).add(unit); }
     }

@@ -406,3 +406,79 @@ test('the result does not depend on the order of sync and email', async () => {
     assert.equal(got.reduce((a, c) => a + c, 0), 411800, `${label}: the total stays 4118.00`);
   }
 });
+
+// ---- order scope must give what the full sync gives ----
+
+type W = Awaited<ReturnType<typeof world>>;
+const snap = async (ids: number[]) => new Map(await Promise.all(ids.map(async id => [id, await get(id)] as const)));
+async function restore(before: Map<number, Awaited<ReturnType<typeof get>>>) {
+  for (const [id, g] of before) await prisma.order.update({ where: { id }, data: { salePrice: g.salePrice, bgPaidAmount: g.bgPaidAmount } });
+}
+/** The price of each order after a full sync, and after a run scoped to that order alone (each from the same start). */
+async function bothScopes(w: W, ids: number[]) {
+  const before = await snap(ids);
+  await applyBfmrRecordPrices({ userId: w.userId });
+  const full = new Map([...await snap(ids)].map(([id, g]) => [id, g.salePrice] as const));
+  const scoped = new Map<number, number | null>();
+  for (const id of ids) {
+    await restore(before);
+    await applyBfmrRecordPrices({ orderIds: [id] });
+    scoped.set(id, (await get(id)).salePrice);
+  }
+  await restore(before);
+  return { full, scoped };
+}
+
+test('saving one order gives the price the sync gives, even with a sibling order in two packages', async () => {
+  const w = await world('s1');
+  const a = await w.paid(600), b = await w.paid(900);
+  // Package P holds A (600) and B's first 400 and was paid 1020; B's other 500 is package Q, paid 510.
+  await paidRes(w, a.id, { amountPaid: 1020, totalPayout: 600, weight: 600, day: NOW_DAY, box: '1ZBOX-S1-P' });
+  await paidRes(w, b.id, { amountPaid: 1020, totalPayout: 400, weight: 400, day: NOW_DAY, box: '1ZBOX-S1-P' });
+  await paidRes(w, b.id, { amountPaid: 510, totalPayout: 500, weight: 500, day: NOW_DAY, box: '1ZBOX-S1-Q' });
+  const { full, scoped } = await bothScopes(w, [a.id, b.id]);
+  assert.deepEqual([full.get(a.id), full.get(b.id)], [612, 918], 'the sync raises both');
+  assert.deepEqual([scoped.get(a.id), scoped.get(b.id)], [612, 918], 'an order saved alone ends at the same price');
+});
+
+// A small seeded generator, so a failing layout can be replayed from its number.
+function rng(seed: number) { let s = seed >>> 0 || 1; return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32; }
+
+test('over generated layouts (multi-package siblings, shared boxes, missing amounts) an order saved alone equals the sync', async () => {
+  for (let seed = 1; seed <= 40; seed++) {
+    const r = rng(seed), pick = (n: number) => Math.floor(r() * n);
+    const w = await world(`g${seed}`);
+    const nOrders = 2 + pick(4), nBoxes = 1 + pick(4);
+    // Each order has 1-3 reservations, each in one of the boxes; a box's payment is its items' total plus 0-3 percent.
+    const items: { order: number; box: number; payout: number }[] = [];
+    for (let o = 0; o < nOrders; o++) for (let k = 0, m = 1 + pick(3); k < m; k++) items.push({ order: o, box: pick(nBoxes), payout: 50 + pick(500) });
+    const orders = [] as { id: number }[];
+    for (let o = 0; o < nOrders; o++) orders.push(await w.paid(items.filter(i => i.order === o).reduce((a, i) => a + i.payout, 0)));
+    const boxPaid = Array.from({ length: nBoxes }, (_, b) => {
+      const total = items.filter(i => i.box === b).reduce((a, i) => a + i.payout, 0);
+      return Math.round(total * (100 + pick(4))) / 100;
+    });
+    for (const i of items) {
+      await paidRes(w, orders[i.order].id, { amountPaid: pick(8) === 0 ? null : boxPaid[i.box], totalPayout: i.payout, weight: i.payout, day: NOW_DAY, box: `1ZBOX-G${seed}-${i.box}` });
+    }
+    const ids = orders.map(o => o.id);
+    const { full, scoped } = await bothScopes(w, ids);
+    assert.deepEqual([...scoped], [...full], `layout ${seed}: order scope equals the sync`);
+  }
+});
+
+test('an email raises an order whose reservations have no amount_paid, one reservation or two', async () => {
+  const w = await world('e1');
+  const one = await w.paid(1000), two = await w.paid(1000), mixed = await w.paid(1000);
+  await paidRes(w, one.id, { amountPaid: null, totalPayout: 1000, box: '1ZBOX-E1-1' });
+  await paidRes(w, two.id, { amountPaid: null, totalPayout: 500, box: '1ZBOX-E1-2' });
+  await paidRes(w, two.id, { amountPaid: null, totalPayout: 500, box: '1ZBOX-E1-2' });
+  // One reservation with an amount_paid and one without: the other has no amount, so it is no second payment.
+  // Main (email only, no reservations read) raised an emailed order whatever its reservations said, so this must raise too.
+  await paidRes(w, mixed.id, { amountPaid: 500, totalPayout: 500, box: '1ZBOX-E1-3' });
+  await paidRes(w, mixed.id, { amountPaid: null, totalPayout: 500, box: '1ZBOX-E1-4' });
+  await w.pay('PAYE1', [[one.id, 100730], [two.id, 100730], [mixed.id, 100730]]);
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 3);
+  for (const o of [one, two, mixed]) assert.equal((await get(o.id)).salePrice, 1007.3);
+  assert.equal(await applyBfmrRecordPrices({ orderIds: [one.id, two.id, mixed.id] }), 0, 'a second run changes nothing');
+});
