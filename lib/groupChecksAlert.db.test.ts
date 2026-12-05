@@ -82,7 +82,7 @@ test('the digest bank-audit count leaves the group checks out; the page still li
 // ---- findings that go away are forgotten, so a recurrence is new ----
 const bgStamp = (d: Date) => `${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}-${d.getUTCFullYear()}, 12:00:00`;
 
-test('a not-sent finding that goes away is forgotten: the next order not sent on the commitment pushes once and shows on the page, even after the first was dismissed', async () => {
+test('one push per commitment: a not-sent finding that goes away because the order was submitted keeps its entries, so the next order not sent does not push again; the entries go when the commitment closes', async () => {
   const userId = (await prisma.user.create({ data: { name: 'recur' } })).id;
   await upsertSetting(userId, 'pushover_user_key', 'u-test');
   await upsertSetting(userId, 'pushover_app_token', 't-test');
@@ -101,14 +101,22 @@ test('a not-sent finding that goes away is forgotten: the next order not sent on
   // A is submitted: the finding goes away; the run forgets it.
   await prisma.order.update({ where: { id: a.id }, data: { trackingSubmittedToBg: true } });
   assert.equal(await alertGroupChecks(userId, 'none'), 0);
-  assert.equal(await prisma.bankAuditDismissal.count({ where: { userId } }), 0);
-  // B is linked and not sent: the same numbers as A had.
+  // The commitment is still open and asks for tracking: the finding going quiet is progress, not a resolution. Entries stay.
+  assert.equal(await prisma.bankAuditDismissal.count({ where: { userId } }), 1, 'dismissal kept while the commitment is open');
+  // B is linked and not sent: the same problem on the same commitment, already told and reviewed.
   await prisma.orderCommitmentLink.create({ data: { orderId: b.id, commitmentId: cmt.id, quantity: 1 } });
+  assert.equal(await alertGroupChecks(userId, 'none'), 0);
+  assert.equal(pushes.length, 1, 'exactly one push for the commitment');
+  assert.equal(await alertGroupChecks(userId, 'none'), 0);
+  assert.equal(pushes.length, 1);
+  // Worse still pushes: a second order not sent while the first is not submitted either.
+  await prisma.order.update({ where: { id: a.id }, data: { trackingSubmittedToBg: false } });
   assert.equal(await alertGroupChecks(userId, 'none'), 1);
   assert.equal(pushes.length, 2);
-  assert.ok((await openFindings(userId)).findings.some(x => x.code === 'tracking_link'), 'B shows on the page after A was dismissed');
-  assert.equal(await alertGroupChecks(userId, 'none'), 0);
-  assert.equal(pushes.length, 2);
+  // The commitment closes: the entries are forgotten.
+  await prisma.buyingGroupCommitment.update({ where: { id: cmt.id }, data: { status: 'EXPIRED' } });
+  await alertGroupChecks(userId, 'none'); // an expired, unfulfilled commitment may raise its own different finding
+  assert.equal(await prisma.bankAuditDismissal.count({ where: { userId } }), 0, 'forgotten once the commitment is closed');
 });
 
 test('a partial bfmr run forgets paid entries only for orders in its item set; a none run never touches them', async () => {

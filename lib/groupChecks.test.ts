@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyDismissals } from './books/bank/audit.ts';
 import {
-  paidFindings, receivedFindings, commitmentFindings, trackingFindings, statusFindings, groupFindings, planGroupPush, mergeTold, forgettable, toldKey, rejectedCount, parseBgStamp,
+  paidFindings, receivedFindings, commitmentFindings, trackingFindings, statusFindings, groupFindings, planGroupPush, mergeTold, forgettable, toldKey, trackingHeld, rejectedCount, parseBgStamp,
   type CheckOrder, type CheckBfmr, type CheckCommitment, type GroupChecksInput,
 } from './groupChecks.ts';
 
@@ -307,4 +307,12 @@ test('forgettable: only group-check keys, absent from the run, in its scope', ()
   assert.deepEqual(forgettable(known, present, { paidScope: 'bfmr', trackerOrderIds: new Set([5, 6]), told: new Set() }), [k('tracking_link', 'c1')], 'a paid mismatch this run never told is not its to forget');
   assert.equal(toldKey('a:b@w2:1:x=1'), 'a:b');
   assert.equal(toldKey('legacy'), null);
+});
+test('trackingHeld: an open commitment that needs tracking stays armed even when its finding is quiet; a closed, fulfilled or linked one does not', () => {
+  const held = (c: Partial<CheckCommitment>) => trackingHeld(input({ commitments: [cm(1, { status: 'ACTIVE', fulfilled: 0, raw: trk(), ...c })] })).size;
+  assert.equal(held({}), 1);
+  assert.equal(held({ status: 'EXPIRED' }), 0);
+  assert.equal(held({ fulfilled: 4 }), 0);
+  assert.equal(held({ raw: trk({ tracking_link_state: 'LINKED' }) }), 0);
+  assert.equal(held({ raw: { tracking_linked_required: false } }), 0);
 });

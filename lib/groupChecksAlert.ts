@@ -1,7 +1,7 @@
 import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { sendPushover } from '@/lib/pushover';
 import { withKeyedLock } from '@/lib/keyedLock';
-import { loadGroupFindings, type PaidScope } from '@/lib/books/bank/groupChecksLoad';
+import { loadGroupRun, type PaidScope } from '@/lib/books/bank/groupChecksLoad';
 import { dismissedMap } from '@/lib/books/bank/auditLoad';
 import { applyDismissals } from '@/lib/books/bank/audit';
 import { planGroupPush, mergeTold, forgettable, toldKey } from '@/lib/groupChecks';
@@ -26,12 +26,15 @@ export function alertGroupChecks(userId: number, paidScope: PaidScope = 'none', 
 async function alertNow(userId: number, paidScope: PaidScope, trackerOrderIds?: ReadonlySet<number>): Promise<number> {
   try {
     const dismissed = await dismissedMap(userId);
-    const all = await loadGroupFindings(userId, new Date(), paidScope, trackerOrderIds);
+    const run = await loadGroupRun(userId, new Date(), paidScope, trackerOrderIds);
+    const all = run.findings;
     let told: string[] = [];
     try { const v = JSON.parse((await getSetting(userId, TOLD_KEY))?.value ?? '[]'); if (Array.isArray(v)) told = v.filter((x): x is string => typeof x === 'string'); } catch { /* none yet */ }
-    // A finding this run judged and found absent is forgotten (told and dismissed), so a later recurrence is new: pushed once, shown on the page.
+    // A finding this run judged and found absent is forgotten (told and dismissed), so a later recurrence is new: pushed once, shown on the page. A tracking finding on a commitment still open is only quiet (progress), not gone: its entries stay (run.held).
     const toldKeys = new Set(told.map(toldKey).filter((k): k is string => k != null));
-    const drop = new Set(forgettable([...toldKeys, ...dismissed.keys()], new Set(all.map(f => f.key)), { paidScope, trackerOrderIds, told: toldKeys }));
+    const drop = new Set(forgettable([...toldKeys, ...dismissed.keys()], new Set([...all.map(f => f.key), ...run.held]),
+      // A paid check that errored judged nothing: its empty result must not forget a paid entry.
+      { paidScope: run.paidFailed ? 'none' : paidScope, trackerOrderIds, told: toldKeys }));
     let changed = false;
     if (drop.size) {
       const keep = told.filter(e => !drop.has(toldKey(e) ?? ''));

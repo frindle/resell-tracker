@@ -39,6 +39,8 @@ export type GroupChecksInput = {
   bfmr: CheckBfmr[];
   commitments: CheckCommitment[];
   paid: PaidMismatch[];
+  /** The paid check errored while loading: `paid` is empty because nothing was judged, not because nothing is wrong. */
+  paidFailed?: boolean;
   now: Date;
 };
 
@@ -50,6 +52,8 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 const DISMISS = (key: string): AuditAction => ({ label: 'Mark reviewed', dismiss: true, steps: [{ method: 'POST', url: '/api/books/bank/audit/dismiss', body: { key } }] });
 
+const keyOf = (code: string, ref: string) => `${GROUP_KIND}:${code}:${ref}`;
+
 /**
  * One rule for every code. The key names the check and what it is about (code + ref), never the orders, which change as they get
  * paid. The fingerprint is `w2:<severity rank>:<name>=<n>,...`: each `worse` component is a per-code number that only rises when
@@ -59,7 +63,7 @@ const DISMISS = (key: string): AuditAction => ({ label: 'Mark reviewed', dismiss
  */
 function make(code: string, ref: string, severity: Severity, orderIds: number[], reason: string, worse: Record<string, number>): Finding {
   const ids = [...new Set(orderIds)].sort((a, b) => a - b);
-  const key = `${GROUP_KIND}:${code}:${ref}`;
+  const key = keyOf(code, ref);
   const parts = Object.keys(worse).sort().map(k => `${k}=${Math.max(0, Math.round(worse[k]))}`).join(',');
   return {
     kind: GROUP_KIND, code, severity, key,
@@ -213,6 +217,23 @@ export function trackingFindings(input: GroupChecksInput): Finding[] {
       { notSent: notSent.length, passed: msLeft != null && msLeft < 0 ? 1 : 0 }));
   }
   return out;
+}
+
+/**
+ * The tracking_link keys that stay armed: a commitment that is open, needs tracking linked and is not done. While it is, a finding
+ * that goes away (the order got submitted) is progress, not a resolution, so its told and dismissed entries are kept: the next order
+ * not sent on the same commitment is the same problem and does not push again. They are forgotten only once the commitment itself is
+ * closed, fulfilled, linked or no longer asks for tracking.
+ */
+export function trackingHeld(input: GroupChecksInput): Set<string> {
+  const held = new Set<string>();
+  for (const c of input.commitments) {
+    if (c.raw?.tracking_linked_required !== true) continue;
+    if (!OPEN_STATUSES.has(c.status.toUpperCase()) || c.fulfilled >= c.count) continue;
+    if (LINK_DONE.test(String(c.raw.tracking_link_state ?? '').toUpperCase())) continue;
+    held.add(keyOf('tracking_link', `c${c.id}`));
+  }
+  return held;
 }
 
 // ---- 5. BFMR says cancelled / returned / set aside, the order does not ----

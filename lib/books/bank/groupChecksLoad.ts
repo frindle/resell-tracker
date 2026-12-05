@@ -2,7 +2,7 @@
 // Reads only. Never calls a group.
 import { prisma } from '../../db';
 import { todayLA } from '../service.ts';
-import { groupFindings, type CheckOrder, type GroupChecksInput } from '../../groupChecks.ts';
+import { groupFindings, trackingHeld, type CheckOrder, type GroupChecksInput } from '../../groupChecks.ts';
 import type { Finding } from './audit.ts';
 import { loadPayoutOrders, loadGroupPayments } from './payoutOrders.ts';
 import { paidMismatches } from './paidCheck.ts';
@@ -40,6 +40,7 @@ export async function loadGroupChecksInput(userId: number, now = new Date(), pai
   }));
   // The paid check covers any order a group payment names, not only linked ones; a failure there leaves the rest of the checks.
   let paid: GroupChecksInput['paid'] = [];
+  let paidFailed = false;
   try {
     // 'bfmr' judges only the orders whose tracker row was in the run's own items: a run that saw part of the list has not marked the rest paid.
     if (paidScope === 'all' || (paidScope === 'bfmr' && trackerOrderIds && trackerOrderIds.size > 0)) {
@@ -48,9 +49,9 @@ export async function loadGroupChecksInput(userId: number, now = new Date(), pai
       paid = paidMismatches(payments, all, todayLA());
       if (paidScope === 'bfmr') paid = paid.filter(m => trackerOrderIds!.has(m.orderId));
     }
-  } catch (e) { console.warn('[group-checks] paid check failed:', String(e).slice(0, 160)); }
+  } catch (e) { paidFailed = true; paid = []; console.warn('[group-checks] paid check failed:', String(e).slice(0, 160)); }
   return {
-    orders, paid, now,
+    orders, paid, paidFailed, now,
     bfmr: bfmr.map(r => ({ id: r.id, status: r.status, qty: r.qty, raw: parse(r.raw), submittedQty: r.submittedShipments.reduce((n, s) => n + s.qty, 0), links: r.orderLinks })),
     commitments: commitments.map(c => ({ id: c.id, commitmentId: c.commitmentId, dealTitle: c.dealTitle, count: c.count, fulfilled: c.fulfilled, status: c.status, expiryDay: c.expiryDay, raw: parse(c.raw), links: c.orderLinks })),
   };
@@ -59,4 +60,10 @@ export async function loadGroupChecksInput(userId: number, now = new Date(), pai
 /** The group cross-check findings for a user. */
 export async function loadGroupFindings(userId: number, now = new Date(), paidScope: PaidScope = 'all', trackerOrderIds?: ReadonlySet<number>): Promise<Finding[]> {
   return groupFindings(await loadGroupChecksInput(userId, now, paidScope, trackerOrderIds));
+}
+
+/** What an alert run needs: the findings, the keys that stay armed though quiet, and whether the paid check errored. */
+export async function loadGroupRun(userId: number, now = new Date(), paidScope: PaidScope = 'all', trackerOrderIds?: ReadonlySet<number>): Promise<{ findings: Finding[]; held: Set<string>; paidFailed: boolean }> {
+  const input = await loadGroupChecksInput(userId, now, paidScope, trackerOrderIds);
+  return { findings: groupFindings(input), held: trackingHeld(input), paidFailed: input.paidFailed === true };
 }

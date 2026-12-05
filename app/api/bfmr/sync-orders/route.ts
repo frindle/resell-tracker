@@ -306,7 +306,8 @@ export async function POST(req: NextRequest) {
       Date.now() - receivedAt.getTime() > 14 * 24 * 60 * 60 * 1000 &&
       !isPaid;
 
-    // Only a tracker row that carries an order number and matched an order: a row matched by tracking alone is not marked paid by this run.
+    // Only a tracker row that carries an order number and matched an order. A tracking-only row can still mark the order paid, so
+    // leaving it out can only miss a push, never cause a false one.
     if (group.some(i => i.order_id)) trackerOrderIds.add(order.id);
     if (order.lost) continue;
 
