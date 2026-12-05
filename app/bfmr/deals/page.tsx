@@ -322,7 +322,7 @@ export default function DealsPage() {
   const [ratesRefreshing, setRatesRefreshing] = useState(false);
   const [ignoredPortals, setIgnoredPortals] = useState<string[]>([]);
   const [hideCashback, setHideCashback] = useHideCashback();
-  const cross = useCrossGroup();
+  const cross = useCrossGroup('bfmr');
   // ?focus=<slug> (from a cross-group badge on the other page) shows just that deal
   const [focus, setFocus] = useState<string | null>(null);
   useEffect(() => { setFocus(new URLSearchParams(window.location.search).get('focus')); }, []);

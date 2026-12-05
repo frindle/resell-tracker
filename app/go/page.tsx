@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { cleanUrl, hostOf, httpHref, isHttpUrl } from '@/lib/linkClean';
 import { ageLabel, isRateStale, rateAgeDays } from '@/lib/portalRefresh';
-import { clickUrlBody, latestRatesAt, merchantForHost, srcDealLabel, portalOptions, type PortalOption, type PortalRateRow } from '@/lib/portalPicker';
+import { clickUrlBody, merchantForHost, srcDealLabel, portalOptions, type PortalOption, type PortalRateRow } from '@/lib/portalPicker';
 
 type Params = { url: string; src: string; merchant: string; category: string; value: number | null };
 
@@ -61,11 +61,11 @@ export default function GoPage() {
     [rates, merchant, p, ignored],
   );
 
-  // When this merchant's rates were last read (not when a link was saved).
+  // When the best row shown was last read (not when a link was saved).
   const rateAge = useMemo(() => {
-    const at = latestRatesAt(rates, merchant);
+    const at = (options.find(o => !o.excluded) ?? options[0])?.ratesAt ?? null;
     return at === null ? null : rateAgeDays(at, loadedAt);
-  }, [rates, merchant, loadedAt]);
+  }, [options, loadedAt]);
 
   if (!p) return <div className="text-gray-500 py-12 text-center">Loading…</div>;
 

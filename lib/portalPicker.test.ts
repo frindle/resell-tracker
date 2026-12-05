@@ -100,3 +100,18 @@ test('srcDealLabel: known groups, unknown src, and ext (a direct merchant visit)
   assert.equal(srcDealLabel('EXT'), null);
   assert.equal(srcDealLabel(''), null);
 });
+
+test('portalOptions drops rows older than the merchant latest refresh, keeps their saved link, and carries ratesAt', () => {
+  const t = (d: string) => Date.parse(d);
+  const rows: PortalRateRow[] = [
+    { id: 1, merchant: 'Best Buy', category: '', portal: 'Rakuten', rate: '9%', clickUrl: 'https://p.example/r', ratesAt: '2026-06-01T00:00:00Z' },
+    { id: 2, merchant: 'Best Buy', category: '', portal: 'Rebates', rate: '3%', ratesAt: '2026-12-03T00:00:00Z' },
+    { id: 3, merchant: 'Best Buy', category: '', portal: 'TopCashback', rate: '2%', ratesAt: '2026-12-03T00:00:10Z' },
+    { id: 4, merchant: 'Best Buy', category: '', portal: 'Old', rate: '7%', ratesAt: null },
+  ];
+  const o = portalOptions(rows, { merchant: 'Best Buy' });
+  assert.deepEqual(o.map(x => x.portal), ['Rebates', 'TopCashback']);
+  assert.equal(o[0].ratesAt, t('2026-12-03T00:00:00Z'));
+  // A merchant with no dated row at all keeps every row.
+  assert.equal(portalOptions([rows[3]], { merchant: 'Best Buy' }).length, 1);
+});

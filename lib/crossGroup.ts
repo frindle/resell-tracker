@@ -130,6 +130,11 @@ export function flagFor(entry: GroupEntry, index: CrossGroupIndex, threshold = D
 
 export const flagKey = (group: GroupId, id: string) => `${group}:${id}`;
 
+/** Dismissed flags on a group's own page: keys are `<page group>:<id>`, so the other group's dismissals are not counted. */
+export function dismissedOnPage(flags: Record<string, CrossGroupFlag>, group: GroupId): number {
+  return Object.entries(flags).filter(([k, f]) => f.dismissed && k.startsWith(`${group}:`)).length;
+}
+
 export function computeFlags(entries: GroupEntry[], threshold = DEFAULT_THRESHOLD): Record<string, CrossGroupFlag> {
   const index = buildIndex(entries);
   const out: Record<string, CrossGroupFlag> = {};

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { badgeText, flagKey, GROUP_LABEL, type CrossGroupFlag, type GroupId, type SkippedGroup } from '@/lib/crossGroup';
+import { badgeText, dismissedOnPage, flagKey, GROUP_LABEL, type CrossGroupFlag, type GroupId, type SkippedGroup } from '@/lib/crossGroup';
 
 type Result = {
   flags: Record<string, CrossGroupFlag>;
@@ -15,7 +15,7 @@ type Result = {
 };
 
 /** Cross-group flags from the server index (served from its snapshot). A failure just means no badges. */
-export function useCrossGroup(): Result {
+export function useCrossGroup(page: GroupId): Result {
   const [data, setData] = useState<{ flags: Record<string, CrossGroupFlag>; skipped: SkippedGroup[] }>({ flags: {}, skipped: [] });
   const [showDismissed, setShowDismissed] = useState(false);
 
@@ -50,7 +50,7 @@ export function useCrossGroup(): Result {
   return {
     flags: data.flags,
     skipped: data.skipped,
-    dismissedCount: Object.values(data.flags).filter(f => f.dismissed).length,
+    dismissedCount: dismissedOnPage(data.flags, page),
     showDismissed,
     setShowDismissed,
     dismiss: (g, i) => send('POST', g, i),

@@ -21,7 +21,12 @@ export type PortalOption = {
   isPoints: boolean;
   value: string | null;   // "$4.50" or "1,200 pts" when the deal value is known
   clickUrl: string | null;
+  /** When this row's rate was last read (ms); null when unknown. The age shown comes from this row. */
+  ratesAt: number | null;
 };
+
+/** Rows of one refresh post share a timestamp; this slack still groups rows written moments apart. */
+export const REFRESH_SLACK_MS = 3_600_000;
 
 export const POINTS_PORTALS = new Set(['rakuten']);
 
@@ -37,6 +42,12 @@ export function latestRatesAt(rates: readonly PortalRateRow[], merchant: string)
     .filter(Number.isFinite);
   return times.length ? Math.max(...times) : null;
 }
+
+const atMs = (v: Date | string | null | undefined): number | null => {
+  if (v == null) return null;
+  const t = v instanceof Date ? v.getTime() : Date.parse(String(v));
+  return Number.isFinite(t) ? t : null;
+};
 
 /** Dollar (or point) value of a rate on a deal; null when the rate is not a number or the value unknown. */
 export function rateValue(portal: string, rate: string, dealValue: number | null): string | null {
@@ -76,9 +87,18 @@ export function portalOptions(rates: readonly PortalRateRow[], opts: {
   // A portal's store page is the same for every category of a merchant.
   const linkOf = (portal: string) => forMerchant.find(r => r.portal.toLowerCase() === portal.toLowerCase() && r.clickUrl)?.clickUrl ?? null;
 
+  // The bulk refresh only upserts, so a row the portal stopped listing keeps its old ratesAt.
+  // A row older than the merchant's latest refresh was not in it: stale, never the pick.
+  const latest = latestRatesAt(rates, opts.merchant); // ignored portals are refreshed too
+  const seenInLatest = (r: PortalRateRow) => {
+    const t = atMs(r.ratesAt);
+    return latest === null || (t !== null && t >= latest - REFRESH_SLACK_MS);
+  };
+
   // Per portal: a row for this category beats the all-categories row.
   const byPortal = new Map<string, PortalRateRow>();
   for (const r of forMerchant) {
+    if (!seenInLatest(r)) continue;
     const rc = norm(r.category ?? '');
     if (rc && rc !== cat) continue;
     const key = r.portal.toLowerCase();
@@ -95,6 +115,7 @@ export function portalOptions(rates: readonly PortalRateRow[], opts: {
     isPoints: POINTS_PORTALS.has(r.portal.toLowerCase()),
     value: rateValue(r.portal, r.rate, dealValue),
     clickUrl: linkOf(r.portal),
+    ratesAt: atMs(r.ratesAt),
   }));
 
   const num = (o: PortalOption) => parseFloat(o.rate) || 0;

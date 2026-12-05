@@ -30,6 +30,9 @@ test('isExtensionAllowedPath allows ingest + existing extension paths', () => {
   assert.equal(fn('/api/import'), true);
   assert.equal(fn('/api/portal-rates/for-host'), true);
   assert.equal(fn('/api/portal-rates'), false);
+  assert.equal(fn('/api/portal-rates/bulk'), true, 'the Cashback Monitor scrape posts rates here');
+  assert.equal(fn('/api/portal-rates/click-url'), false, 'the click-url writer stays session-only');
+  assert.equal(fn('/api/portal-rates/1'), false);
   assert.equal(fn('/api/extension/amazon-page'), true);
   assert.equal(fn('/api/extension/amazon-run'), true);
   assert.equal(fn('/api/extension/commands'), true);
@@ -122,4 +125,19 @@ test('middleware: the sign-in redirect keeps the page to come back to', () => {
   };
   assert.deepEqual(go('/extension/pair', '?code=abc'), { pathname: '/login', search: '?next=%2Fextension%2Fpair%3Fcode%3Dabc' });
   assert.deepEqual(go('/', ''), { pathname: '/login', search: '' });
+});
+
+test('middleware: the extension can post portal rates with the secret, not without it; click-url stays closed', () => {
+  process.env.EXTENSION_SHARED_SECRET = 's3cret';
+  try {
+    const ok: any = proxy.default(fakeReq('/api/portal-rates/bulk', { 'X-Extension-User-Id': '1', 'X-Extension-Secret': 's3cret' }));
+    assert.equal(ok.next_, true);
+    const bad: any = proxy.default(fakeReq('/api/portal-rates/bulk', { 'X-Extension-User-Id': '1', 'X-Extension-Secret': 'nope' }));
+    assert.equal(bad.status, 401);
+    const click: any = proxy.default(fakeReq('/api/portal-rates/click-url', { 'X-Extension-User-Id': '1', 'X-Extension-Secret': 's3cret' }));
+    assert.notEqual(click.next_, true, 'click-url is not an extension route');
+    assert.equal(click.status, 401, 'it needs the session cookie');
+  } finally {
+    delete process.env.EXTENSION_SHARED_SECRET;
+  }
 });
