@@ -8,6 +8,8 @@ export type PortalRateRow = {
   portal: string;
   rate: string;
   clickUrl?: string | null;
+  /** When the rate was last read or changed. Not updatedAt, which a link edit also bumps. */
+  ratesAt?: Date | string | null;
 };
 
 export type PortalOption = {
@@ -24,6 +26,17 @@ export type PortalOption = {
 export const POINTS_PORTALS = new Set(['rakuten']);
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+/** Newest ratesAt (ms) among a merchant's rows (names compared without case or punctuation); null when none has one. */
+export function latestRatesAt(rates: readonly PortalRateRow[], merchant: string): number | null {
+  const m = norm(merchant);
+  if (!m) return null;
+  const times = rates
+    .filter(r => norm(r.merchant) === m && r.ratesAt != null)
+    .map(r => (r.ratesAt instanceof Date ? r.ratesAt.getTime() : Date.parse(String(r.ratesAt))))
+    .filter(Number.isFinite);
+  return times.length ? Math.max(...times) : null;
+}
 
 /** Dollar (or point) value of a rate on a deal; null when the rate is not a number or the value unknown. */
 export function rateValue(portal: string, rate: string, dealValue: number | null): string | null {
@@ -113,4 +126,13 @@ export function goHref(o: { url: string; src?: string; merchant?: string; catego
 /** Body for the click-url PUT: the option's own merchant spelling, since the server matches it exactly. */
 export function clickUrlBody(o: Pick<PortalOption, 'merchant' | 'portal'>, clickUrl: string): { merchant: string; portal: string; clickUrl: string } {
   return { merchant: o.merchant, portal: o.portal, clickUrl };
+}
+
+const SRC_LABELS: Record<string, string> = { bfmr: 'BFMR', bg: 'BuyingGroup', bigsky: 'BigSky', cok: 'Cash Out Kings' };
+
+/** "<label> deal." text for a /go src, or null when there is none to show. `ext` is a direct merchant visit from the extension banner, not a deal. */
+export function srcDealLabel(src: string): string | null {
+  const s = src.toLowerCase();
+  if (!s || s === 'ext') return null;
+  return `${Object.hasOwn(SRC_LABELS, s) ? SRC_LABELS[s] : src} deal.`;
 }
