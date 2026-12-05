@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  suggestReceiptCharges, suggestLateCharges, suggestAll, costcoReceiptNumber, costcoWarehouseOf, namesOtherShop, costIsChargeTotal,
+  suggestReceiptCharges, suggestLateCharges, suggestAll, costcoReceiptNumber, costcoWarehouseOf, isBareCostco, namesOtherShop, costIsChargeTotal,
   expectedChargeCents, oldestFirstPartial, REWARDS_REDEMPTION,
   type MatchTxn, type MatchOrder, type MatchAccount, type CardLastFours, type MatchReceipt,
 } from './match.ts';
@@ -64,6 +64,63 @@ test('warehouse: no total read, a charge from the same warehouse 0-3 days after 
   assert.deepEqual(suggestReceiptCharges([tx({ id: 10, amountCents: -22628, postedDate: '2027-03-05', description: 'COSTCO WHSE #0123' })], acct, [ord({ id: 1 })], [], fours, new Set(), 'warehouse'), []);
   assert.deepEqual(suggestReceiptCharges([tx({ id: 10, amountCents: -22628, postedDate: '2027-03-08' })], acct, [ord({ id: 1 })], [], fours, new Set(), 'warehouse'), []);
   assert.deepEqual(suggestReceiptCharges(rows, acct, [ord({ id: 1 })], [], fours, new Set([1]), 'warehouse'), []);
+});
+
+test('bare Costco name: same card, receipt 0-3 days before gives a split, never certain', () => {
+  const bare = (o: Partial<MatchTxn> = {}) => tx({ id: 10, amountCents: -22628, postedDate: '2027-03-05', description: 'Costco', ...o });
+  const run = (rows: MatchTxn[], orders = [ord({ id: 1 })]) => suggestReceiptCharges(rows, acct, orders, [], fours, new Set(), 'warehouse');
+  const want = [{ txnId: 10, orderId: 1, orderCents: 15998, personalCents: 6630, certain: false, from: 'warehouse', bare: true }];
+  assert.deepEqual(run([bare()]), want);
+  assert.equal(run([bare({ postedDate: '2027-03-04' })]).length, 1);
+  assert.deepEqual(run([bare({ postedDate: '2027-03-07', description: 'COSTCO' })]), want);
+  assert.deepEqual(run([bare({ description: 'Costco Wholesale' })]), want);
+  // the bare name has no warehouse, so a receipt from any warehouse fits
+  assert.deepEqual(run([bare()], [ord({ id: 1, orderNumber: '210123012034527030414' + '05' })]), want);
+  const s = suggestAll([bare()], acct, [ord({ id: 1 })], fours, new Set(), {});
+  assert.deepEqual(s.get(10), { kind: 'receipt_split', orderId: 1, orderCents: 15998, personalCents: 6630, certain: false, from: 'warehouse', bare: true });
+});
+
+test('bare Costco name: two trips a day apart with charges posting after both are not offered (the fit is not unique)', () => {
+  const orders = [ord({ id: 1, orderNumber: RCPT.replace('270304', '270301') }), ord({ id: 2, orderNumber: RCPT.replace('270304', '270302') })];
+  const rows = [
+    tx({ id: 10, amountCents: -22628, postedDate: '2027-03-02', description: 'Costco' }),
+    tx({ id: 11, amountCents: -22628, postedDate: '2027-03-03', description: 'Costco' }),
+  ];
+  assert.deepEqual(suggestReceiptCharges(rows, acct, orders, [], fours, new Set(), 'warehouse'), []);
+});
+
+test('bare Costco name: two trips far apart, each charge fitting only its own receipt, are both offered', () => {
+  const orders = [ord({ id: 1, orderNumber: RCPT.replace('270304', '270301') }), ord({ id: 2, orderNumber: RCPT.replace('270304', '270320') })];
+  const rows = [
+    tx({ id: 10, amountCents: -22628, postedDate: '2027-03-02', description: 'Costco' }),
+    tx({ id: 11, amountCents: -22628, postedDate: '2027-03-21', description: 'Costco' }),
+  ];
+  const out = suggestReceiptCharges(rows, acct, orders, [], fours, new Set(), 'warehouse');
+  assert.deepEqual(out.map(r => [r.txnId, r.orderId, r.bare]), [[10, 1, true], [11, 2, true]]);
+});
+
+test('bare Costco name: other card, receipt 4+ days before, receipt after the charge, or the order total itself gives none', () => {
+  const run = (t: Partial<MatchTxn>) => suggestReceiptCharges([tx({ id: 10, amountCents: -22628, postedDate: '2027-03-05', description: 'Costco', ...t })], acct, [ord({ id: 1 })], [], fours, new Set(), 'warehouse');
+  assert.deepEqual(run({ accountId: 2 }), []);
+  assert.deepEqual(run({ postedDate: '2027-03-08' }), []);
+  assert.deepEqual(run({ postedDate: '2027-03-03' }), []);
+  assert.deepEqual(run({ amountCents: -15998 }), []);
+});
+
+test('bare Costco name: look-alikes (gas, website, other shop) do not match; a numbered warehouse row still needs its warehouse', () => {
+  assert.equal(isBareCostco('Costco'), true);
+  assert.equal(isBareCostco('COSTCO GAS #0999'), false);
+  assert.equal(isBareCostco('WWW COSTCO COM 800-955-2292 WA'), false);
+  assert.equal(isBareCostco('Costcorp'), false);
+  for (const description of ['COSTCO GAS', 'COSTCO GAS #0999', 'WWW COSTCO COM', 'Sams Club', 'COSTCO WHSE #0123']) {
+    assert.deepEqual(suggestReceiptCharges([tx({ id: 10, amountCents: -22628, postedDate: '2027-03-05', description })], acct, [ord({ id: 1 })], [], fours, new Set(), 'warehouse'), [], description);
+  }
+});
+
+test('bare Costco name: two orders fit one row, nothing is offered (the fit is not unique)', () => {
+  const o2 = ord({ id: 2, orderNumber: '210999012034627030414' + '05' });
+  const out = suggestReceiptCharges([tx({ id: 10, amountCents: -22628, postedDate: '2027-03-05', description: 'Costco' })], acct, [ord({ id: 1 }), o2], [], fours, new Set(), 'warehouse');
+  assert.deepEqual(out, []);
 });
 
 test('suggestAll: a receipt total wins over the 1:1 tax-window pass, and the warehouse pass fills a row nothing else took', () => {
