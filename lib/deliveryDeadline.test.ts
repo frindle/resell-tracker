@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bfmrTrackingDeadline, deadlineRefresh, withDeadlineEdit, deadlineSavePlan, bgLive, bigskyLive, deadlineToFill, deadlinePassed, overdueCutoff } from './deliveryDeadline.ts';
+import { bfmrTrackingDeadline, deadlineRefresh, withDeadlineEdit, deadlineSavePlan, bgLive, bigskyLive, deadlineDayStr, deadlineLine, deadlineToFill, deadlinePassed, overdueCutoff } from './deliveryDeadline.ts';
 
 const D = (s: string) => new Date(`${s}T00:00:00Z`);
 const bfmr = (td: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ tracking_deadline: td, order_deadline: 1765600000, ...extra });
@@ -56,15 +56,15 @@ test('a deadline day is overdue only once the whole day has passed (BFMR 23:59 i
 });
 
 test('refresh: a deadline no live link gives is replaced by the earliest live one, or cleared', () => {
-  assert.deepEqual(deadlineRefresh(D('2026-01-05'), { bg: [D('2026-01-20')] }, false), D('2026-01-20'));
-  assert.equal(deadlineRefresh(D('2026-01-05'), { bg: [] }, false), null);
-  assert.equal(deadlineRefresh(D('2026-01-20'), { bg: [D('2026-01-20')] }, false), undefined);
-  assert.equal(deadlineRefresh(null, { bg: [] }, false), undefined);
+  assert.deepEqual(deadlineRefresh(D('2026-01-05'), { bg: [D('2026-01-20')] }, false, true), D('2026-01-20'));
+  assert.equal(deadlineRefresh(D('2026-01-05'), { bg: [] }, false, true), null);
+  assert.equal(deadlineRefresh(D('2026-01-20'), { bg: [D('2026-01-20')] }, false, true), undefined);
+  assert.equal(deadlineRefresh(null, { bg: [] }, false, false), undefined);
 });
 
 test('refresh: a user-edited deadline is never touched', () => {
-  assert.equal(deadlineRefresh(D('2026-03-30'), { bg: [D('2026-01-20')] }, true), undefined);
-  assert.equal(deadlineRefresh(D('2026-03-30'), {}, true), undefined);
+  assert.equal(deadlineRefresh(D('2026-03-30'), { bg: [D('2026-01-20')] }, true, true), undefined);
+  assert.equal(deadlineRefresh(D('2026-03-30'), {}, true, true), undefined);
 });
 
 test('a form save that changes the deadline marks it as the user\'s; one that leaves it does not', () => {
@@ -95,4 +95,22 @@ test('form save: a new value is written and recorded; clearing a stored one is a
 test('dead link statuses: BG voided / expired, BigSky cancelled / expired / closed give no deadline', () => {
   assert.deepEqual(['ACTIVE', 'VOIDED', 'EXPIRED', 'expired'].map(bgLive), [true, false, false, false]);
   assert.deepEqual(['UNFULFILLED', 'FULFILLED', 'EXCEEDED', 'CANCELLED', 'Expired', 'closed'].map(bigskyLive), [true, true, true, false, false, false]);
+});
+
+test('refresh: a deadline refresh did not set (typed, imported, legacy) is never changed or cleared; a blank one is filled', () => {
+  assert.equal(deadlineRefresh(D('2026-12-10'), { bg: [D('2026-12-20')] }, false, false), undefined);
+  assert.equal(deadlineRefresh(D('2026-12-10'), { bg: [] }, false, false), undefined);
+  assert.deepEqual(deadlineRefresh(null, { bg: [D('2026-12-20')] }, false, false), D('2026-12-20'));
+});
+
+test('the day shown for a stored deadline is its calendar day, in any server zone (TZ=America/Los_Angeles in CI)', () => {
+  assert.equal(deadlineDayStr(D('2026-12-09')), '2026-12-09');
+  assert.equal(deadlineDayStr(D('2027-01-01')), '2027-01-01');
+  // The old local read of the same instant, to prove the zone matters here.
+  assert.notEqual(new Date(D('2026-12-09')).getDate(), 9);
+});
+
+test('the reminder lines show the stored day (Dec 9 stays Dec 9), overdue or not', () => {
+  assert.equal(deadlineLine('Acme Kettle', D('2026-12-09'), false), 'Due 2026-12-09: Acme Kettle');
+  assert.equal(deadlineLine('Acme Kettle', D('2026-12-09'), true), 'OVERDUE: Acme Kettle (was due 2026-12-09)');
 });

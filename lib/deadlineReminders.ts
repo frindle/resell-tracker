@@ -2,7 +2,7 @@ import { prisma, getSetting, upsertSetting } from './db';
 import { sendPushover } from './pushover';
 import { OPEN_RETURN_STATUSES } from '@/lib/returnStatus';
 import { gated } from './primaryFlag.ts';
-import { deadlinePassed, stillOwesShipmentWhere } from './deliveryDeadline.ts';
+import { deadlinePassed, deadlineLine, stillOwesShipmentWhere } from './deliveryDeadline.ts';
 
 // Daily Pushover digest of orders approaching (or past) their group
 // delivery deadline that still haven't shipped. The Ships-By badge on
@@ -102,10 +102,10 @@ export async function runDeadlineCheck(): Promise<void> {
       const near = list.filter(o => !deadlinePassed(o.deliveryDeadline!, now));
       const lines: string[] = [];
       for (const o of overdue.slice(0, 5)) {
-        lines.push(`OVERDUE: ${(o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60)} (was due ${localDateStr(o.deliveryDeadline!)})`);
+        lines.push(deadlineLine((o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60), o.deliveryDeadline!, true));
       }
       for (const o of near.slice(0, 5)) {
-        lines.push(`Due ${localDateStr(o.deliveryDeadline!)}: ${(o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60)}`);
+        lines.push(deadlineLine((o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60), o.deliveryDeadline!, false));
       }
       const more = list.length - Math.min(overdue.length, 5) - Math.min(near.length, 5);
       if (more > 0) lines.push(`…and ${more} more`);

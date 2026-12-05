@@ -337,6 +337,9 @@ model Order {
   returns          OrderReturn[]
   overdueAt        DateTime?
   deliveryDeadline DateTime?   // hard deadline the group set for delivery; badge on order card
+  // True only when lib/deliveryDeadlineDb.ts wrote deliveryDeadline from the order's links. Link refresh may change or
+  // clear a deadline only while this is true; every other value (typed, imported, from before this column) is left alone.
+  deadlineFromLinks Boolean    @default(false)
   lost             Boolean     @default(false)
   locked           Boolean     @default(false)
   cancelled        Boolean     @default(false)

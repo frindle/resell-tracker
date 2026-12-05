@@ -60,10 +60,13 @@ export function linkDeadlineDays(links: DeadlineLinks): Date[] {
 /**
  * What a refresh should do with the order's deadline: `undefined` = leave it, otherwise the value to store
  * (the earliest live-link deadline, or null when no link has one). A hand-edited deadline is never touched, and a
- * stored one that still equals some live link's deadline stays.
+ * stored one that still equals some live link's deadline stays. `setByRefresh` is Order.deadlineFromLinks: a stored
+ * deadline is only changed or cleared when link refresh itself wrote it (a typed, imported or legacy value is left alone);
+ * a blank deadline may always be filled.
  */
-export function deadlineRefresh(current: Date | null | undefined, links: DeadlineLinks, userEdited: boolean): Date | null | undefined {
+export function deadlineRefresh(current: Date | null | undefined, links: DeadlineLinks, userEdited: boolean, setByRefresh: boolean): Date | null | undefined {
   if (userEdited) return undefined;
+  if (current != null && !setByRefresh) return undefined;
   const days = linkDeadlineDays(links);
   if (current != null && days.some(d => d.getTime() === current.getTime())) return undefined;
   const next = days.length ? days.reduce((a, b) => (b.getTime() < a.getTime() ? b : a)) : null;
@@ -97,6 +100,16 @@ export function deadlineSavePlan(fields: readonly string[], stored: Date | null 
   const day = (d: Date | null | undefined) => (d && Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : null);
   if (day(value) === day(stored)) return none;
   return { write: true, value, fields: fields.includes('deliveryDeadline') ? [...fields] : [...fields, 'deliveryDeadline'] };
+}
+
+/** The calendar day a stored deadline (00:00 UTC) stands for, as YYYY-MM-DD: read in UTC, never the server's zone. */
+export function deadlineDayStr(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+/** One reminder line for an order that owes a shipment: the stored day, never a zone-shifted one. */
+export function deadlineLine(label: string, deadline: Date, overdue: boolean): string {
+  return overdue ? `OVERDUE: ${label} (was due ${deadlineDayStr(deadline)})` : `Due ${deadlineDayStr(deadline)}: ${label}`;
 }
 
 /** BG commitment statuses that give no deadline: the deal is gone. */

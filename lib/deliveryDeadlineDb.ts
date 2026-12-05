@@ -6,7 +6,7 @@ import { parseUserEditedFields } from '@/lib/orderFieldSync';
 
 // Fills Order.deliveryDeadline from the order's links (lib/deliveryDeadline.ts). A fill only writes a blank deadline,
 // in one guarded update, so a value set by hand (or by a racing request) is never overwritten. refreshDeadline also
-// drops a deadline whose link is gone (voided, expired, unlinked, relinked). Orders an ignore rule hides are skipped by the backfill. An order whose deadline the user edited
+// drops a deadline whose link is gone (only one this module wrote: Order.deadlineFromLinks) (voided, expired, unlinked, relinked). Orders an ignore rule hides are skipped by the backfill. An order whose deadline the user edited
 // (userEditedFields has 'deliveryDeadline') is never touched by either. Cancelled / expired BFMR reservations give no deadline.
 
 const LINKS = {
@@ -27,7 +27,7 @@ export async function fillDeadlines(where: Record<string, unknown>): Promise<num
       bfmrRaw: o.bfmrLinks.map(l => l.reservation?.raw),
     });
     if (!day) continue;
-    const r = await prisma.order.updateMany({ where: { id: o.id, deliveryDeadline: null }, data: { deliveryDeadline: day } });
+    const r = await prisma.order.updateMany({ where: { id: o.id, deliveryDeadline: null }, data: { deliveryDeadline: day, deadlineFromLinks: true } });
     filled += r.count;
   }
   return filled;
@@ -35,21 +35,25 @@ export async function fillDeadlines(where: Record<string, unknown>): Promise<num
 
 /**
  * Re-derive one order's deadline from its live links after a link was added, voided, removed or replaced: a deadline
- * that no live link gives any more is replaced by the earliest live one (or cleared). Never touches a user-edited value.
+ * that no live link gives any more is replaced by the earliest live one (or cleared). Never touches a user-edited value, nor
+ * one it did not write itself (Order.deadlineFromLinks false).
  * Returns whether it changed. Never throws into the link path.
  */
 export async function refreshDeadline(orderId: number): Promise<boolean> {
   try {
-    const o = await prisma.order.findUnique({ where: { id: orderId }, select: { deliveryDeadline: true, userEditedFields: true, ...LINKS } });
+    const o = await prisma.order.findUnique({ where: { id: orderId }, select: { deliveryDeadline: true, deadlineFromLinks: true, userEditedFields: true, ...LINKS } });
     if (!o) return false;
     const next = deadlineRefresh(o.deliveryDeadline, {
       bg: o.commitmentLinks.filter(l => bgLive(l.commitment.status)).map(l => l.commitment.expiryDay),
       bigsky: o.bigSkyLinks.filter(l => bigskyLive(l.commitment.status)).map(l => l.commitment.dealExpiration),
       bfmrRaw: o.bfmrLinks.map(l => l.reservation?.raw),
-    }, parseUserEditedFields(o.userEditedFields).includes('deliveryDeadline'));
+    }, parseUserEditedFields(o.userEditedFields).includes('deliveryDeadline'), o.deadlineFromLinks);
     if (next === undefined) return false;
-    // Guarded on the value just read, so a racing hand edit wins.
-    return (await prisma.order.updateMany({ where: { id: orderId, deliveryDeadline: o.deliveryDeadline }, data: { deliveryDeadline: next } })).count > 0;
+    // Guarded on the value and flag just read, so a racing hand edit wins. Refresh owns the value it writes; a clear releases it.
+    return (await prisma.order.updateMany({
+      where: { id: orderId, deliveryDeadline: o.deliveryDeadline, deadlineFromLinks: o.deadlineFromLinks },
+      data: { deliveryDeadline: next, deadlineFromLinks: next != null },
+    })).count > 0;
   } catch (e) { console.warn('[deadline-refresh] failed:', String(e).slice(0, 120)); return false; }
 }
 
