@@ -23,7 +23,9 @@ export function portalRefreshPayload(merchants: readonly string[]): { merchants:
 export function shouldQueuePortalRefresh(now: number, merchants: readonly string[], last: PortalRefreshRow | null, inFlight: boolean): boolean {
   if (inFlight || merchants.length === 0) return false;
   if (!last) return true;
-  const wait = last.status === 'failed' ? PORTAL_REFRESH_RETRY_MS : PORTAL_REFRESH_EVERY_MS;
+  // A running row whose extension died never reports back: it counts as failed once past the in-flight window.
+  const dead = last.status === 'running' && now - last.updatedAt >= PORTAL_RUNNING_STALE_MS;
+  const wait = last.status === 'failed' || dead ? PORTAL_REFRESH_RETRY_MS : PORTAL_REFRESH_EVERY_MS;
   return now - last.createdAt >= wait;
 }
 
