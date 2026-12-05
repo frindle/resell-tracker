@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { interestAccountKey, interestBusiness, interestAutoPicks, interestAccountIds, INTEREST_TEXT } from './interest.ts';
+import { interestAccountKey, interestBusiness, interestAutoPicks, interestAccountIds, INTEREST_TEXT, containsWord, namesOtherAccount } from './interest.ts';
 import { desiredBankEntries } from '../bankPostings.ts';
 import { CHART_BY_KEY } from '../chart.ts';
 import type { LineInput } from '../types.ts';
@@ -41,7 +41,7 @@ test('changing the business changes the entry content, so the reconciler replace
 
 test('interest text', () => {
   for (const d of ['INTEREST PAID', 'Monthly Interest Payment', 'Interest Earned', 'INTEREST CREDIT', 'INT PYMT 0227', 'Int Pd', 'INT PAID']) assert.ok(INTEREST_TEXT.test(d), d);
-  for (const d of ['Interesting Books', 'PAYMENT THANK YOU', 'POINTS', 'international transfer', 'dividend credit', 'HIGH INTEREST SAVINGS', 'INTEREST', 'INTEREST SAVINGS']) assert.ok(!INTEREST_TEXT.test(d), d);
+  for (const d of ['Interesting Books', 'PAYMENT THANK YOU', 'POINTS', 'international transfer', 'dividend credit', 'HIGH INTEREST SAVINGS', 'INTEREST', 'INTEREST SAVINGS', 'INTEREST CHARGE', 'INTEREST CHARGE REVERSAL']) assert.ok(!INTEREST_TEXT.test(d), d);
 });
 
 const t = (id: number, accountId: number, amountCents: number, description = 'Interest paid') => ({ id, accountId, amountCents, description });
@@ -90,4 +90,17 @@ test('auto picks: ambiguous text (the word interest alone, or inside a name) sta
 });
 test('auto picks: a dividend credit is not interest (Schedule B Part II) and stays open', () => {
   assert.deepEqual(interestAutoPicks([t(1, 1, 2500, 'DIVIDEND'), t(2, 1, 2500, 'DIVIDEND PAID'), t(3, 1, 2500, 'Brokerage dividend credit')], opts()), []);
+});
+
+test('namesOtherAccount matches another account name only as a whole word, regex characters taken literally', () => {
+  const accts = [{ id: 1, name: 'Checking', last4: null }, { id: 2, name: 'High Yield', last4: null }, { id: 3, name: 'Savings (2)', last4: null }, { id: 4, name: 'a.b*', last4: null }];
+  assert.ok(namesOtherAccount('INTEREST PAID HIGH YIELD', 1, accts));
+  assert.ok(!namesOtherAccount('INTEREST PAID HIGH YIELDS', 1, accts));
+  assert.ok(!namesOtherAccount('INTEREST PAID HIGH YIELD', 2, accts));             // its own name
+  assert.ok(namesOtherAccount('interest paid savings (2)', 1, accts));
+  assert.ok(!namesOtherAccount('interest paid savings 2', 1, accts));
+  assert.ok(!namesOtherAccount('interest paid axb', 1, accts));                     // "." is not a wildcard
+  assert.ok(namesOtherAccount('interest paid a.b*', 1, accts));
+  assert.ok(containsWord('x checking', 'checking') && containsWord('checking', 'checking') && !containsWord('checking2', 'checking') && !containsWord('rechecking checking_1', 'checking'));
+  assert.ok(containsWord('rechecking checking', 'checking'));                       // a later whole-word hit counts
 });

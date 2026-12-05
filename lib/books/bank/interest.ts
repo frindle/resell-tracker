@@ -15,12 +15,22 @@ export function interestBusiness(business: string | null | undefined): InterestB
 /**
  * An interest POSTING, not the word "interest": a whole phrase at word boundaries ("INTEREST PAID", "Interest Earned", "INT PD").
  * "Interest" alone, or inside a longer name ("HIGH INTEREST SAVINGS"), does not qualify. Dividends are not interest (Schedule B
- * Part II, not Part I): they never qualify.
+ * Part II, not Part I): they never qualify. "Interest charge" is a cost: a credit with it (a reversal) is never income.
  */
-export const INTEREST_TEXT = /\b(interest\s+(paid|earned|credit(ed)?|charge|payment|pymt|pmt)|(paid|earned|credit)\s+interest|int\s+(paid|pd|pymt|pmt|earned|credit))\b/i;
+export const INTEREST_TEXT = /\b(interest\s+(paid|earned|credit(ed)?|payment|pymt|pmt)|(paid|earned|credit)\s+interest|int\s+(paid|pd|pymt|pmt|earned|credit))\b/i;
 
 /** Wording of a move between accounts: such a row is never interest, whatever else its text says. */
 export const TRANSFER_TEXT = /\b(transfers?|xfers?|trnsfr|trf|zelle|ach\s+(pull|push|credit|debit)|wire|sweep|from|to)\b|(?:\bacct|\baccount|ending|\bx+|\*+|#)\s*\d{3,}/i;
+
+const isWordChar = (c: string | undefined) => c != null && /[a-z0-9_]/.test(c);
+
+/** `name` (lowercase) occurs in `text` (lowercase) as a whole word: no letter, digit or _ right before or after it. */
+export function containsWord(text: string, name: string): boolean {
+  for (let i = text.indexOf(name); i !== -1; i = text.indexOf(name, i + 1)) {
+    if (!isWordChar(text[i - 1]) && !isWordChar(text[i + name.length])) return true;
+  }
+  return false;
+}
 
 /** A row names another of the user's accounts (by name or last 4): an internal move, not income. */
 export function namesOtherAccount(description: string, accountId: number, accounts: { id: number; name?: string | null; last4: string | null }[]): boolean {
@@ -28,7 +38,7 @@ export function namesOtherAccount(description: string, accountId: number, accoun
   const digits = d.match(/\d{4,}/g) ?? [];
   return accounts.some(a => a.id !== accountId && (
     (a.last4 != null && a.last4.length >= 4 && digits.some(n => n.endsWith(a.last4!))) ||
-    (a.name != null && a.name.trim().length >= 4 && new RegExp(`\\b${a.name.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(d))));
+    (a.name != null && a.name.trim().length >= 4 && containsWord(d, a.name.trim().toLowerCase()))));
 }
 
 /** The row's text is an interest posting and nothing about it looks like a transfer. Ambiguous text stays open. */
