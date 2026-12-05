@@ -135,6 +135,22 @@ const IMPORT_KINDS: ReadonlySet<EmailKind> = new Set(['ordered', 'shipped', 'del
 /** A shipping note that arrives before its order email waits this long before it is flagged. */
 export const WAIT_FOR_ORDER_MS = 2 * 24 * 60 * 60 * 1000;
 
+/**
+ * Order numbers whose every order is cancelled, per user. A number shared by a cancelled order and a live one is left out:
+ * a no-reason refund for it may belong to the live order, so it is not counted as that cancel's money back.
+ */
+export function cancelledOnlyNumbers(orders: readonly { userId: number | null; orderNumber: string | null; cancelled: boolean }[]): Map<number, Set<string>> {
+  const live = new Set<string>();
+  for (const o of orders) { const d = digitsOf(o.orderNumber); if (o.userId != null && d && !o.cancelled) live.add(`${o.userId}:${d}`); }
+  const out = new Map<number, Set<string>>();
+  for (const o of orders) {
+    const d = digitsOf(o.orderNumber);
+    if (o.userId == null || !d || !o.cancelled || live.has(`${o.userId}:${d}`)) continue;
+    out.set(o.userId, (out.get(o.userId) ?? new Set<string>()).add(d));
+  }
+  return out;
+}
+
 export const digitsOf = (s: string | null | undefined) => String(s ?? '').replace(/\D/g, '');
 
 /** Reasons worth telling a person about. A short wait for the order email is not one. */

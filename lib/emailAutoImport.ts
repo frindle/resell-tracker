@@ -5,7 +5,7 @@ import { cloudflareCreds, INBOX_MODE_KEY } from '@/lib/emailCreds';
 import { extractLabelPdf } from '@/lib/walmartLabelPdf';
 import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessages, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
 import { mergeEmailImportRows } from '@/lib/emailParse';
-import { planAutoImport, splitActed, ACTED_HOLD_REASONS, actionNeededText, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail } from '@/lib/emailAutoImportPlan';
+import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, actionNeededText, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail } from '@/lib/emailAutoImportPlan';
 import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
 import { cancelOrder, releaseCancelledOrder } from '@/lib/orderCancel';
 import { planBfmrCancel, type BfmrCancelPlan } from '@/lib/bfmrCancelPlan';
@@ -17,6 +17,7 @@ import { planGapFill, gapFillLine, isUselessDescription, type GapOrder } from '@
 import { withDelayNote, withCancelledTotal, hasCancelledTotal, addLine } from '@/lib/orderNotes';
 import { CANCEL_REDUCE_KEY, cancelReduceOn, cancelledItem, planPartialCancel, planBfmrPartial, partialNoteLine, partialItemNoted, undeliverableNoteLine, undeliverableNoted, undeliverableIsWholeOrder, type PartialLine } from '@/lib/cancelReducePlan';
 import { bgReduceLines } from '@/lib/cancelReduceRun';
+import { cutPartialLink } from '@/lib/partialCancelLink';
 import { planCommitmentExpiry, EXPIRED, type CommitmentRow } from '@/lib/commitmentExpiry';
 import { backfillTargets, fillsFromArchive, backfillLine, runBackfillOnce, digits as backfillDigits } from '@/lib/cancelledBackfill';
 import { REFUND_CHECK_PURPOSE, refundCheckOrdersOf, planRefundChecks } from '@/lib/walmartRefundCheck';
@@ -335,14 +336,8 @@ async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, 
   }
 
   await prisma.$transaction(async tx => {
-    const left = line.quantity - units;
-    const where = { id: line.linkId, quantity: line.quantity };
-    const n = line.group === 'BuyingGroup'
-      ? (left > 0 ? await tx.orderCommitmentLink.updateMany({ where, data: { quantity: left } }) : await tx.orderCommitmentLink.deleteMany({ where }))
-      : line.group === 'BFMR'
-        ? (left > 0 ? await tx.orderBfmrLink.updateMany({ where, data: { quantity: left } }) : await tx.orderBfmrLink.deleteMany({ where }))
-        : (left > 0 ? await tx.orderBigSkyLink.updateMany({ where, data: { quantity: left } }) : await tx.orderBigSkyLink.deleteMany({ where }));
-    if (n.count !== 1) throw new Error('link changed under the cancel');
+    const changed = await cutPartialLink(tx, line, units);
+    if (changed !== 1) throw new Error('link changed under the cancel');
     const cur = await tx.order.findUnique({ where: { id: o.id }, select: { notes: true } });
     await tx.order.update({ where: { id: o.id }, data: { notes: addLine(cur?.notes, note) } });
   });
@@ -832,14 +827,13 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     const userIds = users.map(u => u.id);
     const orders = await prisma.order.findMany({ where: { userId: { in: userIds }, orderNumber: { not: null } }, select: { userId: true, orderNumber: true, cancelled: true } });
     const known = new Map<number, Set<string>>();
-    const cancelledBy = new Map<number, Set<string>>();
+    const cancelledBy = cancelledOnlyNumbers(orders);
     for (const o of orders) {
       if (o.userId == null) continue;
       const set = known.get(o.userId) ?? new Set<string>();
       const d = digitsOf(o.orderNumber);
       if (d) set.add(d);
       known.set(o.userId, set);
-      if (d && o.cancelled) cancelledBy.set(o.userId, (cancelledBy.get(o.userId) ?? new Set<string>()).add(d));
     }
     // Only needed when BuyingGroup notices are in this batch.
     const commitmentOwners = new Map<string, number[]>();
