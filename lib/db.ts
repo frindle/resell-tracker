@@ -1,5 +1,6 @@
 import { PrismaClient } from '@/app/generated/prisma/client';
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
+import { applySqlitePragmas } from './sqlitePragmas';
 import { SENSITIVE_SETTING_KEYS, encryptSetting, decryptSetting } from './secrets';
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };
@@ -12,6 +13,11 @@ function createClient() {
     const adapter = new PrismaBetterSqlite3({ url });
     const client = new PrismaClient({ adapter } as never);
     console.log('[db] client created OK');
+    if (!url.includes(':memory:')) {
+      applySqlitePragmas(sql => client.$queryRawUnsafe<Record<string, unknown>[]>(sql))
+        .then(mode => console.log('[db] journal_mode', mode))
+        .catch(e => console.error('[db] pragma setup failed:', e));
+    }
     return client;
   } catch (e) {
     console.error('[db] createClient failed:', e);

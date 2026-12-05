@@ -1,3 +1,4 @@
+import { dropReconciled } from '@/lib/ccReconciledDb';
 import { canonicalGiftBrand } from '@/lib/giftBrand';
 import { prisma } from '@/lib/db';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
@@ -32,8 +33,8 @@ const deps: CaptureDeps = {
     await writeFile(join(dir, filename), Buffer.from(await file.arrayBuffer()));
     return filename;
   },
-  commitCapture: (a) =>
-    prisma.$transaction(async (tx) => {
+  commitCapture: async (a) => {
+    const id = await prisma.$transaction(async (tx) => {
       const card = await tx.giftCard.create({
         data: { orderId: a.orderId, merchant: canonicalGiftBrand(a.merchant), value: a.value, cardNumber: a.cardNumber, pin: a.pin },
       });
@@ -44,7 +45,12 @@ const deps: CaptureDeps = {
       }
       await tx.orderMgcpLink.update({ where: { id: a.linkId }, data: { status: 'captured', giftCardId: card.id } });
       return card.id;
-    }),
+    });
+    // A new card may match a CardCenter payment the sync skipped as reconciled.
+    const owner = await prisma.order.findUnique({ where: { id: a.orderId }, select: { userId: true } });
+    await dropReconciled(owner?.userId);
+    return id;
+  },
   decrypt: decryptSetting,
 };
 

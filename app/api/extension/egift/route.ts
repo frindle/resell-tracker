@@ -94,7 +94,10 @@ export async function POST(req: Request) {
       if (existing) {
         // A rerun fills in a card the first run held for review, and adds a missing photo.
         const fill = reviewFill(existing, card);
-        if (fill) await prisma.giftCard.update({ where: { id: existing.id }, data: { ...fill, merchant: canonicalGiftBrand(fill.merchant) } });
+        if (fill) {
+          await prisma.giftCard.update({ where: { id: existing.id }, data: { ...fill, merchant: canonicalGiftBrand(fill.merchant) } });
+          await dropReconciled(userId);
+        }
         await saveImage(existing.id).catch(() => undefined);
         return { duplicateId: existing.id, created: null, filled: !!fill };
       }
