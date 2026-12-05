@@ -14,6 +14,7 @@ import { isGiftCardOrder } from '../orderPostings.ts';
 import { isMapped, accountRef, parseCashbackNote, cashbackNote } from '../bankPostings.ts';
 import { labeller } from './accountLabel.ts';
 import { COST_CATEGORIES } from '../chart.ts';
+import { interestAutoPicks, interestAccountIds, interestBusiness, INTEREST_TEXT } from './interest.ts';
 import { MOVE_ACTIONS, isMove, moveRefusal, type MoveAction } from './moves.ts';
 import { darkbloomAutoPick, personalOrderAutoPick } from '../../darkbloomPurchase.ts';
 import { buildBankEntry, cleanCostInput, formRefusal, type CostInput } from './darkbloomCost.ts';
@@ -306,7 +307,7 @@ export async function importOfx(userId: number, bytes: Uint8Array, bankAccountId
 async function runMatchingInner(userId: number) {
   const [allTxnRows, accts, orderRows, dbOrderRows, dbChargeSums, blockedRows, personalSums, cards, chargeSums, refundSums, returnRows, cbOrders, cbLinks, rules, mappedAccts] = await Promise.all([
     prisma.bankTransaction.findMany({ where: { userId, matchStatus: { in: ['unmatched', 'suggested'] }, account: { hidden: false } } }),
-    prisma.bankAccount.findMany({ where: { userId }, select: { id: true, last4: true, creditCardId: true, ledgerAccountId: true, closedOn: true } }),
+    prisma.bankAccount.findMany({ where: { userId }, select: { id: true, name: true, last4: true, creditCardId: true, ledgerAccountId: true, closedOn: true } }),
     prisma.order.findMany({ where: { userId, cardId: { not: null }, darkbloomCategory: null, blockedAddressPattern: null } }), // cancelled ones too: they block a twin auto-accept
     prisma.order.findMany({ where: { userId, cancelled: false, cardId: { not: null }, darkbloomCategory: { not: null } } }),
     prisma.bankMatch.groupBy({ by: ['refId'], where: { userId, kind: 'darkbloom_cost', refId: { gt: 0 } }, _sum: { amountCents: true } }),
@@ -706,7 +707,26 @@ async function runMatchingInner(userId: number) {
       }
     }
   } catch (e) { console.error('[books] precedent failed:', e instanceof Error ? e.message : 'error'); }
-
+  // A credit on an interest-bearing account whose text says interest links as interest at once (matchedBy auto:interest; Undo sticks via
+  // noRule). Only a plain asset account counts: one with a ledger account, no card link and no card's last 4 (a card or loan credit
+  // such as an interest-charge reversal is not income). It runs after the transfer, precedent and every other step and takes no row
+  // that already has a suggestion or link of any kind. An account where the user has ever linked an interest-text credit as
+  // something else (Personal, ...) is left to the user.
+  try {
+    const assetIds = new Set((await prisma.ledgerAccount.findMany({ where: { userId, type: 'asset' }, select: { id: true } })).map(l => l.id));
+    const cardLast4 = new Set<string>();
+    for (const s4 of lastFours.values()) for (const l of s4) cardLast4.add(l);
+    const eligible = interestAccountIds(accts, cardLast4, assetIds);
+    const eligList = [...eligible];
+    const prior = eligList.length ? await prisma.bankMatch.findMany({ where: { userId, matchedBy: 'user', kind: { not: 'interest' }, txn: { bankAccountId: { in: eligList }, amountCents: { gt: 0 } } }, select: { txn: { select: { bankAccountId: true, description: true } } } }) : [];
+    const declined = new Set(prior.filter(p => INTEREST_TEXT.test(p.txn.description)).map(p => p.txn.bankAccountId));
+    const skip = new Set<number>([...noRule, ...ruled, ...cardSideIds, ...sug.keys()]);
+    for (const id of interestAutoPicks(txns, { mappedIds: eligible, skip, declinedAccountIds: declined, accounts: accts })) {
+      const t = hitTxn.get(id);
+      if (!t) continue;
+      try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'interest', refId: 0, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:interest'); ruled.add(id); } catch { /* stays open */ }
+    }
+  } catch (e) { console.error('[books] interest auto-link failed:', e instanceof Error ? e.message : 'error'); }
   const ops = [];
   // Pending rows and posted copies left out above: no suggestion of their own.
   for (const t of allTxnRows) if ((t.pending || copies.has(t.id)) && (t.matchStatus !== 'unmatched' || t.suggestion != null)) ops.push(prisma.bankTransaction.update({ where: { id: t.id }, data: { matchStatus: 'unmatched', suggestion: null } }));
@@ -1621,6 +1641,42 @@ export function setAccountClosed(userId: number, accountId: number, closedOn: st
     await runMatchingInner(userId);
     return { ok: true };
   });
+}
+
+/**
+ * Set which business a mapped bank account belongs to (resell | darkbloom | shared). It is stored on the account's ledger account,
+ * and decides which interest income account its interest credits post to. Posted interest moves to the right account at once.
+ */
+export async function businessRefusal(userId: number, ledgerAccountId: number | null, business: string): Promise<HttpError | null> {
+  if (ledgerAccountId == null) return new HttpError(409, 'map this account to a ledger account first');
+  if (interestBusiness(business) !== business) return new HttpError(400, 'business must be resell, darkbloom or shared');
+  const la = await prisma.ledgerAccount.findFirst({ where: { id: ledgerAccountId, userId }, select: { type: true } });
+  if (!la) return new HttpError(400, 'unknown ledger account');
+  if (la.type !== 'asset') return new HttpError(409, 'business applies only to an asset account (a card or loan has no interest income)');
+  return null;
+}
+
+/**
+ * Change a bank account's links (card, ledger account, last 4, name, hidden) and, optionally, its business, in ONE transaction. The business
+ * and the mapping it lands on are checked first, so a refusal writes nothing.
+ */
+export function updateAccountAndBusiness(userId: number, accountId: number, data: { creditCardId?: number | null; ledgerAccountId?: number | null; last4?: string | null; name?: string; hidden?: boolean }, business?: string) {
+  return exclusive(userId, async () => {
+    const a = await prisma.bankAccount.findFirst({ where: { id: accountId, userId } });
+    if (!a) throw new HttpError(404, 'not found');
+    const ledgerId = data.ledgerAccountId !== undefined ? data.ledgerAccountId : a.ledgerAccountId;
+    if (business !== undefined) { const r = await businessRefusal(userId, ledgerId, business); if (r) throw r; }
+    await prisma.$transaction(async tx => {
+      await tx.bankAccount.update({ where: { id: a.id }, data });
+      if (business !== undefined && ledgerId != null) await tx.ledgerAccount.update({ where: { id: ledgerId }, data: { business } });
+    });
+    if (business !== undefined) await postAfterChange(userId); // the interest entries re-post to the right account (the old one is reversed)
+    return { ok: true };
+  });
+}
+
+export function setAccountBusiness(userId: number, accountId: number, business: string) {
+  return updateAccountAndBusiness(userId, accountId, {}, business);
 }
 
 /** For a closed account: what is left in it (cents) and the message to show, or nulls when it is open, zero or unknown. */
