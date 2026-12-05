@@ -167,6 +167,7 @@ async function paidRes(w: Awaited<ReturnType<typeof world>>, orderId: number, o:
   await prisma.orderBfmrLink.create({ data: { orderId, reservationId: r.id, trackingNumber: r.trackingNumber, quantity: o.linkQty ?? o.qty ?? 1, value: o.totalPayout ?? row.salePrice } });
 }
 const NOW_DAY = new Date().toISOString().slice(0, 10);
+const OLD_DAY = new Date(Date.now() - 210 * 86400000).toISOString().slice(0, 10); // past the sync's 200-day window
 
 test('with no email, the amount_paid on the reservations raises the order; the deposit then equals its orders', async () => {
   const w = await world('r');
@@ -454,17 +455,34 @@ test('over generated layouts (multi-package siblings, shared boxes, missing amou
     for (let o = 0; o < nOrders; o++) for (let k = 0, m = 1 + pick(3); k < m; k++) items.push({ order: o, box: pick(nBoxes), payout: 50 + pick(500) });
     const orders = [] as { id: number }[];
     for (let o = 0; o < nOrders; o++) orders.push(await w.paid(items.filter(i => i.order === o).reduce((a, i) => a + i.payout, 0)));
+    // A package paid more than 200 days ago sits next to recent ones, so a sync's window cuts through orders.
+    const boxOld = Array.from({ length: nBoxes }, () => pick(3) === 0);
     const boxPaid = Array.from({ length: nBoxes }, (_, b) => {
       const total = items.filter(i => i.box === b).reduce((a, i) => a + i.payout, 0);
       return Math.round(total * (100 + pick(4))) / 100;
     });
     for (const i of items) {
-      await paidRes(w, orders[i.order].id, { amountPaid: pick(8) === 0 ? null : boxPaid[i.box], totalPayout: i.payout, weight: i.payout, day: NOW_DAY, box: `1ZBOX-G${seed}-${i.box}` });
+      await paidRes(w, orders[i.order].id, { amountPaid: pick(8) === 0 ? null : boxPaid[i.box], totalPayout: i.payout, weight: i.payout, day: boxOld[i.box] ? OLD_DAY : NOW_DAY, box: `1ZBOX-G${seed}-${i.box}` });
     }
     const ids = orders.map(o => o.id);
     const { full, scoped } = await bothScopes(w, ids);
-    assert.deepEqual([...scoped], [...full], `layout ${seed}: order scope equals the sync`);
+    // The sync only touches orders with a reservation paid inside its window; for those it must give the order scope's result.
+    const touched = ids.filter((_, o) => items.some(i => i.order === o && !boxOld[i.box]));
+    assert.deepEqual(touched.map(id => [id, scoped.get(id)]), touched.map(id => [id, full.get(id)]), `layout ${seed}: order scope equals the sync`);
   }
+});
+
+test('one order paid in two packages on different days, the older past the sync window: save and sync agree', async () => {
+  const w = await world('old1');
+  const o = await w.paid(1000);
+  await paidRes(w, o.id, { amountPaid: 612, totalPayout: 600, weight: 600, day: OLD_DAY, box: '1ZBOX-OLD1-A' });
+  await paidRes(w, o.id, { amountPaid: 408, totalPayout: 400, weight: 400, day: NOW_DAY, box: '1ZBOX-OLD1-B' });
+  assert.equal(await applyBfmrRecordPrices({ orderIds: [o.id] }), 1);
+  assert.equal((await get(o.id)).salePrice, 1020, 'save raises it');
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 0);
+  assert.equal((await get(o.id)).salePrice, 1020, 'the sync keeps it');
+  assert.equal(await applyBfmrRecordPrices({ orderIds: [o.id] }), 0);
+  assert.equal((await get(o.id)).salePrice, 1020, 'saving again keeps it');
 });
 
 test('an email raises an order whose reservations have no amount_paid, one reservation or two', async () => {

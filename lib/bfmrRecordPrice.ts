@@ -47,8 +47,8 @@ async function pricedPaidRes(rs: BfmrPaidRes[]): Promise<{ rs: BfmrPaidRes[]; lo
 
 /**
  * What BFMR's reservations say it paid per order (bfmrBatches' paidByOrder: amount_paid only, reservations fully linked), and the
- * orders of each package paid as one. A user's sync reads the last 200 days of reservations; an order-id scope reads every
- * reservation of the packages (tracking numbers) those orders belong to, however old, so an order raised once keeps that price.
+ * orders of each package paid as one. A user's sync takes the reservations paid in the last 200 days as seeds, an order-id scope takes its orders; both then read the
+ * same connected set (every reservation of the packages those belong to, and the orders linked there, however old), so an order is judged the same way in both.
  */
 async function reservationPaid(scope: { userId: number } | { orderIds: number[] }): Promise<ResPaid> {
   const users: number[] = 'userId' in scope ? [scope.userId]
