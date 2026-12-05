@@ -10,6 +10,8 @@ export type PortalRateRow = {
   clickUrl?: string | null;
   /** When the rate was last read or changed. Not updatedAt, which a link edit also bumps. */
   ratesAt?: Date | string | null;
+  /** Added by hand: neither sets a merchant's latest refresh nor gets dropped as not in it. */
+  manual?: boolean;
 };
 
 export type PortalOption = {
@@ -89,10 +91,10 @@ export function portalOptions(rates: readonly PortalRateRow[], opts: {
 
   // The bulk refresh only upserts, so a row the portal stopped listing keeps its old ratesAt.
   // A row older than the merchant's latest refresh was not in it: stale, never the pick.
-  const latest = latestRatesAt(rates, opts.merchant); // ignored portals are refreshed too
+  const latest = latestRatesAt(rates.filter(r => !r.manual), opts.merchant); // ignored portals are refreshed too; a manual add is not a refresh
   const seenInLatest = (r: PortalRateRow) => {
     const t = atMs(r.ratesAt);
-    return latest === null || (t !== null && t >= latest - REFRESH_SLACK_MS);
+    return r.manual || latest === null || (t !== null && t >= latest - REFRESH_SLACK_MS);
   };
 
   // Per portal: a row for this category beats the all-categories row.

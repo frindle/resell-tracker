@@ -115,3 +115,22 @@ test('portalOptions drops rows older than the merchant latest refresh, keeps the
   // A merchant with no dated row at all keeps every row.
   assert.equal(portalOptions([rows[3]], { merchant: 'Best Buy' }).length, 1);
 });
+
+const bulk = (id: number, portal: string, rate: string, ratesAt: string): PortalRateRow => ({ id, merchant: 'Best Buy', category: '', portal, rate, ratesAt });
+const hand = (id: number, portal: string, rate: string, ratesAt: string): PortalRateRow => ({ ...bulk(id, portal, rate, ratesAt), manual: true });
+
+test('a manual add after an old bulk refresh leaves the bulk portals offered', () => {
+  const o = portalOptions([bulk(1, 'Rebates', '3%', '2026-06-01T00:00:00Z'), bulk(2, 'TopCashback', '2%', '2026-06-01T00:00:00Z'), hand(3, 'Mine', '9%', '2026-12-03T00:00:00Z')], { merchant: 'Best Buy' });
+  assert.deepEqual(o.map(x => x.portal).sort(), ['Mine', 'Rebates', 'TopCashback']);
+});
+
+test('an old manual row for a portal not in a newer bulk refresh is still offered, with its own age', () => {
+  const o = portalOptions([hand(1, 'Mine', '9%', '2026-06-01T00:00:00Z'), bulk(2, 'Rebates', '3%', '2026-12-03T00:00:00Z')], { merchant: 'Best Buy' });
+  assert.deepEqual(o.map(x => x.portal), ['Mine', 'Rebates']);
+  assert.equal(o[0].ratesAt, Date.parse('2026-06-01T00:00:00Z'));
+});
+
+test('a bulk row not in the latest refresh is still dropped, manual rows present or not', () => {
+  const o = portalOptions([bulk(1, 'Gone', '9%', '2026-06-01T00:00:00Z'), bulk(2, 'Rebates', '3%', '2026-12-03T00:00:00Z'), hand(3, 'Mine', '1%', '2026-12-04T00:00:00Z')], { merchant: 'Best Buy' });
+  assert.deepEqual(o.map(x => x.portal).sort(), ['Mine', 'Rebates']);
+});

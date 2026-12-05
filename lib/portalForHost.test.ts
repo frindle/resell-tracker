@@ -45,7 +45,7 @@ test('asOf is the newest ratesAt; a link edit (newer updatedAt) does not move it
 test('click-url route never writes ratesAt; bulk refresh and manual add do', () => {
   const src = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
   assert.doesNotMatch(src('../app/api/portal-rates/click-url/route.ts'), /ratesAt/);
-  assert.match(src('../app/api/portal-rates/bulk/route.ts'), /update: \{ rate: r, ratesAt: now \}/);
+  assert.match(src('../app/api/portal-rates/bulk/route.ts'), /update: \{ rate: r, ratesAt: now, manual: false \}/);
   assert.match(src('../app/api/portal-rates/route.ts'), /ratesAt: new Date\(\)/);
 });
 
@@ -76,7 +76,7 @@ test('asOf and the pick come from the row shown: a row the latest refresh did no
 test('bulk refresh stamps every row of a post with one timestamp', () => {
   const s = readFileSync(new URL('../app/api/portal-rates/bulk/route.ts', import.meta.url), 'utf8');
   assert.match(s, /const now = new Date\(\);/);
-  assert.match(s, /create: \{[^}]*ratesAt: now \}/);
+  assert.match(s, /create: \{[^}]*ratesAt: now, manual: false \}/);
 });
 
 test('bulk route requires the same extension or session auth as the other extension write routes', () => {
@@ -92,4 +92,13 @@ test('asOf is the best row\'s own ratesAt, even when a sibling row from the same
   ]);
   assert.equal(r?.best.portal, 'Rebates');
   assert.equal(r?.asOf, '2026-12-03T00:00:00.000Z');
+});
+
+test('manual flag: the add form sets it, the bulk upsert clears it in update and create', () => {
+  const src = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
+  assert.match(src('../app/api/portal-rates/route.ts'), /ratesAt: new Date\(\), manual: true/);
+  const bulk = src('../app/api/portal-rates/bulk/route.ts');
+  assert.match(bulk, /update: \{ rate: r, ratesAt: now, manual: false \}/);
+  assert.match(bulk, /create: \{[^}]*manual: false \}/);
+  assert.match(src('../prisma/schema.prisma'), /model PortalRate \{[^}]*manual\s+Boolean\s+@default\(false\)/);
 });
