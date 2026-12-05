@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyDismissals } from './books/bank/audit.ts';
 import {
-  paidFindings, receivedFindings, commitmentFindings, trackingFindings, statusFindings, groupFindings, planGroupPush, mergeTold, rejectedCount, parseBgStamp,
+  paidFindings, receivedFindings, commitmentFindings, trackingFindings, statusFindings, groupFindings, planGroupPush, mergeTold, forgettable, toldKey, rejectedCount, parseBgStamp,
   type CheckOrder, type CheckBfmr, type CheckCommitment, type GroupChecksInput,
 } from './groupChecks.ts';
 
@@ -260,4 +260,51 @@ test('a check that becomes a problem pushes once; old-form told entries do not c
   r = push([at('2026-12-19T12:00:00Z')], r.told);
   assert.equal(r.text, null, 'and once');
   assert.equal(r.told.filter(e => e.startsWith(at('2026-12-19T12:00:00Z').key + '@')).length, 1);
+});
+
+// fix round 3
+test('the probe: 2 not sent (pushed), then 1 submitted and the deadline passes: the passed deadline alone is worse, exactly 2 pushes', () => {
+  const links = [{ orderId: 1, quantity: 1 }, { orderId: 2, quantity: 1 }];
+  const at = (now: string, sent1: boolean) => trackingFindings(input({
+    now: new Date(now), orders: [order(1, { trackingSubmittedToBg: sent1 }), order(2)],
+    commitments: [cm(1, { status: 'ACTIVE', fulfilled: 0, raw: trk({ tracking_link_expiry_date: '12-20-2026, 23:59:59' }), links })],
+  }));
+  let told: string[] = []; let pushes = 0;
+  for (const fs of [at('2026-12-19T12:00:00Z', false), at('2026-12-19T12:00:00Z', false), at('2026-12-21T12:00:00Z', true), at('2026-12-21T12:00:00Z', true)]) {
+    const r = push(fs, told); told = r.told; if (r.text) pushes++;
+  }
+  assert.equal(pushes, 2);
+  assert.match(at('2026-12-19T12:00:00Z', false)[0].fingerprint, /notSent=2/);
+  assert.match(at('2026-12-21T12:00:00Z', true)[0].fingerprint, /passed=1/);
+});
+test('each worse component is compared on its own: one rising pushes even while another falls; all equal or lower does not', () => {
+  const rej = (short: number, rejected: number) => receivedFindings(input({ bfmr: [bfmr(10, { raw: { qty_received: 3 - short, issue_with_item: { rejected_items: rejected } } })] }))[0];
+  const told = new Map([[rej(2, 1).key, rej(2, 1).fingerprint]]);
+  assert.equal(applyDismissals([rej(1, 2)], told).length, 1, 'short fell, rejected rose: back');
+  assert.equal(applyDismissals([rej(2, 0)], told).length, 0, 'rejected fell: still hidden');
+  assert.equal(applyDismissals([rej(1, 1)], told).length, 0);
+});
+test('the kind of paid mismatch is part of the key: unpaid to overstated pushes once and a dismissal of the old kind does not hide it', () => {
+  const pay = [{ group: 'bfmr', paidDay: '2026-11-20', cents: 50000 }];
+  const unpaid = paidFindings([{ orderId: 7, trackerCents: null, groupCents: 50000, diffCents: 50000, payments: pay }])[0];
+  const over = paidFindings([{ orderId: 7, trackerCents: 100000, groupCents: 50000, diffCents: -50000, payments: pay }])[0];
+  const under = paidFindings([{ orderId: 7, trackerCents: 20000, groupCents: 50000, diffCents: 30000, payments: pay }])[0];
+  assert.equal(new Set([unpaid.key, over.key, under.key]).size, 3);
+  let told: string[] = []; let pushes = 0;
+  for (const f of [unpaid, unpaid, over, over]) { const r = push([f], told); told = r.told; if (r.text) pushes++; }
+  assert.equal(pushes, 2);
+  assert.equal(applyDismissals([over], new Map([[unpaid.key, unpaid.fingerprint]])).length, 1);
+});
+test('forgettable: only group-check keys, absent from the run, in its scope', () => {
+  const k = (code: string, ref: string) => `group_check:${code}:${ref}`;
+  const known = [k('tracking_link', 'c1'), k('commitment_short', 'c2'), k('paid_mismatch', 'p5:unpaid'), k('paid_mismatch', 'p6:over'), 'unexplained:txn9', 'legacy'];
+  const present = new Set([k('commitment_short', 'c2')]);
+  const told = new Set([k('paid_mismatch', 'p5:unpaid'), k('paid_mismatch', 'p6:over')]);
+  assert.deepEqual(forgettable(known, present, { paidScope: 'none', told }), [k('tracking_link', 'c1')]);
+  assert.deepEqual(forgettable(known, present, { paidScope: 'all', told }), [k('tracking_link', 'c1')]);
+  assert.deepEqual(forgettable(known, present, { paidScope: 'bfmr', trackerOrderIds: new Set([5]), told }), [k('tracking_link', 'c1'), k('paid_mismatch', 'p5:unpaid')]);
+  assert.deepEqual(forgettable(known, present, { paidScope: 'bfmr', trackerOrderIds: new Set([9]), told }), [k('tracking_link', 'c1')]);
+  assert.deepEqual(forgettable(known, present, { paidScope: 'bfmr', trackerOrderIds: new Set([5, 6]), told: new Set() }), [k('tracking_link', 'c1')], 'a paid mismatch this run never told is not its to forget');
+  assert.equal(toldKey('a:b@w2:1:x=1'), 'a:b');
+  assert.equal(toldKey('legacy'), null);
 });

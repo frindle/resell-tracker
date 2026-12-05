@@ -52,16 +52,18 @@ const DISMISS = (key: string): AuditAction => ({ label: 'Mark reviewed', dismiss
 
 /**
  * One rule for every code. The key names the check and what it is about (code + ref), never the orders, which change as they get
- * paid. The fingerprint is `w1:<severity rank>:<worse>`: `worse` is a per-code number that only rises when the problem grows (units
- * short, units on unpaid orders, items not sent, deadline passed). A finding is pushed again, or returns after a dismissal, only
- * when its severity rises or `worse` rises above what was recorded; progress (orders paid, units counted) changes neither.
+ * paid. The fingerprint is `w2:<severity rank>:<name>=<n>,...`: each `worse` component is a per-code number that only rises when
+ * that part of the problem grows (units short, units on unpaid orders, items not sent, deadline passed). A finding is pushed again,
+ * or returns after a dismissal, when its severity rises or ANY component rises above what was recorded, each compared on its own;
+ * progress (orders paid, units counted) changes none of them, and a part getting better never hides another part getting worse.
  */
-function make(code: string, ref: string, severity: Severity, orderIds: number[], reason: string, worse: number): Finding {
+function make(code: string, ref: string, severity: Severity, orderIds: number[], reason: string, worse: Record<string, number>): Finding {
   const ids = [...new Set(orderIds)].sort((a, b) => a - b);
   const key = `${GROUP_KIND}:${code}:${ref}`;
+  const parts = Object.keys(worse).sort().map(k => `${k}=${Math.max(0, Math.round(worse[k]))}`).join(',');
   return {
     kind: GROUP_KIND, code, severity, key,
-    fingerprint: `w1:${severity === 'problem' ? 1 : 0}:${Math.max(0, Math.round(worse))}`,
+    fingerprint: `w2:${severity === 'problem' ? 1 : 0}:${parts}`,
     txnIds: [], orderIds: ids, returnIds: [], accountIds: [], reason, actions: [DISMISS(key)],
   };
 }
@@ -72,9 +74,11 @@ export function paidFindings(paid: readonly PaidMismatch[]): Finding[] {
   return paid.map(m => {
     const days = [...new Set(m.payments.map(p => p.paidDay))].join(', ');
     const t = m.trackerCents == null ? 'the tracker has it unpaid' : `the tracker has ${money(m.trackerCents)} paid`;
-    return make('paid_mismatch', `p${m.orderId}`, 'problem', [m.orderId],
+    // The kind of mismatch is part of the key: unpaid, understated and overstated are different problems, so a change of kind is new.
+    const kind = m.trackerCents == null ? 'unpaid' : m.trackerCents < m.groupCents ? 'under' : 'over';
+    return make('paid_mismatch', `p${m.orderId}:${kind}`, 'problem', [m.orderId],
       `Paid amount differs: ${t}, the group payments name ${money(m.groupCents)} (${m.diffCents >= 0 ? '+' : ''}${money(m.diffCents)}), paid ${days}.`,
-      Math.abs(m.diffCents));
+      { diff: Math.abs(m.diffCents) });
   });
 }
 
@@ -120,7 +124,7 @@ export function receivedFindings(input: GroupChecksInput): Finding[] {
       severity = 'problem';
     }
     if (!parts.length) continue;
-    out.push(make('bfmr_received', `r${r.id}`, severity, orderIds, `BFMR ${status}: ${parts.join('; ')}.`, shortage + rejected));
+    out.push(make('bfmr_received', `r${r.id}`, severity, orderIds, `BFMR ${status}: ${parts.join('; ')}.`, { short: shortage, rejected }));
   }
   return out;
 }
@@ -149,15 +153,15 @@ export function commitmentFindings(input: GroupChecksInput): Finding[] {
       if (c.fulfilled < shipped && unpaid.length > 0) {
         out.push(make('commitment_short', `c${c.id}`, 'problem', unpaid.map(l => l.orderId),
           `BuyingGroup ${where}: it counts ${c.fulfilled} of ${c.count} fulfilled, we shipped ${shipped} (linked ${linked}); ${plural(unpaidUnits, 'unit')} on unpaid orders.`,
-          shipped - c.fulfilled));
+          { short: shipped - c.fulfilled }));
       } else if (c.fulfilled < shipped) {
         out.push(make('commitment_short', `c${c.id}`, 'check', orderIds,
           `BuyingGroup ${where}: it counts ${c.fulfilled} of ${c.count} fulfilled, we shipped ${shipped} (linked ${linked}).`,
-          shipped - c.fulfilled));
+          { short: shipped - c.fulfilled }));
       } else if (unpaid.length > 0 && status !== 'FULFILLED' && !(shipped > 0 && counted)) {
         out.push(make('commitment_closed_unpaid', `c${c.id}`, 'problem', unpaid.map(l => l.orderId),
           `BuyingGroup ${where} with ${plural(unpaidUnits, 'unit')} still on unpaid orders (it counts ${c.fulfilled} of ${c.count} fulfilled).`,
-          unpaidUnits));
+          { unpaidUnits }));
       }
       continue;
     }
@@ -166,7 +170,7 @@ export function commitmentFindings(input: GroupChecksInput): Finding[] {
     if (pastDay && c.fulfilled < shipped) {
       out.push(make('commitment_short', `c${c.id}`, 'check', orderIds,
         `BuyingGroup ${where}, past its expiry day: it counts ${c.fulfilled} of ${c.count} fulfilled, we shipped ${shipped} (linked ${linked}).`,
-        shipped - c.fulfilled));
+        { short: shipped - c.fulfilled }));
     }
   }
   return out;
@@ -206,7 +210,7 @@ export function trackingFindings(input: GroupChecksInput): Finding[] {
     const mine = notSent.length ? `; ${plural(notSent.length, 'linked order')} with tracking not submitted to BG` : '';
     out.push(make('tracking_link', `c${c.id}`, state === 'EXPIRED' || near ? 'problem' : 'check', live.map(l => l.orderId),
       `BuyingGroup ${c.commitmentId} needs tracking linked: state ${state || 'unknown'}${when}; it counts ${c.fulfilled} of ${c.count} fulfilled${mine}.`,
-      notSent.length + (msLeft != null && msLeft < 0 ? 1 : 0)));
+      { notSent: notSent.length, passed: msLeft != null && msLeft < 0 ? 1 : 0 }));
   }
   return out;
 }
@@ -227,14 +231,14 @@ export function statusFindings(input: GroupChecksInput): Finding[] {
     if (cancelled.length === rs.length && !input.commitments.some(c => c.links.some(l => l.orderId === orderId))) {
       out.push(make('bfmr_cancelled', `o${orderId}`, 'check', [orderId],
         `BFMR cancelled ${plural(cancelled.length, 'reservation')} (${cancelled.reduce((n, r) => n + r.qty, 0)} units) on this order, but the order is not marked cancelled.`,
-        cancelled.reduce((n, r) => n + r.qty, 0)));
+        { units: cancelled.reduce((n, r) => n + r.qty, 0) }));
     }
     const away = rs.filter(r => st(r) === 'returned' || st(r) === 'set_aside');
     if (away.length && !o.hasReturn) {
       const what = [...new Set(away.map(st))].join(' / ').replace('_', ' ');
       out.push(make('bfmr_returned', `o${orderId}`, 'check', [orderId],
         `BFMR has ${plural(away.length, 'reservation')} ${what} (${away.reduce((n, r) => n + r.qty, 0)} units) on this order, but the order has no return recorded.`,
-        away.reduce((n, r) => n + r.qty, 0)));
+        { units: away.reduce((n, r) => n + r.qty, 0) }));
     }
   }
   return out;
@@ -270,4 +274,29 @@ export function planGroupPush(findings: readonly Finding[], told: ReadonlySet<st
 export function mergeTold(told: readonly string[], added: readonly string[]): string[] {
   const addedKeys = new Set(added.map(e => splitTold(e)?.[0]));
   return [...told.filter(e => !addedKeys.has(splitTold(e)?.[0])), ...added];
+}
+
+/** The key part of a told entry (`key@fingerprint`); null for an entry in any other form. */
+export const toldKey = (e: string): string | null => splitTold(e)?.[0] ?? null;
+
+/**
+ * Of the keys remembered as told or dismissed, the ones a run may forget: a group-check key (others belong to the bank audit and are
+ * never touched) whose finding is absent from this run's findings AND whose scope this run judged. Forgetting means a later
+ * recurrence is new: pushed once and shown on the page. Every check except paid-vs-unpaid runs over everything each time. The paid
+ * check is judged by a 'bfmr' run only for orders in its item set, and only for keys it told itself (it sees BFMR's payments only, so
+ * a mismatch it never told may be another group's); the 'none' runs do not judge it at all, and the page ('all') never forgets.
+ */
+export function forgettable(known: Iterable<string>, present: ReadonlySet<string>, run: { paidScope: 'all' | 'bfmr' | 'none'; trackerOrderIds?: ReadonlySet<number>; told: ReadonlySet<string> }): string[] {
+  const out: string[] = [];
+  for (const key of new Set(known)) {
+    const m = new RegExp(`^${GROUP_KIND as string}:([a-z_]+):(.*)$`).exec(key);
+    if (!m || present.has(key)) continue;
+    if (m[1] === 'paid_mismatch') {
+      if (run.paidScope !== 'bfmr' || !run.told.has(key)) continue;
+      const id = /^p(\d+)(?::|$)/.exec(m[2]);
+      if (!id || !run.trackerOrderIds?.has(Number(id[1]))) continue;
+    }
+    out.push(key);
+  }
+  return out;
 }

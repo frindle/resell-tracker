@@ -64,6 +64,9 @@ jobs:
       - name: Group cross-check tests
         run: npm run test:group-checks
 
+      - name: Group cross-check route DB tests
+        run: npm run test:group-checks-route-db
+
       - name: Books DB tests
         run: npm run test:books-db
 

@@ -306,7 +306,8 @@ export async function POST(req: NextRequest) {
       Date.now() - receivedAt.getTime() > 14 * 24 * 60 * 60 * 1000 &&
       !isPaid;
 
-    trackerOrderIds.add(order.id);
+    // Only a tracker row that carries an order number and matched an order: a row matched by tracking alone is not marked paid by this run.
+    if (group.some(i => i.order_id)) trackerOrderIds.add(order.id);
     if (order.lost) continue;
 
     const patch: Record<string, unknown> = {};

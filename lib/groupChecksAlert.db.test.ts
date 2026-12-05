@@ -14,7 +14,7 @@ execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 
 
 const { prisma, upsertSetting } = await import('./db.ts');
 const { alertGroupChecks } = await import('./groupChecksAlert.ts');
-const { auditCountsFor, openFindings } = await import('./books/bank/auditLoad.ts');
+const { auditCountsFor, openFindings, dismissFinding } = await import('./books/bank/auditLoad.ts');
 const { todayLA } = await import('./books/service.ts');
 const { shiftDay } = await import('./laDay.ts');
 
@@ -77,4 +77,56 @@ test('the digest bank-audit count leaves the group checks out; the page still li
   const open = await openFindings(userId);
   assert.ok(open.findings.some(f => (f.kind as string) === 'group_check' && f.severity === 'problem'));
   assert.equal((await auditCountsFor(userId)).problems, 0);
+});
+
+// ---- findings that go away are forgotten, so a recurrence is new ----
+const bgStamp = (d: Date) => `${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}-${d.getUTCFullYear()}, 12:00:00`;
+
+test('a not-sent finding that goes away is forgotten: the next order not sent on the commitment pushes once and shows on the page, even after the first was dismissed', async () => {
+  const userId = (await prisma.user.create({ data: { name: 'recur' } })).id;
+  await upsertSetting(userId, 'pushover_user_key', 'u-test');
+  await upsertSetting(userId, 'pushover_app_token', 't-test');
+  const mk = (n: string) => prisma.order.create({ data: { userId, platform: 'Acme', orderNumber: `recur-${n}`, orderDate: new Date(), cost: 10, subtotalAmount: 10, taxAmount: 0, trackingNumbers: `TRK-${n}` } });
+  const [a, b] = [await mk('a'), await mk('b')];
+  const cmt = await prisma.buyingGroupCommitment.create({ data: {
+    userId, commitmentId: 'CM-RECUR', dealId: 'DL-1', dealTitle: 'Widget', count: 4, fulfilled: 0, price: 1, total: 4, status: 'ACTIVE',
+    expiryDay: new Date(Date.now() + 9 * 86_400_000),
+    raw: JSON.stringify({ tracking_linked_required: true, tracking_link_state: 'PENDING', tracking_link_expiry_date: bgStamp(new Date(Date.now() + 5 * 86_400_000)) }),
+    orderLinks: { create: [{ orderId: a.id, quantity: 1 }] },
+  } });
+  pushes = [];
+  assert.equal(await alertGroupChecks(userId, 'none'), 1);
+  const f = (await openFindings(userId)).findings.find(x => x.code === 'tracking_link')!;
+  assert.ok(await dismissFinding(userId, f.key));
+  // A is submitted: the finding goes away; the run forgets it.
+  await prisma.order.update({ where: { id: a.id }, data: { trackingSubmittedToBg: true } });
+  assert.equal(await alertGroupChecks(userId, 'none'), 0);
+  assert.equal(await prisma.bankAuditDismissal.count({ where: { userId } }), 0);
+  // B is linked and not sent: the same numbers as A had.
+  await prisma.orderCommitmentLink.create({ data: { orderId: b.id, commitmentId: cmt.id, quantity: 1 } });
+  assert.equal(await alertGroupChecks(userId, 'none'), 1);
+  assert.equal(pushes.length, 2);
+  assert.ok((await openFindings(userId)).findings.some(x => x.code === 'tracking_link'), 'B shows on the page after A was dismissed');
+  assert.equal(await alertGroupChecks(userId, 'none'), 0);
+  assert.equal(pushes.length, 2);
+});
+
+test('a partial bfmr run forgets paid entries only for orders in its item set; a none run never touches them', async () => {
+  const { userId, order } = await seed('partialforget');
+  pushes = [];
+  assert.equal(await alertGroupChecks(userId, 'bfmr', new Set([order.id])), 1);
+  const f = (await openFindings(userId)).findings.find(x => x.code === 'paid_mismatch')!;
+  assert.ok(await dismissFinding(userId, f.key));
+  const gone = await prisma.groupPayment.findFirst({ where: { userId } });
+  await prisma.groupPayment.delete({ where: { id: gone!.id } });
+  const told = async () => String((await prisma.setting.findFirst({ where: { userId, key: 'group_checks_told' } }))?.value ?? '');
+  // The finding is absent now. A run whose items exclude the order, and a none run, leave its entries alone.
+  assert.equal(await alertGroupChecks(userId, 'bfmr', new Set([order.id + 1000])), 0);
+  assert.equal(await alertGroupChecks(userId, 'none'), 0);
+  assert.equal(await prisma.bankAuditDismissal.count({ where: { userId } }), 1, 'dismissal intact');
+  assert.ok((await told()).includes(f.key), 'told entry intact');
+  // A run that has the order in its items forgets both.
+  assert.equal(await alertGroupChecks(userId, 'bfmr', new Set([order.id])), 0);
+  assert.equal(await prisma.bankAuditDismissal.count({ where: { userId } }), 0);
+  assert.ok(!(await told()).includes(f.key));
 });

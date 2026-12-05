@@ -1,10 +1,10 @@
-import { getSetting, upsertSetting } from '@/lib/db';
+import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { sendPushover } from '@/lib/pushover';
 import { withKeyedLock } from '@/lib/keyedLock';
 import { loadGroupFindings, type PaidScope } from '@/lib/books/bank/groupChecksLoad';
 import { dismissedMap } from '@/lib/books/bank/auditLoad';
 import { applyDismissals } from '@/lib/books/bank/audit';
-import { planGroupPush, mergeTold } from '@/lib/groupChecks';
+import { planGroupPush, mergeTold, forgettable, toldKey } from '@/lib/groupChecks';
 
 // After a group sync (BFMR reservations, BuyingGroup commitments): run the cross-checks (lib/groupChecks.ts) and tell the
 // person once about each new finding. They are on Needs a look either way; this only makes a sync say so. The told keys live
@@ -26,11 +26,22 @@ export function alertGroupChecks(userId: number, paidScope: PaidScope = 'none', 
 async function alertNow(userId: number, paidScope: PaidScope, trackerOrderIds?: ReadonlySet<number>): Promise<number> {
   try {
     const dismissed = await dismissedMap(userId);
-    const findings = applyDismissals(await loadGroupFindings(userId, new Date(), paidScope, trackerOrderIds), dismissed);
+    const all = await loadGroupFindings(userId, new Date(), paidScope, trackerOrderIds);
     let told: string[] = [];
     try { const v = JSON.parse((await getSetting(userId, TOLD_KEY))?.value ?? '[]'); if (Array.isArray(v)) told = v.filter((x): x is string => typeof x === 'string'); } catch { /* none yet */ }
+    // A finding this run judged and found absent is forgotten (told and dismissed), so a later recurrence is new: pushed once, shown on the page.
+    const toldKeys = new Set(told.map(toldKey).filter((k): k is string => k != null));
+    const drop = new Set(forgettable([...toldKeys, ...dismissed.keys()], new Set(all.map(f => f.key)), { paidScope, trackerOrderIds, told: toldKeys }));
+    let changed = false;
+    if (drop.size) {
+      const keep = told.filter(e => !drop.has(toldKey(e) ?? ''));
+      if (keep.length !== told.length) { told = keep; changed = true; }
+      const gone = [...drop].filter(k => dismissed.has(k));
+      if (gone.length) { await prisma.bankAuditDismissal.deleteMany({ where: { userId, key: { in: gone } } }); for (const k of gone) dismissed.delete(k); }
+    }
+    const findings = applyDismissals(all, dismissed);
     const plan = planGroupPush(findings, new Set(told));
-    if (!plan.text) return 0;
+    if (!plan.text) { if (changed) await upsertSetting(userId, TOLD_KEY, JSON.stringify(told.slice(-KEEP))); return 0; }
     const [key, token] = await Promise.all([getSetting(userId, 'pushover_user_key'), getSetting(userId, 'pushover_app_token')]);
     if (key?.value && token?.value) await sendPushover(key.value, token.value, plan.text, 'Group check');
     await upsertSetting(userId, TOLD_KEY, JSON.stringify(mergeTold(told, plan.keys).slice(-KEEP)));
