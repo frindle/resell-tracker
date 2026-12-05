@@ -27,6 +27,7 @@ const EXTENSION_ALLOWED = [
   '/api/bfmr',         // server-side auto-sync + extension sync
   '/api/giftcard-ocr', // giftcard-ocr extension API (ingest route)
   '/api/bigsky',       // server-side auto-sync + extension tracking submit
+  '/api/portal-rates/for-host', // read-only: best portal rate for a retailer host ("use a portal here" banner)
   '/api/api-errors',   // extension API Spy POSTs ingested CC/etc errors here
   '/api/settings',     // sidecar's getSettings/setSettings (last-sync tracking,
                         // vnc_password) -- sends X-Extension-User-Id same as

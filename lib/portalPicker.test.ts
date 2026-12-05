@@ -90,3 +90,13 @@ test('each option carries its own merchant spelling and the PUT sends it', () =>
   const tcb = o.find(x => x.portal === 'TopCashback')!;
   assert.deepEqual(clickUrlBody(tcb, 'https://x.example/'), { merchant: 'BestBuy', portal: 'TopCashback', clickUrl: 'https://x.example/' });
 });
+
+test('srcDealLabel: known groups, unknown src, and ext (a direct merchant visit) has no deal label', async () => {
+  const { srcDealLabel } = await import('./portalPicker.ts');
+  assert.equal(srcDealLabel('bfmr'), 'BFMR deal.');
+  assert.equal(srcDealLabel('cok'), 'Cash Out Kings deal.');
+  assert.equal(srcDealLabel('other'), 'other deal.');
+  assert.equal(srcDealLabel('ext'), null);
+  assert.equal(srcDealLabel('EXT'), null);
+  assert.equal(srcDealLabel(''), null);
+});
