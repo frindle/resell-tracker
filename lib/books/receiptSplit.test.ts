@@ -117,10 +117,10 @@ test('bare Costco name: look-alikes (gas, website, other shop) do not match; a n
   }
 });
 
-test('bare Costco name: two orders fit one row, one is offered (nearest day, then lowest id), never certain', () => {
+test('bare Costco name: two orders fit one row, nothing is offered (the fit is not unique)', () => {
   const o2 = ord({ id: 2, orderNumber: '210999012034627030414' + '05' });
   const out = suggestReceiptCharges([tx({ id: 10, amountCents: -22628, postedDate: '2027-03-05', description: 'Costco' })], acct, [ord({ id: 1 }), o2], [], fours, new Set(), 'warehouse');
-  assert.deepEqual(out.map(r => [r.orderId, r.certain]), [[1, false]]);
+  assert.deepEqual(out, []);
 });
 
 test('suggestAll: a receipt total wins over the 1:1 tax-window pass, and the warehouse pass fills a row nothing else took', () => {
