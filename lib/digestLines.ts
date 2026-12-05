@@ -18,6 +18,7 @@ import { la, shiftDay, laMidnight } from './laDay.ts';
 import { triageDigestLine } from './inboxTriage.ts';
 import { buildActionLines } from './orderActionLines.ts';
 import { actionTotal, type ActionGroups } from './orderActions.ts';
+import { riskDigestLine, type CommitmentRisk } from './commitmentExpiryRisk.ts';
 import { buildResetLines, RESET_LINE_BUDGET, type ResetOrder } from './resetLines.ts';
 
 export type DigestCounts = {
@@ -43,6 +44,8 @@ export type DigestCounts = {
   resets?: { day: string; orders: ResetOrder[] };
   /** Now: orders that need a person (lib/orderActions.ts). The section is left out when there are none. */
   actions?: ActionGroups;
+  /** Now: open commitments/reservations at risk of missing their deadline (lib/commitmentExpiryRisk.ts), counts only. */
+  expiryRisks?: CommitmentRisk[];
   /** Inbox triage: ignore = auto-dismissed that day, ingest = auto-queued for a parser that day, review = all still undecided. found is their sum (lib/inboxTriage.ts). */
   /** BG payout watcher (lib/bgPayoutWatch.ts): alert lines (start "ALERT ") and routine notes. */
   payout?: { lines: string[]; notes?: string[]; alert: boolean };
@@ -86,6 +89,8 @@ export function buildDigestLines(c: DigestCounts): { lines: string[]; needsYou: 
   const alerts: string[] = [];
   const reviewLines: string[] = [];
   for (const l of c.actions ? buildActionLines(c.actions) : []) (l.startsWith(ALERT_PREFIX) ? alerts : reviewLines).push(l);
+  const riskLine = c.expiryRisks ? riskDigestLine(c.expiryRisks) : null;
+  if (riskLine) alerts.push(riskLine);
   if (c.pastShipBy > 0) alerts.push(`${ALERT_PREFIX}${plural(c.pastShipBy, 'order')} past the ship-by date with no tracking.`);
   alerts.push(...(c.payout?.lines ?? []));
   if (c.bankAudit && (c.bankAudit.unexplained > 0 || c.bankAudit.problems > 0)) {
