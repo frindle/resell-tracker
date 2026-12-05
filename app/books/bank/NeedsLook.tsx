@@ -5,7 +5,7 @@ import { api, money } from '../ui';
 
 type Step = { method: 'PATCH' | 'POST'; url: string; body: Record<string, unknown> };
 type Action = { label: string; steps: Step[]; dismiss?: boolean };
-type Finding = { kind: string; code: string; severity: 'problem' | 'check'; key: string; txnIds: number[]; orderIds: number[]; returnIds: number[]; accountIds: number[]; reason: string; actions: Action[] };
+type Finding = { kind: string; code: string; severity: 'problem' | 'check' | 'info'; key: string; txnIds: number[]; orderIds: number[]; returnIds: number[]; accountIds: number[]; reason: string; actions: Action[] };
 type TxnInfo = { postedDate: string; amountCents: number; description: string; status: string; account: string };
 type OrderInfo = { platform: string; orderNumber: string | null; orderDate: string; item: string | null };
 type Audit = { counts: { unexplained: number; problems: number; checks: number }; findings: Finding[]; txns: Record<string, TxnInfo>; orders: Record<string, OrderInfo> };

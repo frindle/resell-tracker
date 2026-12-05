@@ -143,6 +143,70 @@ test('a return marked refunded with no refund link and no candidate credit is re
   assert.equal(of(fs, 'refund_unlinked', 'return_no_link').length, 1);
 });
 
+test('a refund before the card feed starts is informational, dismissible, and not a check', () => {
+  const o = order({ orderDate: '2027-02-05' }), ch = matched(-10000), l = [link(ch.id, 'order_charge', o.id, 10000)];
+  const feedStart = new Map<number, string | null>([[1, '2027-02-20'], [2, '2027-01-01']]);
+  const ret = { id: 9, orderId: o.id, status: 'refunded', refundCents: 10000, refundedDay: '2027-02-10' };
+  const f = of(auditLinks(base({ txns: [ch], orders: [o], links: l, returns: [ret], feedStart })), 'refund_unlinked');
+  assert.equal(f.length, 1);
+  assert.equal(f[0].code, 'return_before_history');
+  assert.equal(f[0].severity, 'info');
+  assert.match(f[0].reason, /refunded 2027-02-10, before this card's bank history starts \(2027-02-20\)/);
+  assert.ok(f[0].actions.some(a => a.dismiss));
+});
+
+const noDateRefund = (orderDate: string, start: string) => {
+  const o = order({ orderDate }), ch = matched(-10000);
+  const ret = { id: 9, orderId: o.id, status: 'refunded', refundCents: 10000, refundedDay: null };
+  return of(auditLinks(base({ txns: [ch], orders: [o], links: [link(ch.id, 'order_charge', o.id, 10000)], returns: [ret], feedStart: new Map<number, string | null>([[1, start], [2, '2027-01-01']]) })), 'refund_unlinked');
+};
+
+test('no refund date stored, order 200 days before the feed start: info', () => {
+  const f = noDateRefund('2026-08-04', '2027-02-20');
+  assert.equal(f.length, 1);
+  assert.equal(f[0].code, 'return_before_history');
+  assert.equal(f[0].severity, 'info');
+  assert.match(f[0].reason, /unknown date/);
+});
+
+test('no refund date stored, order 30 days before the feed start: check that says the date is unknown', () => {
+  const f = noDateRefund('2027-01-21', '2027-02-20');
+  assert.equal(f.length, 1);
+  assert.equal(f[0].code, 'return_no_link');
+  assert.equal(f[0].severity, 'check');
+  assert.match(f[0].reason, /refund date is not stored/);
+});
+
+test('no refund date stored, boundary: order exactly 120 days before the feed start is a check, 121 is info', () => {
+  assert.equal(noDateRefund('2026-10-23', '2027-02-20')[0].severity, 'check'); // 120 days
+  assert.equal(noDateRefund('2026-10-22', '2027-02-20')[0].severity, 'info'); // 121 days
+});
+
+test('a refund after the feed starts with no linked credit stays a check', () => {
+  const o = order(), ch = matched(-10000);
+  const ret = { id: 9, orderId: o.id, status: 'refunded', refundCents: 10000, refundedDay: '2027-02-10' };
+  const fs = of(auditLinks(base({ txns: [ch], orders: [o], links: [link(ch.id, 'order_charge', o.id, 10000)], returns: [ret], feedStart: new Map([[1, '2027-01-01']]) })), 'refund_unlinked');
+  assert.equal(fs.length, 1);
+  assert.equal(fs[0].code, 'return_no_link');
+  assert.equal(fs[0].severity, 'check');
+});
+
+test('a refund on a card with no bank account is unchanged', () => {
+  const o = order({ cardId: 3 }), ret = { id: 9, orderId: o.id, status: 'refunded', refundCents: 10000, refundedDay: '2020-01-01' };
+  const fs = of(auditLinks(base({ orders: [o], returns: [ret], feedStart: new Map() })), 'refund_unlinked');
+  assert.equal(fs.length, 1);
+  assert.equal(fs[0].code, 'return_no_link');
+  assert.equal(fs[0].severity, 'check');
+});
+
+test('a refund before the feed start with a linked credit raises nothing', () => {
+  const o = order(), ch = matched(-10000), cr = matched(10000, { postedDate: '2027-02-10' });
+  const ret = { id: 9, orderId: o.id, status: 'refunded', refundCents: 10000, refundedDay: '2027-02-10' };
+  const links = [link(ch.id, 'order_charge', o.id, 10000), link(cr.id, 'order_refund', ret.id, 10000)];
+  const fs = auditLinks(base({ txns: [ch, cr], orders: [o], links, returns: [ret], feedStart: new Map([[1, '2027-02-20']]) }));
+  assert.equal(of(fs, 'refund_unlinked').length, 0);
+});
+
 test('an order with no charge whose card is imported is listed, and left out when another finding names it', () => {
   const o = order();
   assert.equal(of(auditLinks(base({ orders: [o] })), 'uncharged_imported').length, 1);
