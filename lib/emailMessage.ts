@@ -12,19 +12,14 @@ import { pickLabelPdfs, labelPdfMeta, type LabelPdfMeta } from './walmartLabelPd
 import { parseExpectedDelivery } from './expectedDelivery.ts';
 import { chooseEmailDate, emailDeliveredAt, type DateSource } from './orderedAt.ts';
 import { deliveryRecipient, extractEgiftDelivery, type EgiftDelivery } from './egiftDelivery.ts';
-import { parseOrderEmail, isOrderEmail, htmlToText, plainTextWithMarkup, emailAddresses, parseHeaderDate, orderNumberFromLinks, trackingFromLinks, carriesOrderTracking, itemFromImageAlts, type ExtraOrder, type CancelInfo, type RefundInfo, type DelayInfo, type EmailKind, type EmailPlatform, type ParsedOrderFields } from './emailParse.ts';
+import { parseOrderEmail, isOrderEmail, isGroupSender, GROUP_SENDER, type ActionInfo, htmlToText, plainTextWithMarkup, emailAddresses, parseHeaderDate, orderNumberFromLinks, trackingFromLinks, carriesOrderTracking, itemFromImageAlts, type ExtraOrder, type CancelInfo, type RefundInfo, type DelayInfo, type EmailKind, type EmailPlatform, type ParsedOrderFields } from './emailParse.ts';
 
 // Gmail messages are identified by numeric IMAP UID, Cloudflare ones by the
 // worker's string key.
 export type MessageId = number | string;
 
-// BFMR mails from buyformeretail.com as well as bfmr.com (its payment emails come from the former).
-const GROUP_SENDER = /@(?:[a-z0-9-]+\.)*(?:bigskybuyers|buyinggroup|bfmr|buyformeretail)\.com$/i;
-
-/** True when any address is a buying group's (or a subdomain's). */
-export function isGroupSender(addresses: readonly string[]): boolean {
-  return addresses.some(a => GROUP_SENDER.test(a.trim()));
-}
+// The sender test lives in emailParse (it decides which mail can be 'action-needed'); re-exported for the callers here.
+export { isGroupSender };
 
 /** Which buying group an address list belongs to ("bfmr", "bigskybuyers", ...), or null when none. */
 export function groupOf(addresses: readonly string[]): string | null {
@@ -67,6 +62,7 @@ export type ParsedEmailOrder = {
   /** The merchant's expected delivery days (YYYY-MM-DD) from an Amazon / Walmart order or shipping email, or any delay notice. Read relative to `date`. */
   expected?: { start: string; end: string };
   delay?: DelayInfo; // delay notices: the new estimate when the email gives one
+  action?: ActionInfo; // action-needed emails: the store's deadline for the answer, '' when none
   extraOrders?: ExtraOrder[]; // a shipping/delivery email covering more than one order: the others
   noise?: NoiseClass; // positively not an order (only when the caller asks): safe to delete
   bgExpiry?: BgExpiry; // a BuyingGroup deal-expired notice (only when the caller asks for them)
@@ -244,6 +240,7 @@ export async function parseRawOrderEmail(
     ...(p.cancel ? { cancel: p.cancel } : {}),
     ...(p.refund ? { refund: p.refund } : {}),
     ...(p.delay ? { delay: p.delay } : {}),
+    ...(p.action ? { action: p.action } : {}),
     ...(expectedRange ? { expected: { start: expectedRange.start.toISOString().slice(0, 10), end: expectedRange.end.toISOString().slice(0, 10) } } : {}),
     ...(p.extraOrders?.length ? { extraOrders: p.extraOrders } : {}),
     ...(p.payment ? { payment: p.payment } : {}),

@@ -40,6 +40,7 @@ const KIND_BADGE: Record<EmailKind, string> = {
   refund: 'bg-orange-900/40 text-orange-300',
   payment: 'bg-indigo-900/40 text-indigo-300',
   delayed: 'bg-amber-900/40 text-amber-300',
+  'action-needed': 'bg-yellow-900/40 text-yellow-300',
   other: 'bg-gray-800 text-gray-400',
 };
 

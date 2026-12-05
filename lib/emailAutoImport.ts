@@ -1,11 +1,11 @@
 import { prisma, getSetting, upsertSetting } from '@/lib/db';
-import { sendPushover } from '@/lib/pushover';
+import { sendPushover, type PushoverOptions } from '@/lib/pushover';
 import { scheduleBooksReconcile } from '@/lib/books/service';
 import { cloudflareCreds, INBOX_MODE_KEY } from '@/lib/emailCreds';
 import { extractLabelPdf } from '@/lib/walmartLabelPdf';
 import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessages, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
 import { mergeEmailImportRows } from '@/lib/emailParse';
-import { planAutoImport, cancelledOnlyNumbers, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail } from '@/lib/emailAutoImportPlan';
+import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, actionNeededText, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail } from '@/lib/emailAutoImportPlan';
 import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
 import { cancelOrder, releaseCancelledOrder } from '@/lib/orderCancel';
 import { planBfmrCancel, type BfmrCancelPlan } from '@/lib/bfmrCancelPlan';
@@ -40,7 +40,7 @@ import { recordRemittanceEmails } from '@/lib/remittanceRun';
 import { backfillEgiftFromArchive, egiftBackfillLine, EGIFT_BACKFILL_KEY } from '@/lib/egiftBackfill';
 import { recordExpectedDeliveries, type ExpectedObservation } from '@/lib/expectedDeliveryDb';
 import { runInboxTriage } from '@/lib/inboxTriageRun';
-import { UnparsedTally, reportUnparsed } from '@/lib/escalation';
+import { UnparsedTally, reportUnparsed, UNCONFIRMED_CANCEL_SIGNAL } from '@/lib/escalation';
 
 // Automatic order-email import. Every 5 minutes it reads the Cloudflare order
 // inbox, imports what the Email tab would import by default (see
@@ -55,10 +55,14 @@ const BOOT_DELAY_MS = 2 * 60 * 1000;
 export const AUTO_IMPORT_KEY = 'email_auto_import';
 const ALERTED_KEY = 'email_auto_import_alerted';
 const ALERTED_MAX = 500;
+// Ids of cancel emails this code acted on and left held for a person: read again, they do nothing and log nothing.
+const ACTED_KEY = 'email_auto_cancel_acted';
 
 const cache: ParsedCache = new Map();
 // Buying-group mail no parser recognized, counted per kind for the life of the process (lib/escalation.ts).
 const unparsed = new UnparsedTally();
+// Cancel-looking mail that never says anything was cancelled, per store and subject shape (lib/escalation.ts, shapes only).
+const unconfirmedCancel = new UnparsedTally(50, UNCONFIRMED_CANCEL_SIGNAL);
 const laDay = (d: Date): string => d.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
 let running = false;
 let lastReceiptSyncAt: number | null = null;
@@ -97,16 +101,49 @@ async function alertedIds(): Promise<string[]> {
   }
 }
 
-async function notify(userIds: number[], message: string): Promise<void> {
-  for (const uid of userIds) {
-    const [key, token] = await Promise.all([getSetting(uid, 'pushover_user_key'), getSetting(uid, 'pushover_app_token')]);
-    if (!key?.value || !token?.value) continue;
-    await sendPushover(key.value, token.value, message, 'Order email').catch(e => console.error('[email-auto-import] pushover failed:', String(e).slice(0, 160)));
+async function actedIds(): Promise<Set<string>> {
+  try {
+    const v = JSON.parse((await getSetting(null, ACTED_KEY))?.value ?? '[]');
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
   }
 }
 
+async function notify(userIds: number[], message: string, opts?: PushoverOptions): Promise<void> {
+  for (const uid of userIds) {
+    const [key, token] = await Promise.all([getSetting(uid, 'pushover_user_key'), getSetting(uid, 'pushover_app_token')]);
+    if (!key?.value || !token?.value) continue;
+    await sendPushover(key.value, token.value, message, opts?.priority != null && opts.priority >= 1 ? 'Order email: answer needed' : 'Order email', opts).catch(e => console.error('[email-auto-import] pushover failed:', String(e).slice(0, 160)));
+  }
+}
+
+/**
+ * A store asked the owner a question. One high-priority push per email (sounds through quiet hours, never repeats; deduped by email id with the held alerts),
+ * with the tracker's order id and item when the order is found. The order itself is never touched.
+ */
+async function alertActionNeeded(list: ActionNeededEmail[], allUserIds: number[]): Promise<void> {
+  if (!list.length) return;
+  const seen = await alertedIds();
+  const fresh = list.filter(a => !seen.includes(a.id));
+  if (!fresh.length) return;
+  for (const a of fresh) {
+    let order: { id: number; item: string | null } | undefined;
+    if (a.userId != null && a.order) {
+      const rows = await prisma.order.findMany({ where: { userId: a.userId, orderNumber: { not: null } }, select: { id: true, orderNumber: true, itemDescription: true } });
+      const hit = rows.find(o => digitsOf(o.orderNumber) === a.order);
+      if (hit) order = { id: hit.id, item: hit.itemDescription };
+    }
+    console.log(`[email-action-needed] platform=${a.platform} order=${order ? 'matched' : 'unmatched'} deadline=${a.deadline ? 'yes' : 'no'} user=${a.userId ?? 'none'}`);
+    await notify(a.userId == null ? allUserIds : [a.userId], actionNeededText(a, order), { priority: 1 });
+  }
+  // Inbox mail expires after 30 days, so the newest ids are all that matter.
+  await upsertSetting(null, ALERTED_KEY, JSON.stringify([...seen, ...fresh.map(a => a.id)].slice(-ALERTED_MAX)));
+}
+
 async function alertHeld(held: HeldEmail[], allUserIds: number[]): Promise<void> {
-  const worth = held.filter(h => needsAttention(h.reason));
+  // 'action-needed' has its own push (alertActionNeeded).
+  const worth = held.filter(h => needsAttention(h.reason) && h.reason !== 'action-needed');
   if (!worth.length) return;
   const seen = await alertedIds();
   const fresh = worth.filter(h => !seen.includes(h.id));
@@ -457,8 +494,9 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
           // Stays flagged either way: the order's cost is for a person to fix.
           const res = await applyPartialCancel(o, c, uid, reduceOn);
           if (res && res !== 'already') notes.push(res);
-          // 'already': this run reduced nothing, so the alert must not say the links were reduced.
-          held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: res && res !== 'already' ? 'partial-cancel-applied' : 'partial-cancel' });
+          // 'already': this run reduced nothing, so the alert must not say the links were reduced. Only 'already' and
+          // applied holds are marked acted; a null (no BG link yet, no date) is tried again next run.
+          held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: res === 'already' ? 'partial-cancel-already' : res ? 'partial-cancel-applied' : 'partial-cancel' });
           if (res && res !== 'already') refundAction = 'partial';
         } else {
           held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: action === 'cancel' || action === 'already-cancelled' ? 'no-matching-order' : action });
@@ -744,6 +782,7 @@ async function handleBgReceipts(receipts: BgReceiptEmail[], allUserIds: number[]
 async function triageUnknown(cf: CloudflareCreds): Promise<void> {
   // Kinds of buying-group mail no parser reads are reported to the queue (off unless configured): counts and shapes only.
   for (const line of await reportUnparsed(unparsed, 'order-email').catch(() => [])) console.log(line);
+  for (const line of await reportUnparsed(unconfirmedCancel, 'order-email').catch(() => [])) console.log(line);
   await runInboxTriage(cf, cache, { maxSubmit: 10, maxPoll: 20, budgetMs: 60_000 }).catch(e => console.error('[inbox-triage] failed:', String(e).slice(0, 160)));
 }
 
@@ -854,17 +893,26 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       for (const [uid, list] of byUser) await recordExpectedDeliveries(uid, list).catch(err => console.error('[expected-delivery] email failed:', String(err).slice(0, 160)));
     }
 
+    // Cancel emails this code already acted on and left held: nothing is read, written or logged for them again.
+    const acted = await actedIds();
+    const { fresh: freshCancels, repeats } = splitActed(plan.cancels, acted);
+    for (const c of repeats) plan.held.push({ id: c.id, userId: c.userId, platform: c.platform, kind: 'cancelled', reason: 'partial-cancel' });
+    for (const u of plan.unconfirmedCancels) unconfirmedCancel.add({ id: u.id, group: u.platform.toLowerCase(), subject: u.subject, body: u.snippet, day: laDay(new Date(u.date)) });
+
     let filledCancels: CancelEmail[] = [];
     // Cancellations and PayPal receipts: the emails whose effect is written (or already
     // there) are removed from the inbox in one delete, the way cancels always were.
     const done: string[] = [];
-    if (plan.cancels.length) {
-      const res = await applyCancels(plan.cancels, plan.held).catch(e => {
+    if (freshCancels.length) {
+      const res = await applyCancels(freshCancels, plan.held).catch(e => {
         console.error('[email-auto-cancel] run failed:', String(e).slice(0, 160));
         return { done: [] as string[], filled: [] as CancelEmail[] };
       });
       done.push(...res.done);
       filledCancels = res.filled;
+      const freshIds = new Set(freshCancels.map(c => c.id));
+      const nowActed = plan.held.filter(h => freshIds.has(h.id) && ACTED_HOLD_REASONS.has(h.reason)).map(h => h.id);
+      if (nowActed.length) await upsertSetting(null, ACTED_KEY, JSON.stringify([...acted, ...nowActed].slice(-ALERTED_MAX))).catch(e => console.error('[email-auto-cancel] could not record acted ids:', String(e).slice(0, 160)));
     }
     if (plan.refunds.length) {
       done.push(...await applyRefunds(plan.refunds, plan.held).catch(e => {
@@ -952,6 +1000,7 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     await applyAmazonReturnEvents(emails).catch(e => console.error('[amazon-return-event] failed:', String(e).slice(0, 160)));
     // Links saved while no recipient address was known: queue them once one is set.
     await sweepEgiftScrapes().catch(() => undefined);
+    await alertActionNeeded(plan.actionNeeded, userIds).catch(e => console.error('[email-action-needed] alert failed:', String(e).slice(0, 160)));
     await alertHeld(plan.held, userIds);
     const sidecarUser = trackingUserId();
     const cancelledNow = new Set(filledCancels.filter(c => c.userId === sidecarUser).map(c => c.order));

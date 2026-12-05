@@ -103,6 +103,8 @@ export type EscalationReport = {
 export type UnparsedMail = { id: string; group: string; subject: string; body: string; day: string; kind?: string };
 
 export const UNPARSED_SIGNAL = 'unparsed-group-mail';
+/** Order mail whose subject says cancel but whose text never says anything was cancelled: held, not applied. */
+export const UNCONFIRMED_CANCEL_SIGNAL = 'unconfirmed-cancel';
 
 // First line of every sample. Whoever writes a parser from the sample has only the shape to go on, and the shape
 // dropped case and punctuation: a pattern copied from it word for word misses the real mail ("Action Required: ...").
@@ -156,7 +158,7 @@ export class UnparsedTally {
         repo, component, error_class: 'parse', signal: this.signal, fingerprint: fp,
         count: row.ids.size, first_day: row.first, last_day: row.last,
         fields: { sender_group: row.group, subject_shape: row.subjectShape.slice(0, MAX_FIELD_CHARS), asks_for_action: row.action ? 'yes' : 'no', ...(row.kind ? { ingest_kind: row.kind } : {}) },
-        fixture: { name: `${this.signal === UNPARSED_SIGNAL ? 'unparsed' : 'triage'}-${row.group}-${fp.slice(0, 8)}.txt`, text: row.fixture },
+        fixture: { name: `${this.signal === UNPARSED_SIGNAL ? 'unparsed' : this.signal === UNCONFIRMED_CANCEL_SIGNAL ? 'unconfirmed-cancel' : 'triage'}-${row.group}-${fp.slice(0, 8)}.txt`, text: row.fixture },
       });
       if (out.length >= max) break;
     }
