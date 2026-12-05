@@ -17,6 +17,7 @@ export async function POST(req: NextRequest) {
   if (uid == null) return Response.json({ error: 'not authenticated' }, { status: 401 });
   const res = await syncBgCommitments(uid);
   // The checks read what the sync just stored; they never delay or change the sync's answer.
-  if (res.ok) void alertGroupChecks(uid);
+  // It stores group payments without marking orders paid (sync-orders does), so it passes no paid-vs-unpaid scope.
+  if (res.ok) void alertGroupChecks(uid, 'none');
   return res;
 }

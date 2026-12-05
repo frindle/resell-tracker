@@ -8,6 +8,7 @@ import { getGoLive, todayLA } from '../service.ts';
 import { withTies } from '../cardTies.ts';
 import { loadTies } from '../cardTiesLoad.ts';
 import { loadGroupFindings } from './groupChecksLoad.ts';
+import { GROUP_KIND } from '../../groupChecks.ts';
 import { applyDismissals, auditCounts, auditLinks, type AuditCounts, type AuditInput, type Finding } from './audit.ts';
 
 const orderDayOf = (d: Date) => (isDateOnlyOrderDate(d) ? formatOrderDateIso(d) : laDay(d));
@@ -63,8 +64,9 @@ export async function openFindings(userId: number): Promise<{ input: AuditInput;
   return { input, all, findings: applyDismissals(all, await dismissedMap(userId)) };
 }
 
+/** The bank audit's counts (the digest line): the group cross-checks are their own findings, not link problems. */
 export async function auditCountsFor(userId: number): Promise<AuditCounts> {
-  return auditCounts((await openFindings(userId)).findings);
+  return auditCounts((await openFindings(userId)).findings.filter(f => f.kind !== GROUP_KIND));
 }
 
 /** Remember that the finding with `key` was reviewed, as it stands now. false when no such finding is open. */

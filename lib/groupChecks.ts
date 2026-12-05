@@ -56,8 +56,9 @@ function make(code: string, ref: string, severity: Severity, orderIds: number[],
   const key = `${GROUP_KIND}:${code}:${ref}:o${ids.join('.')}`;
   return {
     kind: GROUP_KIND, code, severity, key,
-    // A dismissal holds only while the figures it rested on are unchanged.
-    fingerprint: createHash('sha1').update(facts.join('|')).digest('hex').slice(0, 16),
+    // A dismissal (and a push already told) holds only while the figures it rested on, and its severity, are unchanged: a check that
+    // becomes a problem is a new finding. The group's status word is left out of `facts` unless it changes what is wrong.
+    fingerprint: createHash('sha1').update([severity, ...facts].join('|')).digest('hex').slice(0, 16),
     txnIds: [], orderIds: ids, returnIds: [], accountIds: [], reason, actions: [DISMISS(key)],
   };
 }
@@ -114,7 +115,7 @@ export function receivedFindings(input: GroupChecksInput): Finding[] {
       severity = 'problem';
     }
     if (!parts.length) continue;
-    out.push(make('bfmr_received', `r${r.id}`, severity, orderIds, `BFMR ${status}: ${parts.join('; ')}.`, [received, shipped, linked, rejected, status]));
+    out.push(make('bfmr_received', `r${r.id}`, severity, orderIds, `BFMR ${status}: ${parts.join('; ')}.`, [received, shipped, linked, rejected]));
   }
   return out;
 }
@@ -136,20 +137,22 @@ export function commitmentFindings(input: GroupChecksInput): Finding[] {
     const unpaid = live.filter(l => !order.get(l.orderId)!.paid);
     const unpaidUnits = unpaid.reduce((n, l) => n + l.quantity, 0);
     const where = `${c.commitmentId} ${status.toLowerCase()}`;
+    // Every unit we shipped is counted: what is left is BG's normal payment wait, unless BG voided or cancelled the commitment.
+    const counted = c.fulfilled >= shipped && !/^(VOIDED|CANCEL)/.test(status);
     if (!OPEN_STATUSES.has(status)) {
       // The group is done with it. Units it did not count are units nobody will pay for.
       if (c.fulfilled < shipped && unpaid.length > 0) {
         out.push(make('commitment_short', `c${c.id}`, 'problem', unpaid.map(l => l.orderId),
           `BuyingGroup ${where}: it counts ${c.fulfilled} of ${c.count} fulfilled, we shipped ${shipped} (linked ${linked}); ${plural(unpaidUnits, 'unit')} on unpaid orders.`,
-          [status, c.count, c.fulfilled, shipped, linked, unpaidUnits]));
+          [c.count, c.fulfilled, shipped, linked, unpaidUnits]));
       } else if (c.fulfilled < shipped) {
         out.push(make('commitment_short', `c${c.id}`, 'check', orderIds,
           `BuyingGroup ${where}: it counts ${c.fulfilled} of ${c.count} fulfilled, we shipped ${shipped} (linked ${linked}).`,
-          [status, c.count, c.fulfilled, shipped, linked, 0]));
-      } else if (unpaid.length > 0 && status !== 'FULFILLED') {
+          [c.count, c.fulfilled, shipped, linked, 0]));
+      } else if (unpaid.length > 0 && status !== 'FULFILLED' && !(shipped > 0 && counted)) {
         out.push(make('commitment_closed_unpaid', `c${c.id}`, 'problem', unpaid.map(l => l.orderId),
           `BuyingGroup ${where} with ${plural(unpaidUnits, 'unit')} still on unpaid orders (it counts ${c.fulfilled} of ${c.count} fulfilled).`,
-          [status, c.count, c.fulfilled, unpaidUnits]));
+          [c.count, c.fulfilled, unpaidUnits]));
       }
       continue;
     }
@@ -158,7 +161,7 @@ export function commitmentFindings(input: GroupChecksInput): Finding[] {
     if (pastDay && c.fulfilled < shipped) {
       out.push(make('commitment_short', `c${c.id}`, 'check', orderIds,
         `BuyingGroup ${where}, past its expiry day: it counts ${c.fulfilled} of ${c.count} fulfilled, we shipped ${shipped} (linked ${linked}).`,
-        [status, c.count, c.fulfilled, shipped, linked, 0]));
+        [c.count, c.fulfilled, shipped, linked, 0]));
     }
   }
   return out;

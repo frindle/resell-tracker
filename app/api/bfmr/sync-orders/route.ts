@@ -6,6 +6,7 @@ import type { TrackerItem } from '@/lib/bfmr';
 import { collectRejectedItems } from '@/lib/bfmrRejected';
 import { getShipmentStatus, deriveBfmrStatus, BFMR_STATUS_RANK, computeBfmrPaidRollup } from '@/lib/bfmr';
 import { NextRequest } from 'next/server';
+import { alertGroupChecks } from '@/lib/groupChecksAlert';
 import { createOrderOnce } from '@/lib/orderCreateOnce';
 import { mergeGroupsByTracking } from '@/lib/bfmrGroupMerge';
 import { getReturnableLines, recalcAfterReturnChange } from '@/lib/orderReturns';
@@ -512,5 +513,7 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // This sync has just marked BFMR's paid orders paid, so the group checks may now judge paid-vs-unpaid. Never delays the answer.
+  if (uid != null) void alertGroupChecks(uid, 'bfmr');
   return Response.json({ updated, created, unmatched, total: items.length, withOrderNo: withOrderNo.length });
 }

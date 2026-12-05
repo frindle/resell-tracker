@@ -11,7 +11,13 @@ const parse = (s: string | null): Record<string, unknown> | null => {
   try { const v = s ? JSON.parse(s) : null; return v && typeof v === 'object' ? v as Record<string, unknown> : null; } catch { return null; }
 };
 
-export async function loadGroupChecksInput(userId: number, now = new Date()): Promise<GroupChecksInput> {
+/**
+ * Which group payments the paid-vs-unpaid check may judge. 'all' is the page; a sync's push passes what the sync has also marked paid:
+ * 'bfmr' after sync-orders (it stamps BFMR's paid days on the orders), 'none' after a sync that only stored payments.
+ */
+export type PaidScope = 'all' | 'bfmr' | 'none';
+
+export async function loadGroupChecksInput(userId: number, now = new Date(), paidScope: PaidScope = 'all'): Promise<GroupChecksInput> {
   const [bfmr, commitments] = await Promise.all([
     prisma.bfmrReservation.findMany({
       where: { userId, orderLinks: { some: {} } },
@@ -34,8 +40,11 @@ export async function loadGroupChecksInput(userId: number, now = new Date()): Pr
   // The paid check covers any order a group payment names, not only linked ones; a failure there leaves the rest of the checks.
   let paid: GroupChecksInput['paid'] = [];
   try {
-    const { all } = await loadPayoutOrders(userId, now);
-    paid = paidMismatches(await loadGroupPayments(userId), all, todayLA());
+    if (paidScope !== 'none') {
+      const { all } = await loadPayoutOrders(userId, now);
+      const payments = (await loadGroupPayments(userId)).filter(p => paidScope === 'all' || p.group === 'bfmr');
+      paid = paidMismatches(payments, all, todayLA());
+    }
   } catch (e) { console.warn('[group-checks] paid check failed:', String(e).slice(0, 160)); }
   return {
     orders, paid, now,
@@ -45,6 +54,6 @@ export async function loadGroupChecksInput(userId: number, now = new Date()): Pr
 }
 
 /** The group cross-check findings for a user. */
-export async function loadGroupFindings(userId: number, now = new Date()): Promise<Finding[]> {
-  return groupFindings(await loadGroupChecksInput(userId, now));
+export async function loadGroupFindings(userId: number, now = new Date(), paidScope: PaidScope = 'all'): Promise<Finding[]> {
+  return groupFindings(await loadGroupChecksInput(userId, now, paidScope));
 }

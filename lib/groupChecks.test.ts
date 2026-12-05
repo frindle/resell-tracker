@@ -172,3 +172,31 @@ test('the push note lists at most five and counts the rest', () => {
   assert.match(p.text!, /and 3 more/);
   assert.equal(p.keys.length, 8);
 });
+
+// fix round: escalation, expired-but-complete, status changes
+test('a check that becomes a problem is a new finding: new fingerprint, pushed once even if the check was dismissed or told', () => {
+  const at = (now: string) => trackingFindings(input({ now: new Date(now), commitments: [cm(1, { status: 'ACTIVE', fulfilled: 0, raw: trk({ tracking_link_expiry_date: '12-20-2026, 23:59:59' }) })] }))[0];
+  const far = at('2026-12-04T12:00:00Z');
+  const near = at('2026-12-19T12:00:00Z');
+  assert.equal(far.severity, 'check');
+  assert.equal(near.severity, 'problem');
+  assert.equal(far.key, near.key);
+  assert.notEqual(far.fingerprint, near.fingerprint);
+  const told = new Set(planGroupPush([far], new Set()).keys);
+  assert.ok(planGroupPush([near], told).text, 'the escalation is pushed although the check was told');
+  assert.equal(planGroupPush([near], new Set([...told, ...planGroupPush([near], told).keys])).text, null, 'and only once');
+});
+test('an expired commitment that counted every shipped unit, orders awaiting normal payment, is quiet; a voided one is not', () => {
+  assert.deepEqual(commitmentFindings(input({ commitments: [cm(1, { fulfilled: 4, status: 'EXPIRED' })] })), []);
+  const [v] = commitmentFindings(input({ commitments: [cm(1, { fulfilled: 4, status: 'VOIDED' })] }));
+  assert.equal(v.code, 'commitment_closed_unpaid');
+});
+test('a status change that leaves what is wrong the same keeps the fingerprint (dismissed stays dismissed, no second push)', () => {
+  const a = receivedFindings(input({ bfmr: [bfmr(10, { status: 'processed', raw: { qty_received: 2 } })] }))[0];
+  const b = receivedFindings(input({ bfmr: [bfmr(10, { status: 'paid', raw: { qty_received: 2 } })] }))[0];
+  assert.equal(a.fingerprint, b.fingerprint);
+  assert.equal(planGroupPush([b], new Set(planGroupPush([a], new Set()).keys)).text, null);
+  const x = commitmentFindings(input({ commitments: [cm(1, { fulfilled: 2, status: 'EXPIRED' })] }))[0];
+  const y = commitmentFindings(input({ commitments: [cm(1, { fulfilled: 2, status: 'FULFILLED' })] }))[0];
+  assert.equal(x.fingerprint, y.fingerprint);
+});
