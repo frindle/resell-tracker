@@ -19,7 +19,7 @@
     "test:bigsky-track-link-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/bigskyTrackingLinkRun.db.test.ts",
     "test:commitment-match-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/commitmentMatchRun.db.test.ts",
     "test:store-card-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/storeCardConsolidate.db.test.ts",
-    "test:books-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/books/bank/audit.db.test.ts lib/books/applyOpening.db.test.ts lib/books/bank/bank.db.test.ts lib/books/bank/split.db.test.ts lib/books/bank/payouts.db.test.ts lib/books/bank/groupPayments.db.test.ts lib/books/bank/darkbloomPurchase.db.test.ts lib/books/bank/amazonCharges.db.test.ts lib/books/cardTiesLoad.db.test.ts lib/books/bank/autofix.db.test.ts lib/books/bank/cancelRefund.db.test.ts lib/books/reports.db.test.ts lib/bfmrRecordPrice.db.test.ts",
+    "test:books-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/books/bank/audit.db.test.ts lib/books/applyOpening.db.test.ts lib/books/bank/bank.db.test.ts lib/books/bank/split.db.test.ts lib/books/bank/payouts.db.test.ts lib/books/bank/groupPayments.db.test.ts lib/books/bank/darkbloomPurchase.db.test.ts lib/books/bank/amazonCharges.db.test.ts lib/books/cardTiesLoad.db.test.ts lib/books/bank/autofix.db.test.ts lib/books/bank/cancelRefund.db.test.ts lib/books/reports.db.test.ts lib/bfmrRecordPrice.db.test.ts lib/groupChecksAlert.db.test.ts",
     "test:bfmr-package-match": "node --experimental-strip-types --test lib/bfmrPackageMatch.test.ts lib/bfmrPackageMatchAsin.test.ts lib/bfmrAutoSubmitPlan.test.ts lib/orderPackages.test.ts lib/amazonPackages.test.ts",
     "test:primary-flag": "node --experimental-strip-types --test lib/primaryFlag.test.ts lib/amazonVisitPlan.test.ts",
     "test:bfmr-link-reconcile": "node --experimental-strip-types --test lib/bfmrLinkReconcile.test.ts",
@@ -43,7 +43,9 @@
     "test:extension-auth": "node --experimental-strip-types --test lib/extensionAuth.test.ts",
     "test:extension-command-targeting": "node --experimental-strip-types --test lib/extensionCommandTargeting.test.ts",
     "test:trust-browser": "node --experimental-strip-types --test lib/trustBrowser.test.ts",
-    "test:bfmr-split-sibling": "node --experimental-strip-types --test lib/bfmrSplitSibling.test.ts"
+    "test:bfmr-split-sibling": "node --experimental-strip-types --test lib/bfmrSplitSibling.test.ts",
+    "test:group-checks-route-db": "TZ=America/Los_Angeles node --experimental-strip-types --experimental-test-module-mocks --import ./lib/books/testsupport/alias-register.mjs --test app/api/bfmr/sync-orders/route.db.test.ts lib/groupChecksPaidError.db.test.ts",
+    "test:group-checks": "TZ=America/Los_Angeles node --experimental-strip-types --test lib/groupChecks.test.ts"
   },
   "dependencies": {
     "@prisma/adapter-better-sqlite3": "^7.10.1",
