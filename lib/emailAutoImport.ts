@@ -266,7 +266,7 @@ async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, 
   const [bg, bfmr, bigsky] = await Promise.all([
     prisma.orderCommitmentLink.findMany({ where: { orderId: o.id }, select: { id: true, quantity: true, commitmentId: true, commitment: { select: { dealTitle: true } } } }),
     prisma.orderBfmrLink.findMany({ where: { orderId: o.id }, select: { id: true, quantity: true, reservationId: true, reservation: { select: { reserveId: true, itemName: true, dealTitle: true } } } }),
-    prisma.orderBigSkyLink.findMany({ where: { orderId: o.id }, select: { id: true, quantity: true, commitmentId: true, autoLinked: true, commitment: { select: { itemName: true } } } }),
+    prisma.orderBigSkyLink.findMany({ where: { orderId: o.id }, select: { id: true, quantity: true, commitmentId: true, commitment: { select: { itemName: true } } } }),
   ]);
   const lines: PartialLine[] = [
     ...bg.map(l => ({ group: 'BuyingGroup' as const, linkId: l.id, name: l.commitment.dealTitle, quantity: l.quantity, targetId: l.commitmentId })),

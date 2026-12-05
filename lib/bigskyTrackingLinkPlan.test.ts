@@ -81,3 +81,8 @@ test('a link a person set is not raised, one this linker made is; the plan repor
   assert.deepEqual(auto.links, [{ orderId: 10, commitmentId: 1, quantity: 2, existing: 1 }]);
   assert.deepEqual([...(auto.matched.get(10) ?? [])], [1]);
 });
+
+test('a short tracking number carried by both the scan and the order links nothing (the link needs 12+ characters)', () => {
+  const r = planTrackingLinks([com({ fulfillments: [ful(2, ['1234567890'])] })], [ord(10, '1234567890')]);
+  assert.deepEqual([r.links, r.unplaced], [[], []]);
+});
