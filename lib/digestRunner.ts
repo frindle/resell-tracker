@@ -8,6 +8,7 @@ import { auditCountsFor } from './books/bank/auditLoad.ts';
 import { loadOpenOrderShortfalls } from './books/bank/payouts.ts';
 import { loadDeliveryVsReceived } from './deliveryVsReceivedDb';
 import { OPEN_RETURN_STATUSES } from './returnStatus.ts';
+import { stillOwesShipmentWhere, overdueCutoff } from './deliveryDeadline.ts';
 import { getOwnerUserId } from './owner.ts';
 import { mineUserWhere, mineAnd } from './digestScope.ts';
 
@@ -22,10 +23,8 @@ const TICK_MS = 60 * 60 * 1000;
 // "Waiting on tracking" uses the same rule as the deadline Pushover
 // (lib/deadlineReminders.ts), minus cancelled orders.
 const waitingToShip = {
+  ...stillOwesShipmentWhere(),
   deliveryDeadline: { not: null },
-  lost: false,
-  salePriceSynced: false,
-  cancelled: false,
   OR: [{ trackingNumbers: null }, { trackingNumbers: '' }],
 };
 
@@ -116,7 +115,7 @@ export async function countsFor(start: Date, end: Date, now: Date, ownerId: numb
     prisma.syncEvent.aggregate({ where: { ...mineUserWhere(ownerId), createdAt: inDay }, _count: { _all: true }, _sum: { imported: true, updated: true } }),
     prisma.giftCard.count({ where: { ...(ownerId == null ? {} : { order: mineUserWhere(ownerId) }), ccSubmittedAt: inDay } }),
     prisma.order.count({ where: mineAnd(ownerId, waitingToShip) }),
-    prisma.order.count({ where: mineAnd(ownerId, { ...waitingToShip, deliveryDeadline: { lt: now } }) }),
+    prisma.order.count({ where: mineAnd(ownerId, { ...waitingToShip, deliveryDeadline: { lt: overdueCutoff(now) } }) }),
     prisma.apiError.count({ where: { ...mineUserWhere(ownerId), seen: false } }),
     // Inbox triage decides most mail by itself: what it dismissed or queued for a parser in the day, and how many review
     // rows are still undecided. It has no user (the shared mailbox), so these counts stay household-wide.

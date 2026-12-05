@@ -5,6 +5,7 @@ import { recalcBfmrSalePrice } from '@/lib/bfmrSalePrice';
 import { expectedLinkValue } from '@/lib/bfmrLinkValue';
 import { syncOrderFromLinks } from '@/lib/linkedItemsSync';
 import { matchOrdersWith, type MatchRunResult, type MatchStore } from '@/lib/commitmentMatchCore';
+import { refreshDeadline } from '@/lib/deliveryDeadlineDb';
 import { orderAsins, bfmrModelNumber } from '@/lib/commitmentMatchIds';
 
 // Runs lib/commitmentMatch.ts for orders the current import CREATED, or whose
@@ -103,6 +104,8 @@ export async function matchOrdersToCommitments(
         await dropVoided();
         await recalcBfmrSalePrice(orderId, { respectLock: true });
       }
+      // The group's ship-by day, only when the order has none yet.
+      await refreshDeadline(orderId);
       // keepItem: the order's own item name stays; only a blank buyer is filled.
       await syncOrderFromLinks(orderId, { keepItem: true });
     },
@@ -117,6 +120,7 @@ export async function matchOrdersToCommitments(
         await prisma.orderBfmrLink.deleteMany({ where: { orderId, reservationId: c.id } });
         await recalcBfmrSalePrice(orderId, { respectLock: true });
       }
+      await refreshDeadline(orderId);
     },
   };
   const result = await matchOrdersWith(store, createdOrderIds, quantities, nowMs, itemCounts);

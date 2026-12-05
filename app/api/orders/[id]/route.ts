@@ -6,6 +6,7 @@ import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { requireOrderUnlocked } from '@/lib/orderLock';
 import { resolveOrderPatchDecision, loadAndMergeUserEditedFields, parseUserEditedFields } from '@/lib/orderFieldSync';
 import { planTitleSave } from '@/lib/orderTitleEdit';
+import { deadlineSavePlan } from '@/lib/deliveryDeadline';
 import { cleanSubtotal } from '@/lib/costcoReward';
 import { syncMemberReward } from '@/lib/memberRewardSync';
 import { movePhotosToPool } from '@/lib/unassignedMove';
@@ -66,7 +67,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   const incomingTrackingValues = body.trackingValues || null;
   const before = await prisma.order.findUnique({
     where: { id: parseInt(id), userId: userId ?? null },
-    select: { trackingNumbers: true, trackingValues: true, updatedAt: true, userEditedAt: true, userEditedFields: true, itemDescription: true },
+    select: { trackingNumbers: true, trackingValues: true, updatedAt: true, userEditedAt: true, userEditedFields: true, itemDescription: true, deliveryDeadline: true },
   });
   const trackingChanged = before != null
     && (before.trackingNumbers !== incomingTracking
@@ -110,10 +111,14 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     stored: before?.itemDescription ?? null,
     editedFields: afterReward,
   });
-  const fieldsChanged = JSON.stringify(titlePlan.editedFields) !== JSON.stringify(parseUserEditedFields(before?.userEditedFields));
+  // A ship-by date typed here is the user's: link refills (lib/deliveryDeadlineDb.ts) leave it alone.
+  // Only a changed value is written and recorded; a save that leaves it (or omits it) keeps what a link filled in.
+  const deadlinePlan = deadlineSavePlan(titlePlan.editedFields, before?.deliveryDeadline, body);
+  const editedFields = deadlinePlan.fields;
+  const fieldsChanged = JSON.stringify(editedFields) !== JSON.stringify(parseUserEditedFields(before?.userEditedFields));
   const rewardFields = {
     ...(typedReward != null ? { memberReward: typedReward } : {}),
-    ...(fieldsChanged ? { userEditedFields: JSON.stringify(titlePlan.editedFields) } : {}),
+    ...(fieldsChanged ? { userEditedFields: JSON.stringify(editedFields) } : {}),
   };
   const cardWrite = await putCardWrite(userId ?? null, parseInt(id), body.cardId, orderDate);
   if (!cardWrite.ok) return Response.json({ error: cardWrite.error }, { status: 400 });
@@ -142,7 +147,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       trackingValues: body.trackingValues || null,
       trackingNumbers: incomingTracking,
       overdueAt: body.overdueAt ? new Date(body.overdueAt) : null,
-      deliveryDeadline: body.deliveryDeadline ? new Date(body.deliveryDeadline) : null,
+      ...(deadlinePlan.write ? { deliveryDeadline: deadlinePlan.value, deadlineFromLinks: false } : {}),
       ...(trackingChanged ? { trackingSubmittedToBg: false } : {}),
       // Stamp interactive saves (form sends __ifUnmodifiedSince) so the
       // next optimistic-lock check has a user-edit baseline to compare.
@@ -277,6 +282,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // whole-order userEditedAt stamp. Reached only when there ARE patchable
   // fields (the reject guard above returned otherwise).
   data.userEditedFields = await loadAndMergeUserEditedFields(prisma, parseInt(id), userId ?? null, patchKeys);
+  // A typed ship-by date is the user's, not a link's.
+  if ('deliveryDeadline' in data) data.deadlineFromLinks = false;
   // cardId is a Prisma Int? relation — coerce a numeric string to int and treat
   // null/'' as unassign, so the raw body value never reaches Prisma as a string.
   if ('cardId' in data) {

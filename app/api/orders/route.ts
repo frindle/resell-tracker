@@ -159,7 +159,7 @@ export async function POST(req: NextRequest) {
       amexOfferPoints: parseAmountNullable(body.amexOfferPoints),
       merchandiseSubtotal,
       memberReward,
-      ...(typedReward != null ? { userEditedFields: JSON.stringify(['memberReward']) } : {}),
+      ...(typedReward != null || body.deliveryDeadline ? { userEditedFields: JSON.stringify([...(typedReward != null ? ['memberReward'] : []), ...(body.deliveryDeadline ? ['deliveryDeadline'] : [])]) } : {}),
       shippingAddress: body.shippingAddress || null,
       notes: body.notes || null,
       overdueAt: body.overdueAt ? new Date(body.overdueAt) : null,

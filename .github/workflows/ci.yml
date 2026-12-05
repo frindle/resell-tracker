@@ -80,6 +80,15 @@ jobs:
       - name: Expected delivery DB tests
         run: npm run test:expected-delivery-db
 
+      - name: Ship-by deadline DB tests
+        run: npm run test:deadline-db
+
+      - name: Ship-by deadline route and reminder DB tests
+        run: npm run test:deadline-route-db
+
+      - name: Order-keyed delivery DB tests
+        run: npm run test:order-delivery-db
+
       - name: Order returns check
         run: npm run test:order-returns-check
 

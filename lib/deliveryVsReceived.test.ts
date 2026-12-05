@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { expectedOf, deliveryVsReceived, summarizeDelivery, deliveryLine, deliveryDisplay, receivedLabel, showNotReceived, groupFor, groupReceiptFor, LATE_RECEIPT_DAYS, type DeliveryRow, type GroupReceipt } from './deliveryVsReceived.ts';
+import { isNoTrackingOnly, expectedOf, deliveryVsReceived, summarizeDelivery, deliveryLine, deliveryDisplay, receivedLabel, showNotReceived, groupFor, groupReceiptFor, LATE_RECEIPT_DAYS, type DeliveryRow, type GroupReceipt } from './deliveryVsReceived.ts';
 
 const NOW = new Date('2026-11-28T15:00:00Z');
 const row = (n: string, extra: Partial<DeliveryRow> = {}): DeliveryRow =>
@@ -186,6 +186,14 @@ test('no tracking number reads "No tracking", not "Delivery unknown"', () => {
   const v = deliveryVsReceived({ trackingNumbers: [], rows: [], received: notYet, now: NOW });
   assert.equal(v.delivered.state, 'no_tracking');
   assert.equal(deliveryDisplay(v)?.deliveredShort, 'No tracking');
+});
+
+test('the gray "No tracking" display is dropped when a chip says it; any other display stays', () => {
+  const none = deliveryVsReceived({ trackingNumbers: [], rows: [], received: notYet, now: NOW });
+  assert.equal(isNoTrackingOnly(deliveryDisplay(none)), true);
+  const delivered = deliveryVsReceived({ trackingNumbers: ['1Z1'], rows: [row('1Z1')], received: notYet, now: NOW });
+  assert.equal(isNoTrackingOnly(deliveryDisplay(delivered)), false);
+  assert.equal(isNoTrackingOnly(null), false);
 });
 
 test('a package the group already received drops the carrier "unknown"', () => {
