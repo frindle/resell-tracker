@@ -10,6 +10,8 @@
 // order-confirmation and delay emails carry one too ("Arriving Tuesday").
 // Known gap: one tracking number on the order hides this alert even if a second shipment has none.
 
+import { deadlineDaysLeft } from './deliveryDeadline.ts';
+
 export type ShipChipInput = {
   /** Group order: the buyer is BuyingGroup, BigSky or BFMR. */
   group: boolean;
@@ -60,7 +62,7 @@ export function shipChip(i: ShipChipInput): ShipChip | null {
   const od = i.orderDate ? new Date(i.orderDate) : null;
   const stale = i.group && (i.expectedLate === true || (od != null && Number.isFinite(od.getTime()) && now - od.getTime() >= NO_TRACKING_ALERT_DAYS * DAY_MS));
   if (dlOk) {
-    const daysLeft = Math.ceil((dl.getTime() - now) / DAY_MS);
+    const daysLeft = deadlineDaysLeft(dl, now)!; // calendar days in the group's zone: 0 = due today
     const overdue = daysLeft < 0;
     if (stale && !overdue && daysLeft > 3) {
       return { kind: 'no_tracking', label: 'No tracking', tone: 'overdue', title: `No tracking number yet. Group delivery deadline: ${shortDay(dl)}` };

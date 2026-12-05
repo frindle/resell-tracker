@@ -15,7 +15,7 @@ const { prisma } = await import('./db.ts');
 const { matchOrdersToCommitments } = await import('./commitmentMatchRun.ts');
 const { fillDeadlineFromLinks, refreshDeadline, backfillDeadlines } = await import('./deliveryDeadlineDb.ts');
 const { loadAndMergeUserEditedFields } = await import('./orderFieldSync.ts');
-const { stillOwesShipmentWhere, deadlineSavePlan } = await import('./deliveryDeadline.ts');
+const { stillOwesShipmentWhere } = await import('./deliveryDeadline.ts');
 
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
 let uid = 0, seq = 0;
@@ -76,29 +76,19 @@ test('a deadline refresh set is cleared on unlink and moved to an earlier link; 
   const link = await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: late.id, quantity: 1 } });
   assert.equal(await refreshDeadline(o.id), true);
   assert.deepEqual(await get(o.id).then(r => [r.deliveryDeadline, r.deadlineFromLinks]), [day('2026-12-20'), true]);
-  // An earlier link: refresh moves it (the stored day is still some link's, so add one that is earlier AND drop the old).
+  // A later-added EARLIER link while the old one is still live: refresh moves the deadline to the soonest day.
   const early = await bgCommit(day('2026-12-12'));
   await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: early.id, quantity: 1 } });
-  await prisma.orderCommitmentLink.delete({ where: { id: link.id } });
   assert.equal(await refreshDeadline(o.id), true);
-  assert.deepEqual((await get(o.id)).deliveryDeadline, day('2026-12-12'));
+  assert.deepEqual(await get(o.id).then(r => [r.deliveryDeadline, r.deadlineFromLinks]), [day('2026-12-12'), true]);
+  assert.equal(await refreshDeadline(o.id), false);
+  // The Dec 12 link is unlinked: back to Dec 20.
+  await prisma.orderCommitmentLink.deleteMany({ where: { orderId: o.id, commitmentId: early.id } });
+  assert.equal(await refreshDeadline(o.id), true);
+  assert.deepEqual((await get(o.id)).deliveryDeadline, day('2026-12-20'));
   await prisma.orderCommitmentLink.deleteMany({ where: { orderId: o.id } });
   assert.equal(await refreshDeadline(o.id), true);
   assert.deepEqual(await get(o.id).then(r => [r.deliveryDeadline, r.deadlineFromLinks]), [null, false]);
-});
-
-test('a typed deadline over a refresh-set one takes ownership: the form save clears the refresh flag', async () => {
-  const o = await mk();
-  const c = await bgCommit(day('2026-12-20'));
-  await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: c.id, quantity: 1 } });
-  await refreshDeadline(o.id);
-  // What PUT /api/orders/:id writes for a changed deadline (deadlineSavePlan + deadlineFromLinks false).
-  const plan = deadlineSavePlan([], (await get(o.id)).deliveryDeadline, { deliveryDeadline: '2026-12-10' });
-  assert.equal(plan.write, true);
-  await prisma.order.update({ where: { id: o.id }, data: { deliveryDeadline: plan.value, deadlineFromLinks: false, userEditedFields: JSON.stringify(plan.fields) } });
-  await prisma.orderCommitmentLink.deleteMany({ where: { orderId: o.id } });
-  assert.equal(await refreshDeadline(o.id), false);
-  assert.deepEqual((await get(o.id)).deliveryDeadline, day('2026-12-10'));
 });
 
 test('several links across groups: the earliest deadline is stored; BFMR reads tracking_deadline', async () => {

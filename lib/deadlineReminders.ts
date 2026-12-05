@@ -2,7 +2,7 @@ import { prisma, getSetting, upsertSetting } from './db';
 import { sendPushover } from './pushover';
 import { OPEN_RETURN_STATUSES } from '@/lib/returnStatus';
 import { gated } from './primaryFlag.ts';
-import { deadlinePassed, deadlineLine, stillOwesShipmentWhere } from './deliveryDeadline.ts';
+import { deadlinePassed, deadlineDaysLeft, deadlineToday, deadlineDayStr, deadlineLine, stillOwesShipmentWhere } from './deliveryDeadline.ts';
 
 // Daily Pushover digest of orders approaching (or past) their group
 // delivery deadline that still haven't shipped. The Ships-By badge on
@@ -16,11 +16,7 @@ const NEAR_DAYS = 3;
 const STALE_RETURN_DAYS = 14; // return shipped this long ago with no refund → nag
 const CHECK_MS = 6 * 60 * 60 * 1000; // evaluate 4×/day; sends at most once/day
 
-function localDateStr(d: Date = new Date()) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-export async function runDeadlineCheck(): Promise<void> {
+export async function runDeadlineCheck(now: number = Date.now()): Promise<void> {
   let orders;
   try {
     orders = await prisma.order.findMany({
@@ -48,7 +44,7 @@ export async function runDeadlineCheck(): Promise<void> {
     const rows = await prisma.orderReturn.findMany({
       where: {
         status: { in: [...OPEN_RETURN_STATUSES] },
-        requestedAt: { lt: new Date(Date.now() - STALE_RETURN_DAYS * 24 * 60 * 60 * 1000) },
+        requestedAt: { lt: new Date(now - STALE_RETURN_DAYS * 24 * 60 * 60 * 1000) },
       },
       select: {
         requestedAt: true, itemName: true,
@@ -66,12 +62,8 @@ export async function runDeadlineCheck(): Promise<void> {
     console.error('[deadline-reminder] stale-return query failed:', e);
   }
 
-  const now = Date.now();
-  const nearCutoff = now + NEAR_DAYS * 24 * 60 * 60 * 1000;
-  const actionable = orders.filter(o => {
-    const t = o.deliveryDeadline!.getTime();
-    return t <= nearCutoff; // includes overdue
-  });
+  // Calendar days in the group's zone (lib/deliveryDeadline.ts): due within NEAR_DAYS, which includes overdue.
+  const actionable = orders.filter(o => (deadlineDaysLeft(o.deliveryDeadline!, now) ?? Infinity) <= NEAR_DAYS);
   if (actionable.length === 0 && staleReturns.length === 0) return;
 
   // One digest per user per local day.
@@ -84,7 +76,7 @@ export async function runDeadlineCheck(): Promise<void> {
     (staleByUser.get(o.userId) ?? staleByUser.set(o.userId, []).get(o.userId)!).push(o);
   }
 
-  const today = localDateStr();
+  const today = deadlineDayStr(deadlineToday(now));
   const userIds = new Set([...byUser.keys(), ...staleByUser.keys()]);
   for (const userId of userIds) {
     const list = byUser.get(userId) ?? [];
@@ -97,7 +89,7 @@ export async function runDeadlineCheck(): Promise<void> {
       const appToken = await getSetting(userId, 'pushover_app_token');
       if (!userKey?.value || !appToken?.value) continue;
 
-      // A deadline day (00:00 UTC) runs to its end: overdue only once the whole day has passed.
+      // A deadline day runs to its end in the group's zone: overdue only once the whole day has passed.
       const overdue = list.filter(o => deadlinePassed(o.deliveryDeadline!, now));
       const near = list.filter(o => !deadlinePassed(o.deliveryDeadline!, now));
       const lines: string[] = [];

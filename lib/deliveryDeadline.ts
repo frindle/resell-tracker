@@ -59,16 +59,15 @@ export function linkDeadlineDays(links: DeadlineLinks): Date[] {
 
 /**
  * What a refresh should do with the order's deadline: `undefined` = leave it, otherwise the value to store
- * (the earliest live-link deadline, or null when no link has one). A hand-edited deadline is never touched, and a
- * stored one that still equals some live link's deadline stays. `setByRefresh` is Order.deadlineFromLinks: a stored
- * deadline is only changed or cleared when link refresh itself wrote it (a typed, imported or legacy value is left alone);
- * a blank deadline may always be filled.
+ * (the soonest live-link deadline, or null when no link has one). A hand-edited deadline is never touched. `setByRefresh`
+ * is Order.deadlineFromLinks: a stored deadline is only changed or cleared when link refresh itself wrote it (a typed,
+ * imported or legacy value is left alone), and then it always equals the soonest live-link deadline, so a later-added
+ * earlier link moves it. A blank deadline may always be filled.
  */
 export function deadlineRefresh(current: Date | null | undefined, links: DeadlineLinks, userEdited: boolean, setByRefresh: boolean): Date | null | undefined {
   if (userEdited) return undefined;
   if (current != null && !setByRefresh) return undefined;
   const days = linkDeadlineDays(links);
-  if (current != null && days.some(d => d.getTime() === current.getTime())) return undefined;
   const next = days.length ? days.reduce((a, b) => (b.getTime() < a.getTime() ? b : a)) : null;
   if ((current?.getTime() ?? null) === (next?.getTime() ?? null)) return undefined;
   return next;
@@ -122,18 +121,35 @@ export const bigskyLive = (status: string | null | undefined) => !deadIn(BIGSKY_
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/**
- * A deadline day is stored as 00:00 UTC but runs to the end of that day (BFMR says "12/09/2026 23:59:59"), so it is
- * overdue only once the whole day is behind us, not at its first instant.
- */
-export function deadlinePassed(deadline: Date | string | number, now: number = Date.now()): boolean {
-  const t = new Date(deadline).getTime();
-  return Number.isFinite(t) && t + DAY_MS <= now;
+/** The group's day ends in this zone (BFMR's "12/09/2026 23:59:59" is Pacific). The one time-zone rule for deadlines. */
+export const DEADLINE_TZ = 'America/Los_Angeles';
+const LA_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: DEADLINE_TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+
+/** Today's calendar day in the group's zone, as 00:00 UTC of that day (comparable with a stored deadline). */
+export function deadlineToday(now: number = Date.now()): Date {
+  const [y, m, d] = LA_DAY.format(new Date(now)).split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
 }
 
-/** The oldest `deadline` that is overdue at `now` (for a database `lt` filter). */
+/**
+ * Whole calendar days from today (group's zone) to the stored deadline day: 0 = due today, negative = overdue.
+ * Null for an unreadable deadline. Overdue, due-today and days-left everywhere (chip, reminder, digest) come from this.
+ */
+export function deadlineDaysLeft(deadline: Date | string | number, now: number = Date.now()): number | null {
+  const t = new Date(deadline).getTime();
+  if (!Number.isFinite(t)) return null;
+  return Math.round((t - deadlineToday(now).getTime()) / DAY_MS);
+}
+
+/** A deadline day runs to the end of that day in the group's zone, so it is overdue only once that day is behind us. */
+export function deadlinePassed(deadline: Date | string | number, now: number = Date.now()): boolean {
+  const left = deadlineDaysLeft(deadline, now);
+  return left != null && left < 0;
+}
+
+/** Deadlines before this are overdue at `now` (for a database `lt` filter). */
 export function overdueCutoff(now: Date): Date {
-  return new Date(now.getTime() - DAY_MS);
+  return deadlineToday(now.getTime());
 }
 
 /** bfmrStatus values that mean the group already has the item (the same set lib/paymentStatus.ts calls processed). */

@@ -16,6 +16,21 @@ test('group, not shipped, deadline: Ships By in its colour', () => {
   assert.equal(late?.label, 'Ships By Dec 1 · Overdue');
 });
 
+test('Ships By turns overdue on the Los Angeles calendar day, not at 00:00 UTC', () => {
+  const dl = '2026-12-09T00:00:00Z';
+  const at = (now: string) => chip({ deliveryDeadline: dl, now: Date.parse(now) });
+  const due = at('2026-12-10T07:30:00Z'); // Dec 9 23:30 PST
+  assert.equal(due?.label, 'Ships By Dec 9');
+  assert.equal(due?.tone, 'near');
+  assert.equal(at('2026-12-10T00:30:00Z')?.label, 'Ships By Dec 9'); // 4:30pm PST, the old UTC rule flipped here
+  const late = at('2026-12-10T08:30:00Z'); // Dec 10 00:30 PST
+  assert.equal(late?.label, 'Ships By Dec 9 · Overdue');
+  assert.equal(late?.tone, 'overdue');
+  // Across the spring-forward day: 23:30 PDT Mar 8 is still due, 00:30 PDT Mar 9 is overdue.
+  assert.equal(chip({ deliveryDeadline: '2026-03-08T00:00:00Z', now: Date.parse('2026-03-09T06:30:00Z') })?.tone, 'near');
+  assert.equal(chip({ deliveryDeadline: '2026-03-08T00:00:00Z', now: Date.parse('2026-03-09T07:30:00Z') })?.tone, 'overdue');
+});
+
 test('group, not shipped, no deadline: neutral Pending shipment', () => {
   const c = chip({});
   assert.equal(c?.kind, 'pending_shipment');

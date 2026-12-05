@@ -45,6 +45,7 @@
     "test:trust-browser": "node --experimental-strip-types --test lib/trustBrowser.test.ts",
     "test:bfmr-split-sibling": "node --experimental-strip-types --test lib/bfmrSplitSibling.test.ts",
     "test:deadline-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/deliveryDeadline.db.test.ts",
+    "test:deadline-route-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/route-register.mjs --test lib/deliveryDeadlineRoute.db.test.ts",
     "test:order-delivery-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/orderDelivery.db.test.ts"
   },
   "dependencies": {

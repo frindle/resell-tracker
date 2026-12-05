@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bfmrTrackingDeadline, deadlineRefresh, withDeadlineEdit, deadlineSavePlan, bgLive, bigskyLive, deadlineDayStr, deadlineLine, deadlineToFill, deadlinePassed, overdueCutoff } from './deliveryDeadline.ts';
+import { bfmrTrackingDeadline, deadlineRefresh, withDeadlineEdit, deadlineSavePlan, bgLive, bigskyLive, deadlineDayStr, deadlineLine, deadlineToFill, deadlinePassed, overdueCutoff, deadlineDaysLeft, deadlineToday } from './deliveryDeadline.ts';
 
 const D = (s: string) => new Date(`${s}T00:00:00Z`);
 const bfmr = (td: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ tracking_deadline: td, order_deadline: 1765600000, ...extra });
@@ -46,13 +46,32 @@ test('nothing linked or no dates: nothing to fill', () => {
   assert.equal(deadlineToFill(null, { bg: [null, undefined], bigsky: [] }), null);
 });
 
-test('a deadline day is overdue only once the whole day has passed (BFMR 23:59 is stored as 00:00 UTC)', () => {
+test('overdue is judged on the calendar day in Los Angeles, not at 00:00 UTC', () => {
   const dl = D('2026-12-09');
-  assert.equal(deadlinePassed(dl, Date.parse('2026-12-09T00:00:01Z')), false);
-  assert.equal(deadlinePassed(dl, Date.parse('2026-12-09T23:59:00Z')), false);
-  assert.equal(deadlinePassed(dl, Date.parse('2026-12-10T00:00:00Z')), true);
-  assert.equal(deadlinePassed('garbage', Date.parse('2026-12-10T00:00:00Z')), false);
-  assert.equal(overdueCutoff(new Date('2026-12-10T00:00:00Z')).toISOString(), '2026-12-09T00:00:00.000Z');
+  const at = (s: string) => Date.parse(s);
+  // Dec 9 23:30 PST = Dec 10 07:30 UTC: still due today, not overdue.
+  assert.equal(deadlinePassed(dl, at('2026-12-10T07:30:00Z')), false);
+  assert.equal(deadlineDaysLeft(dl, at('2026-12-10T07:30:00Z')), 0);
+  // 4pm PST on the day (00:00 UTC next day): the old UTC rule flipped here.
+  assert.equal(deadlinePassed(dl, at('2026-12-10T00:30:00Z')), false);
+  // Dec 10 00:30 PST = Dec 10 08:30 UTC: overdue.
+  assert.equal(deadlinePassed(dl, at('2026-12-10T08:30:00Z')), true);
+  assert.equal(deadlineDaysLeft(dl, at('2026-12-10T08:30:00Z')), -1);
+  assert.equal(deadlinePassed('garbage', at('2026-12-10T08:30:00Z')), false);
+  assert.equal(deadlineDaysLeft('garbage', at('2026-12-10T08:30:00Z')), null);
+  // Cutoff for a database filter: today's Los Angeles day; a deadline strictly before it is overdue.
+  assert.equal(overdueCutoff(new Date('2026-12-10T07:30:00Z')).toISOString(), '2026-12-09T00:00:00.000Z');
+  assert.equal(overdueCutoff(new Date('2026-12-10T08:30:00Z')).toISOString(), '2026-12-10T00:00:00.000Z');
+});
+
+test('daylight-saving boundaries: the day is still the Los Angeles calendar day', () => {
+  // Spring forward Mar 8 2026 (02:00 PST -> PDT): 23:30 PDT on Mar 8 = Mar 9 06:30 UTC.
+  assert.equal(deadlinePassed(D('2026-03-08'), Date.parse('2026-03-09T06:30:00Z')), false);
+  assert.equal(deadlinePassed(D('2026-03-08'), Date.parse('2026-03-09T07:30:00Z')), true); // 00:30 PDT Mar 9
+  // Fall back Nov 1 2026 (02:00 PDT -> PST): 23:30 PST on Nov 1 = Nov 2 07:30 UTC.
+  assert.equal(deadlinePassed(D('2026-11-01'), Date.parse('2026-11-02T07:30:00Z')), false);
+  assert.equal(deadlinePassed(D('2026-11-01'), Date.parse('2026-11-02T08:30:00Z')), true); // 00:30 PST Nov 2
+  assert.equal(deadlineToday(Date.parse('2026-11-01T08:30:00Z')).toISOString(), '2026-11-01T00:00:00.000Z');
 });
 
 test('refresh: a deadline no live link gives is replaced by the earliest live one, or cleared', () => {
@@ -60,6 +79,16 @@ test('refresh: a deadline no live link gives is replaced by the earliest live on
   assert.equal(deadlineRefresh(D('2026-01-05'), { bg: [] }, false, true), null);
   assert.equal(deadlineRefresh(D('2026-01-20'), { bg: [D('2026-01-20')] }, false, true), undefined);
   assert.equal(deadlineRefresh(null, { bg: [] }, false, false), undefined);
+});
+
+test('refresh: a refresh-set deadline always equals the soonest live link, even while an older link still gives its day', () => {
+  // Stored Dec 20 (set by refresh); a Dec 12 link is added while the Dec 20 link stays.
+  assert.deepEqual(deadlineRefresh(D('2026-12-20'), { bg: [D('2026-12-20'), D('2026-12-12')] }, false, true), D('2026-12-12'));
+  // Stored Dec 12; the Dec 12 link goes away.
+  assert.deepEqual(deadlineRefresh(D('2026-12-12'), { bg: [D('2026-12-20')] }, false, true), D('2026-12-20'));
+  assert.equal(deadlineRefresh(D('2026-12-12'), { bg: [D('2026-12-12'), D('2026-12-20')] }, false, true), undefined);
+  // Not set by refresh: never touched.
+  assert.equal(deadlineRefresh(D('2026-12-20'), { bg: [D('2026-12-12')] }, false, false), undefined);
 });
 
 test('refresh: a user-edited deadline is never touched', () => {
