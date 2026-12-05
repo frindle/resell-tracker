@@ -647,3 +647,37 @@ test('a shared package across two orders is stored and offered exactly as main s
   const p = await prisma.groupPayment.findFirstOrThrow({ where: { userId: w.userId, externalRef: `bfmr-${NOW_DAY}` }, include: { orders: true } });
   assert.deepEqual(p.orders.map(r => [r.orderId, r.amountCents]).sort(), [[a.id, 16000], [b.id, 24000]].sort());
 });
+
+// Mixed-weight shared package: only some items carry payout_price, so the exact (sale-price) weighing falls to total_payout for the
+// whole package, while main's per-item weighing mixes payout_price and total_payout. Pins that the sale-price path stays exact.
+test('a mixed-weight shared package is priced on one basis (exact), not as main splits it', async () => {
+  const { loadBfmrPaidRes } = await import('./bfmrPaidRes.ts');
+  const { bfmrBatches } = await import('./groupPaymentDay.ts');
+  const w = await world('mix1');
+  const a = await w.paid(800), b = await w.paid(1050);
+  await paidRes(w, a.id, { amountPaid: 1900, totalPayout: 800, weight: 1000, day: NOW_DAY, box: '1ZBOX-MIX1' });
+  await paidRes(w, b.id, { amountPaid: 1900, totalPayout: 1050, day: NOW_DAY, box: '1ZBOX-MIX1' });
+  const rs = await loadBfmrPaidRes(w.userId);
+  const exact = bfmrBatches(rs, true).paidByOrder, main = bfmrBatches(rs).paidByOrder;
+  assert.deepEqual([exact.get(a.id), exact.get(b.id)], [82162, 107838]);
+  assert.deepEqual([main.get(a.id), main.get(b.id)], [92682, 97318], "main's split of the same package");
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 2);
+  assert.deepEqual([(await get(a.id)).salePrice, (await get(b.id)).salePrice], [821.62, 1078.38]);
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 0, 'a second run changes nothing');
+});
+
+test('a mixed-weight shared package with an email and an unlinked item: the orders without one split what is left on the exact basis', async () => {
+  const w = await world('mix2');
+  const a = await w.paid(800), b = await w.paid(1050), c = await w.paid(600);
+  await paidRes(w, a.id, { amountPaid: 3000, totalPayout: 800, weight: 1000, day: NOW_DAY, box: '1ZBOX-MIX2' });
+  await paidRes(w, b.id, { amountPaid: 3000, totalPayout: 1050, day: NOW_DAY, box: '1ZBOX-MIX2' });
+  await paidRes(w, c.id, { amountPaid: 3000, totalPayout: 600, day: NOW_DAY, box: '1ZBOX-MIX2' });
+  // a fourth item of the package, linked to no order: its share is not an order's, and what it weighs depends on the basis
+  await prisma.bfmrReservation.create({ data: { userId: w.userId, reserveId: 'R-mix2-unlinked', bfmrOrderId: 'MIX2-OTHER', trackingNumber: '1ZBOX-MIX2', status: 'paid', qty: 1, totalPayout: 500,
+    datePaid: new Date(`${NOW_DAY}T17:00:00Z`), raw: JSON.stringify({ date_paid: `${NOW_DAY} 10:00:00`, amount_paid: '3000' }) } });
+  await w.pay('PAY-MIX2', [[c.id, 61500]]);
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 3);
+  const got = (await Promise.all([a, b, c].map(o => get(o.id)))).map(g => g.salePrice);
+  assert.deepEqual(got, [811.45, 1065.05, 615]);
+  assert.equal(await applyBfmrRecordPrices({ userId: w.userId }), 0, 'a second run changes nothing');
+});
