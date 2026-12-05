@@ -7,7 +7,8 @@
 // refresh after a restart pays for them. A group that is down or logged out is
 // skipped and noted.
 import { getSetting, upsertSetting } from '@/lib/db';
-import { collectGroups, computeFlags, parseThreshold, type CrossGroupFlag, type GroupEntry, type GroupLoad, type SkippedGroup } from '@/lib/crossGroup';
+import { withKeyedLock } from '@/lib/keyedLock';
+import { byStableId, collectGroups, computeFlags, parseThreshold, type CrossGroupFlag, type GroupEntry, type GroupLoad, type SkippedGroup } from '@/lib/crossGroup';
 import { annotateDismissed, DISMISS_SETTING_KEY, parseDismissals, withDismissal, withoutDismissal } from '@/lib/crossGroupDismiss';
 import { bfmrEntryFor, bgEntry } from '@/lib/crossGroupSources';
 import { dealsFor, dealRawItemsFor, getBfmrRestCreds } from '@/lib/bfmrDeals';
@@ -42,7 +43,7 @@ async function bfmrRaw(uid: number | null, creds: NonNullable<Awaited<ReturnType
 async function loadBfmr(uid: number | null): Promise<GroupLoad> {
   const creds = await getBfmrRestCreds(uid);
   if (!creds) throw new Error('BFMR API key not set (UPCs come from the REST API)');
-  const open = (await dealsFor(uid)).filter(d => d.is_reservation_closed === 0).slice(0, MAX_BFMR_DEALS);
+  const open = (await dealsFor(uid)).filter(d => d.is_reservation_closed === 0).sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0)).slice(0, MAX_BFMR_DEALS);
   const out: GroupEntry[] = [];
   let failed = 0;
   let next = 0;
@@ -74,7 +75,7 @@ async function loadBg(uid: number | null): Promise<GroupLoad> {
     catch { failed++; }
   }));
   const out: GroupEntry[] = [];
-  for (const d of [...byKey.values()].slice(0, MAX_BG_DEALS)) {
+  for (const d of [...byKey.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).slice(0, MAX_BG_DEALS)) {
     const e = bgEntry(d as unknown as Record<string, unknown>);
     if (e) out.push(e);
   }
@@ -93,7 +94,7 @@ function refresh(uid: number | null, slot: Slot): Promise<void> {
         { group: 'bfmr', load: () => loadBfmr(uid) },
         { group: 'bg', load: () => loadBg(uid) },
       ]);
-      slot.snap = { ...r, at: Date.now() };
+      slot.snap = { ...r, entries: [...r.entries].sort(byStableId), at: Date.now() };
     } catch { /* keep the previous snapshot */ }
     finally { slot.inflight = null; }
   })();
@@ -136,8 +137,13 @@ export async function setDismissed(uid: number | null, group: string, id: string
   const { flags } = await crossGroupFor(uid);
   const f = flags[`${group}:${id}`];
   if (!f?.pair) return false;
-  const cur = parseDismissals((await getSetting(uid, DISMISS_SETTING_KEY))?.value);
-  const next = dismissed ? withDismissal(cur, f.pair, f.diff) : withoutDismissal(cur, f.pair);
-  await upsertSetting(uid, DISMISS_SETTING_KEY, JSON.stringify(next));
+  const pair = f.pair;
+  // Read, change, write one at a time per user: two overlapping clicks must not lose a dismissal,
+  // and the very first one must not race the create against @@unique([userId, key]).
+  await withKeyedLock(`setting:${uid ?? 'none'}:${DISMISS_SETTING_KEY}`, async () => {
+    const cur = parseDismissals((await getSetting(uid, DISMISS_SETTING_KEY))?.value);
+    const next = dismissed ? withDismissal(cur, pair, f.diff) : withoutDismissal(cur, pair);
+    await upsertSetting(uid, DISMISS_SETTING_KEY, JSON.stringify(next));
+  });
   return true;
 }

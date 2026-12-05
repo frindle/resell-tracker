@@ -8,7 +8,8 @@ export type PortalRateRow = {
   portal: string;
   rate: string;
   clickUrl?: string | null;
-  updatedAt?: Date | string | null;
+  /** When the rate was last read or changed. Not updatedAt, which a link edit also bumps. */
+  ratesAt?: Date | string | null;
 };
 
 export type PortalOption = {
@@ -25,6 +26,17 @@ export type PortalOption = {
 export const POINTS_PORTALS = new Set(['rakuten']);
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+/** Newest ratesAt (ms) among a merchant's rows (names compared without case or punctuation); null when none has one. */
+export function latestRatesAt(rates: readonly PortalRateRow[], merchant: string): number | null {
+  const m = norm(merchant);
+  if (!m) return null;
+  const times = rates
+    .filter(r => norm(r.merchant) === m && r.ratesAt != null)
+    .map(r => (r.ratesAt instanceof Date ? r.ratesAt.getTime() : Date.parse(String(r.ratesAt))))
+    .filter(Number.isFinite);
+  return times.length ? Math.max(...times) : null;
+}
 
 /** Dollar (or point) value of a rate on a deal; null when the rate is not a number or the value unknown. */
 export function rateValue(portal: string, rate: string, dealValue: number | null): string | null {

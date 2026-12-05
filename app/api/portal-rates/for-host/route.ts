@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { getSessionUserId } from '@/lib/auth';
+import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { getSetting, prisma } from '@/lib/db';
 import { reportRouteFailure } from '@/lib/escalationFailures';
 import { bestForHost, cleanHost } from '@/lib/portalForHost';
@@ -15,7 +16,8 @@ export async function GET(req: NextRequest) {
   const host = cleanHost(req.nextUrl.searchParams.get('host'));
   if (!host) return Response.json({ error: 'host must be a bare hostname' }, { status: 400 });
   try {
-    const uid = await getSessionUserId();
+    // Session first, else the extension's user-id claim (honoured only with the shared secret, like the other extension routes).
+    const uid = resolveExtensionUserId(req, await getSessionUserId());
     const [rates, ig] = await Promise.all([prisma.portalRate.findMany(), getSetting(uid ?? null, 'ignored_portals')]);
     let ignored: string[] = [];
     try { const v = JSON.parse(ig?.value ?? '[]'); if (Array.isArray(v)) ignored = v.filter((x): x is string => typeof x === 'string'); } catch { /* none */ }

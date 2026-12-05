@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { bestForHost, cleanHost } from './portalForHost.ts';
+import { latestRatesAt } from './portalPicker.ts';
 
 const rows = [
-  { id: 1, merchant: 'Best Buy', category: '', portal: 'TopCashback', rate: '2%', clickUrl: 'https://portal.example/topcashback/bestbuy', updatedAt: '2026-12-01T00:00:00.000Z' },
-  { id: 2, merchant: 'Best Buy', category: '', portal: 'Rebates', rate: '4%', clickUrl: null, updatedAt: '2026-12-03T00:00:00.000Z' },
-  { id: 3, merchant: 'Best Buy', category: '', portal: 'Rakuten', rate: '8%', clickUrl: null, updatedAt: '2026-12-02T00:00:00.000Z' },
-  { id: 4, merchant: 'Target', category: '', portal: 'Rebates', rate: 'Excluded', clickUrl: null, updatedAt: '2026-12-02T00:00:00.000Z' },
+  { id: 1, merchant: 'Best Buy', category: '', portal: 'TopCashback', rate: '2%', clickUrl: 'https://portal.example/topcashback/bestbuy', ratesAt: '2026-12-01T00:00:00.000Z' },
+  { id: 2, merchant: 'Best Buy', category: '', portal: 'Rebates', rate: '4%', clickUrl: null, ratesAt: '2026-12-03T00:00:00.000Z' },
+  { id: 3, merchant: 'Best Buy', category: '', portal: 'Rakuten', rate: '8%', clickUrl: null, ratesAt: '2026-12-02T00:00:00.000Z' },
+  { id: 4, merchant: 'Target', category: '', portal: 'Rebates', rate: 'Excluded', clickUrl: null, ratesAt: '2026-12-02T00:00:00.000Z' },
 ];
 
 test('best is the highest cash rate, with a go link and the newest update', () => {
@@ -31,4 +33,28 @@ test('no merchant, or only excluded rates, is null', () => {
 test('host must be a bare hostname', () => {
   assert.equal(cleanHost('WWW.BestBuy.com'), 'www.bestbuy.com');
   for (const bad of ['https://bestbuy.com', 'bestbuy.com/path', 'a b.com', 'bestbuy', '', null, 'user@bestbuy.com', 'bestbuy.com:8080']) assert.equal(cleanHost(bad), null);
+});
+
+test('asOf is the newest ratesAt; a link edit (newer updatedAt) does not move it', () => {
+  const touched = rows.map(r => ({ ...r, updatedAt: '2026-12-05T00:00:00.000Z' })) as typeof rows;
+  assert.equal(bestForHost('www.bestbuy.com', touched)?.asOf, '2026-12-03T00:00:00.000Z');
+  assert.equal(latestRatesAt(touched, 'best buy'), Date.parse('2026-12-03T00:00:00.000Z'));
+  assert.equal(latestRatesAt([{ id: 9, merchant: 'Best Buy', category: '', portal: 'X', rate: '1%' }], 'Best Buy'), null);
+});
+
+test('click-url route never writes ratesAt; bulk refresh and manual add do', () => {
+  const src = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
+  assert.doesNotMatch(src('../app/api/portal-rates/click-url/route.ts'), /ratesAt/);
+  assert.match(src('../app/api/portal-rates/bulk/route.ts'), /update: \{ rate: r, ratesAt: new Date\(\) \}/);
+  assert.match(src('../app/api/portal-rates/route.ts'), /ratesAt: new Date\(\)/);
+});
+
+test('migration seeds ratesAt from updatedAt for existing rows', () => {
+  const sql = readFileSync(new URL('../prisma/migrations/20261231020000_portal_rate_rates_at/migration.sql', import.meta.url), 'utf8');
+  assert.match(sql, /UPDATE "PortalRate" SET "ratesAt" = "updatedAt"/);
+});
+
+test('for-host resolves the user like the other extension routes', () => {
+  const s = readFileSync(new URL('../app/api/portal-rates/for-host/route.ts', import.meta.url), 'utf8');
+  assert.match(s, /resolveExtensionUserId\(req, await getSessionUserId\(\)\)/);
 });

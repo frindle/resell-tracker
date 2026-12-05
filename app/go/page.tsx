@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { cleanUrl, hostOf, httpHref, isHttpUrl } from '@/lib/linkClean';
 import { ageLabel, isRateStale, rateAgeDays } from '@/lib/portalRefresh';
-import { clickUrlBody, merchantForHost, srcDealLabel, portalOptions, type PortalOption, type PortalRateRow } from '@/lib/portalPicker';
+import { clickUrlBody, latestRatesAt, merchantForHost, srcDealLabel, portalOptions, type PortalOption, type PortalRateRow } from '@/lib/portalPicker';
 
 type Params = { url: string; src: string; merchant: string; category: string; value: number | null };
 
@@ -61,12 +61,10 @@ export default function GoPage() {
     [rates, merchant, p, ignored],
   );
 
-  // Newest update among this merchant's rows: how fresh the shown rates are.
+  // When this merchant's rates were last read (not when a link was saved).
   const rateAge = useMemo(() => {
-    const m = merchant.toLowerCase().replace(/[^a-z0-9]+/g, '');
-    const times = rates.filter(r => m && r.merchant.toLowerCase().replace(/[^a-z0-9]+/g, '') === m && r.updatedAt)
-      .map(r => Date.parse(String(r.updatedAt))).filter(Number.isFinite);
-    return times.length ? rateAgeDays(Math.max(...times), loadedAt) : null;
+    const at = latestRatesAt(rates, merchant);
+    return at === null ? null : rateAgeDays(at, loadedAt);
   }, [rates, merchant, loadedAt]);
 
   if (!p) return <div className="text-gray-500 py-12 text-center">Loading…</div>;

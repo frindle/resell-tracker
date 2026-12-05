@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { annotateDismissed, isDismissed, pairKey, parseDismissals, withDismissal, withoutDismissal } from './crossGroupDismiss.ts';
 import type { CrossGroupFlag } from './crossGroup.ts';
 
@@ -44,4 +45,12 @@ test('re-dismissing updates the remembered gap; the oldest entries are dropped p
   for (let i = 0; i < 520; i++) d = withDismissal(d, `p${i}`, 1);
   assert.equal(Object.keys(d).length, 500);
   assert.ok('p519' in d && !('p0' in d));
+});
+
+test('dismiss runs under the keyed setting lock, and the load order is sorted before any slice', () => {
+  const src = readFileSync(new URL('./crossGroupIndex.ts', import.meta.url), 'utf8');
+  assert.match(src, /withKeyedLock\(`setting:\$\{uid \?\? 'none'\}:\$\{DISMISS_SETTING_KEY\}`/);
+  assert.match(src, /\.sort\([^\n]*slug[^\n]*\)\.slice\(0, MAX_BFMR_DEALS\)/);
+  assert.match(src, /\.sort\([^\n]*\.key[^\n]*\)\.slice\(0, MAX_BG_DEALS\)/);
+  assert.match(src, /entries: \[\.\.\.r\.entries\]\.sort\(byStableId\)/);
 });
