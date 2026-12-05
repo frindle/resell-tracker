@@ -1,5 +1,6 @@
 'use client';
 
+import { hydrateOrderCards } from '@/lib/orderCards';
 import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -88,6 +89,12 @@ type Order = {
   bfmrLinks: { id: number; quantity: number; trackingNumber: string | null; reservation: { status: string | null; qty: number; trackingNumber: string | null; submittedShipments: { trackingNumber: string; qty: number }[] } | null }[];
   createdAt: string;
 };
+
+// /api/orders?withCards=1 sends each card once; put it back on its orders so every helper below reads order.card as before.
+function unpackOrders(data: { orders?: Order[]; cards?: Record<number, NonNullable<Order['card']>> } | Order[]): Order[] {
+  if (Array.isArray(data)) return data;
+  return hydrateOrderCards(data.orders ?? [], data.cards ?? {}) as Order[];
+}
 
 function estimatedMiles(o: Order): number | null {
   const baseRate = o.card ? ratesOn(o.card, o.orderDate).basePointsPerDollar : null;
@@ -524,7 +531,7 @@ function OrdersPageInner() {
     // Opt in to unpaginated: /orders does client-side filtering (search,
     // status, group, badge counts) across the full set, so it needs all
     // orders. Other callers get the default 1000-row cap.
-    fetch('/api/orders?all=1').then(r => r.json()).then(setOrders);
+    fetch('/api/orders?all=1&withCards=1').then(r => r.json()).then(unpackOrders).then(setOrders);
   }, []);
 
   useEffect(() => { setSelected(new Set()); }, [platform, statuses, search, groupFilter, sortBy, hideCancelled, dateWindow]);
@@ -840,9 +847,9 @@ function OrdersPageInner() {
       // Reload orders and highlight changed rows (before the sidecar poll,
       // so the table refreshes as soon as the server-side syncs are done)
       const prevOrders = orders;
-      const res = await fetch('/api/orders?all=1');
+      const res = await fetch('/api/orders?all=1&withCards=1');
       if (res.ok) {
-        const fresh = await res.json();
+        const fresh = unpackOrders(await res.json());
         const changed = new Set<number>();
         const prevMap = new Map(prevOrders.map((o: Order) => [o.id, o]));
         for (const o of fresh) {

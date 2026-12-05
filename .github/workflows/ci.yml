@@ -70,6 +70,9 @@ jobs:
       - name: BigSky tracking link DB tests
         run: npm run test:bigsky-track-link-db
 
+      - name: Commitment match DB tests
+        run: npm run test:commitment-match-db
+
       - name: Expected delivery DB tests
         run: npm run test:expected-delivery-db
 

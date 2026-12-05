@@ -8,6 +8,7 @@ import { loadCommitmentUnits } from '@/lib/commitmentUnitsDb';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { NextRequest } from 'next/server';
+import { splitOrderCards } from '@/lib/orderCards';
 import { costcoReward, cleanSubtotal } from '@/lib/costcoReward';
 import { rewardRate } from '@/lib/memberRewardSync';
 import { loadPendingLookups } from '@/lib/pendingLookupsDb';
@@ -51,7 +52,7 @@ export async function GET(req: NextRequest) {
   const [orders, total] = await Promise.all([
     prisma.order.findMany({
       where,
-      include: { buyer: true, card: { include: { merchantRates: true, rateHistory: true } }, giftCards: { select: { value: true, ccSubmittedAt: true, ccGiftCardId: true, cardNumber: true } }, commitmentLinks: { select: { id: true, quantity: true } }, bfmrLinks: { select: { id: true, quantity: true, trackingNumber: true, reservation: { select: { status: true, qty: true, trackingNumber: true, submittedShipments: { select: { trackingNumber: true, qty: true } } } } } }, returns: { select: { status: true, quantity: true, returnTracking: true } }, attachments: { where: { mimeType: 'application/pdf', OR: [{ sourceKey: { startsWith: 'return-label:' } }, { sourceKey: { startsWith: 'email-label:' } }] }, select: { id: true, sourceKey: true }, take: 1 }, _count: { select: { attachments: true } } },
+      include: { buyer: true, card: true, giftCards: { select: { value: true, ccSubmittedAt: true, ccGiftCardId: true, cardNumber: true } }, commitmentLinks: { select: { id: true, quantity: true } }, bfmrLinks: { select: { id: true, quantity: true, trackingNumber: true, reservation: { select: { status: true, qty: true, trackingNumber: true, submittedShipments: { select: { trackingNumber: true, qty: true } } } } } }, returns: { select: { status: true, quantity: true, returnTracking: true } }, attachments: { where: { mimeType: 'application/pdf', OR: [{ sourceKey: { startsWith: 'return-label:' } }, { sourceKey: { startsWith: 'email-label:' } }] }, select: { id: true, sourceKey: true }, take: 1 }, _count: { select: { attachments: true } } },
       orderBy: { createdAt: 'desc' },
       ...(limit != null ? { take: limit } : {}),
       ...(offset > 0 ? { skip: offset } : {}),
@@ -78,7 +79,15 @@ export async function GET(req: NextRequest) {
   const now = new Date();
   const withPending = orders.map(o => ({ ...o, bgTasks: bgByOrder.get(o.id) ?? [], commitOverLink: units ? orderOverLink(o.id, units.links, units.counts) : null, pendingLookup: pending.get(o.id) ?? null, delivery: deliveryDisplay(delivery.get(o.id), expectedOf(o), now) }));
 
-  return new Response(JSON.stringify(withPending), {
+  // ?withCards=1: each card (with its rates) once in a map, not repeated on every order. Without it the
+  // response is the plain array, now with the card's own columns only (no merchantRates / rateHistory).
+  let body: unknown = withPending;
+  if (url.searchParams.get('withCards') === '1') {
+    const cardIds = [...new Set(withPending.flatMap(o => (o.card ? [o.card.id] : [])))];
+    const cards = cardIds.length === 0 ? [] : await prisma.creditCard.findMany({ where: { id: { in: cardIds } }, include: { merchantRates: true, rateHistory: true } });
+    body = splitOrderCards(withPending, cards);
+  }
+  return new Response(JSON.stringify(body), {
     status: 200,
     headers: {
       'Content-Type': 'application/json',

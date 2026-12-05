@@ -1,3 +1,4 @@
+import { dropReconciled } from '@/lib/ccReconciledDb';
 import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
@@ -229,6 +230,8 @@ export async function POST(req: NextRequest) {
         data: { ccGiftCardId: String(match.giftCard.id) },
       });
     }
+
+    await dropReconciled(userId);
 
     const receivedOn = submittedCards[0]?.paymentReceivedOn;
     const orderId = cards[0].orderId;

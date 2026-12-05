@@ -19,6 +19,7 @@ import { cancelledOrderMoney } from '@/lib/orderNotes';
 import { cancelOrder, type ReleasedLink } from '@/lib/orderCancel';
 import { planBfmrCancel } from '@/lib/bfmrCancelPlan';
 import { bfmrLinesFor, cancelOnBfmr } from '@/lib/bfmrCancelRun';
+import { bfmrLeftWarnings } from '@/lib/bfmrCancelPlan';
 import { reduceAfterCancel } from '@/lib/cancelReduceRun';
 import { NextRequest } from 'next/server';
 import { serializeOrderImports } from '@/lib/orderCreateOnce';
@@ -406,6 +407,7 @@ async function importOrders(req: NextRequest) {
   // Unlocked orders this import just flipped to cancelled: cancel them the way a cancel email does (links released,
   // money zeroed, total noted, order locked, books reconciled, BFMR reservations cancelled), then lower BG once
   // for the whole import, after the writes.
+  const warnings: string[] = [];
   if (userId != null) {
     const released: ReleasedLink[] = [];
     for (const { id, existing, row } of toUpdate) {
@@ -415,7 +417,11 @@ async function importOrders(req: NextRequest) {
         const bfmrPlan = planBfmrCancel({ id, orderNumber: existing.orderNumber, cost: existing.cost }, await bfmrLinesFor(id, userId));
         const res = await cancelOrder(id, userId, { total: row.cost });
         released.push(...res.released);
-        if (res.released.some(l => l.group === 'BFMR')) await cancelOnBfmr(id, userId, bfmrPlan);
+        if (res.released.some(l => l.group === 'BFMR')) {
+          const { left } = await cancelOnBfmr(id, userId, bfmrPlan);
+          // BFMR kept a reservation open (refused, or no API key): say so, the person cancels it there.
+          if (left.length) warnings.push(...bfmrLeftWarnings(id, left));
+        }
       } catch (e) {
         console.error('[import] cancelling order failed:', String(e).slice(0, 160));
       }
@@ -651,7 +657,7 @@ async function importOrders(req: NextRequest) {
 
   // The import is done: trigger the debounced books run now, not at the start of the request.
   scheduleBooksReconcile(userId);
-  return new Response(JSON.stringify({ imported: created.length, updated: updatedWithChangesCount, verified: verifiedCount, skipped, cancelledMarked, skippedCancelled, skippedNoMatch, eventId }), {
+  return new Response(JSON.stringify({ imported: created.length, updated: updatedWithChangesCount, verified: verifiedCount, skipped, cancelledMarked, skippedCancelled, skippedNoMatch, eventId, ...(warnings.length ? { warnings } : {}) }), {
     status: 201,
     headers: {
       'Content-Type': 'application/json',
