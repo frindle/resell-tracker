@@ -56,12 +56,12 @@
     "heic-convert": "^2.1.0",
     "imapflow": "^2.12.2",
     "linkedom": "^0.18.15",
-    "mailparser": "^3.15.1",
-    "next": "^16.4.6",
+    "mailparser": "^3.15.2",
+    "next": "^16.5.0",
     "pdfkit": "^0.21.0",
     "prisma": "^7.10.1",
-    "react": "19.2.4",
-    "react-dom": "19.2.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "sharp": "^0.35.3",
     "xlsx": "^0.18.5"
   },
@@ -73,7 +73,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.2.12",
+    "eslint-config-next": "16.5.0",
     "tailwindcss": "^4",
     "typescript": "^5"
   }
