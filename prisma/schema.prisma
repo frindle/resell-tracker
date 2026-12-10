@@ -217,6 +217,7 @@ model PortalRate {
   rate       String   // e.g. "3%", "4.5%", "Excluded", "$5 flat"
   clickUrl   String?  // the portal's own store page for this merchant; opening it activates the portal (/go page)
   ratesAt    DateTime? // when the rate was last read or changed; written only by the rate refresh (bulk) and a manual add, never by a link edit
+  manual     Boolean  @default(false) // added by hand (Settings): never moves a merchant's latest refresh and is never dropped as not in it; a bulk upsert clears it
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
