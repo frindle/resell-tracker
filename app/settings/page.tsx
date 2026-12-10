@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { SECRET_PLACEHOLDER, unmasked } from '@/lib/secretPlaceholder';
 import PhoneUploads from '@/components/PhoneUploads';
 import { AMAZON_BUTTON_COMMAND } from '@/lib/amazonSync';
 import { commandTarget, commandWorker } from '@/lib/commandWorker';
@@ -242,29 +243,29 @@ export default function SettingsPage() {
     fetch('/api/settings')
       .then(r => r.json())
       .then((s: Record<string, string>) => {
-        if (s.bfmr_api_key) setBfmrKey(s.bfmr_api_key);
-        if (s.bfmr_api_secret) setBfmrSecret(s.bfmr_api_secret);
+        if (s.bfmr_api_key_set === 'true') setBfmrKey(SECRET_PLACEHOLDER);
+        if (s.bfmr_api_secret_set === 'true') setBfmrSecret(SECRET_PLACEHOLDER);
         if (s.bfmr_sync_start_date) setBfmrSyncStart(s.bfmr_sync_start_date);
         if (s.bg_email) setBgEmail(s.bg_email);
-        if (s.bg_password) setBgPassword(s.bg_password);
+        if (s.bg_password_set === 'true') setBgPassword(SECRET_PLACEHOLDER);
         if (s.bg_sync_start_date) setBgSyncStart(s.bg_sync_start_date);
-        if (s.bigsky_cookie) setBigskyCookie(s.bigsky_cookie);
+        if (s.bigsky_cookie_set === 'true') setBigskyCookie(SECRET_PLACEHOLDER);
         if (s.bigsky_email) setBigskyEmail(s.bigsky_email);
         if (s.bigsky_session_expires) setBigskyExpires(s.bigsky_session_expires);
         if (s.bigsky_needs_login) setBigskyNeedsLogin(s.bigsky_needs_login);
-        if (s.vnc_password) setVncPassword(s.vnc_password);
+        if (s.vnc_password_set === 'true') setVncPassword(SECRET_PLACEHOLDER);
         setCostcoRate(String(parseRewardRate(s[COSTCO_REWARD_RATE_KEY])));
         setCostcoHours(String(sanitizeHours(s[COSTCO_AUTO_HOURS_KEY])));
         setEgiftMasked(s[EGIFT_DEFAULT_EMAIL_MASKED_KEY] ?? '');
         if (s.cc_email) setCcEmail(s.cc_email);
-        if (s.cc_password) setCcPassword(s.cc_password);
+        if (s.cc_password_set === 'true') setCcPassword(SECRET_PLACEHOLDER);
         if (s.cc_send_images === 'true') setCcSendImages(true);
         setCancelReduce(cancelReduceOn(s[CANCEL_REDUCE_KEY]));
         setAutoRelease(autoReleaseOn(s[AUTO_RELEASE_KEY]));
         setEditWindow(String(parseWindowHours(s[EDIT_WINDOW_KEY])));
         loadBackfill();
         if (s.pushover_user_key) setPushoverUserKey(s.pushover_user_key);
-        if (s.pushover_app_token) setPushoverAppToken(s.pushover_app_token);
+        if (s.pushover_app_token_set === 'true') setPushoverAppToken(SECRET_PLACEHOLDER);
         if (s.cross_group_threshold) setCrossThreshold(s.cross_group_threshold);
         if (s.ignored_portals) {
           try { setIgnoredPortals(JSON.parse(s.ignored_portals)); } catch {}
@@ -286,7 +287,7 @@ export default function SettingsPage() {
       const test = await fetch('/api/bfmr/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey, apiSecret }),
+        body: JSON.stringify({ apiKey: unmasked(apiKey), apiSecret: unmasked(apiSecret) }),
       });
       if (!test.ok) {
         setBfmrConn('fail');
@@ -393,7 +394,7 @@ export default function SettingsPage() {
       const res = await fetch('/api/buyinggroup/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: bgEmail, password: bgPassword }),
+        body: JSON.stringify({ email: bgEmail, password: unmasked(bgPassword) }),
       });
       if (res.ok) {
         setBgConn('ok');
@@ -540,7 +541,7 @@ export default function SettingsPage() {
       const res = await fetch('/api/cardcenter/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: ccEmail, password: ccPassword }),
+        body: JSON.stringify({ email: ccEmail, password: unmasked(ccPassword) }),
       });
       if (res.ok) { setCcConn('ok'); } else { setCcConn('fail'); setCcConnMsg(await res.text()); }
     } catch (e) {
@@ -611,7 +612,7 @@ export default function SettingsPage() {
       const res = await fetch('/api/pushover/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userKey: pushoverUserKey, appToken: pushoverAppToken }),
+        body: JSON.stringify({ userKey: pushoverUserKey, appToken: unmasked(pushoverAppToken) }),
       });
       if (res.ok) { setPushoverConn('ok'); } else { setPushoverConn('fail'); setPushoverConnMsg(await res.text()); }
     } catch (e) {

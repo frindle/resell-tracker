@@ -7,7 +7,10 @@ import { NextRequest } from 'next/server';
 export async function POST(req: NextRequest) {
   try {
     const userId = await getSessionUserId();
-    const { email, password } = await req.json() as { email: string; password: string };
+    const body = await req.json() as { email: string; password: string };
+    // A blank password means the saved one (the settings page never holds it).
+    const email = body.email;
+    const password = body.password || (await getSetting(userId, 'cc_password'))?.value || '';
     // Any /Api/* call is enough to prove the session works — this also
     // caches it (see lib/cardcenter.ts getSession) for subsequent calls.
     const res = await ccApiFetch(userId, email, password, '/Api/Reservations');

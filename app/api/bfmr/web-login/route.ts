@@ -1,6 +1,7 @@
 import { upsertSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { getProfile } from '@/lib/bfmrWeb';
+import { maskedLoginResult } from '@/lib/settingsMask';
 import { NextRequest } from 'next/server';
 
 export async function POST(req: NextRequest) {
@@ -19,7 +20,7 @@ export async function POST(req: NextRequest) {
       ...(extToken ? [upsertSetting(uid, 'bfmr_ext_token', extToken)] : []),
     ]);
 
-    return Response.json({ apiKey, apiSecret, extToken });
+    return Response.json(maskedLoginResult({ apiKey, apiSecret, extToken }));
   } catch (e) {
     return new Response(String(e), { status: 502 });
   }
