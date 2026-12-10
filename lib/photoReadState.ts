@@ -1,0 +1,73 @@
+// What an order's photo row says about its read, and how long to keep asking.
+// Pure so it can be tested without a browser.
+import { ocrStillRunning } from './fileDrop.ts';
+import { normalizeCode } from './giftCardOcrVerify.ts';
+import { suggestionValue, type CardDefaults } from './giftCardDefaults.ts';
+import { cardBrand } from './cardBrand.ts';
+
+export type FillSuggestion = {
+  attachmentId: number; cardNumber: string; merchant: string; value: number;
+};
+
+export type ReadInfo = {
+  ocrStatus?: string | null; ocrKind?: string | null; ocrStrength?: string | null; ocrError?: string | null;
+  fillSuggestion?: FillSuggestion | null;
+};
+
+export type ReadLabel = { text: string; tone: 'info' | 'warn' | 'error' | 'muted' } | null;
+
+/** The line under a photo. `gaveUp` is true once polling has stopped with reads still pending. */
+export function readLabel(a: ReadInfo, gaveUp = false): ReadLabel {
+  if (ocrStillRunning(a.ocrStatus)) {
+    return gaveUp ? { text: 'still reading, refresh later', tone: 'warn' } : { text: 'reading…', tone: 'info' };
+  }
+  if (a.ocrStatus === 'error') return { text: a.ocrError?.trim() || 'Reading failed', tone: 'error' };
+  if (a.ocrStatus === 'done' && a.ocrKind === 'unknown' && a.ocrStrength === 'none' && !a.fillSuggestion) {
+    return { text: 'read, nothing found', tone: 'muted' };
+  }
+  return null;
+}
+
+export const POLL_FAST_MS = 4000;
+export const POLL_SLOW_MS = 15000;
+export const POLL_CAP_MS = 10 * 60 * 1000;
+
+/** Wait before poll number `attempt` (0 first): 4 s, backing off to 15 s. */
+export function pollDelay(attempt: number): number {
+  return Math.min(POLL_SLOW_MS, POLL_FAST_MS * 2 ** Math.max(0, attempt));
+}
+
+/** Poll again only while something is pending and the cap has not passed. */
+export function keepPolling(list: { ocrStatus?: string | null }[], elapsedMs: number): boolean {
+  return elapsedMs < POLL_CAP_MS && list.some(a => ocrStillRunning(a.ocrStatus));
+}
+
+/** Request body for the existing apply route. */
+export function fillBody(s: FillSuggestion) {
+  return {
+    codes: [{
+      cardNumber: s.cardNumber, merchant: s.merchant, value: s.value,
+      suggested: s.cardNumber, attachmentId: s.attachmentId,
+    }],
+  };
+}
+
+/**
+ * From a stored read (no OCR run): the first code on the photo that no card on
+ * the order has yet, with the brand and value the read supports. Null unless
+ * both a brand and a positive value are known.
+ */
+export function storedSuggestion(
+  attachmentId: number,
+  read: { texts: string[]; candidates: string[] },
+  entered: Set<string>,
+  defaults: CardDefaults,
+  knownBrands: string[],
+): FillSuggestion | null {
+  const pin = read.candidates.find(c => !entered.has(normalizeCode(c)));
+  if (!pin) return null;
+  const merchant = cardBrand(pin, read.texts.map(text => ({ text })), knownBrands, read.candidates).brand;
+  const value = suggestionValue(read.texts, defaults).value;
+  if (!merchant || !(Number(value) > 0)) return null;
+  return { attachmentId, cardNumber: pin, merchant, value: Number(value) };
+}

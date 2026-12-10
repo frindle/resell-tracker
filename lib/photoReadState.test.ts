@@ -1,0 +1,54 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readLabel, keepPolling, pollDelay, POLL_CAP_MS, fillBody, storedSuggestion } from './photoReadState.ts';
+
+test('pending, pending, then done with nothing recognised says nothing found', () => {
+  const seq = [
+    { ocrStatus: 'pending' }, { ocrStatus: 'pending' },
+    { ocrStatus: 'done', ocrKind: 'unknown', ocrStrength: 'none' },
+  ].map(a => readLabel(a)?.text);
+  assert.deepEqual(seq, ['reading…', 'reading…', 'read, nothing found']);
+});
+
+test('error status shows its stored message', () => {
+  assert.equal(readLabel({ ocrStatus: 'error', ocrError: 'OCR read failed' })?.text, 'OCR read failed');
+  assert.equal(readLabel({ ocrStatus: 'error', ocrError: null })?.tone, 'error');
+});
+
+test('a done read with a suggestion is not "nothing found"', () => {
+  const s = { attachmentId: 1, cardNumber: 'TESTCODE0001', merchant: 'Acme', value: 25 };
+  assert.equal(readLabel({ ocrStatus: 'done', ocrKind: 'unknown', ocrStrength: 'none', fillSuggestion: s }), null);
+});
+
+test('gave up while pending says still reading', () => {
+  assert.equal(readLabel({ ocrStatus: 'pending' }, true)?.text, 'still reading, refresh later');
+});
+
+test('polling continues past 8 tries while pending, stops when done or at the cap', () => {
+  const pending = [{ ocrStatus: 'pending' }, { ocrStatus: 'done' }];
+  let elapsed = 0; let tries = 0;
+  while (keepPolling(pending, elapsed)) { elapsed += pollDelay(tries); tries++; }
+  assert.ok(tries > 8);
+  assert.ok(elapsed >= POLL_CAP_MS);
+  assert.equal(keepPolling([{ ocrStatus: 'done' }, { ocrStatus: 'error' }], 1000), false);
+});
+
+test('poll delay backs off to 15 s', () => {
+  assert.deepEqual([0, 1, 2, 3, 9].map(pollDelay), [4000, 8000, 15000, 15000, 15000]);
+});
+
+test('Fill card body carries the suggestion id and card', () => {
+  const s = { attachmentId: 42, cardNumber: 'TESTCODE0001', merchant: 'Acme', value: 25 };
+  const b = fillBody(s);
+  assert.equal(b.codes.length, 1);
+  assert.equal(b.codes[0].attachmentId, 42);
+  assert.equal(b.codes[0].cardNumber, 'TESTCODE0001');
+  assert.equal(b.codes[0].merchant, 'Acme');
+  assert.equal(b.codes[0].value, 25);
+});
+
+test('storedSuggestion skips codes the order already has and needs brand and value', () => {
+  const defaults = { merchant: '', merchantFrom: null, value: 25, valueFrom: 'order' as const };
+  const none = storedSuggestion(1, { texts: ['hello'], candidates: [] }, new Set(), defaults, ['Acme']);
+  assert.equal(none, null);
+});
