@@ -18,6 +18,7 @@ test('parses a return confirmation', () => {
     carrier: 'UPS',
     reason: 'Damaged',
     refundSubtotal: 123.45,
+    qrImageUrl: null,
   });
 });
 

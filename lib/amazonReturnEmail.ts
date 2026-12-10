@@ -13,6 +13,7 @@ export type AmazonReturn = {
   carrier: 'UPS' | 'USPS' | 'FedEx' | null;
   reason: string | null;
   refundSubtotal: number | null;
+  qrImageUrl: string | null; // https QR image from the email's HTML part, when it carries one
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -81,6 +82,30 @@ function carrierOf(text: string): AmazonReturn['carrier'] {
   return null;
 }
 
+const decodeEntities = (s: string): string => s
+  .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
+  .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
+  .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+// Tolerant: any attribute order, single/double/no quotes, line wraps inside the tag. The real markup is unknown.
+export function qrImageUrlFromHtml(html: string): string | null {
+  for (const tag of html.match(/<img\b[^>]*>/gi) ?? []) {
+    const attr = (name: string): string => {
+      const m = new RegExp(`[\\s/"']${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
+      return decodeEntities(m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim();
+    };
+    const src = attr('src');
+    let u: URL;
+    try { u = new URL(src); } catch { continue; }
+    if (u.protocol !== 'https:') continue;
+    const host = u.hostname.toLowerCase();
+    const byAlt = /qr code/i.test(attr('alt'));
+    const byHost = host.endsWith('.amazonaws.com') && /qr/i.test(u.hostname + u.pathname + u.search);
+    if (byAlt || byHost) return u.href;
+  }
+  return null;
+}
+
 export function parseAmazonReturnEmail(
   e: { subject: string; body: string; html?: string; receivedAt: Date },
 ): AmazonReturn | null {
@@ -99,5 +124,6 @@ export function parseAmazonReturnEmail(
     carrier: carrierOf(text),
     reason: reason || null,
     refundSubtotal: refund ? Number(refund.replace(/,/g, '')) : null,
+    qrImageUrl: e.html ? qrImageUrlFromHtml(e.html) : null,
   };
 }
