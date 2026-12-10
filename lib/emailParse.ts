@@ -188,9 +188,11 @@ export function detectPlatform(from: string, subject: string): EmailPlatform {
 // "Do you still want it?" asks about the order or item. "Do you still need help with your order?" and "let us know if you need
 // anything else" are customer-service closers, not a keep-or-cancel question.
 const STILL_WANT_SRC = String.raw`\bdo you still (?:want|need|wish)(?: to (?:keep|cancel|receive|get|proceed with))?\s+(?:it|them|this|that|these|those|the|your|an?|any)\b`;
+// "If we don't hear from you by Dec 6": a deadline on an answer.
+const HEAR_FROM_YOU_SRC = String.raw`\b(?:if|unless) we (?:do not|don.t|haven.t|have not) (?:hear|receive|get)\b[^.?!]{0,20}\bfrom you\b`;
 const LET_US_KNOW_SRC = String.raw`\blet(?:ting)? us know if you(?:'d| would)? (?:(?:still )?(?:want|wish)\b|like to (?:keep|cancel)\b)`;
 const ACTION_NEEDED_RE = new RegExp([
-  String.raw`(?<!\bno )\baction (?:is )?(?:needed|required)\b`,
+  String.raw`(?<!\bno (?:(?:further|additional) )?)\baction (?:is )?(?:needed|required)\b`,
   String.raw`\bresponse (?:is )?(?:needed|required)\b`,
   String.raw`\bkeep or cancel\b`,
   String.raw`\bcancel or keep\b`,
@@ -209,7 +211,8 @@ const ACTION_NEEDED_BODY_RE = new RegExp([
   String.raw`\bconfirm (?:that )?you (?:still )?(?:want|need|wish)\b`,
   String.raw`\b(?:respond|reply|response|answer) (?:is )?(?:needed )?by\b`,
   LET_US_KNOW_SRC,
-  String.raw`(?<!\bno )\baction (?:is )?(?:needed|required)\b`,
+  HEAR_FROM_YOU_SRC,
+  String.raw`(?<!\bno (?:(?:further|additional) )?)\baction (?:is )?(?:needed|required)\b`,
   String.raw`\bresponse (?:is )?(?:needed|required)\b`,
 ].join('|'), 'i');
 
@@ -672,7 +675,7 @@ const CANCEL_STATED_RES: readonly RegExp[] = [
   /\b(?:has|have|had|was|were|been|got|is|are) (?:been )?(?:\w+ly )?cancel+ed\b/i,
   /\bwe(?:'ve|\u2019ve| have)? cancel+ed\b/i,
   /\bwe (?:have |'ve )?(?:had to|did) cancel\b/i,
-  /\bconfirms? (?:the |your |this )?cancel+ations?\b/i,
+  /\b(?:confirms|confirmed) (?:the |your |this )?cancel+ations?\b/i,
   /\bcancel+ation (?:is |was |has been )?confirmed\b/i,
   /\bitems? (?:was |were |has been |have been )?cancel+ed\b/i,
   /\bitems?\(s\) (?:was |were |has been |have been )?cancel+ed\b/i,
@@ -690,17 +693,46 @@ export function cancelStated(subject: string, body: string): boolean {
 }
 
 const CONDITIONAL_RE = /\b(?:if|once|when|unless|after|whether)\b/i;
+// A cancel that is a threat, not a report: "... or your order is automatically cancelled", "cancelled if we don't hear from you".
+const THREAT_BEFORE_RE = /\b(?:otherwise|unless|if|until)\b[^.?!]{0,40}$|\bor\b(?:\s+[\w'\u2019]+){0,4}\s*$/i;
+const THREAT_AFTER_RE = /^[\s,;:-]*(?:or|otherwise|unless|if|until)\b/i;
+const ASK_CUE_RE = /\b(?:by|before|within|reply|respond|answer|let us know|hear from you)\b/i;
+// How far back a conditional word still governs the match.
+const LOOKBACK = 60;
 
 /**
- * True when `re` matches in a sentence that does not make it conditional: "Once your order is cancelled, you will be
- * refunded" and "If your order has been cancelled already, ignore this" talk about a cancel that has not happened.
+ * True when `re` matches in a sentence where it is a stated cancel: not conditional ("Once your order is cancelled, you will
+ * be refunded", "If your order has been cancelled already, ignore this") and not a threat ("reply by Dec 6 or your order is
+ * automatically cancelled", "your order is canceled if we don't hear from you"). Only the ~60 characters before the match
+ * (and not past the start of its line) count, so an "if" in unrelated text earlier does not make it conditional.
  */
 function unconditionalMatch(text: string, re: RegExp): boolean {
-  for (const sentence of String(text ?? '').replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/)) {
+  // Same length as `flat`, so indexes line up: `norm` keeps the line breaks, `flat` has them as spaces.
+  const norm = String(text ?? '').replace(/[^\S\n]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n');
+  const flat = norm.replace(/\n/g, ' ');
+  let start = 0;
+  for (const sentence of flat.split(/(?<=[.!?]) /)) {
+    const at = start;
+    start += sentence.length + 1;
     const m = re.exec(sentence);
-    if (m && !CONDITIONAL_RE.test(sentence.slice(0, m.index))) return true;
+    if (!m) continue;
+    const idx = at + m.index;
+    let before = norm.slice(Math.max(at, idx - LOOKBACK), idx);
+    before = before.slice(before.lastIndexOf('\n') + 1);
+    if (CONDITIONAL_RE.test(before)) continue;
+    const after = sentence.slice(m.index + m[0].length, m.index + m[0].length + LOOKBACK);
+    if (THREAT_AFTER_RE.test(after) || (/^(?:is|are)\b/i.test(m[0]) && /^\s*automatically\b/i.test(after))) continue;
+    const near = before.slice(-LOOKBACK);
+    const t = THREAT_BEFORE_RE.exec(near);
+    if (t && (!/^or\b/i.test(t[0]) || ASK_CUE_RE.test(near.slice(0, t.index)))) continue;
+    return true;
   }
   return false;
+}
+
+/** True when a cancel email never says anything was cancelled (the Email tab shows a "cancel not confirmed" note). */
+export function cancelNotConfirmed(r: { kind: string; cancel?: { confirmed?: boolean } }): boolean {
+  return r.kind === 'cancelled' && r.cancel?.confirmed === false;
 }
 
 /** What an action-needed email gives: the deadline as the email states it ('by Dec 6', 'within 2 days'), or ''. */
@@ -709,6 +741,15 @@ export type ActionInfo = { deadline: string };
 const MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
 const DEADLINE_DATE_SRC = String.raw`\b(?:by|before|no later than)\s+(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)[a-z]*,?\s+)?(?:(${MONTH})\.?\s+(\d{1,2})(?:st|nd|rd|th)?|(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?)`;
 const DEADLINE_DATE_RE = new RegExp(DEADLINE_DATE_SRC, 'i');
+/**
+ * For an order, delay or unknown email the body must hold a real keep-or-cancel question: "No further action is required",
+ * "Let us know if you want to change your address" and "Reply by email" are boilerplate there.
+ */
+const ACTION_STRICT_BODY_RE = new RegExp([
+  String.raw`\bkeep or cancel\b`, String.raw`\bcancel or keep\b`, STILL_WANT_SRC,
+  String.raw`\b(?:respond|reply|answer)\b[^.?!]{0,40}?${DEADLINE_DATE_SRC}`,
+  String.raw`${HEAR_FROM_YOU_SRC}[^.?!]{0,30}?${DEADLINE_DATE_SRC}`,
+].join('|'), 'i');
 // A date right after the ask ("respond by Dec 6") beats an earlier delivery date ("due to arrive by Dec 10").
 const DEADLINE_ASKED_RE = new RegExp(String.raw`\b(?:respon(?:d|se)|reply|answer|confirm|let us know)\b[^.?!]{0,40}?${DEADLINE_DATE_SRC}`, 'i');
 const DEADLINE_WITHIN_RE = /\bwithin\s+(?:the next\s+)?(\d{1,3}|one|two|three|four|five|seven)\s+(hours?|days?|business days?)\b/i;
@@ -865,7 +906,11 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
   let kind: EmailKind = payment ? 'payment' : undeliverable ? 'cancelled' : emailKind(subject, store);
   // A cancel-looking subject whose body asks a question and states no cancellation is the store asking, not a cancel.
   // The same goes for a delay, an order or an unknown subject: the body is where a keep-or-cancel question hides.
-  if (['cancelled', 'delayed', 'ordered', 'other'].includes(kind) && !payment && !undeliverable && store && ACTION_NEEDED_BODY_RE.test(body) && !cancelStated(subject, body)) kind = 'action-needed';
+  if (!payment && !undeliverable && store && !cancelStated(subject, body)) {
+    if (kind === 'cancelled' ? ACTION_NEEDED_BODY_RE.test(body) : ['delayed', 'ordered', 'other'].includes(kind) && ACTION_STRICT_BODY_RE.test(body)) kind = 'action-needed';
+  }
+  // An action subject whose body says the order was cancelled: the cancel is applied (the owner is told as well).
+  if (kind === 'action-needed' && !payment && !undeliverable && store && cancelStated(subject, body)) kind = 'cancelled';
   // A stated cancel wins and is applied; when the subject also asks for an answer the owner is told as well.
   const alsoAsks = kind === 'cancelled' && !payment && !undeliverable && store && subjectAsks(subject);
 

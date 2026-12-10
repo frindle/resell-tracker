@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseRawOrderEmail } from './emailMessage.ts';
-import { parseOrderEmail, mergeEmailImportRows, actionDetails, emailKind } from './emailParse.ts';
+import { parseOrderEmail, mergeEmailImportRows, actionDetails, emailKind, cancelNotConfirmed } from './emailParse.ts';
 import { planAutoImport, actionNeededText, type PlanContext } from './emailAutoImportPlan.ts';
 import { shapeOfLine } from './escalation.ts';
 
@@ -136,4 +136,62 @@ test('B6: a stated cancel wins over an action subject, is applied, and the owner
 test('B7: the word after a greeting is redacted even when it is a kept word', () => {
   assert.equal(shapeOfLine('Hello Will, your order'), 'hello <w> your order');
   assert.ok(!/hello will/.test(shapeOfLine('Hi Will')));
+});
+
+// ---- round 2
+const P = (subject: string, body: string, from = AMZ) => parseOrderEmail({ subject, from, text: `Order #${ORDER}\n${body}\n` });
+
+test('R2-1: "to confirm the cancellation" is not a stated cancel', () => {
+  const p = P('Cancellation request received', "We'll send an email to confirm the cancellation. Order total: $40.00");
+  assert.equal(p.cancel?.confirmed, false);
+  assert.equal(P('Order cancelled', 'This email confirms the cancellation.').cancel?.confirmed, undefined);
+});
+
+test('R2-2: a cancel threat ("or your order is automatically cancelled") is not a stated cancel', async () => {
+  const { email, plan } = await run(AMZ, 'Should we cancel your order?', `Order #${ORDER}\nReply by Dec 6 or your order is automatically cancelled.\n`);
+  assert.equal(email.kind, 'action-needed');
+  assert.equal(plan.cancels.length, 0);
+  const d = P('Delivery estimate update', 'Do you still want it? Reply by Dec 6. Unconfirmed items are cancelled automatically.');
+  assert.equal(d.kind, 'action-needed');
+});
+
+test('R2-3: boilerplate "action"/"reply" wording does not hold an order email', () => {
+  for (const body of ['No further action is required.', 'No additional action required.', 'Let us know if you want to change your delivery address.', 'Reply by email if you have questions.']) {
+    assert.equal(P('Your Amazon.com order', body).kind, 'ordered', body);
+    assert.equal(P('Delivery estimate update', body).kind, 'delayed', body);
+  }
+  assert.equal(P('Cancellation request received', 'No further action is required.').kind, 'cancelled');
+  assert.equal(P('Cancellation request received', 'No action needed.').kind, 'cancelled');
+  assert.equal(P('Your Amazon.com order', 'Keep or cancel? Please reply by Dec 6.').kind, 'action-needed');
+});
+
+test('R2-4: an "if" in unrelated text a few lines earlier does not make a later cancel conditional', () => {
+  const p = P('Cancellation update', 'If you have questions, visit Help\nSee our returns page\nContact us any time\nYour order has been cancelled\n');
+  assert.equal(p.kind, 'cancelled');
+  assert.equal(p.cancel?.confirmed, undefined);
+  assert.equal(p.cancel?.whole, true);
+});
+
+test('R2-5: a condition after the cancel ("canceled if we do not hear from you") is held as action-needed', async () => {
+  const { email, plan } = await run(AMZ, 'Your Amazon.com order', `Order #${ORDER}\nYour order is canceled if we don't hear from you by Dec 6\n`);
+  assert.equal(email.kind, 'action-needed');
+  assert.equal(plan.cancels.length, 0);
+  const c = P('Order cancelled', "Your order is canceled if we don't hear from you by Dec 6");
+  assert.notEqual(c.cancel?.whole, true);
+});
+
+test('R2-6: a cancel stated only in the body under an action subject is applied', async () => {
+  const { email, plan } = await run('help@walmart.com', 'Action required: your Walmart order', `Order #${ORDER}\nYour order was canceled.\n`);
+  assert.equal(email.kind, 'cancelled');
+  assert.equal(plan.cancels.length, 1);
+});
+
+test('R2-7a: "No action needed" (lookbehind) does not turn a cancel email into action-needed', () => {
+  assert.equal(P('Cancellation request received', 'We got your request. There is no action needed.').kind, 'cancelled');
+});
+
+test('R2-8: the Email tab note shows only for an unconfirmed cancel', () => {
+  assert.equal(cancelNotConfirmed({ kind: 'cancelled', cancel: { confirmed: false } }), true);
+  assert.equal(cancelNotConfirmed({ kind: 'cancelled', cancel: {} }), false);
+  assert.equal(cancelNotConfirmed({ kind: 'ordered' }), false);
 });

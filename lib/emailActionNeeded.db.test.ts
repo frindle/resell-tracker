@@ -116,3 +116,12 @@ test('a held partial-cancel email that applied nothing is read again, not marked
   assert.deepEqual(await snap(o.id), after1, 'still no write');
   assert.equal(second.stillInInbox, true, 'still held for a person');
 });
+
+test('a forward of the same ask (another email id, same order and deadline) is one push', async () => {
+  await makeOrder('222-3334445-5556667', 25);
+  const body = (n: string) => ['Do you still want this item?', `Order #${n}`, 'Please reply by December 7, 2026.', ''].join('\r\n');
+  await run('f1', mail('Action needed: keep or cancel your Amazon order', body('222-3334445-5556667')));
+  assert.equal(pushes.length, 1);
+  await run('f2', mail('Fwd: Action needed: keep or cancel your Amazon order', body('222-3334445-5556667')));
+  assert.equal(pushes.length, 0, 'same user, order and deadline');
+});
