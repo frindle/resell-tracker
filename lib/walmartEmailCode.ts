@@ -1,7 +1,8 @@
 import { prisma, getSetting } from './db';
 import { cloudflareCreds, INBOX_MODE_KEY } from './emailCreds';
 import { listCloudflareMessages, fetchCloudflareRaw, deleteCloudflareMessages } from './emailCloudflare';
-import { findWalmartCode, detectWalmartEmail, type FoundCode, type DetectResult } from './walmartEmailCodeCore';
+import { findWalmartCode, type FoundCode } from './walmartEmailCodeCore';
+import { detectSiteEmail, type DetectResult, type Site } from './siteAccountEmail';
 
 // Reads Walmart's sign-in code from the Cloudflare order inbox for the sidecar's
 // automatic Walmart login (see walmartEmailCodeCore.ts). Off switch: the user's
@@ -29,15 +30,15 @@ export async function fetchWalmartCode(userId: number | null, since: number): Pr
   return { status: 'ok', found };
 }
 
-export type WalmartEmailResult = ({ status: 'ok' } & DetectResult) | { status: 'unavailable'; reason: 'no-cloudflare-inbox' };
+export type SiteEmailResult = ({ status: 'ok' } & DetectResult) | { status: 'unavailable'; reason: 'no-cloudflare-inbox' };
 
-/** The Walmart account email, derived from the To header of Walmart's own mail. Read-only: nothing is deleted. */
-export async function fetchWalmartLoginEmail(userId: number | null): Promise<WalmartEmailResult> {
+/** The account email for a store, derived from the To header of that store's own mail. Read-only: nothing is deleted. */
+export async function fetchSiteLoginEmail(site: Site, userId: number | null): Promise<SiteEmailResult> {
   const mode = await getSetting(null, INBOX_MODE_KEY);
   const cf = mode?.value === 'cloudflare' ? await cloudflareCreds() : null;
   if (!cf) return { status: 'unavailable', reason: 'no-cloudflare-inbox' };
   const rules = userId == null ? [] : await prisma.senderRule.findMany({ where: { userId }, select: { pattern: true } });
-  const r = await detectWalmartEmail({
+  const r = await detectSiteEmail(site, {
     now: Date.now(),
     inboxAddresses: rules.map(x => x.pattern),
     list: () => listCloudflareMessages(cf),

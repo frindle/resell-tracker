@@ -165,7 +165,7 @@ const mod = require('./src/walmartEmailCodeLogin');
   const emailArgs = (settings, derived) => {
     let looked = 0, got = 'unset'; const sv = [];
     fakeLib.getSettings = async () => settings;
-    fakeLib.fetchWalmartEmail = async () => { looked++; return derived; };
+    fakeLib.fetchSiteEmail = async site => { assert.strictEqual(site, 'walmart'); looked++; return derived; };
     fakeLib.setSettings = async s2 => sv.push(s2);
     return { a: { ...args({ ok: false }), run: async (_d, o) => { got = o.email; return { ok: false }; } }, res: () => ({ looked, got, sv }) };
   };
@@ -192,7 +192,7 @@ const mod = require('./src/walmartEmailCodeLogin');
   assert.strictEqual(out.ok, true);
   assert.strictEqual(out.detectedEmail, 'page@example.com');
   assert.ok(!prefillDriver.calls.includes('fillEmail'), 'prefilled address is not retyped');
-  fakeLib.fetchWalmartEmail = undefined;
+  fakeLib.fetchSiteEmail = undefined;
   fakeLib.setSettings = async s2 => saved.push(s2);
   // active throttle cooldown -> not attempted
   fakeLib.getSettings = async () => ({ walmart_login_email: 'sam@example.com' });

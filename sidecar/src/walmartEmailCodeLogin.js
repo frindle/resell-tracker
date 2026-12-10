@@ -217,9 +217,9 @@ async function tryAutoLogin({ context, page, lib = require('./lib'), cooldown = 
     cooldown.recordAutoLoginAttempt('walmart'); // before the attempt: a crash must not reopen the window
     // Source order: manual setting, cached detection, Walmart's own mail; the sign-in page is the last resort (inside run).
     let email = String(settings.walmart_login_email || '').trim() || String(settings.walmart_login_email_detected || '').trim();
-    if (!email && lib.fetchWalmartEmail) {
+    if (!email && lib.fetchSiteEmail) {
       try {
-        const got = await lib.fetchWalmartEmail();
+        const got = await lib.fetchSiteEmail('walmart');
         const e = String((got && got.email) || '').trim();
         if (EMAIL_SHAPE.test(e)) {
           email = e;
