@@ -418,8 +418,33 @@ export function auditLinks(inp: AuditInput): Finding[] {
 
 /** Drop the findings whose key was dismissed and whose data has not changed since. */
 export function applyDismissals(findings: Finding[], dismissed: Map<string, string>): Finding[] {
-  return findings.filter(f => dismissed.get(f.key) !== f.fingerprint);
+  return findings.filter(f => { const d = dismissed.get(f.key); return d === undefined || !fingerprintHolds(d, f.fingerprint); });
 }
+
+/**
+ * Whether a fingerprint recorded earlier (a dismissal, a push already told) still covers the finding as it stands now. Most findings
+ * use an opaque hash: covered only while it is unchanged. A group check writes `w2:<severity rank>:<name>=<n>,...`: covered until it
+ * gets worse (severity up, or ANY named number above the one recorded, each judged on its own); getting better never un-covers it.
+ * Anything unreadable is not covered.
+ */
+export function fingerprintHolds(recorded: string, current: string): boolean {
+  if (recorded === current) return true;
+  const r = parseWorse(recorded), c = parseWorse(current);
+  if (r == null || c == null || c.rank > r.rank) return false;
+  for (const [name, n] of c.worse) if (n > (r.worse.get(name) ?? 0)) return false;
+  return true;
+}
+const parseWorse = (fp: string): { rank: number; worse: Map<string, number> } | null => {
+  const m = /^w2:(\d+):(.*)$/.exec(fp);
+  if (!m) return null;
+  const worse = new Map<string, number>();
+  for (const part of m[2].split(',').filter(Boolean)) {
+    const kv = /^([a-z]+)=(\d+)$/i.exec(part);
+    if (!kv) return null;
+    worse.set(kv[1], Number(kv[2]));
+  }
+  return { rank: Number(m[1]), worse };
+};
 
 export type AuditCounts = { unexplained: number; problems: number; checks: number };
 export function auditCounts(findings: Finding[]): AuditCounts {
