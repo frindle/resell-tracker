@@ -5,7 +5,7 @@ import { cloudflareCreds, INBOX_MODE_KEY } from '@/lib/emailCreds';
 import { extractLabelPdf } from '@/lib/walmartLabelPdf';
 import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessages, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
 import { mergeEmailImportRows } from '@/lib/emailParse';
-import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, sendActionNeededAlerts, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail, type OrderEvidence } from '@/lib/emailAutoImportPlan';
+import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, sendActionNeededAlerts, parseMissLine, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail, type OrderEvidence } from '@/lib/emailAutoImportPlan';
 import type { ParsedEmailOrder } from '@/lib/emailMessage';
 import { carrierKey } from '@/lib/carrierQueue';
 import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
@@ -139,19 +139,17 @@ async function alertActionNeeded(list: ActionNeededEmail[]): Promise<void> {
   });
 }
 
-async function alertHeld(held: HeldEmail[], allUserIds: number[]): Promise<void> {
-  // 'action-needed' has its own push (alertActionNeeded).
+/**
+ * Held emails (a cancel not applied, partial cancels, negations, forwards, new stores, ...) are settled by later mail (resolveHeldCancel) or inbox triage,
+ * never by the owner: they get a log line and the order's "cancel not applied" badge, and no push. Only alertActionNeeded (a store's question or a deadline) pushes.
+ */
+async function alertHeld(held: HeldEmail[]): Promise<void> {
   const worth = held.filter(h => needsAttention(h.reason) && h.reason !== 'action-needed');
   if (!worth.length) return;
   const seen = await alertedIds();
   const fresh = worth.filter(h => !seen.includes(h.id));
   if (!fresh.length) return;
   for (const h of fresh) console.log(parseMissLine(h));
-
-  const byUser = new Map<number | null, HeldEmail[]>();
-  for (const h of fresh) byUser.set(h.userId, [...(byUser.get(h.userId) ?? []), h]);
-  for (const [uid, list] of byUser) await notify(uid == null ? allUserIds : [uid], heldSummary(list));
-
   // Inbox mail expires after 30 days, so the newest ids are all that matter.
   await upsertSetting(null, ALERTED_KEY, JSON.stringify([...seen, ...fresh.map(h => h.id)].slice(-ALERTED_MAX)));
 }
@@ -1049,7 +1047,7 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     // Links saved while no recipient address was known: queue them once one is set.
     await sweepEgiftScrapes().catch(() => undefined);
     await alertActionNeeded(plan.actionNeeded).catch(e => console.error('[email-action-needed] alert failed:', String(e).slice(0, 160)));
-    await alertHeld(plan.held, userIds);
+    await alertHeld(plan.held);
     const sidecarUser = trackingUserId();
     const cancelledNow = new Set(filledCancels.filter(c => c.userId === sidecarUser).map(c => c.order));
     if (imported[sidecarUser] || cancelledNow.size) await fillGaps(plan.users.get(sidecarUser), sidecarUser, cancelledNow).catch(e => console.error('[gap-fill] failed:', String(e).slice(0, 160)));

@@ -115,6 +115,7 @@ test('a held partial-cancel email that applied nothing is read again, not marked
   assert.ok(second.lines.some(l => /action=partial-cancel/.test(l)), 'tried again: nothing was applied the first time');
   assert.deepEqual(await snap(o.id), after1, 'still no write');
   assert.equal(second.stillInInbox, true, 'still held for a person');
+  assert.equal(pushes.length, 0, 'a held partial cancel sends no push');
 });
 
 test('a forward of the same ask (another email id, same order and deadline) is one push', async () => {
