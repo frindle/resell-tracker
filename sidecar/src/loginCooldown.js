@@ -210,6 +210,31 @@ function appliesTo(site) {
   return sites.indexOf(site) !== -1;
 }
 
+/* ── automatic-login attempt gate ────────────────────────── */
+
+/** Minutes between automatic sign-in attempts (default: the base throttle window). */
+function autoAttemptGapMs() {
+  return (Number(process.env.LOGIN_AUTO_ATTEMPT_GAP_MIN) || Number(process.env.LOGIN_THROTTLE_COOLDOWN_MIN) || 45) * 60 * 1000;
+}
+
+/** autoLoginAllowed(site, [now]) -> boolean. False while a cooldown is active or an automatic attempt ran within the gap. */
+function autoLoginAllowed(site, now) {
+  now = (typeof now === 'number') ? now : Date.now();
+  if (getCooldown(site, now)) return false;
+  const entry = loadState()[site];
+  const last = entry && typeof entry.autoAttemptAt === 'number' ? entry.autoAttemptAt : 0;
+  return now - last >= autoAttemptGapMs();
+}
+
+/** recordAutoLoginAttempt(site, [now]) -> void. Persisted, so a restart does not reopen the window. */
+function recordAutoLoginAttempt(site, now) {
+  now = (typeof now === 'number') ? now : Date.now();
+  var state = loadState();
+  if (!state[site]) state[site] = {};
+  state[site].autoAttemptAt = now;
+  saveState(state);
+}
+
 /* ── exports ─────────────────────────────────────────────── */
 
 module.exports = {
@@ -223,6 +248,8 @@ module.exports = {
   isPreemptRequested:   isPreemptRequested,
   clearPreemptRequest:  clearPreemptRequest,
   appliesTo:            appliesTo,
+  autoLoginAllowed:     autoLoginAllowed,
+  recordAutoLoginAttempt: recordAutoLoginAttempt,
 };
 
 /* ── private helper (used internally) ─────────────────────── */

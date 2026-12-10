@@ -82,6 +82,12 @@ async function setSettings(obj) {
   return fetchJson('/api/settings', { method: 'POST', headers: authHeaders(), body: JSON.stringify(obj) });
 }
 
+// The newest Walmart sign-in code the app's inbox received at or after `sinceMs`
+// (app/api/extension/walmart-code). { code: null } when none has arrived yet.
+async function fetchWalmartCode(sinceMs) {
+  return fetchJson(`/api/extension/walmart-code?since=${encodeURIComponent(String(sinceMs))}`, { headers: authHeaders() });
+}
+
 async function fetchCommands() {
   return fetchJson('/api/extension/commands', { headers: authHeaders({ 'X-Extension-Browser': 'sidecar' }) });
 }
@@ -580,7 +586,7 @@ module.exports = {
   fetchMgcpLinks, saveMgcpCapture, setMgcpLinkStatus,
   DATA_DIR, TRACKER_URL, TRACKER_USER_ID,
   sessionPath, hasSession, captureFailure,
-  getSettings, setSettings, fetchCommands, patchCommand, pushOrders,
+  getSettings, setSettings, fetchWalmartCode, fetchCommands, patchCommand, pushOrders,
   pushCostcoReceipts, pushPortalRates, fetchBfmrVendors,
   fetchLockedOrderNumbers,
   logApiError, SessionExpiredError,
