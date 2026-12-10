@@ -50,6 +50,11 @@ jobs:
         env:
           DATABASE_URL: file:./ci.db
 
+      - name: Analytics routes DB tests
+        run: npm run test:analytics-db
+        env:
+          DATABASE_URL: file:./ci.db
+
       - name: Cancel commitment reduction DB tests
         run: npm run test:cancel-reduce-db
         env:

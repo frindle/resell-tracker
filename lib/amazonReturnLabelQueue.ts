@@ -1,5 +1,5 @@
 // The pure side of queueing Amazon return labels (no database): the email QR path, the skip rule, the reaper's cutoff.
-import { amazonLabelSourceKey } from './amazonReturnLabel.ts';
+import { amazonLabelSourceKey, amazonQrSourceKey } from './amazonReturnLabel.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 
 export const FETCH_RETURN_LABEL = 'FETCH_RETURN_LABEL';
@@ -23,6 +23,11 @@ export type QueueDeps = {
 
 /** The cutoff before which a 'running' fetch counts as stuck. */
 export const stuckFetchCutoff = (now: Date): Date => new Date(now.getTime() - FETCH_RETURN_LABEL_MAX_RUNNING_MS);
+
+/** Which ExtensionCommand rows the reaper fails: this type only, running, not touched since the cutoff. */
+export const stuckFetchWhere = (now: Date) => ({
+  type: FETCH_RETURN_LABEL, status: 'running', updatedAt: { lt: stuckFetchCutoff(now) },
+});
 
 // Per Amazon return email: when the email carries the QR image, download and save it (no flag needed); otherwise,
 // or when that fails, queue one extension command to fetch the label from the logged-in return page (that part
@@ -48,14 +53,16 @@ export async function queueAmazonReturnLabelFetches(
       if (orders.length !== 1) continue;
       const order = orders[0];
       if (skipsReturnLabel(order)) continue;
-      if (await deps.hasAttachment(order.id, amazonLabelSourceKey(r.rmaId))) continue;
+      // Saved either as the page's label or as the QR from the email (its own key).
+      if (await deps.hasAttachment(order.id, amazonLabelSourceKey(r.rmaId)) || await deps.hasAttachment(order.id, amazonQrSourceKey(r.rmaId))) continue;
       if (r.qrImageUrl && order.userId != null) {
         const bytes = await deps.fetchQr(r.qrImageUrl);
         if (bytes) {
           const ans = await deps.saveQr(order.userId, {
             orderId: order.id, store: 'amazon', rmaId: r.rmaId, parts: [{ role: 'qr', data: bytes.toString('base64') }],
           });
-          if (ans.status === 200) { saved++; continue; }
+          if (ans.status === 200 && ans.json.saved === true) { saved++; continue; }
+          if (ans.status === 200 && ans.json.reason === 'exists') continue; // already stored: nothing to scrape
         }
       }
       if (!scrapeOn) continue;

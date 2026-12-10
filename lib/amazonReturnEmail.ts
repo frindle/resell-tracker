@@ -2,7 +2,8 @@
 // so this only reads what the extension needs to fetch it (the contract and RMA ids) plus the facts shown on the
 // return. Pure; queueing and saving are lib/amazonReturnLabelDb.ts.
 
-import { htmlToText } from './emailParse.ts';
+import { htmlToText, emailAddresses } from './emailParse.ts';
+import { isAmazonHttpsUrl } from './amazonQrFetch.ts';
 
 export type AmazonReturn = {
   orderNumber: string | null;
@@ -82,32 +83,62 @@ function carrierOf(text: string): AmazonReturn['carrier'] {
   return null;
 }
 
+const NAMED: Record<string, string> = { quot: '"', apos: "'", lt: '<', gt: '>', nbsp: '\u00a0' };
+
+// A code point outside Unicode (or a lone surrogate, or NUL) decodes to U+FFFD instead of throwing.
+const codePoint = (n: number): string =>
+  Number.isInteger(n) && n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : '\ufffd';
+
 const decodeEntities = (s: string): string => s
-  .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
-  .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
-  .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => codePoint(parseInt(h, 16)))
+  .replace(/&#(\d+);/g, (_, d: string) => codePoint(Number(d)))
+  .replace(/&(quot|apos|lt|gt|nbsp);/g, (_, n: string) => NAMED[n])
+  .replace(/&amp;/g, '&');
+
+// An <img> tag: quoted attribute values may hold ">" without ending the tag.
+const IMG_TAG = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+// One attribute: name, then an optional double-quoted, single-quoted or bare value.
+const ATTR = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+const QR_ALT = /\bqr[\s-]*code/i;
+
+/** The attributes src and alt of an <img> tag, entity-decoded. */
+function imgAttrs(tag: string): { src: string; alt: string } {
+  const out = { src: '', alt: '' };
+  for (const m of tag.slice(4).matchAll(ATTR)) {
+    const name = m[1].toLowerCase();
+    if (name === 'src' || name === 'alt') out[name] = decodeEntities(m[2] ?? m[3] ?? m[4] ?? '').trim();
+  }
+  return out;
+}
 
 // Tolerant: any attribute order, single/double/no quotes, line wraps inside the tag. The real markup is unknown.
+// Only images on an allowed Amazon host count. An alt of "QR code" beats a host/path guess; "qr" is read in the host
+// and path, never the query string (security tokens there often contain it).
 export function qrImageUrlFromHtml(html: string): string | null {
-  for (const tag of html.match(/<img\b[^>]*>/gi) ?? []) {
-    const attr = (name: string): string => {
-      const m = new RegExp(`[\\s/"']${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
-      return decodeEntities(m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim();
-    };
-    const src = attr('src');
+  let byHost: string | null = null;
+  for (const tag of html.match(IMG_TAG) ?? []) {
+    const { src, alt } = imgAttrs(tag);
     let u: URL;
     try { u = new URL(src); } catch { continue; }
-    if (u.protocol !== 'https:') continue;
+    if (!isAmazonHttpsUrl(u)) continue;
+    if (QR_ALT.test(alt)) return u.href;
     const host = u.hostname.toLowerCase();
-    const byAlt = /qr code/i.test(attr('alt'));
-    const byHost = host.endsWith('.amazonaws.com') && /qr/i.test(u.hostname + u.pathname + u.search);
-    if (byAlt || byHost) return u.href;
+    if (!byHost && host.endsWith('.amazonaws.com') && /qr/i.test(host + u.pathname)) byHost = u.href;
   }
-  return null;
+  return byHost;
+}
+
+/** True when a From header's address is on an Amazon sending domain (amazon.com or a subdomain of it). */
+export function isAmazonSender(from: string | null | undefined): boolean {
+  const addrs = emailAddresses(from);
+  return addrs.length > 0 && addrs.every(a => {
+    const d = a.slice(a.lastIndexOf('@') + 1);
+    return d === 'amazon.com' || d.endsWith('.amazon.com');
+  });
 }
 
 export function parseAmazonReturnEmail(
-  e: { subject: string; body: string; html?: string; receivedAt: Date },
+  e: { subject: string; body: string; html?: string; receivedAt: Date; from?: string },
 ): AmazonReturn | null {
   if (!/^\s*return request confirmed/i.test(e.subject)) return null;
   const ids = findIds(e.body) ?? (e.html ? findIds(e.html) : null);
@@ -124,6 +155,7 @@ export function parseAmazonReturnEmail(
     carrier: carrierOf(text),
     reason: reason || null,
     refundSubtotal: refund ? Number(refund.replace(/,/g, '')) : null,
-    qrImageUrl: e.html ? qrImageUrlFromHtml(e.html) : null,
+    // Only an email really from Amazon may supply a QR to save: a spoofed one gets no label.
+    qrImageUrl: e.html && isAmazonSender(e.from) ? qrImageUrlFromHtml(e.html) : null,
   };
 }

@@ -2,6 +2,8 @@
 // Amazon hosts only (re-checked on every redirect, max 3), image types only, 2 MB streamed cap, 10 s timeout.
 // Returns null on any failure so the caller falls back to the extension scrape. Never logs the URL.
 
+import { assertPublicUrl, dnsResolver, type Resolver } from './safeFetch.ts';
+
 export const QR_MAX_BYTES = 2 * 1024 * 1024;
 export const QR_MAX_REDIRECTS = 3;
 export const QR_TIMEOUT_MS = 10_000;
@@ -9,10 +11,10 @@ const TYPES = new Set(['image/png', 'image/gif', 'image/jpeg']);
 
 export function isAmazonHttpsUrl(u: URL): boolean {
   const h = u.hostname.toLowerCase();
-  return u.protocol === 'https:' && !u.username && !u.password && (h.endsWith('.amazonaws.com') || h.endsWith('.amazon.com'));
+  return u.protocol === 'https:' && !u.username && !u.password && !u.port && (h.endsWith('.amazonaws.com') || h.endsWith('.amazon.com'));
 }
 
-export async function fetchQrImage(url: string, fetchImpl: typeof fetch = fetch): Promise<Buffer | null> {
+export async function fetchQrImage(url: string, fetchImpl: typeof fetch = fetch, resolve: Resolver = dnsResolver): Promise<Buffer | null> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), QR_TIMEOUT_MS);
   try {
@@ -20,6 +22,7 @@ export async function fetchQrImage(url: string, fetchImpl: typeof fetch = fetch)
     try { cur = new URL(url); } catch { return null; }
     for (let hop = 0; hop <= QR_MAX_REDIRECTS; hop++) {
       if (!isAmazonHttpsUrl(cur)) return null;
+      await assertPublicUrl(cur.href, resolve); // a host that resolves to a private address throws (caught below: null)
       const res = await fetchImpl(cur.href, { redirect: 'manual', signal: ctl.signal });
       if (res.status >= 300 && res.status < 400) {
         const loc = res.headers.get('location');

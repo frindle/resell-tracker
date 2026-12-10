@@ -3,7 +3,7 @@ import { AMAZON_EXTENSION_TARGET } from '@/lib/amazonSync';
 import { fetchQrImage } from '@/lib/amazonQrFetch';
 import { saveAmazonReturnLabel } from '@/lib/amazonReturnLabelSave';
 import {
-  FETCH_RETURN_LABEL, stuckFetchCutoff, queueAmazonReturnLabelFetches as queue, type QueueDeps,
+  FETCH_RETURN_LABEL, stuckFetchWhere, queueAmazonReturnLabelFetches as queue, type QueueDeps,
 } from '@/lib/amazonReturnLabelQueue';
 import type { ParsedEmailOrder } from '@/lib/emailMessage';
 
@@ -12,7 +12,7 @@ export { FETCH_RETURN_LABEL };
 /** A FETCH_RETURN_LABEL left 'running' for over 15 minutes (sidecar/extension died) becomes failed, so it stops blocking a re-queue. */
 export async function reapStuckReturnLabelFetches(now: Date = new Date()): Promise<number> {
   const r = await prisma.extensionCommand.updateMany({
-    where: { type: FETCH_RETURN_LABEL, status: 'running', updatedAt: { lt: stuckFetchCutoff(now) } },
+    where: stuckFetchWhere(now),
     data: { status: 'failed', result: JSON.stringify({ error: 'timed out' }) },
   });
   return r.count;
