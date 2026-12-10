@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
   const url = clickUrl === undefined ? '' : parseClickUrl(clickUrl);
   if (url === null) return new Response('clickUrl must be an http(s) link', { status: 400 });
   const row = await prisma.portalRate.create({
-    data: { merchant: merchant.trim(), category: category?.trim() || '', portal: portal.trim(), rate: rate.trim(), clickUrl: url || null, ratesAt: new Date() },
+    data: { merchant: merchant.trim(), category: category?.trim() || '', portal: portal.trim(), rate: rate.trim(), clickUrl: url || null, ratesAt: new Date(), manual: true },
   });
   return Response.json(row, { status: 201 });
   } catch (e) {
