@@ -3,7 +3,7 @@ import { prisma, getSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { recalcBfmrSalePrice } from '@/lib/bfmrSalePrice';
 import { pushReservationOrderNumber } from '@/lib/bfmrWeb';
-import { shouldPushOrderNumber, shouldPushOrderNumberRest } from '@/lib/bfmrPushGate';
+import { shouldPushOrderNumber, shouldPushOrderNumberRest, restLinkRowUpdate } from '@/lib/bfmrPushGate';
 import { isRestWrites } from '@/lib/bfmrTransport';
 import { makeRestFetch, pushOrderNumberRest } from '@/lib/bfmrRestFlows';
 import { guardLink, linkGuardParams } from '@/lib/bfmrLinkGuard';
@@ -261,9 +261,7 @@ export async function POST(req: NextRequest) {
               // unverified: BFMR's reply and the follow-up lookup both proved nothing. Record the
               // number (so no Retry is offered and no second push is made) but mark the row stale
               // so the next sync corrects it.
-              data: result.split || result.unverified
-                ? { bfmrOrderId: orderNumber, lastSyncedAt: new Date(0) }
-                : { bfmrOrderId: orderNumber },
+              data: restLinkRowUpdate(result, orderNumber),
             });
           }
         } catch (e) {

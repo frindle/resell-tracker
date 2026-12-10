@@ -208,6 +208,36 @@ export async function confirmReservation(opts: {
   return seen ? 'unconfirmed' : 'unknown';
 }
 
+/** Decode an encoded id that is base64 of a plain numeric string; null for opaque ids. */
+function decodedNumericId(v: string): string | null {
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(v) || v.length < 4) return null;
+  try {
+    const d = Buffer.from(v.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+    return /^\d+$/.test(d) ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+/** item_id equals the deal page's numeric id, either as-is or in its base64-encoded form. */
+function itemIdMatches(raw: unknown, itemId: number | string): boolean {
+  if (raw === null || raw === undefined || String(raw) === '') return false;
+  const s = String(raw);
+  if (s === String(itemId)) return true;
+  return decodedNumericId(s) === String(itemId);
+}
+
+/** Thrown by a reserve attempt that failed before the reserve request was sent (nothing can have been reserved). */
+export class ReserveNotSentError extends Error {
+  readonly reserveSent = false;
+  constructor(message: string) {
+    super(message);
+    this.name = 'ReserveNotSentError';
+  }
+}
+
+export const isReserveNotSent = (e: unknown): boolean => e instanceof ReserveNotSentError || (e as { reserveSent?: unknown } | null)?.reserveSent === false;
+
 /**
  * Did BFMR's active-reservation list gain an entry for THIS item since `before`? Only a new
  * reserve_id whose item_id matches counts; if ids or item ids cannot be read the answer is
@@ -223,7 +253,7 @@ export function activeListGrew(before: readonly unknown[], after: readonly unkno
     if (!rec) continue;
     const rid = rec.reserve_id;
     if (rid === null || rid === undefined || String(rid) === '' || b.has(String(rid))) continue;
-    if (rec.item_id !== null && rec.item_id !== undefined && String(rec.item_id) === String(itemId)) return true;
+    if (itemIdMatches(rec.item_id, itemId)) return true;
   }
   return false;
 }

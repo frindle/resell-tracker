@@ -1,5 +1,6 @@
 // Pure flow logic for BFMR REST v2 writes (fetch injected; routes stay thin).
 import { buildShipmentRow, buildPurchaseRow, type RestTrackerRow } from './bfmrRestPayload.ts';
+import { isReservationRow } from './bfmrOrderGuard.ts';
 import { submitTrackerRows, verifyByTrackings, type FetchLike, type RestCreds } from './bfmrRestSubmit.ts';
 
 /** BFMR was never asked to write, so a retry is safe (route answers 409). */
@@ -158,8 +159,8 @@ export async function orderNumberOnBfmr(fetchImpl: FetchLike, creds: RestCreds, 
 
 /**
  * The order number BFMR currently holds on a reservation's row(s): the non-empty
- * order_id of rows with this reserve_id (and purchase_id, when known). Pages like
- * getMyTrackerAll. 'unknown' when BFMR cannot be read.
+ * order_id of this reservation's own rows (isReservationRow: with no purchaseId only the
+ * leftover half, never the bought half of a split). Pages until the rows are found. 'unknown' when BFMR cannot be read.
  */
 export async function currentOrderNumberOnBfmr(
   fetchImpl: FetchLike,
@@ -182,13 +183,15 @@ export async function currentOrderNumberOnBfmr(
       if (!r.ok) return { state: 'unknown' };
       const body = await r.json();
       if (!Array.isArray(body?.my_tracker)) return { state: 'unknown' };
+      let sawRow = false;
       for (const row of body.my_tracker as Record<string, unknown>[]) {
-        if (String(row.reserve_id ?? '') !== res.reserveId) continue;
-        if (res.purchaseId && String(row.purchase_id ?? '') !== String(res.purchaseId)) continue;
+        if (!isReservationRow(row, res)) continue;
+        sawRow = true;
         const n = String(row.order_id ?? '').trim();
         if (n !== '') found.push(n);
       }
-      if (body.my_tracker.length < PAGE_SIZE) break;
+      // Stop as soon as the reservation's rows are found; no need to read further pages.
+      if (sawRow || body.my_tracker.length < PAGE_SIZE) break;
     }
     return { state: 'known', orderNumbers: found };
   } catch {
@@ -232,16 +235,20 @@ export async function pushOrderNumberRest(
 ): Promise<{ payload: RestTrackerRow; split: boolean; bfmrQty: number; dryRun?: true; unverified?: true }> {
   const { row, split } = planOrderNumberPush(res, quantity, orderNumber);
   if (opts.dryRun) return { payload: row, split, bfmrQty: res.qty, dryRun: true };
+  let precheckUnknown = false;
   if (opts.precheck) {
     // Never overwrite an order number BFMR already holds (the local copy may be stale).
     const cur = await currentOrderNumberOnBfmr(fetchImpl, creds, res);
     if (cur.state === 'unknown') {
-      throw new Error("could not read BFMR's current order number for this reservation — nothing was pushed; try again");
-    }
-    const want = orderNumber.trim().replace(/\D/g, '');
-    const other = cur.orderNumbers.find((n) => n.replace(/\D/g, '') !== want);
-    if (other !== undefined && !cur.orderNumbers.some((n) => n.replace(/\D/g, '') === want)) {
-      throw new Error(`BFMR already has a different order number (${other}) on this reservation — not overwritten`);
+      // A failed lookup (429, 5xx, network) must not block a legitimate push: send it, and
+      // report it unverified so the caller marks the row stale for the next sync.
+      precheckUnknown = true;
+    } else {
+      const want = orderNumber.trim().replace(/\D/g, '');
+      const other = cur.orderNumbers.find((n) => n.replace(/\D/g, '') !== want);
+      if (other !== undefined && !cur.orderNumbers.some((n) => n.replace(/\D/g, '') === want)) {
+        throw new Error(`BFMR already has a different order number (${other}) on this reservation — not overwritten`);
+      }
     }
   }
   const { valid, invalid } = await submitTrackerRows(fetchImpl, creds, [row]);
@@ -260,6 +267,7 @@ export async function pushOrderNumberRest(
     }
     if (found === 'unknown') return { payload: row, split, bfmrQty: res.qty, unverified: true };
   }
+  if (precheckUnknown) return { payload: row, split, bfmrQty: res.qty, unverified: true };
   return { payload: row, split, bfmrQty: res.qty };
 }
 

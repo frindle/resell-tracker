@@ -273,3 +273,11 @@ test('S1: submit preflight answers 409 for a dead reservation and for one with n
   assert.match(none?.error ?? '', /no order number yet/);
   assert.equal(reservationSubmitPreflight({ status: 'purchased', bfmrOrderId: '1000001' }), null);
 });
+
+test('D5: C4 also matches an encoded (base64 of the numeric id) item_id, and stays unconfirmed otherwise', () => {
+  const before = [{ reserve_id: 'R9001', item_id: 9001 }];
+  const enc = Buffer.from('9042').toString('base64');
+  assert.equal(activeListGrew(before, [...before, { reserve_id: 'R9002', item_id: enc }], 9042), true);
+  assert.equal(activeListGrew(before, [...before, { reserve_id: 'R9002', item_id: enc }], 9043), false);
+  assert.equal(activeListGrew(before, [...before, { reserve_id: 'R9002', item_id: 'G8wLyggjI37dn7CPZdgTXA==' }], 9042), false);
+});

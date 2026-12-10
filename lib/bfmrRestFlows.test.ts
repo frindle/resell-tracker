@@ -351,8 +351,53 @@ test('C6: precheck lets the push through when BFMR has no number or the same num
   }
 });
 
-test('C6: precheck that cannot read BFMR refuses rather than overwriting blind', async () => {
-  const f = fakeFetch([{ ok: false, status: 503, body: {} }]);
-  await assert.rejects(pushOrderNumberRest(f.fetchImpl, CRED, RES9, 3, '1000001', { precheck: true }), /current order number/i);
-  assert.equal(f.calls.length, 1);
+test('D6: precheck that cannot read BFMR (503) does not refuse; the push goes through as unverified', async () => {
+  const f = fakeFetch([{ ok: false, status: 503, body: {} }, post([{ reserve_id: 'R9001' }], [])]);
+  const out = await pushOrderNumberRest(f.fetchImpl, CRED, RES9, 3, '1000001', { precheck: true });
+  assert.equal(out.unverified, true);
+  assert.equal(f.calls.length, 2);
+});
+
+test('D6: a 429 on the precheck lookup reports the push as unverified, not refused', async () => {
+  const f = fakeFetch([{ ok: false, status: 429, body: {} }, post([{ reserve_id: 'R9001' }], [])]);
+  const out = await pushOrderNumberRest(f.fetchImpl, CRED, RES9, 3, '1000001', { precheck: true });
+  assert.equal(out.unverified, true);
+  assert.equal(f.calls[1].init.method, 'POST');
+});
+
+test('D6: precheck stops paging once the reservation rows are found', async () => {
+  const full = Array.from({ length: 200 }, (_, i) => ({ reserve_id: 'X' + i, order_id: '' }));
+  full[5] = { reserve_id: 'R9001', order_id: '' };
+  const f = fakeFetch([tracker(full), post([{ reserve_id: 'R9001' }], [])]);
+  await pushOrderNumberRest(f.fetchImpl, CRED, RES9, 3, '1000001', { precheck: true });
+  assert.equal(f.calls.length, 2, 'one GET page + the POST');
+});
+
+const SPLIT = [
+  { reserve_id: 'R9001', purchase_id: 'P1', shipment_id: null, order_id: '1000001' },
+  { reserve_id: 'R9001', purchase_id: '', shipment_id: '', order_id: '' },
+];
+
+test('D1: a split where the bought half has 1000001 lets 1000002 link to the leftover', async () => {
+  const f = fakeFetch([tracker(SPLIT), post([{ reserve_id: 'R9001' }], [])]);
+  const out = await pushOrderNumberRest(f.fetchImpl, CRED, RES9, 3, '1000002', { precheck: true });
+  assert.equal(out.unverified, undefined);
+  assert.equal(f.calls.length, 2);
+});
+
+test('D1: a real conflict on the leftover half is still refused', async () => {
+  const rows = [SPLIT[0], { ...SPLIT[1], order_id: '1000003' }];
+  const f = fakeFetch([tracker(rows)]);
+  await assert.rejects(
+    pushOrderNumberRest(f.fetchImpl, CRED, RES9, 3, '1000002', { precheck: true }),
+    (e: Error) => /1000003/.test(e.message),
+  );
+});
+
+test('D1: a real conflict on the bought half (purchaseId known) is still refused', async () => {
+  const f = fakeFetch([tracker(SPLIT)]);
+  await assert.rejects(
+    pushOrderNumberRest(f.fetchImpl, CRED, { reserveId: 'R9001', purchaseId: 'P1', qty: 3 }, 3, '1000002', { precheck: true }),
+    (e: Error) => /1000001/.test(e.message),
+  );
 });

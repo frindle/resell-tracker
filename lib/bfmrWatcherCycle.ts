@@ -1,6 +1,6 @@
 // One watcher cycle with its I/O injected (relative .ts imports only so it loads under
 // `node --experimental-strip-types`). lib/bfmrWatcher.ts wires the real deps.
-import { watcherNotReservedUpdate } from './bfmrReservationHealth.ts';
+import { watcherNotReservedUpdate, isReserveNotSent } from './bfmrReservationHealth.ts';
 
 export interface WatcherRow {
   id: number;
@@ -54,6 +54,12 @@ export async function runWatcherCycle(deps: WatcherDeps): Promise<void> {
           userId: w.userId, group: 'BFMR', action: 'reserve', source: 'auto', ...deps.outcomeOf(e),
           summary: `reserve qty ${w.qty} failed`, detail: { dealSlug: w.dealSlug, itemId: w.itemId, qty: w.qty },
         });
+        if (isReserveNotSent(e)) {
+          // Failed before the reserve request went out: nothing can have been reserved, so
+          // stay active and try again next cycle.
+          await deps.updateWatcher(w.id, { lastChecked: new Date(), lastResult: `Error before reserving: ${String(e).slice(0, 160)}` });
+          continue;
+        }
         // The POST (5xx / timeout) may still have taken effect on BFMR. Staying active would
         // reserve a second time on the next tick, so stop and ask for a manual check.
         await deps.updateWatcher(w.id, {
