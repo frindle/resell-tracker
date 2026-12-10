@@ -23,6 +23,7 @@ import {
   applyLinkAdjustments,
   orderNumbersAgree,
   reservationContradictsOrder,
+  supersededReservedLinks,
 } from './bfmrLinkGuard.ts';
 
 // --- orderNumbersAgree: the digit-normalized bidirectional 7-digit-floor match ---
@@ -199,4 +200,27 @@ test('applyLinkAdjustments: shrinks, drops zeroed links, leaves the rest (findin
   const out = applyLinkAdjustments(links, [{ linkId: 1, newQuantity: 0 }, { linkId: 3, newQuantity: 1 }]);
   assert.deepEqual(out, [{ id: 2, quantity: 1 }, { id: 3, quantity: 1 }]);
   assert.deepEqual(applyLinkAdjustments(links, []), links);
+});
+
+// Symptom 3: the stale 'reserved' twin kept a link because the user had picked a
+// tracking number on it, so Submit stayed disabled on a row with no order number.
+const fam = (id: number, qty: number, linkTracking: string | null, res: Partial<{ status: string; bfmrOrderId: string | null; trackingNumber: string | null }>) => ({
+  id, quantity: qty, trackingNumber: linkTracking,
+  reservation: { status: 'reserved', bfmrOrderId: null, trackingNumber: null, dealId: 'D', itemId: 'I', ...res },
+});
+
+test('supersededReservedLinks: a reserved link holding the same tracking as its pushed replacement is retired', () => {
+  const plan = supersededReservedLinks('111-2223334-5556667', [
+    fam(10, 3, 'TBA000111222', {}),
+    fam(11, 3, 'TBA000111222', { status: 'pkg received', bfmrOrderId: '111-2223334-5556667', trackingNumber: 'TBA000111222' }),
+  ]);
+  assert.deepEqual(plan, [{ linkId: 10, newQuantity: 0 }]);
+});
+
+test('supersededReservedLinks: a reserved link with a DIFFERENT tracking is left alone', () => {
+  const plan = supersededReservedLinks('111-2223334-5556667', [
+    fam(10, 3, 'TBA999888777', {}),
+    fam(11, 3, 'TBA000111222', { status: 'purchased', bfmrOrderId: '111-2223334-5556667' }),
+  ]);
+  assert.deepEqual(plan, []);
 });

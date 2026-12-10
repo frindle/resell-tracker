@@ -1,3 +1,4 @@
+import { reservationConfirmed } from '@/lib/bfmrReservationHealth';
 import { getSetting, upsertSetting } from '@/lib/db';
 import { loggedFetch } from '@/lib/apiCallLog';
 import { type TrackerRow, buildOrderIdTrackerRow } from '@/lib/bfmrJoin';
@@ -372,8 +373,17 @@ export async function checkAndReserve(
   itemId: number,
   qty: number,
   userId: number | null = null,
-): Promise<{ reserved: boolean; available: boolean; qtyReserved: number }> {
+): Promise<{ reserved: boolean; available: boolean; qtyReserved: number; unconfirmed?: boolean }> {
   const session = await getSession(email, password, userId);
+
+  const readItem = async (): Promise<DealItem | null> => {
+    const r = await loggedFetch({ group: 'BFMR', userId }, `${BASE}/deals/${dealSlug}/items-reservations?isTracker=0&_ts=${Date.now()}`, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${session.token}`, Cookie: session.cookieStr },
+    });
+    if (!r.ok) return null;
+    const d = await r.json();
+    return ((d.data?.deal?.items ?? []) as DealItem[]).find(i => i.item_id === itemId) ?? null;
+  };
 
   const checkRes = await loggedFetch({ group: 'BFMR', userId }, `${BASE}/deals/${dealSlug}/items-reservations?isTracker=0&_ts=${Date.now()}`, {
     headers: { Accept: 'application/json', Authorization: `Bearer ${session.token}`, Cookie: session.cookieStr },
@@ -407,7 +417,18 @@ export async function checkAndReserve(
   });
   if (!res.ok) throw new Error(`Reserve POST ${res.status}: ${await res.text()}`);
 
-  return { reserved: true, available: true, qtyReserved: qtyToReserve };
+  // A 2xx is not proof BFMR created the reservation (it has answered 2xx and made none,
+  // which left the tracker saying "reserved" while the slot never existed). Read the item
+  // back and count it reserved only when BFMR's own capacity dropped by what we asked for.
+  // Three looks, 1.5s apart, to ride out read lag.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await new Promise(r => setTimeout(r, 1500));
+    const after = await readItem().catch(() => null);
+    if (reservationConfirmed(item, after, qtyToReserve)) {
+      return { reserved: true, available: true, qtyReserved: qtyToReserve };
+    }
+  }
+  return { reserved: false, available: true, qtyReserved: 0, unconfirmed: true };
 }
 
 // One submitted row, as actually accepted by BFMR — qty comes from BFMR's

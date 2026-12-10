@@ -273,3 +273,12 @@ test('findMissingRestId: check order', () => {
   assert.equal(findMissingRestId({ reserveId: 'r', purchaseId: null, bfmrOrderId: 'x' }), 'purchaseId');
   assert.equal(findMissingRestId({ reserveId: 'r', purchaseId: 'p', bfmrOrderId: 'x' }), null);
 });
+
+// Symptom 1: BFMR answering 200 with no valid and no invalid item wrote nothing; it must not count as pushed.
+test('order push: an empty BFMR reply is not a successful push', async () => {
+  const empty = fakeFetch([post([], [])]);
+  await assert.rejects(
+    pushOrderNumberRest(empty.fetchImpl, CRED, { reserveId: 'R1', purchaseId: null, qty: 3 }, 3, '111-1'),
+    /not confirm/,
+  );
+});

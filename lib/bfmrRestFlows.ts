@@ -165,9 +165,14 @@ export async function pushOrderNumberRest(
 ): Promise<{ payload: RestTrackerRow; split: boolean; bfmrQty: number; dryRun?: true }> {
   const { row, split } = planOrderNumberPush(res, quantity, orderNumber);
   if (opts.dryRun) return { payload: row, split, bfmrQty: res.qty, dryRun: true };
-  const { invalid } = await submitTrackerRows(fetchImpl, creds, [row]);
+  const { valid, invalid } = await submitTrackerRows(fetchImpl, creds, [row]);
   if (invalid.length > 0) {
     throw new Error('BFMR rejected: ' + JSON.stringify(invalid).slice(0, 300));
+  }
+  // A 200 with neither a valid nor an invalid item means BFMR wrote nothing. Recording the
+  // order number locally then would show it as sent while BFMR's row stays empty.
+  if (valid.length === 0) {
+    throw new Error('BFMR did not confirm the order number (no valid item in its reply) — it was NOT recorded; retry');
   }
   return { payload: row, split, bfmrQty: res.qty };
 }

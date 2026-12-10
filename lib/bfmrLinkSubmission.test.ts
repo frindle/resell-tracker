@@ -378,3 +378,22 @@ test('gate: REST writes need reserve/purchase ids, not the web tracker id (Lenov
   assert.equal(submitTrackingGate({ ...res, reserveId: null }, true, OK, { restWrites: true }).canSubmit, false);
   assert.equal(submitTrackingGate(res, false, OK, { restWrites: true }).canSubmit, false);
 });
+
+// Symptom 4: a reservation cancelled on BFMR must not offer Submit, and says why.
+test('submit gate: a cancelled reservation is blocked with a cancelled reason', () => {
+  const g = submitTrackingGate(
+    { bfmrOrderId: '111-2223334-5556667', myTrackerId: 5, reserveId: 'R', purchaseId: 'P', status: 'cancelled' },
+    true, { overAllocated: false }, { restWrites: true },
+  );
+  assert.equal(g.canSubmit, false);
+  assert.match(g.reason ?? '', /cancel/i);
+});
+
+test('submit gate: a reservation BFMR does not hold is blocked as not reserved', () => {
+  const g = submitTrackingGate(
+    { bfmrOrderId: null, myTrackerId: null, reserveId: 'R', purchaseId: null, status: 'not_reserved' },
+    true, { overAllocated: false }, { restWrites: true },
+  );
+  assert.equal(g.canSubmit, false);
+  assert.match(g.reason ?? '', /not reserved/i);
+});

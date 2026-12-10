@@ -9,6 +9,7 @@ import {
 import { applySubmittedTrackingToLinks } from '@/lib/bfmrAutoLink';
 import { BFMR_STATUS_RANK, BFMR_TERMINAL_STATUSES } from '@/lib/bfmr';
 import { recalcBfmrSalePrice } from '@/lib/bfmrSalePrice';
+import { reservationSubmitBlock } from '@/lib/bfmrReservationHealth';
 import { logApiError } from '@/lib/apiErrorLog';
 import { createKeyedGuard } from '@/lib/singleFlight';
 import { recordGroupAction } from '@/lib/groupActionLog';
@@ -109,6 +110,9 @@ async function submitReservationTrackingOnce(
     });
     if (!reservation) return fail(404, 'reservation not found');
 
+    // Cancelled on BFMR / no longer held: BFMR has nothing to attach tracking to.
+    const deadReason = reservationSubmitBlock(reservation.status);
+    if (deadReason) return fail(409, deadReason);
     if (!reservation.bfmrOrderId) {
       void logApiError({
         userId, group: 'BFMR', endpoint: ENDPOINT, method: 'POST', status: 409,

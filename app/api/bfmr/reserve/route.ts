@@ -32,8 +32,8 @@ export async function POST(req: NextRequest) {
   }
   await recordGroupAction({
     userId: uid, group: 'BFMR', action: 'reserve', source: 'manual',
-    result: result.reserved ? 'ok' : 'skipped',
-    summary: result.reserved ? `reserved qty ${result.qtyReserved}` : 'nothing available to reserve',
+    result: result.reserved ? 'ok' : result.unconfirmed ? 'error' : 'skipped',
+    summary: result.reserved ? `reserved qty ${result.qtyReserved}` : result.unconfirmed ? 'BFMR did not confirm the reservation' : 'nothing available to reserve',
     detail: { dealSlug, itemId, qtyRequested: qty ?? 1, qtyReserved: result.qtyReserved },
   });
   return Response.json(result);

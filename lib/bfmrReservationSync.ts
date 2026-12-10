@@ -11,6 +11,7 @@ import { vanishedOrderIds, itemsForOrder, vanishedLookupFilter } from '@/lib/bfm
 import { planLineKeyAdoptions, staleReservedRowIds } from '@/lib/bfmrLineKeyAdopt';
 import { recordBfmrPaymentGroups } from '@/lib/bfmrPaymentGroups';
 import { isRestWrites, shouldRunWebBackfill } from '@/lib/bfmrTransport';
+import { ghostReservedRowIds, NOT_RESERVED_STATUS } from '@/lib/bfmrReservationHealth';
 
 function parseMoney(v: unknown): number | null {
   const n = parseFloat(String(v ?? '').replace(/,/g, ''));
@@ -231,6 +232,27 @@ export async function syncBfmrReservations(uid: number, req: Request | null, tri
     });
     staleTwinsRemoved = r.count;
     if (r.count) console.log(`[bfmr-sync] removed ${r.count} unpurchased twin reservation row(s)`);
+  }
+
+  // A 'reserved' row BFMR no longer returns by a FULL pull is not reserved on BFMR
+  // (expired, cancelled, or never created). It used to stay "reserved" forever, which
+  // read as a live hold and hid that the slot was gone. Flag it; if BFMR returns the
+  // line again the next sync's upsert restores its real status. Nothing is deleted.
+  let notReserved = 0;
+  if (fullPull) {
+    const reservedLocal = await prisma.bfmrReservation.findMany({
+      where: { userId: uid, status: 'reserved', purchaseId: null, shipmentId: null },
+      select: { id: true, lineKey: true, status: true, purchaseId: true, shipmentId: true },
+    });
+    const ghostIds = ghostReservedRowIds(reservedLocal, itemKeys);
+    if (ghostIds.length > 0) {
+      const r = await prisma.bfmrReservation.updateMany({
+        where: { id: { in: ghostIds }, userId: uid, status: 'reserved' },
+        data: { status: NOT_RESERVED_STATUS },
+      });
+      notReserved = r.count;
+      console.warn(`[bfmr-sync] ${r.count} reserved row(s) are no longer on BFMR; marked ${NOT_RESERVED_STATUS}`);
+    }
   }
 
   // Fallback: backfill myTrackerId from BFMR's Web App surface for
@@ -506,5 +528,7 @@ export async function syncBfmrReservations(uid: number, req: Request | null, tri
     ...(staleLinkMigrations.length ? { staleLinkMigrationSamples: staleLinkMigrations.slice(0, 10) } : {}),
     // Unpurchased twin rows deleted (see lib/bfmrLineKeyAdopt.ts staleReservedRowIds).
     staleTwinsRemoved,
+    // Local 'reserved' rows BFMR no longer holds, marked not_reserved this pass.
+    notReserved,
   });
 }
