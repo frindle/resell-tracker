@@ -2,24 +2,21 @@ import { prisma, getSetting, upsertSetting } from './db';
 import { sendPushover } from './pushover';
 import { OPEN_RETURN_STATUSES } from '@/lib/returnStatus';
 import { gated } from './primaryFlag.ts';
-import { deadlinePassed, deadlineDaysLeft, deadlineToday, deadlineDayStr, deadlineLine, stillOwesShipmentWhere } from './deliveryDeadline.ts';
+import { loadCommitmentRisks } from './commitmentExpiryRiskDb.ts';
+import { runDeadlineCheckWith } from './deadlineRemindersCore.ts';
+import { stillOwesShipmentWhere } from './deliveryDeadline.ts';
 
 // Daily Pushover digest of orders approaching (or past) their group
-// delivery deadline that still haven't shipped. The Ships-By badge on
-// /orders shows the same thing, but only when the page is open — this
-// closes the loop when it isn't.
-//
-// "Still needs to ship" = has a deadline, no tracking yet, not paid,
-// not lost. Near = due within NEAR_DAYS (matches the badge's red window).
+// delivery deadline that still haven't shipped, stale returns and commitments at risk of missing their deadline.
+// The Ships-By badge on /orders shows the same thing, but only when the page is open — this closes the loop when it
+// isn't. The logic is lib/deadlineRemindersCore.ts; this wires the real database and Pushover.
 
-const NEAR_DAYS = 3;
-const STALE_RETURN_DAYS = 14; // return shipped this long ago with no refund → nag
+export { PUSHOVER_MAX_MESSAGE } from './deadlineRemindersCore.ts';
 const CHECK_MS = 6 * 60 * 60 * 1000; // evaluate 4×/day; sends at most once/day
 
 export async function runDeadlineCheck(now: number = Date.now()): Promise<void> {
-  let orders;
-  try {
-    orders = await prisma.order.findMany({
+  await runDeadlineCheckWith({
+    loadOrders: () => prisma.order.findMany({
       where: {
         ...stillOwesShipmentWhere(),
         deliveryDeadline: { not: null },
@@ -29,100 +26,32 @@ export async function runDeadlineCheck(now: number = Date.now()): Promise<void> 
         userId: true, itemDescription: true, orderNumber: true,
         deliveryDeadline: true, platform: true,
       },
-    });
-  } catch (e) {
-    console.error('[deadline-reminder] query failed:', e);
-    return;
-  }
-
-  // Returns opened long ago that never reached a terminal state — money in
-  // limbo. `requestedAt` is the OrderReturn's own clock (the retailer's return
-  // date when we have it), which is as close as the per-item model gets to the
-  // old whole-order returnShippedAt stamp.
-  let staleReturns: Array<{ userId: number | null; itemDescription: string | null; orderNumber: string | null; platform: string; openedAt: Date | null }> = [];
-  try {
-    const rows = await prisma.orderReturn.findMany({
-      where: {
-        status: { in: [...OPEN_RETURN_STATUSES] },
-        requestedAt: { lt: new Date(now - STALE_RETURN_DAYS * 24 * 60 * 60 * 1000) },
-      },
-      select: {
-        requestedAt: true, itemName: true,
-        order: { select: { userId: true, itemDescription: true, orderNumber: true, platform: true } },
-      },
-    });
-    staleReturns = rows.map(r => ({
-      userId: r.order.userId,
-      itemDescription: r.itemName || r.order.itemDescription,
-      orderNumber: r.order.orderNumber,
-      platform: r.order.platform,
-      openedAt: r.requestedAt,
-    }));
-  } catch (e) {
-    console.error('[deadline-reminder] stale-return query failed:', e);
-  }
-
-  // Calendar days in the group's zone (lib/deliveryDeadline.ts): due within NEAR_DAYS, which includes overdue.
-  const actionable = orders.filter(o => (deadlineDaysLeft(o.deliveryDeadline!, now) ?? Infinity) <= NEAR_DAYS);
-  if (actionable.length === 0 && staleReturns.length === 0) return;
-
-  // One digest per user per local day.
-  const byUser = new Map<number | null, typeof actionable>();
-  for (const o of actionable) {
-    (byUser.get(o.userId) ?? byUser.set(o.userId, []).get(o.userId)!).push(o);
-  }
-  const staleByUser = new Map<number | null, typeof staleReturns>();
-  for (const o of staleReturns) {
-    (staleByUser.get(o.userId) ?? staleByUser.set(o.userId, []).get(o.userId)!).push(o);
-  }
-
-  const today = deadlineDayStr(deadlineToday(now));
-  const userIds = new Set([...byUser.keys(), ...staleByUser.keys()]);
-  for (const userId of userIds) {
-    const list = byUser.get(userId) ?? [];
-    const stale = staleByUser.get(userId) ?? [];
-    try {
-      const lastSent = await getSetting(userId, 'deadline_reminder_sent_on');
-      if (lastSent?.value === today) continue;
-
-      const userKey = await getSetting(userId, 'pushover_user_key');
-      const appToken = await getSetting(userId, 'pushover_app_token');
-      if (!userKey?.value || !appToken?.value) continue;
-
-      // A deadline day runs to its end in the group's zone: overdue only once the whole day has passed.
-      const overdue = list.filter(o => deadlinePassed(o.deliveryDeadline!, now));
-      const near = list.filter(o => !deadlinePassed(o.deliveryDeadline!, now));
-      const lines: string[] = [];
-      for (const o of overdue.slice(0, 5)) {
-        lines.push(deadlineLine((o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60), o.deliveryDeadline!, true));
-      }
-      for (const o of near.slice(0, 5)) {
-        lines.push(deadlineLine((o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60), o.deliveryDeadline!, false));
-      }
-      const more = list.length - Math.min(overdue.length, 5) - Math.min(near.length, 5);
-      if (more > 0) lines.push(`…and ${more} more`);
-      for (const o of stale.slice(0, 5)) {
-        const days = o.openedAt ? Math.floor((now - o.openedAt.getTime()) / (24 * 60 * 60 * 1000)) : STALE_RETURN_DAYS;
-        lines.push(`NO REFUND YET: ${(o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60)} (return opened ${days}d ago)`);
-      }
-      if (stale.length > 5) lines.push(`…and ${stale.length - 5} more stale returns`);
-
-      const titleParts: string[] = [];
-      if (overdue.length) titleParts.push(`${overdue.length} overdue`);
-      if (near.length) titleParts.push(`${near.length} due within ${NEAR_DAYS}d`);
-      if (stale.length) titleParts.push(`${stale.length} refund(s) missing`);
-      await sendPushover(
-        userKey.value,
-        appToken.value,
-        lines.join('\n'),
-        `Resell Tracker — ${titleParts.join(', ')}`,
-      );
-      await upsertSetting(userId, 'deadline_reminder_sent_on', today);
-      console.log(`[deadline-reminder] sent digest to user ${userId}: ${overdue.length} overdue, ${near.length} near, ${stale.length} stale returns`);
-    } catch (e) {
-      console.error(`[deadline-reminder] user ${userId} failed:`, e);
-    }
-  }
+    }),
+    // `requestedAt` is the OrderReturn's own clock (the retailer's return date when we have it), which is as close as
+    // the per-item model gets to the old whole-order returnShippedAt stamp.
+    loadStaleReturns: async olderThan => {
+      const rows = await prisma.orderReturn.findMany({
+        where: { status: { in: [...OPEN_RETURN_STATUSES] }, requestedAt: { lt: olderThan } },
+        select: {
+          requestedAt: true, itemName: true,
+          order: { select: { userId: true, itemDescription: true, orderNumber: true, platform: true } },
+        },
+      });
+      return rows.map(r => ({
+        userId: r.order.userId,
+        itemDescription: r.itemName || r.order.itemDescription,
+        orderNumber: r.order.orderNumber,
+        platform: r.order.platform,
+        openedAt: r.requestedAt,
+      }));
+    },
+    loadUserIds: async () => (await prisma.user.findMany({ select: { id: true } })).map(u => u.id),
+    loadRisks: loadCommitmentRisks,
+    getSetting,
+    upsertSetting,
+    send: sendPushover,
+    now: () => now,
+  });
 }
 
 export function startDeadlineReminders(): void {

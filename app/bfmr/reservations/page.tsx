@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import ExpiryRiskBadge, { useExpiryRisks } from '@/components/ExpiryRiskBadge';
 
 type Reservation = {
   id: number;
@@ -58,6 +59,7 @@ export default function ReservationsPage() {
   const [syncResult, setSyncResult] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
+  const risks = useExpiryRisks('bfmr');
 
   async function load() {
     setLoading(true);
@@ -194,6 +196,7 @@ export default function ReservationsPage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="text-white truncate max-w-[16rem]">{r.itemName || r.dealTitle || '—'}</div>
+                      <ExpiryRiskBadge risk={risks.get(Number(r.id))} />
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-gray-300">{r.bfmrOrderId || '—'}</td>
                     <td className="hidden md:table-cell px-4 py-3 font-mono text-xs text-gray-300">{r.trackingNumber || '—'}</td>
