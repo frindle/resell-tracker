@@ -5,14 +5,15 @@ import { fetchCloudflareRawChecked, listCloudflareMessages, type CloudflareCreds
 import { htmlToText, plainTextWithMarkup } from '@/lib/emailParse';
 import { autoBackfill, autoHandle, autoIsOn, rememberRecognizedDomains, AUTO_KEY, TRIAGE_KEY } from '@/lib/inboxTriageAuto';
 import { promptJobsEnv, submitPromptJob, getPromptJob, answeredBy } from '@/lib/promptJobs';
-import { TRIAGE_SYSTEM, cutChars, dataUnused, findIgnoreRule, guardRefund, parseTriageResult, recognizedIds, redactForTriage, safeIngestKind, senderDomain, submitStep, triageCandidates, triageGroup, triageRef, reviewReportCutoff } from '@/lib/inboxTriage';
+import { TRIAGE_SYSTEM, cutChars, findIgnoreRule, guardRefund, parseTriageResult, recognizedIds, redactForTriage, safeIngestKind, senderDomain, submitStep, triageCandidates, triageGroup, triageMatched, triageRef, reviewReportCutoff } from '@/lib/inboxTriage';
 import { escalationEnv, reportTriageNeedsParser, TRIAGE_REVIEW_SIGNAL, TRIAGE_SIGNAL, type TriageMail } from '@/lib/escalation';
 import { groupOf } from '@/lib/emailMessage';
 
 // Judges each message once, redacted, with the home lab's local model (lib/promptJobs.ts): mail the app did not
-// recognize, and mail it matched but reads nothing from (dataUnused, which includes refunds the import only holds).
-// A refund is never dismissed on the model's word (guardRefund). The answer is stored for a person to act
-// on (/import?tab=triage) and, unless inbox_triage_auto is off, most are decided here (lib/inboxTriageAuto.ts).
+// recognize, mail it matched but reads nothing from (dataUnused, which includes refunds the import only holds), and cancel
+// emails it did not apply (heldCancel). A refund or a held cancel is never dismissed on the model's word (guardRefund). The
+// answer is stored (/import?tab=triage) and, unless inbox_triage_auto is off, decided here (lib/inboxTriageAuto.ts): ignore
+// answers are dismissed, ingest answers queued for a parser, review answers wait for an assistant.
 // Off unless the global setting inbox_triage is "on" and the queue is configured. Ignore rules apply here only:
 // the importer never reads them. It never deletes, moves or imports mail (an ignored mail ages out of the inbox
 // on its own 7-day expiry), and logs only row ids and statuses, never a subject or text.
@@ -104,7 +105,8 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
   }
 
   // Submit: rows a person asked to retry first, then messages not seen before. Each message counts once against the cap, success or not.
-  // Candidates: mail the importer did not recognize (null) and mail it matched but reads nothing from (dataUnused, refunds included).
+  // Candidates: mail the importer did not recognize (null), mail it matched but reads nothing from (dataUnused, refunds included),
+  // and cancel emails it did not apply (heldCancel).
   const unknown = on ? triageCandidates(cache) : [];
   const retry = on ? await prisma.inboxTriage.findMany({ where: { status: 'retry', decision: null }, orderBy: { createdAt: 'asc' }, take: opts.maxSubmit, select: { messageId: true } }) : [];
   const seen = new Set(unknown.length ? (await prisma.inboxTriage.findMany({ where: { messageId: { in: unknown } }, select: { messageId: true } })).map(r => r.messageId) : []);
@@ -139,7 +141,7 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
       let prepared: Prepared;
       try {
         const cached = cache.get(id);
-        prepared = await prepare(raw, id, terms ?? [], cached && dataUnused(cached) ? { platform: cached.platform, kind: cached.kind } : undefined);
+        prepared = await prepare(raw, id, terms ?? [], triageMatched(cached));
       } catch (e) {
         console.error(`[inbox-triage] ${triageRef(id)} unreadable:`, String(e).slice(0, 160));
         await recordFailed(id, 'unreadable');

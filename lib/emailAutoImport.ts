@@ -5,7 +5,9 @@ import { cloudflareCreds, INBOX_MODE_KEY } from '@/lib/emailCreds';
 import { extractLabelPdf } from '@/lib/walmartLabelPdf';
 import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessages, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
 import { mergeEmailImportRows } from '@/lib/emailParse';
-import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, sendActionNeededAlerts, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail } from '@/lib/emailAutoImportPlan';
+import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, sendActionNeededAlerts, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail, type OrderEvidence } from '@/lib/emailAutoImportPlan';
+import type { ParsedEmailOrder } from '@/lib/emailMessage';
+import { carrierKey } from '@/lib/carrierQueue';
 import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
 import { cancelOrder, releaseCancelledOrder } from '@/lib/orderCancel';
 import { planBfmrCancel, type BfmrCancelPlan } from '@/lib/bfmrCancelPlan';
@@ -61,7 +63,7 @@ const ACTED_KEY = 'email_auto_cancel_acted';
 const cache: ParsedCache = new Map();
 // Buying-group mail no parser recognized, counted per kind for the life of the process (lib/escalation.ts).
 const unparsed = new UnparsedTally();
-// Cancel-looking mail that never says anything was cancelled, per store and subject shape (lib/escalation.ts, shapes only).
+// Cancel mail the import did not apply (not the store's own stated cancel), per store and subject shape (lib/escalation.ts, shapes only).
 const unconfirmedCancel = new UnparsedTally(50, UNCONFIRMED_CANCEL_SIGNAL);
 const laDay = (d: Date): string => d.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
 let running = false;
@@ -784,6 +786,42 @@ async function triageUnknown(cf: CloudflareCreds): Promise<void> {
 
 export type AutoImportResult = { pulled: number; imported: Record<number, Record<string, number>>; held: number; removed: number };
 
+type EvidenceOrder = { userId: number | null; orderNumber: string | null; cancelled: boolean; cost: number; trackingNumbers: string | null };
+
+/**
+ * What the database knows about the orders that held cancel emails name (planAutoImport settles them with resolveHeldCancel):
+ * the order's cost, whether it is cancelled, and the latest carrier ship and delivery times of its tracking numbers. Keyed
+ * "userId:digits"; a number two of the user's orders share is left out (the email can't say which one it means).
+ */
+async function heldCancelEvidence(emails: readonly ParsedEmailOrder[], orders: readonly EvidenceOrder[]): Promise<Map<string, OrderEvidence>> {
+  const wanted = new Set(emails.filter(e => e.kind === 'cancelled' && e.cancel?.confirmed === false).map(e => digitsOf(e.orderNumber)).filter(Boolean));
+  const out = new Map<string, OrderEvidence>();
+  if (!wanted.size) return out;
+  const byKey = new Map<string, EvidenceOrder[]>();
+  for (const o of orders) {
+    const d = digitsOf(o.orderNumber);
+    if (o.userId == null || !wanted.has(d)) continue;
+    byKey.set(`${o.userId}:${d}`, [...(byKey.get(`${o.userId}:${d}`) ?? []), o]);
+  }
+  const single = [...byKey].filter(([, list]) => list.length === 1).map(([key, [o]]) => ({ key, o, userId: o.userId as number, tracking: String(o.trackingNumbers ?? '').split(',').map(carrierKey).filter(Boolean) }));
+  const byUser = new Map<number, Set<string>>();
+  for (const x of single) for (const t of x.tracking) byUser.set(x.userId, (byUser.get(x.userId) ?? new Set<string>()).add(t));
+  const seen = new Map<string, { deliveredAt: Date | null; shippedAt: Date | null }>();
+  for (const [userId, numbers] of byUser) {
+    const rows = await prisma.carrierDelivery.findMany({ where: { userId, trackingNumber: { in: [...numbers] } }, select: { trackingNumber: true, deliveredAt: true, shippedAt: true } });
+    for (const r of rows) seen.set(`${userId}:${r.trackingNumber}`, r);
+  }
+  const latest = (times: (Date | null | undefined)[]): number | null => {
+    const ms = times.map(t => t?.getTime()).filter((t): t is number => t != null && Number.isFinite(t));
+    return ms.length ? Math.max(...ms) : null;
+  };
+  for (const { key, o, userId, tracking } of single) {
+    const rows = tracking.map(t => seen.get(`${userId}:${t}`));
+    out.set(key, { cost: o.cost, cancelled: o.cancelled, deliveredAt: latest(rows.map(r => r?.deliveredAt)), shippedAt: latest(rows.map(r => r?.shippedAt)) });
+  }
+  return out;
+}
+
 export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
   if (running) return null;
   running = true;
@@ -821,7 +859,7 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       getSetting(null, MERCHANTS_KEY),
     ]);
     const userIds = users.map(u => u.id);
-    const orders = await prisma.order.findMany({ where: { userId: { in: userIds }, orderNumber: { not: null } }, select: { userId: true, orderNumber: true, cancelled: true } });
+    const orders = await prisma.order.findMany({ where: { userId: { in: userIds }, orderNumber: { not: null } }, select: { userId: true, orderNumber: true, cancelled: true, cost: true, trackingNumbers: true } });
     const known = new Map<number, Set<string>>();
     const cancelledBy = cancelledOnlyNumbers(orders);
     for (const o of orders) {
@@ -842,6 +880,12 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       }
     }
 
+    // Held cancel emails are settled from later mail and from what the database knows about their order.
+    const evidence = await heldCancelEvidence(emails, orders).catch(e => {
+      console.error('[email-held-cancel] evidence read failed:', String(e).slice(0, 160));
+      return new Map<string, OrderEvidence>();
+    });
+
     const plan = planAutoImport(emails, {
       rules: senderRules,
       onlyUserId: userIds.length === 1 ? userIds[0] : null,
@@ -850,6 +894,7 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       shippingRules: uid => shippingRules.filter(s => s.userId === uid && s.buyerId != null) as { pattern: string; buyerId: number }[],
       learnedMerchants: parseLearnedMerchants(merchants?.value),
       commitmentOwners: id => commitmentOwners.get(id) ?? [],
+      orderEvidence: (uid, order) => evidence.get(`${uid}:${order}`),
       now: Date.now(),
     });
 
@@ -918,6 +963,13 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     }
     // A refund with no stated reason whose order page read as cancelled is applied; the rest wait for a read.
     done.push(...plan.refundDone);
+    // Held cancel emails later mail settled: a clear cancel came after (superseded) or the order shipped (dismiss). Removed from
+    // the inbox (its 7-day archive). One settled by a full refund is applied above with the other cancels.
+    if (plan.resolvedCancels.length) {
+      done.push(...plan.resolvedCancels.filter(c => c.outcome !== 'apply').map(c => c.id));
+      const n = (o: string) => plan.resolvedCancels.filter(c => c.outcome === o).length;
+      console.log(`[email-held-cancel] superseded=${n('superseded')} dismissed=${n('dismiss')} applied=${n('apply')} open=${plan.unconfirmedCancels.length}`);
+    }
     if (plan.refundChecks.length) await queueRefundChecks(plan.refundChecks).catch(e => console.warn('[email-refund-check] queue failed:', String(e).slice(0, 160)));
     if (plan.payments.length) {
       done.push(...await applyPayments(prisma as unknown as PayPalDb, plan.payments, plan.held, Date.now(), { log: console.log, error: console.error }, uid => scheduleBooksReconcile(uid)).catch(e => {

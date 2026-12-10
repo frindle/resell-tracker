@@ -509,7 +509,7 @@ export default function EmailImport({
                             {r.kind}
                           </span>
                           {cancelNotConfirmed(r) && (
-                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs bg-amber-900/40 text-amber-300" title="The email never says anything was cancelled, so it will not cancel the order">cancel not confirmed</span>
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs bg-amber-900/40 text-amber-300" title="Not the store's own plain cancel email (or it has a condition, date or question), so it will not cancel the order. Later mail about the order or inbox triage settles it.">cancel not applied</span>
                           )}
                           {r.forwarded && (
                             <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs bg-gray-800 text-gray-400" title="Forwarded to the order inbox">Fwd</span>

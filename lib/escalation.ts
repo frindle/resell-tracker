@@ -107,7 +107,7 @@ export type EscalationReport = {
 export type UnparsedMail = { id: string; group: string; subject: string; body: string; day: string; kind?: string };
 
 export const UNPARSED_SIGNAL = 'unparsed-group-mail';
-/** Order mail whose subject says cancel but whose text never says anything was cancelled: held, not applied. */
+/** Order mail whose subject says cancel but that is not the store's own plain stated cancel: not applied (later mail or triage settles it). */
 export const UNCONFIRMED_CANCEL_SIGNAL = 'unconfirmed-cancel';
 
 // First line of every sample. Whoever writes a parser from the sample has only the shape to go on, and the shape

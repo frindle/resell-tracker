@@ -22,7 +22,7 @@ import type { RemittanceParse } from './remittanceParse.ts';
 export type HoldReason =
   | 'unassigned'        // no user's Email Routing address matches
   | 'ambiguous'         // more than one user's address matches
-  | 'needs-review'      // refund or other kind: a person decides
+  | 'needs-review'      // refund, other kind, or a cancel not applied: not acted on yet; later mail (resolveHeldCancel) or inbox triage settles it
   | 'action-needed'     // the store asked the owner a question (keep or cancel, do you still want it): the order is never changed
   | 'no-commitment'     // a BuyingGroup notice for a commitment the tracker doesn't have
   | 'partial-cancel'    // a cancellation that doesn't cover the whole order, and nothing was applied (no match yet, no link yet): read again next run
@@ -42,12 +42,12 @@ export type UserBatch = { inputs: EmailRowInput[]; ids: string[]; noTotal: numbe
 export type ShippedNoTracking = { id: string; userId: number; platform: string; order: string };
 
 /** A cancellation email for an order the user has (or that this run imports). */
-export type CancelEmail = { id: string; userId: number; platform: string; order: string; amount: number; whole: boolean; /** Item name(s) the email gives, to fill an order that has none. */ item?: string; /** The email's date, for the order note a partial cancel leaves. */ date?: string; /** Amazon could not deliver the package: the item never arrived. */ undeliverable?: boolean; /** A Walmart refund email read as a cancel: logged as [email-refund], and an order already cancelled is held, not released again. */ refund?: boolean };
+export type CancelEmail = { id: string; userId: number; platform: string; order: string; amount: number; whole: boolean; /** Item name(s) the email gives, to fill an order that has none. */ item?: string; /** The email's date, for the order note a partial cancel leaves. */ date?: string; /** Amazon could not deliver the package: the item never arrived. */ undeliverable?: boolean; /** A Walmart refund email read as a cancel: logged as [email-refund], and an order already cancelled is held, not released again. */ refund?: boolean; /** The email names only some of the order: it never cancels the whole order (lib/emailAutoImport.ts applyPartialCancel cuts the named item). */ partial?: boolean };
 
 /** A store asking the owner to answer. `userId` is null when no user claims the email. `deadline` is '' when the email gives none. */
-export type ActionNeededEmail = { id: string; userId: number | null; platform: string; order: string; deadline: string; /** The email also stated a cancel, which the import applies. */ cancelled?: boolean };
+export type ActionNeededEmail = { id: string; userId: number | null; platform: string; order: string; deadline: string };
 
-/** A "cancel" email that never says anything was cancelled: held, and reported (counts and shapes only) so its wording can be read. */
+/** A cancel email not applied and not settled by later mail: held, sent to inbox triage, and reported (counts and shapes only) so its wording can be read. */
 export type UnconfirmedCancel = { id: string; platform: string; subject: string; snippet: string; date: string };
 
 /** A Walmart refund email for a return the user's order has (or that this run creates). `date` is the email's, '' when undated. */
@@ -77,6 +77,30 @@ export type RemittanceEmail = { id: string; remittance: RemittanceParse };
 /** A message positively known not to be an order. `purge` skips the 7-day archive. */
 export type NoiseEmail = { id: string; purge: boolean };
 
+/**
+ * What later evidence says about a cancel email that was not applied (see resolveHeldCancel):
+ *   superseded: a clear cancel for the order came later (or the order is already cancelled): the email adds nothing;
+ *   dismiss:    the order shipped or was delivered after the email: it was not cancelled;
+ *   apply:      a refund for the order's full total: the cancel is applied (it is in plan.cancels);
+ *   open:       nothing settles it yet: held, and inbox triage reads it.
+ */
+export type HeldCancelOutcome = 'superseded' | 'dismiss' | 'apply' | 'open';
+/** A held cancel email that later evidence settled. superseded and dismiss are removed from the inbox; apply goes through plan.cancels. */
+export type ResolvedCancel = { id: string; userId: number; platform: string; order: string; outcome: Exclude<HeldCancelOutcome, 'open'> };
+/** What the database knows about one order (lib/emailAutoImport.ts). Times are epoch ms, the latest across the order's tracking numbers. */
+export type OrderEvidence = { cost: number; cancelled: boolean; deliveredAt: number | null; shippedAt: number | null };
+/** Another email in the same batch about the same user's order, reduced to what resolveHeldCancel reads. `date` is null when undated. */
+export type OrderEvent = {
+  kind: EmailKind;
+  date: number | null;
+  /** A cancel the plan applies by itself (a store's own stated cancel, or a Walmart "cancelled" refund), with what it covers. */
+  stated?: { whole: boolean; amount: number };
+  /** A Walmart refund with no stated reason: its amount. */
+  refund?: number;
+};
+/** The held cancel email: its date (null when undated), and whether it names only some items or doubts the cancel itself. */
+export type HeldCancelInfo = { date: number | null; partial: boolean; doubt: boolean };
+
 export type AutoImportPlan = {
   users: Map<number, UserBatch>; held: HeldEmail[]; shippedNoTracking: ShippedNoTracking[]; cancels: CancelEmail[];
   /** Walmart refund emails about a return: recorded on the order's returns (lib/emailAutoImport.ts applyRefunds). */
@@ -98,8 +122,10 @@ export type AutoImportPlan = {
   noise: NoiseEmail[];
   /** Stores asking the owner a question: pushed once each, held, never applied to an order. */
   actionNeeded: ActionNeededEmail[];
-  /** Cancel-looking emails with no cancel wording (held as needs-review). */
+  /** Cancel emails not applied and not settled by later mail (held as needs-review, and inbox triage candidates). */
   unconfirmedCancels: UnconfirmedCancel[];
+  /** Held cancel emails that later evidence settled (resolveHeldCancel). */
+  resolvedCancels: ResolvedCancel[];
   /** A buying group's payment emails: recorded as group payments, never imported, left in the inbox (so they can be re-read). */
   remittances: RemittanceEmail[];
   /** PayPal receipts: linked to an order afterwards (paypalMatch), never imported. */
@@ -119,6 +145,8 @@ export type PlanContext = {
   learnedMerchants?: readonly LearnedMerchant[];
   /** The users holding a BuyingGroup commitment id, for notices that no routing rule claims. */
   commitmentOwners?: (commitmentId: string) => readonly number[];
+  /** What the database knows about a user's order (digits only), for held cancel emails. Undefined when it has none, or several share the number. */
+  orderEvidence?: (userId: number, order: string) => OrderEvidence | undefined;
   now: number;
 };
 
@@ -153,6 +181,49 @@ export function cancelledOnlyNumbers(orders: readonly { userId: number | null; o
 
 export const digitsOf = (s: string | null | undefined) => String(s ?? '').replace(/\D/g, '');
 
+/**
+ * What later evidence says about a cancel email that was not applied (the email is `held`; `events` are the batch's other emails
+ * about the same user's order; `evidence` is the database's). Checked in this order:
+ *   1. superseded: a clear cancel of the whole order dated after it (the plan applies that one by itself). When the held email
+ *      does not doubt the cancel, any clear cancel, or the order already cancelled, says the same thing.
+ *   2. dismiss: the order shipped or was delivered after the email's date, so it was not cancelled. Never for an email about
+ *      only some items: the rest ships anyway.
+ *   3. apply: a refund of the order's full total (a Walmart refund with no stated reason), for an email that names the whole
+ *      order and does not doubt the cancel.
+ *   4. open: nothing settles it yet.
+ * An undated email (or event) is never "after" anything. Pure: no database, no inbox.
+ */
+export function resolveHeldCancel(held: HeldCancelInfo, events: readonly OrderEvent[], evidence: OrderEvidence | undefined): HeldCancelOutcome {
+  const after = (t: number | null | undefined): boolean => t != null && Number.isFinite(t) && held.date != null && t > held.date;
+  const covers = (c: { whole: boolean; amount: number }): boolean => c.whole || (!!evidence && evidence.cost > 0 && c.amount >= evidence.cost - 1);
+  if (events.some(e => e.stated && covers(e.stated) && (after(e.date) || !held.doubt))) return 'superseded';
+  if (evidence?.cancelled && !held.doubt) return 'superseded';
+  const moved = after(evidence?.shippedAt) || after(evidence?.deliveredAt) || events.some(e => (e.kind === 'shipped' || e.kind === 'delivered') && after(e.date));
+  if (!held.partial && moved) return 'dismiss';
+  if (!held.partial && !held.doubt && evidence && !evidence.cancelled && evidence.cost > 0 && events.some(e => e.refund != null && e.refund >= evidence.cost - 1)) return 'apply';
+  return 'open';
+}
+
+/** The batch's facts about each order an email names, for resolveHeldCancel. */
+function orderEvents(email: ParsedEmailOrder): [string, OrderEvent][] {
+  const num = digitsOf(email.orderNumber);
+  if (!num) return [];
+  const t = email.undated ? NaN : Date.parse(email.date);
+  const date = Number.isFinite(t) ? t : null;
+  if (email.kind === 'shipped' || email.kind === 'delivered') {
+    const nums = [...new Set([num, ...(email.extraOrders ?? []).map(x => digitsOf(x.orderNumber))].filter(Boolean))];
+    return nums.map(n => [n, { kind: email.kind, date }]);
+  }
+  const c = email.cancel;
+  if (email.kind === 'cancelled' && c && c.confirmed !== false && !c.partial) return [[num, { kind: email.kind, date, stated: { whole: c.whole, amount: c.amount } }]];
+  const r = email.refund;
+  if (email.kind === 'refund' && email.platform === 'Walmart' && r) {
+    if (r.reason === 'not_delivered_or_cancelled') return [[num, { kind: email.kind, date, stated: { whole: r.whole, amount: r.amount } }]];
+    if (r.reason === 'unknown' && r.amount > 0) return [[num, { kind: email.kind, date, refund: r.amount }]];
+  }
+  return [];
+}
+
 /** Reasons worth telling a person about. A short wait for the order email is not one. */
 export function needsAttention(reason: HoldReason): boolean {
   return reason !== 'waiting-for-order';
@@ -177,7 +248,11 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
   const expiries: BgExpiryEmail[] = [];
   const priceChanges: BgPriceChangeEmail[] = [];
   const noise: NoiseEmail[] = [];
+  const resolvedCancels: ResolvedCancel[] = [];
   const candidates: { email: ParsedEmailOrder; userId: number; platform: string }[] = [];
+  // Cancel emails not applied, settled after the loop from the batch's other emails about the same order (events).
+  const heldCancels: { id: string; owner: number; email: ParsedEmailOrder }[] = [];
+  const events = new Map<string, { id: string; event: OrderEvent }[]>();
 
   for (const email of emails) {
     const id = String(email.uid);
@@ -218,14 +293,11 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
       }
       continue;
     }
-    // A stated cancel is applied below; when the email also asked for an answer the owner is told too.
-    if (email.kind === 'cancelled' && email.action && email.cancel?.confirmed !== false && askedKnown) {
-      actionNeeded.push({ id, userId: owner, platform: email.platform, order: askedOrder, deadline: email.action.deadline, cancelled: true });
-    }
     if (owner == null) {
       held.push({ id, userId: null, platform: email.platform, kind: email.kind, reason: r.via === 'ambiguous' ? 'ambiguous' : 'unassigned' });
       continue;
     }
+    for (const [order, event] of orderEvents(email)) events.set(`${owner}:${order}`, [...(events.get(`${owner}:${order}`) ?? []), { id, event }]);
     if (email.bgExpiry) {
       expiries.push({ id, userId: owner, ...email.bgExpiry });
       continue;
@@ -259,10 +331,10 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
       }
       continue;
     }
-    // A cancel-looking email that never says anything was cancelled ("cancel your order" as a link, "we will cancel") is not a cancel.
+    // A cancel email not applied (not the store's own stated cancel, a reply or forward, or a doubt or date in it): never a
+    // cancel by itself. Later mail about the order settles it below.
     if (email.kind === 'cancelled' && email.cancel?.confirmed === false) {
-      held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'needs-review' });
-      unconfirmedCancels.push({ id, platform: email.platform, subject: email.subject, snippet: email.rawSnippet, date: email.date });
+      heldCancels.push({ id, owner, email });
       continue;
     }
     if (!IMPORT_KINDS.has(email.kind) && email.kind !== 'delayed') {
@@ -279,6 +351,25 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
       continue;
     }
     candidates.push({ email, userId: owner, platform: merchant.platform });
+  }
+
+  for (const { id, owner, email } of heldCancels) {
+    const num = digitsOf(email.orderNumber);
+    const t = email.undated ? NaN : Date.parse(email.date);
+    const others = (events.get(`${owner}:${num}`) ?? []).filter(e => e.id !== id).map(e => e.event);
+    const outcome = num
+      ? resolveHeldCancel({ date: Number.isFinite(t) ? t : null, partial: !!email.cancel?.partial, doubt: !!email.cancel?.doubt }, others, ctx.orderEvidence?.(owner, num))
+      : 'open';
+    if (outcome === 'open') {
+      held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'needs-review' });
+      unconfirmedCancels.push({ id, platform: email.platform, subject: email.subject, snippet: email.rawSnippet, date: email.date });
+      continue;
+    }
+    resolvedCancels.push({ id, userId: owner, platform: email.platform, order: num, outcome });
+    if (outcome === 'apply') {
+      const amount = Math.max(...others.map(e => e.refund ?? 0));
+      cancels.push({ id, userId: owner, platform: email.platform, order: num, amount, whole: true, item: email.itemDescription, ...(email.undated ? {} : { date: email.date }) });
+    }
   }
 
   // A shipping or delivery note only fills in an order that exists, so one
@@ -305,7 +396,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
       continue;
     }
     if (email.kind === 'cancelled') {
-      cancels.push({ id, userId, platform, order: num, amount: email.cancel?.amount ?? 0, whole: email.cancel?.whole ?? false, item: email.itemDescription, ...(email.undated ? {} : { date: email.date }), ...(email.cancel?.undeliverable ? { undeliverable: true } : {}) });
+      cancels.push({ id, userId, platform, order: num, amount: email.cancel?.amount ?? 0, whole: email.cancel?.whole ?? false, item: email.itemDescription, ...(email.undated ? {} : { date: email.date }), ...(email.cancel?.undeliverable ? { undeliverable: true } : {}), ...(email.cancel?.partial ? { partial: true } : {}) });
       continue;
     }
     const buyer = matchShippingRule(email.shippingAddress, ctx.shippingRules(userId));
@@ -349,7 +440,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     users.set(userId, batch);
   }
 
-  return { users, held, shippedNoTracking, cancels, actionNeeded, unconfirmedCancels, refunds, refundChecks, refundDone, amazonVisits, receipts, delays, expected, expiries, priceChanges, noise, payments, remittances };
+  return { users, held, shippedNoTracking, cancels, actionNeeded, unconfirmedCancels, resolvedCancels, refunds, refundChecks, refundDone, amazonVisits, receipts, delays, expected, expiries, priceChanges, noise, payments, remittances };
 }
 
 export type CancelTarget = { id: number; cost: number; cancelled: boolean; locked: boolean };
@@ -359,12 +450,13 @@ export type CancelAction = 'cancel' | 'already-cancelled' | 'partial-cancel' | '
  * What a cancellation email does to its order. The whole order is cancelled
  * when the email says so, or when the amount it released covers the order's
  * total (Walmart says "Some items were canceled" even when that is all of
- * them). Anything less is left for a person.
+ * them). An email that names only some items (`partial`) never cancels the
+ * whole order: it is a partial cancel of the named item (applyPartialCancel).
  */
-export function cancelAction(c: Pick<CancelEmail, 'amount' | 'whole'>, o: CancelTarget | undefined): CancelAction {
+export function cancelAction(c: Pick<CancelEmail, 'amount' | 'whole' | 'partial'>, o: CancelTarget | undefined): CancelAction {
   if (!o) return 'no-matching-order';
   if (o.cancelled) return 'already-cancelled';
-  const covers = c.whole || (c.amount > 0 && o.cost > 0 && c.amount >= o.cost - 1);
+  const covers = !c.partial && (c.whole || (c.amount > 0 && o.cost > 0 && c.amount >= o.cost - 1));
   if (!covers) return 'partial-cancel';
   return o.locked ? 'locked-order' : 'cancel';
 }
@@ -465,11 +557,11 @@ export function splitActed<T extends { id: string }>(cancels: readonly T[], acte
  * Pushover text for a store asking the owner to answer. The tracker's order id and item only when the order was found;
  * the deadline only when the email gives one. Never a retailer order number or an amount.
  */
-export function actionNeededText(a: Pick<ActionNeededEmail, 'platform' | 'deadline'> & { cancelled?: boolean }, order?: { id: number; item?: string | null }): string {
+export function actionNeededText(a: Pick<ActionNeededEmail, 'platform' | 'deadline'>, order?: { id: number; item?: string | null }): string {
   const store = a.platform && a.platform !== 'Unknown' ? a.platform : 'A store';
   const item = order?.item ? String(order.item).trim() : '';
   const what = order ? ` about order #${order.id}${item ? ` (${item.length > 60 ? `${item.slice(0, 57)}…` : item})` : ''}` : '';
-  return `${store} needs an answer${what}.${a.deadline ? ` Deadline: ${a.deadline}.` : ''} ${a.cancelled ? 'The email also says it was cancelled: the tracker applied that cancel.' : 'Answer the store. The tracker did not change the order.'}`;
+  return `${store} needs an answer${what}.${a.deadline ? ` Deadline: ${a.deadline}.` : ''} Answer the store. The tracker did not change the order.`;
 }
 
 /** What sendActionNeededAlerts reads and writes (lib/emailAutoImport.ts passes the settings store, the orders and Pushover). */
@@ -521,7 +613,7 @@ export function parseMissLine(h: HeldEmail): string {
 const REASON_TEXT: Record<HoldReason, string> = {
   unassigned: 'no Email Routing address matches',
   ambiguous: 'more than one user matches',
-  'needs-review': 'needs a person (refund or unknown kind)',
+  'needs-review': 'not acted on yet: later mail or inbox triage settles it',
   'action-needed': 'the store needs an answer',
   'no-commitment': 'no matching BuyingGroup commitment',
   'partial-cancel': 'some items cancelled: adjust the order and its links',

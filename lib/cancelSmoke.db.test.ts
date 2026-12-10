@@ -690,7 +690,7 @@ test('7 a held refund is recorded as held for review: one alert, its id kept so 
   const r = await deliverRefund(number, RETURN_TEXT(25));
   assert.equal(r.stillInInbox, true);
   assert.match(r.push, /order emails? needs? a look in Import › Email/);
-  assert.match(r.push, /Walmart refund: needs a person/);
+  assert.match(r.push, /Walmart refund: not acted on yet: later mail or inbox triage settles it/);
   assert.ok((await alerted()).includes(r.id), 'its id is in the alerted list');
 });
 

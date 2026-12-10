@@ -531,12 +531,13 @@ test('cancelDetails: released amount and whole-order wording', async () => {
   const { parseOrderEmail } = await import('./emailParse.ts');
   const wm = parseOrderEmail({ subject: 'Canceled: Laptop +1 item from delivery', from: 'help@walmart.com', text: 'Order number: 2000000-00000001\nSome items were canceled\n2 items canceled\nLaptop\nQty: 2\nTemporary hold released\nVISA ending in 0000\n$898.00\n' });
   assert.equal(wm.kind, 'cancelled');
-  assert.deepEqual(wm.cancel, { amount: 898, whole: false });
+  // "Some items were canceled": item-level handling (partial), never the whole order.
+  assert.deepEqual(wm.cancel, { amount: 898, whole: false, partial: true });
   const amz = parseOrderEmail({ subject: '2 items cancelled successfully: Consoles', from: 'auto-confirm@amazon.com', text: 'Your items were cancelled\nYour order was cancelled. You have not been charged for this order.\nOrder #\n111-2223334-4445556\n' });
   assert.deepEqual(amz.cancel, { amount: 0, whole: true });
   assert.deepEqual(amz.trackingNumbers, []);
   const part = parseOrderEmail({ subject: 'Item canceled', from: 'auto-confirm@amazon.com', text: 'Your order has been cancelled for some items. The remaining items will still ship.\nRefund total: $25.00' });
-  assert.deepEqual(part.cancel, { amount: 25, whole: false });
+  assert.deepEqual(part.cancel, { amount: 25, whole: false, partial: true });
 });
 
 // FedEx numbers are bare digits, so they need proof: a FedEx link, or a
@@ -847,10 +848,11 @@ test('action-needed: a cancel-looking subject whose body only asks a question is
   const p = parseOrderEmail({ subject: 'Your Amazon order: cancel it?', from: 'auto-confirm@amazon.com', text: KEEP_OR_CANCEL_BODY });
   assert.equal(p.kind, 'action-needed');
   assert.equal(p.cancel, undefined);
-  // The same subject with a stated cancellation stays a cancel.
+  // The same subject with a stated cancellation is a cancel email, but a question next to a cancel word is never applied
+  // (round 6): later mail or inbox triage settles it.
   const c = parseOrderEmail({ subject: 'Your Amazon order: cancel it?', from: 'auto-confirm@amazon.com', text: `Your order has been cancelled. Do you still want to reorder?\nOrder #\n${AMZ_ORDER}\n` });
   assert.equal(c.kind, 'cancelled');
-  assert.equal(c.cancel?.confirmed, undefined);
+  assert.equal(c.cancel?.confirmed, false);
 });
 
 test('action-needed: buying-group mail never takes the kind', () => {
