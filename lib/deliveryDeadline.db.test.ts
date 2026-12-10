@@ -73,7 +73,7 @@ test('a legacy row with a deadline and no flags (nothing says refresh set it) is
 test('a deadline refresh set is cleared on unlink and moved to an earlier link; a typed one then stays', async () => {
   const o = await mk();
   const late = await bgCommit(day('2026-12-20'));
-  const link = await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: late.id, quantity: 1 } });
+  await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: late.id, quantity: 1 } });
   assert.equal(await refreshDeadline(o.id), true);
   assert.deepEqual(await get(o.id).then(r => [r.deliveryDeadline, r.deadlineFromLinks]), [day('2026-12-20'), true]);
   // A later-added EARLIER link while the old one is still live: refresh moves the deadline to the soonest day.

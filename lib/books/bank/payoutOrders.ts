@@ -7,7 +7,8 @@ import { PrismaStore } from '../prismaStore.ts';
 import { cents } from '../money.ts';
 import { clearedByOrder, agingByBuyer, isPreFeed, goLiveCheckSum, inGoLiveWindow, goLiveCheckStart, type PayoutLink } from '../payoutReview.ts';
 import type { MatchPayout, MatchGroupPayment } from '../match.ts';
-import { bfmrBatches, commonBuyerId, dayOf, dedupBfmrPayments, type BfmrBatch, type BfmrPaidRes } from '../../groupPaymentDay.ts';
+import { bfmrBatches, commonBuyerId, dedupBfmrPayments, type BfmrBatch } from '../../groupPaymentDay.ts';
+import { loadBfmrPaidRes } from '../../bfmrPaidRes.ts';
 
 export type PayoutOrder = MatchPayout & {
   orderNumber: string | null; platform: string; itemDescription: string | null; buyerName: string | null;
@@ -23,34 +24,13 @@ export async function loadPayoutLinks(userId: number): Promise<PayoutLink[]> {
   return rows.map(r => ({ txnId: r.txnId, kind: r.kind, refId: r.refId, amountCents: r.amountCents, note: r.note }));
 }
 
-const BFMR_BATCH_DAYS = 200;
-
-const num = (v: unknown): number | null => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
-
 /**
  * BFMR's payment batches, derived from the reservations the BFMR sync already stored (no table, no API call): every reservation
  * with a paid date in the last 200 days, grouped by that day, amounts from amount_paid (raw JSON; a package's payment, counted once
  * per package, see bfmrPaidCents) with total_payout only where amount_paid is absent, spread over the orders each is linked to. Also what BFMR actually paid per order.
  */
 export async function loadBfmrPaid(userId: number, now = new Date()): Promise<{ batches: (BfmrBatch & { buyerId: number | null })[]; paidByOrder: Map<number, number> }> {
-  const since = new Date(now.getTime() - BFMR_BATCH_DAYS * 86400000);
-  const rows = await prisma.bfmrReservation.findMany({
-    where: { userId, datePaid: { gte: since } },
-    select: { id: true, qty: true, datePaid: true, totalPayout: true, trackingNumber: true, raw: true, orderLinks: { select: { orderId: true, quantity: true } } },
-  });
-  const rs: BfmrPaidRes[] = [];
-  for (const r of rows) {
-    let rawPaid: unknown = null, rawDay: string | null = null, weight: number | null = null;
-    try {
-      const j = r.raw ? JSON.parse(r.raw) as Record<string, unknown> : {};
-      rawPaid = j.amount_paid; rawDay = dayOf(typeof j.date_paid === 'string' ? j.date_paid : null);
-      const price = num(j.payout_price), got = num(j.qty_received);
-      weight = price != null && got != null ? price * got : null;
-    } catch { /* no raw */ }
-    const day = rawDay ?? (r.datePaid ? r.datePaid.toISOString().slice(0, 10) : null);
-    if (!day) continue;
-    rs.push({ id: r.id, qty: r.qty, day, amountPaid: num(rawPaid), totalPayout: r.totalPayout, links: r.orderLinks, box: r.trackingNumber, weight });
-  }
+  const rs = await loadBfmrPaidRes(userId, { now });
   const { batches, paidByOrder } = bfmrBatches(rs);
   const ids = [...new Set(batches.flatMap(b => b.orders.map(o => o.orderId)))];
   const buyerBy = new Map((await prisma.order.findMany({ where: { userId, id: { in: ids } }, select: { id: true, buyerId: true } })).map(o => [o.id, o.buyerId]));

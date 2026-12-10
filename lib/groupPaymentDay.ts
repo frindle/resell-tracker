@@ -48,7 +48,7 @@ export type BfmrPaidRes = {
   amountPaid: number | null;
   /** total_payout, dollars: used only when amount_paid is absent. */
   totalPayout: number | null;
-  links: { orderId: number; quantity: number }[];
+  links: { orderId: number; quantity: number; id?: number }[];
   /** The package's tracking number: BFMR's amount_paid is the whole package's payment, repeated on each item in it. */
   box?: string | null;
   /** What the item was worth as received (payout_price x qty_received), dollars: its share of a package's payment. */
@@ -59,26 +59,61 @@ export type BfmrBatch = { ref: string; day: string; amountCents: number; orders:
 export const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
 /**
+ * The package a paid reservation's amount_paid belongs to: same paid day, tracking number and amount. null without a positive
+ * amount_paid or a tracking number (the item then counts alone).
+ */
+/** A package's identity: its tracking number trimmed and upper-cased ('' when there is none). Every grouping and lookup uses this one. */
+export const normBox = (t: string | null | undefined): string => String(t ?? '').trim().toUpperCase();
+
+export function bfmrBoxKey(r: BfmrPaidRes): string | null {
+  if (r.amountPaid == null || !(r.amountPaid > 0)) return null;
+  const box = normBox(r.box);
+  return box ? JSON.stringify([r.day, box, Math.round(r.amountPaid * 100)]) : null;
+}
+
+/** The orders of each package whose one payment is split between several orders (bfmrPaidCents' grouping), ids ascending, with the package's payment in cents. */
+export function bfmrSharedBoxTotals(rs: BfmrPaidRes[]): { orders: number[]; cents: number; key: string }[] {
+  const boxes = new Map<string, { cents: number; orders: Set<number> }>();
+  for (const r of rs) {
+    const k = bfmrBoxKey(r);
+    if (!k) continue;
+    const b = boxes.get(k) ?? boxes.set(k, { cents: Math.round(r.amountPaid! * 100), orders: new Set() }).get(k)!;
+    for (const l of r.links) b.orders.add(l.orderId);
+  }
+  return [...boxes].filter(([, b]) => b.orders.size > 1).map(([key, b]) => ({ orders: [...b.orders].sort((a, c) => a - c), cents: b.cents, key }));
+}
+
+/** The orders of each package whose one payment is split between several orders, ids ascending. */
+export function bfmrSharedBoxes(rs: BfmrPaidRes[]): number[][] {
+  return bfmrSharedBoxTotals(rs).map(b => b.orders);
+}
+
+/**
  * BFMR's amount_paid is per package, not per item: every item shipped in one package and paid on one day carries the package's
  * whole payment. So items with the same package, day and amount_paid share that amount once, split by what each was worth as
  * received (weight, then total_payout, then quantity); an item with its own amount (an adjustment line) or no package counts alone.
  * Returns cents per reservation id, for reservations with a positive amount_paid only.
  */
-export function bfmrPaidCents(rs: BfmrPaidRes[]): Map<number, number> {
+export function bfmrPaidCents(rs: BfmrPaidRes[], exact = false): Map<number, number> {
   const out = new Map<number, number>();
   const boxes = new Map<string, { cents: number; items: BfmrPaidRes[] }>();
   for (const r of rs) {
     if (r.amountPaid == null || !(r.amountPaid > 0)) continue;
     const cents = Math.round(r.amountPaid * 100);
-    const box = String(r.box ?? '').trim().toUpperCase();
-    if (!box) { out.set(r.id, cents); continue; }
-    const k = JSON.stringify([r.day, box, cents]);
+    const k = bfmrBoxKey(r);
+    if (!k) { out.set(r.id, cents); continue; }
     (boxes.get(k) ?? boxes.set(k, { cents, items: [] }).get(k)!).items.push(r);
   }
   const pos = (n: number | null | undefined) => (n != null && n > 0 ? n : 0);
+  // exact (the sale-price path only): weights in whole cents on one basis for the whole package. The default is the split the stored
+  // payment days and the deposit matcher always used (per item: weight, else total_payout, else quantity), unchanged.
+  const inCents = (n: number | null | undefined) => Math.round(pos(n) * 100);
   for (const { cents, items } of boxes.values()) {
     const sorted = [...items].sort((a, b) => a.id - b.id);
-    let w = sorted.map(r => pos(r.weight) || pos(r.totalPayout) || pos(r.qty));
+    const basis = (f: (r: BfmrPaidRes) => number) => (sorted.every(r => f(r) > 0) ? sorted.map(f) : null);
+    let w = exact
+      ? basis(r => inCents(r.weight)) ?? basis(r => inCents(r.totalPayout)) ?? sorted.map(r => pos(r.qty))
+      : sorted.map(r => pos(r.weight) || pos(r.totalPayout) || pos(r.qty));
     const sum = w.reduce((a, x) => a + x, 0);
     if (!(sum > 0)) w = sorted.map(() => 1);
     const total = sum > 0 ? sum : sorted.length;
@@ -99,12 +134,12 @@ export function bfmrPaidCents(rs: BfmrPaidRes[]): Map<number, number> {
  * paid per order (only orders whose reservations are all paid, with amount_paid, and fully linked). date_paid is a timestamp,
  * so a batch that crosses midnight is also offered as the two days together (day = the later one).
  */
-export function bfmrBatches(rs: BfmrPaidRes[]): { batches: BfmrBatch[]; paidByOrder: Map<number, number> } {
+export function bfmrBatches(rs: BfmrPaidRes[], exact = false): { batches: BfmrBatch[]; paidByOrder: Map<number, number> } {
   type Day = { cents: number; fallback: boolean; orders: Map<number, number> };
   const days = new Map<string, Day>();
   const paidByOrder = new Map<number, number>();
   const unclean = new Set<number>();
-  const paidCents = bfmrPaidCents(rs);
+  const paidCents = bfmrPaidCents(rs, exact);
   for (const r of rs) {
     const hasPaid = paidCents.has(r.id);
     const cents = hasPaid ? paidCents.get(r.id)! : r.totalPayout != null && r.totalPayout > 0 ? Math.round(r.totalPayout * 100) : null;
