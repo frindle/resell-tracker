@@ -185,33 +185,59 @@ export function detectPlatform(from: string, subject: string): EmailPlatform {
 
 // A store asking the owner to answer: the order is not changed by the email, only by the answer.
 // Tight on purpose: each shape is a question or a deadline, never a plain status.
+// "Do you still want it?" asks about the order or item. "Do you still need help with your order?" and "let us know if you need
+// anything else" are customer-service closers, not a keep-or-cancel question.
+const STILL_WANT_SRC = String.raw`\bdo you still (?:want|need|wish)(?: to (?:keep|cancel|receive|get|proceed with))?\s+(?:it|them|this|that|these|those|the|your|an?|any)\b`;
+const LET_US_KNOW_SRC = String.raw`\blet(?:ting)? us know if you(?:'d| would)? (?:(?:still )?(?:want|wish)\b|like to (?:keep|cancel)\b)`;
 const ACTION_NEEDED_RE = new RegExp([
-  String.raw`\baction (?:is )?(?:needed|required)\b`,
+  String.raw`(?<!\bno )\baction (?:is )?(?:needed|required)\b`,
+  String.raw`\bresponse (?:is )?(?:needed|required)\b`,
   String.raw`\bkeep or cancel\b`,
   String.raw`\bcancel or keep\b`,
-  String.raw`\bdo you still (?:want|need|wish)\b`,
+  STILL_WANT_SRC,
   String.raw`\bconfirm (?:that )?you (?:still )?(?:want|need|wish)\b`,
   String.raw`\b(?:respond|reply|response|answer) (?:is )?(?:needed )?by\b`,
-  String.raw`\bletting us know if you(?:'d| would)? (?:still )?(?:want|like|need)\b`,
-  String.raw`\blet us know if you(?:'d| would)? (?:still )?(?:want|like|need)\b`,
+  LET_US_KNOW_SRC,
 ].join('|'), 'i');
 
 /**
  * Body wording that asks the owner to answer. Stricter than the subject's: a cancel email's own text says
  * "cancel" in places that are not a question, so only a keep-or-cancel question or a reply deadline counts.
  */
-const ACTION_NEEDED_BODY_RE = /\bkeep or cancel\b|\bcancel or keep\b|\bdo you still (?:want|need|wish)\b|\bconfirm (?:that )?you (?:still )?(?:want|need|wish)\b|\b(?:respond|reply|response|answer) (?:is )?(?:needed )?by\b|\blet us know if you(?:'d| would)? (?:still )?(?:want|like|need)\b|\baction (?:is )?(?:needed|required)\b/i;
+const ACTION_NEEDED_BODY_RE = new RegExp([
+  String.raw`\bkeep or cancel\b`, String.raw`\bcancel or keep\b`, STILL_WANT_SRC,
+  String.raw`\bconfirm (?:that )?you (?:still )?(?:want|need|wish)\b`,
+  String.raw`\b(?:respond|reply|response|answer) (?:is )?(?:needed )?by\b`,
+  LET_US_KNOW_SRC,
+  String.raw`(?<!\bno )\baction (?:is )?(?:needed|required)\b`,
+  String.raw`\bresponse (?:is )?(?:needed|required)\b`,
+].join('|'), 'i');
 
 /** What happened to the order, from the subject. Most specific first. `store` false (buying-group mail) never gives 'action-needed'. */
 export function emailKind(subject: string, store = true): EmailKind {
+  const head = subjectHead(subject);
+  // A stated cancel in the subject wins over the ask ("Action required: your order has been cancelled").
+  if (store && ACTION_NEEDED_RE.test(head) && !cancelStated(head, '')) return 'action-needed';
+  return emailKindOf(head);
+}
+
+/** True when the subject asks the owner to answer (even if it also states a cancel). */
+export function subjectAsks(subject: string): boolean {
+  return ACTION_NEEDED_RE.test(subjectHead(subject));
+}
+
+/** The event part of a subject: no quoted item titles, and only the status prefix when there is one. */
+function subjectHead(subject: string): string {
   const s = stripFwdPrefix(subject).toLowerCase();
   // Cancel/refund words count only outside the item title: a quoted title, or
   // whatever follows a status prefix ("Shipped: Sony Noise Cancelling...",
   // "Arrived: Return to Monkey Island..."), names the item, not the event.
   const unquoted = s.replace(/["“][^"”]*["”]/g, ' ');
   const status = unquoted.match(/^(?:ordered|shipped|delivered|arrived|out for delivery|delivery estimate update)\b[^:]{0,20}:/);
-  const head = status ? status[0] : unquoted;
-  if (store && ACTION_NEEDED_RE.test(head)) return 'action-needed';
+  return status ? status[0] : unquoted;
+}
+
+function emailKindOf(head: string): EmailKind {
   if (/\bcancel(?:l?ed|l?ations?|s)?\b/.test(head)) return 'cancelled';
   // Walmart's pickup notices ("Return pickup confirmation: ...", "Reminder: Your return will be picked up tomorrow")
   // are about a return in progress, not a refund. The label email path (walmartReturnLabel) reads them on its own.
@@ -643,8 +669,10 @@ const RELEASED_RE = /(?:hold\s+released|released\s+the\s+(?:temporary\s+)?hold|r
 // "request to cancel" are not in it: they talk about cancelling, they do not report it.
 const CANCEL_STATED_RES: readonly RegExp[] = [
   WHOLE_CANCEL_RE,
-  /\b(?:has|have|had|was|were|been|got) (?:been )?cancel+ed\b/i,
-  /\bwe(?:'ve|\u2019ve| have| had to| did)? cancel+ed\b/i,
+  /\b(?:has|have|had|was|were|been|got|is|are) (?:been )?(?:\w+ly )?cancel+ed\b/i,
+  /\bwe(?:'ve|\u2019ve| have)? cancel+ed\b/i,
+  /\bwe (?:have |'ve )?(?:had to|did) cancel\b/i,
+  /\bconfirms? (?:the |your |this )?cancel+ations?\b/i,
   /\bcancel+ation (?:is |was |has been )?confirmed\b/i,
   /\bitems? (?:was |were |has been |have been )?cancel+ed\b/i,
   /\bitems?\(s\) (?:was |were |has been |have been )?cancel+ed\b/i,
@@ -658,21 +686,38 @@ const CANCEL_PREFIX_RE = /^\s*cancel+ed\b/i;
 export function cancelStated(subject: string, body: string): boolean {
   const s = stripFwdPrefix(String(subject ?? ''));
   if (CANCEL_PREFIX_RE.test(s)) return true;
-  const t = `${s}\n${String(body ?? '')}`.replace(/\s+/g, ' ');
-  return CANCEL_STATED_RES.some(re => re.test(t));
+  return CANCEL_STATED_RES.some(re => unconditionalMatch(`${s}\n${String(body ?? '')}`, re));
+}
+
+const CONDITIONAL_RE = /\b(?:if|once|when|unless|after|whether)\b/i;
+
+/**
+ * True when `re` matches in a sentence that does not make it conditional: "Once your order is cancelled, you will be
+ * refunded" and "If your order has been cancelled already, ignore this" talk about a cancel that has not happened.
+ */
+function unconditionalMatch(text: string, re: RegExp): boolean {
+  for (const sentence of String(text ?? '').replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/)) {
+    const m = re.exec(sentence);
+    if (m && !CONDITIONAL_RE.test(sentence.slice(0, m.index))) return true;
+  }
+  return false;
 }
 
 /** What an action-needed email gives: the deadline as the email states it ('by Dec 6', 'within 2 days'), or ''. */
 export type ActionInfo = { deadline: string };
 
 const MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
-const DEADLINE_DATE_RE = new RegExp(String.raw`\b(?:by|before|no later than)\s+(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)[a-z]*,?\s+)?(?:(${MONTH})\.?\s+(\d{1,2})(?:st|nd|rd|th)?|(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?)`, 'i');
+const DEADLINE_DATE_SRC = String.raw`\b(?:by|before|no later than)\s+(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)[a-z]*,?\s+)?(?:(${MONTH})\.?\s+(\d{1,2})(?:st|nd|rd|th)?|(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?)`;
+const DEADLINE_DATE_RE = new RegExp(DEADLINE_DATE_SRC, 'i');
+// A date right after the ask ("respond by Dec 6") beats an earlier delivery date ("due to arrive by Dec 10").
+const DEADLINE_ASKED_RE = new RegExp(String.raw`\b(?:respon(?:d|se)|reply|answer|confirm|let us know)\b[^.?!]{0,40}?${DEADLINE_DATE_SRC}`, 'i');
 const DEADLINE_WITHIN_RE = /\bwithin\s+(?:the next\s+)?(\d{1,3}|one|two|three|four|five|seven)\s+(hours?|days?|business days?)\b/i;
 
 export function actionDetails(subject: string, body: string): ActionInfo {
   const t = `${subject}\n${body}`.replace(/\s+/g, ' ');
-  const d = t.match(DEADLINE_DATE_RE);
+  const d = t.match(DEADLINE_ASKED_RE)?.slice(0) ?? t.match(DEADLINE_DATE_RE);
   if (d) {
+    // The asked pattern has the same four date groups, after its own non-capturing prefix.
     const label = d[1] ? `${d[1].slice(0, 1).toUpperCase()}${d[1].slice(1, 3).toLowerCase()} ${Number(d[2])}` : `${Number(d[3])}/${Number(d[4])}`;
     return { deadline: `by ${label}` };
   }
@@ -682,7 +727,7 @@ export function actionDetails(subject: string, body: string): ActionInfo {
 
 export function cancelDetails(subject: string, body: string, undeliverable = false): CancelInfo {
   const t = `${subject}\n${body}`;
-  const whole = WHOLE_CANCEL_RE.test(t) && !PARTIAL_CANCEL_RE.test(t);
+  const whole = unconditionalMatch(t, WHOLE_CANCEL_RE) && !PARTIAL_CANCEL_RE.test(t);
   const released = body.match(RELEASED_RE);
   let amount = released ? money(released[1]) : extractCost(body, 'cancelled');
   if (!amount) {
@@ -819,7 +864,10 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
   const store = platform !== 'BuyingGroup' && !isGroupSender(emailAddresses(from));
   let kind: EmailKind = payment ? 'payment' : undeliverable ? 'cancelled' : emailKind(subject, store);
   // A cancel-looking subject whose body asks a question and states no cancellation is the store asking, not a cancel.
-  if (kind === 'cancelled' && !payment && !undeliverable && store && ACTION_NEEDED_BODY_RE.test(body) && !cancelStated(subject, body)) kind = 'action-needed';
+  // The same goes for a delay, an order or an unknown subject: the body is where a keep-or-cancel question hides.
+  if (['cancelled', 'delayed', 'ordered', 'other'].includes(kind) && !payment && !undeliverable && store && ACTION_NEEDED_BODY_RE.test(body) && !cancelStated(subject, body)) kind = 'action-needed';
+  // A stated cancel wins and is applied; when the subject also asks for an answer the owner is told as well.
+  const alsoAsks = kind === 'cancelled' && !payment && !undeliverable && store && subjectAsks(subject);
 
   const recipients: string[] = [];
   const add = (list: string[]) => { for (const a of list) if (!recipients.includes(a)) recipients.push(a); };
@@ -868,7 +916,7 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
     senders: emailAddresses(from),
     body,
     ...(kind === 'cancelled' ? { cancel: cancelDetails(subject, body, undeliverable) } : {}),
-    ...(kind === 'action-needed' ? { action: actionDetails(subject, body) } : {}),
+    ...(kind === 'action-needed' || alsoAsks ? { action: actionDetails(subject, body) } : {}),
     ...(kind === 'refund' && platform === 'Walmart' ? { refund: walmartRefundDetails(subject, body) } : {}),
     ...(kind === 'delayed' ? { delay: delayDetails(body) } : {}),
     ...(parts.length ? { extraOrders: parts.slice(1) } : {}),
@@ -949,6 +997,8 @@ export type EmailImportRow = {
   trackingNumbers?: string[];
   merchandiseSubtotal?: number | null; // Costco: the Executive reward's base (see costcoMerchandiseSubtotal)
   cancelled?: boolean;
+  /** A cancel email that never says anything was cancelled was picked: it does not cancel the order, a person must look. */
+  cancelUnconfirmed?: boolean;
   updateOnly?: boolean;
   /** Date of the earliest "delivered" email picked for the order: the delivered date when no page gave one. */
   deliveredEmailAt?: string;
@@ -1036,7 +1086,8 @@ function toRow(group: readonly EmailRowInput[]): EmailImportRow {
   const placed = group.map(r => r.orderedAt).filter((v): v is string => !!v && !Number.isNaN(new Date(v).getTime())).sort((a, b) => new Date(a).getTime() - new Date(b).getTime())[0];
   if (placed) row.orderedAt = placed;
   if (ordered?.merchandiseSubtotal != null) row.merchandiseSubtotal = ordered.merchandiseSubtotal;
-  if (group.some(r => r.kind === 'cancelled')) row.cancelled = true;
+  if (group.some(r => r.kind === 'cancelled' && !r.cancelUnconfirmed)) row.cancelled = true;
+  else if (group.some(r => r.kind === 'cancelled')) row.cancelUnconfirmed = true;
   if (!ordered) row.updateOnly = true;
   // The email's own date is when it shipped / was delivered. Earliest wins; an unreadable date is ignored.
   const when = (d: string) => (Number.isNaN(new Date(d).getTime()) ? null : new Date(d).getTime());

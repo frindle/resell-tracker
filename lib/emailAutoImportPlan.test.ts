@@ -367,9 +367,10 @@ test('an action-needed email is held, never a cancel or an import, and is listed
   assert.equal(plan.users.size, 0);
   assert.equal(needsAttention('action-needed'), true);
   assert.match(heldSummary(plan.held), /Amazon action-needed: the store needs an answer/);
-  // Even an email no user claims is pushed (to everyone).
+  // An email no user claims is held for the plain alert, never a priority push to everyone.
   const lost = planAutoImport([email({ uid: 'm:l', kind: 'action-needed', recipients: ['x@else.test'], senders: ['x@y.test'] })], ctx());
-  assert.deepEqual(lost.actionNeeded.map(a => [a.id, a.userId]), [['m:l', null]]);
+  assert.deepEqual(lost.actionNeeded, []);
+  assert.deepEqual(lost.held.map(h => [h.id, h.userId, h.reason]), [['m:l', null, 'unassigned']]);
 });
 
 test('actionNeededText: store, tracker order id and item when matched, deadline when given, no retailer order number', () => {

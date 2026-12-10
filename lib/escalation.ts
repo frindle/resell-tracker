@@ -52,9 +52,13 @@ export function kindOf(token: string, vocab: ReadonlySet<string> = VOCAB): strin
 /** One line of text as a shape: known words kept, the rest as placeholders, a run of one placeholder written once with "+". */
 export function shapeOfLine(line: string, maxTokens = MAX_LINE_TOKENS, vocab: ReadonlySet<string> = VOCAB): string {
   const out: string[] = [];
+  let afterGreeting = false;
   for (const token of String(line ?? '').split(/\s+/)) {
-    const k = kindOf(token, vocab);
+    let k = kindOf(token, vocab);
     if (!k) continue;
+    // The word after a greeting is a name, whatever the keep list says ("Hello Will").
+    if (afterGreeting && !k.startsWith('<')) k = '<w>';
+    afterGreeting = /^(?:hello|hi|dear|hey)$/i.test(token.replace(/[^\p{L}]/gu, ''));
     const last = out[out.length - 1];
     if (k.startsWith('<') && last && (last === k || last === `${k}+`)) out[out.length - 1] = `${k}+`;
     else out.push(k);

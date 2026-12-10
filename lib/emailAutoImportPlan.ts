@@ -45,7 +45,7 @@ export type ShippedNoTracking = { id: string; userId: number; platform: string; 
 export type CancelEmail = { id: string; userId: number; platform: string; order: string; amount: number; whole: boolean; /** Item name(s) the email gives, to fill an order that has none. */ item?: string; /** The email's date, for the order note a partial cancel leaves. */ date?: string; /** Amazon could not deliver the package: the item never arrived. */ undeliverable?: boolean; /** A Walmart refund email read as a cancel: logged as [email-refund], and an order already cancelled is held, not released again. */ refund?: boolean };
 
 /** A store asking the owner to answer. `userId` is null when no user claims the email. `deadline` is '' when the email gives none. */
-export type ActionNeededEmail = { id: string; userId: number | null; platform: string; order: string; deadline: string };
+export type ActionNeededEmail = { id: string; userId: number | null; platform: string; order: string; deadline: string; /** The email also stated a cancel, which the import applies. */ cancelled?: boolean };
 
 /** A "cancel" email that never says anything was cancelled: held, and reported (counts and shapes only) so its wording can be read. */
 export type UnconfirmedCancel = { id: string; platform: string; subject: string; snippet: string; date: string };
@@ -204,11 +204,23 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     // A BuyingGroup notice names its commitment, so the commitment's owner is
     // the user whatever address BuyingGroup sent it to.
     const owner = r.userId ?? bgNoticeOwner(email, ctx);
-    // A store asking the owner a question changes nothing on the order, whoever it is routed to: it is held and pushed.
+    // A store asking the owner a question changes nothing on the order. It is pushed at high priority only when it names
+    // one of that user's own orders: account, cart and phishing mail ("Action required: ...") has none, and keeps the
+    // plain held alert (never a priority push to everyone).
+    const askedOrder = digitsOf(email.orderNumber);
+    const askedKnown = owner != null && !!askedOrder && ctx.knownOrders(owner).has(askedOrder);
     if (email.kind === 'action-needed') {
-      held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'action-needed' });
-      actionNeeded.push({ id, userId: owner, platform: email.platform, order: digitsOf(email.orderNumber), deadline: email.action?.deadline ?? '' });
+      if (askedKnown) {
+        held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'action-needed' });
+        actionNeeded.push({ id, userId: owner, platform: email.platform, order: askedOrder, deadline: email.action?.deadline ?? '' });
+      } else {
+        held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: owner == null ? (r.via === 'ambiguous' ? 'ambiguous' : 'unassigned') : 'needs-review' });
+      }
       continue;
+    }
+    // A stated cancel is applied below; when the email also asked for an answer the owner is told too.
+    if (email.kind === 'cancelled' && email.action && email.cancel?.confirmed !== false && askedKnown) {
+      actionNeeded.push({ id, userId: owner, platform: email.platform, order: askedOrder, deadline: email.action.deadline, cancelled: true });
     }
     if (owner == null) {
       held.push({ id, userId: null, platform: email.platform, kind: email.kind, reason: r.via === 'ambiguous' ? 'ambiguous' : 'unassigned' });
@@ -453,11 +465,11 @@ export function splitActed<T extends { id: string }>(cancels: readonly T[], acte
  * Pushover text for a store asking the owner to answer. The tracker's order id and item only when the order was found;
  * the deadline only when the email gives one. Never a retailer order number or an amount.
  */
-export function actionNeededText(a: Pick<ActionNeededEmail, 'platform' | 'deadline'>, order?: { id: number; item?: string | null }): string {
+export function actionNeededText(a: Pick<ActionNeededEmail, 'platform' | 'deadline'> & { cancelled?: boolean }, order?: { id: number; item?: string | null }): string {
   const store = a.platform && a.platform !== 'Unknown' ? a.platform : 'A store';
   const item = order?.item ? String(order.item).trim() : '';
   const what = order ? ` about order #${order.id}${item ? ` (${item.length > 60 ? `${item.slice(0, 57)}…` : item})` : ''}` : '';
-  return `${store} needs an answer${what}.${a.deadline ? ` Deadline: ${a.deadline}.` : ''} Answer the store. The tracker did not change the order.`;
+  return `${store} needs an answer${what}.${a.deadline ? ` Deadline: ${a.deadline}.` : ''} ${a.cancelled ? 'The email also says it was cancelled: the tracker applied that cancel.' : 'Answer the store. The tracker did not change the order.'}`;
 }
 
 /**

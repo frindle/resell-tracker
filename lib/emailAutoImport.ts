@@ -122,12 +122,19 @@ async function notify(userIds: number[], message: string, opts?: PushoverOptions
  * A store asked the owner a question. One high-priority push per email (sounds through quiet hours, never repeats; deduped by email id with the held alerts),
  * with the tracker's order id and item when the order is found. The order itself is never touched.
  */
-async function alertActionNeeded(list: ActionNeededEmail[], allUserIds: number[]): Promise<void> {
+async function alertActionNeeded(list: ActionNeededEmail[]): Promise<void> {
   if (!list.length) return;
   const seen = await alertedIds();
   const fresh = list.filter(a => !seen.includes(a.id));
   if (!fresh.length) return;
   for (const a of fresh) {
+    // A forward or a "Re:" reply quoting the same ask is another email id: the same user, order and deadline is one alert.
+    const askKey = a.userId != null && a.order && a.deadline ? `ask:${a.userId}:${a.order}:${a.deadline}` : '';
+    if (askKey && seen.includes(askKey)) {
+      seen.push(a.id);
+      await upsertSetting(null, ALERTED_KEY, JSON.stringify(seen.slice(-ALERTED_MAX)));
+      continue;
+    }
     let order: { id: number; item: string | null } | undefined;
     if (a.userId != null && a.order) {
       const rows = await prisma.order.findMany({ where: { userId: a.userId, orderNumber: { not: null } }, select: { id: true, orderNumber: true, itemDescription: true } });
@@ -135,10 +142,15 @@ async function alertActionNeeded(list: ActionNeededEmail[], allUserIds: number[]
       if (hit) order = { id: hit.id, item: hit.itemDescription };
     }
     console.log(`[email-action-needed] platform=${a.platform} order=${order ? 'matched' : 'unmatched'} deadline=${a.deadline ? 'yes' : 'no'} user=${a.userId ?? 'none'}`);
-    await notify(a.userId == null ? allUserIds : [a.userId], actionNeededText(a, order), { priority: 1 });
+    // Never to everyone: a priority push needs an owner (the plan only lists emails with one).
+    if (a.userId == null) continue;
+    await notify([a.userId], actionNeededText(a, order), { priority: 1 });
+    // Recorded as soon as it is pushed, so a later failure in this loop cannot repeat it every run.
+    // Inbox mail expires after 30 days, so the newest ids are all that matter.
+    seen.push(a.id);
+    if (askKey) seen.push(askKey);
+    await upsertSetting(null, ALERTED_KEY, JSON.stringify(seen.slice(-ALERTED_MAX)));
   }
-  // Inbox mail expires after 30 days, so the newest ids are all that matter.
-  await upsertSetting(null, ALERTED_KEY, JSON.stringify([...seen, ...fresh.map(a => a.id)].slice(-ALERTED_MAX)));
 }
 
 async function alertHeld(held: HeldEmail[], allUserIds: number[]): Promise<void> {
@@ -1000,7 +1012,7 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     await applyAmazonReturnEvents(emails).catch(e => console.error('[amazon-return-event] failed:', String(e).slice(0, 160)));
     // Links saved while no recipient address was known: queue them once one is set.
     await sweepEgiftScrapes().catch(() => undefined);
-    await alertActionNeeded(plan.actionNeeded, userIds).catch(e => console.error('[email-action-needed] alert failed:', String(e).slice(0, 160)));
+    await alertActionNeeded(plan.actionNeeded).catch(e => console.error('[email-action-needed] alert failed:', String(e).slice(0, 160)));
     await alertHeld(plan.held, userIds);
     const sidecarUser = trackingUserId();
     const cancelledNow = new Set(filledCancels.filter(c => c.userId === sidecarUser).map(c => c.order));
