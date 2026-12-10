@@ -204,7 +204,7 @@ export default function BgDealsPage() {
   const [portalRates, setPortalRates] = useState<PortalRate[]>([]);
   const [ignoredPortals, setIgnoredPortals] = useState<string[]>([]);
   const prefetchStarted = useRef(false);
-  const cross = useCrossGroup();
+  const cross = useCrossGroup('bg');
   // ?focus=<deal key> (from a cross-group badge on the other page) shows just that deal
   const [focus, setFocus] = useState<string | null>(null);
   useEffect(() => { setFocus(new URLSearchParams(window.location.search).get('focus')); }, []);

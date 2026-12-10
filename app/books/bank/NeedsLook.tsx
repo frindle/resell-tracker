@@ -42,7 +42,7 @@ export default function NeedsLook({ onChanged }: { onChanged: () => void }) {
     <div key={f.key} className={`rounded border p-3 text-sm ${f.kind === 'unexplained' ? 'border-red-500 bg-red-950/30' : f.severity === 'problem' ? 'border-red-800' : 'border-gray-700'}`}>
       <div className="mb-1"><span className={`mr-2 rounded px-1.5 text-xs ${f.severity === 'problem' ? 'bg-red-800 text-red-100' : 'bg-gray-700 text-gray-200'}`}>{f.kind === 'unexplained' ? 'unexplained charge' : f.severity}</span>{f.reason}</div>
       {f.txnIds.map(id => { const t = a.txns[id]; return t && <div key={id} className="text-gray-400">{t.postedDate} · {t.account} · {t.description} · <span className="text-gray-200">{money(t.amountCents)}</span> · {t.status}</div>; })}
-      {f.orderIds.length > 0 && <div className="text-gray-400">{f.orderIds.map(orderName).join(', ')}</div>}
+      {f.orderIds.length > 0 && <div className="text-gray-400">{f.orderIds.map((id, i) => <span key={id}>{i > 0 && ', '}<a href={`/orders/${id}`} className="text-blue-400 hover:underline">{orderName(id)}</a></span>)}</div>}
       <div className="mt-2 flex flex-wrap gap-2">
         {f.actions.map(act => <button key={act.label} disabled={busy} onClick={() => run(act)} className={`rounded px-2 py-0.5 text-xs ${act.dismiss ? 'border border-gray-600 text-gray-400' : 'bg-blue-700 text-white'}`}>{act.label}</button>)}
       </div>

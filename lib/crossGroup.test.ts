@@ -163,3 +163,11 @@ test('byStableId orders by group then id', () => {
   const list = [e({ group: 'bg', id: 'b', payout: 1 }), e({ group: 'bfmr', id: 'z', payout: 1 }), e({ group: 'bg', id: 'a', payout: 1 })];
   assert.deepEqual(list.sort(byStableId).map(x => `${x.group}:${x.id}`), ['bfmr:z', 'bg:a', 'bg:b']);
 });
+
+test('dismissedOnPage counts only the page group\'s own dismissed flags', async () => {
+  const { dismissedOnPage } = await import('./crossGroup.ts');
+  const f = (group: 'bfmr' | 'bg', dismissed: boolean) => ({ group, id: 'x', title: 't', payout: 1, diff: 1, href: '/', matchedBy: 'upc' as const, dismissed });
+  const flags = { 'bfmr:a': f('bg', true), 'bfmr:b': f('bg', false), 'bg:c': f('bfmr', true), 'bg:d': f('bfmr', true) };
+  assert.equal(dismissedOnPage(flags, 'bfmr'), 1);
+  assert.equal(dismissedOnPage(flags, 'bg'), 2);
+});
