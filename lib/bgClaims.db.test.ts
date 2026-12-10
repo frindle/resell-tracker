@@ -78,3 +78,24 @@ test('a normal payment creates no claim row', async () => {
   await run.syncBgClaims(u, [row('P-N1', { type: 'ACH' })], new Set(), new Map());
   assert.equal(await prisma.groupClaim.count({ where: { userId: u } }), 0);
 });
+
+test('claim fetched by claim id matches by tracking, stores the claim id and json; a failed fetch stays suggested', async () => {
+  const { u, mk } = await setup();
+  const o1 = await mk('C1', { trackingNumbers: 'TBA000111222' });
+  const o2 = await mk('C2', { trackingNumbers: '1Z999AA10123456784' });
+  const rows = [row('P-C1', { note: 'Claim CL-0000000001' }), row('P-C2', { note: 'Claim CL-0000000002' })];
+  for (const r of rows) await recordGroupPaymentTotal(u, 'bg', String(r.payment_id), 398, '2027-02-10', null);
+  await run.storeBgPaymentRaw(u, rows);
+  const t: Record<string, string> = { 'CL-0000000001': 'TBA000111222', 'CL-0000000002': '1Z999AA10123456784' };
+  const c = await run.syncBgClaims(u, rows, new Set(), new Map(), async id => ({ payload: { data: { claim_id: id, order: { tracking_id: t[id] } } } }));
+  assert.equal(c.matched, 2);
+  const a = await prisma.order.findUniqueOrThrow({ where: { id: o1.id } });
+  const b = await prisma.order.findUniqueOrThrow({ where: { id: o2.id } });
+  assert.deepEqual([a.bgClaimId, b.bgClaimId], ['CL-0000000001', 'CL-0000000002']);
+  assert.ok((await prisma.groupPayment.findFirstOrThrow({ where: { userId: u, externalRef: 'P-C1' } })).claimJson);
+  const f = await setup();
+  await f.mk('D1');
+  const fr = row('P-D1', { note: 'Claim CL-0000000003' });
+  const fc = await run.syncBgClaims(f.u, [fr], new Set(), new Map(), async () => { throw new Error('down'); });
+  assert.equal(fc.suggested, 1);
+});

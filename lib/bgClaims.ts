@@ -17,7 +17,11 @@ export type ClaimPayment = {
   raw: Record<string, unknown>;
   /** The activity ledger found no receipts behind this payment (lib/bgPaymentLedger.ts unassignedPayments). */
   unassigned?: boolean;
+  /** What the group's claim record names (see parseClaim); fed in by the sync after fetching the claim. */
+  claim?: ClaimInfo | null;
 };
+
+export type ClaimInfo = { trackingNumbers: string[]; orderRef: string | null };
 
 export type ClaimOrder = {
   id: number;
@@ -60,14 +64,61 @@ export function isClaimCandidate(p: ClaimPayment): boolean {
   return p.unassigned === true;
 }
 
-/** The claim id a payment names: the value of any field whose name has "claim" in it (never the type word itself). */
+const CL_RE = /\bCL-[A-Za-z0-9-]{4,}\b/i;
+
+/**
+ * The claim id a payment names. Preference: the value of a field named like "claim" (never the type word itself), then a
+ * CL-… id inside a note/memo/description value, then a CL-… id inside any other string value.
+ */
 export function claimIdOf(p: ClaimPayment): string | null {
-  for (const l of leaves(p.raw)) {
+  const ls = leaves(p.raw);
+  for (const l of ls) {
     if (!/claim/i.test(l.key) || l.key.toLowerCase() === 'type') continue;
     const v = l.value.trim();
     if (v && !/^claim$/i.test(v) && v.length >= 4) return v;
   }
+  const inText = (l: { value: string }) => CL_RE.exec(l.value)?.[0].toUpperCase() ?? null;
+  for (const l of ls.filter(x => /(note|memo|description)/i.test(x.key))) { const id = inText(l); if (id) return id; }
+  for (const l of ls) { const id = inText(l); if (id) return id; }
   return null;
+}
+
+/** Tracking number(s) and the group's order reference from a /claim/get_claim response (tolerant of the wrapper and of field spelling). */
+export function parseClaim(resp: unknown): ClaimInfo | null {
+  if (resp == null || typeof resp !== 'object') return null;
+  const r = resp as { payload?: { data?: unknown } };
+  const body = r.payload?.data ?? r.payload ?? resp;
+  const nums = new Set<string>();
+  let orderRef: string | null = null;
+  for (const l of leaves(body)) {
+    const last = l.key.split('.').pop()!.toLowerCase();
+    if (/^(tracking|tracking_id|tracking_number|tracking_numbers)$/.test(last)) {
+      for (const t of l.value.split(/[,;|]+/)) if (norm(t).length >= 8) nums.add(t.trim());
+    } else if (!orderRef && /^(order_id|order_number|order_ref|order_reference|reference_id)$/.test(last) && l.value.trim()) orderRef = l.value.trim();
+  }
+  return nums.size || orderRef ? { trackingNumbers: [...nums], orderRef } : null;
+}
+
+export const MAX_CLAIM_FETCHES = 25;
+
+/**
+ * Fetch each distinct claim id once (cache per call), at most `cap` fetches. A failed fetch is reported through onError (no ids)
+ * and skipped; this never throws. Returns claim id -> { info, json } for the claims that came back.
+ */
+export async function fetchClaims(
+  claimIds: string[], fetchClaim: (claimId: string) => Promise<unknown>, onError: () => void = () => {}, cap = MAX_CLAIM_FETCHES,
+): Promise<Map<string, { info: ClaimInfo | null; json: unknown }>> {
+  const out = new Map<string, { info: ClaimInfo | null; json: unknown }>();
+  const tried = new Set<string>();
+  let calls = 0;
+  for (const id of claimIds) {
+    if (tried.has(id)) continue;
+    tried.add(id);
+    if (calls >= cap) break;
+    calls++;
+    try { const json = await fetchClaim(id); out.set(id, { info: parseClaim(json), json }); } catch { onError(); }
+  }
+  return out;
 }
 
 function dayMs(day: string): number | null {
@@ -87,7 +138,7 @@ export function matchClaim(p: ClaimPayment, orders: ClaimOrder[], receiptOrderId
   if (!isClaimCandidate(p)) return none;
   const claimId = claimIdOf(p);
   const open = orders.filter(o => !o.claimPaid);
-  const values = leaves(p.raw).flatMap(l => l.value.split(/[\s,;|]+/)).map(norm).filter(Boolean);
+  const values = [...leaves(p.raw).flatMap(l => l.value.split(/[\s,;|]+/)), ...(p.claim?.trackingNumbers ?? []), ...(p.claim?.orderRef ? [p.claim.orderRef] : [])].map(norm).filter(Boolean);
 
   // (a) exact. Claim ids first, then tracking numbers (8+ characters, so a short value never collides), then a receipt.
   const byClaim = new Set<number>();

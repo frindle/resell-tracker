@@ -110,6 +110,13 @@ export type BGCommitment = {
   [key: string]: unknown;
 };
 
+/** Body of /claim/get_claim: the site's own call passes { claim_key }; the same multipart form the list calls use. */
+export function bgClaimForm(claimKey: string): FormData {
+  const f = new FormData();
+  f.set('claim_key', claimKey);
+  return f;
+}
+
 export async function bgFetch(path: string, token: string, options?: RequestInit) {
   // Retry once on transient upstream errors (502/503/504 or network failure).
   // BG's edge sporadically returns 502 even though the API is healthy.
