@@ -21,8 +21,8 @@ export async function POST(req: NextRequest) {
       const r = rate.trim();
       await prisma.portalRate.upsert({
         where: { merchant_portal_category: { merchant: m, portal: p, category: c } },
-        update: { rate: r },
-        create: { merchant: m, portal: p, rate: r, category: c },
+        update: { rate: r, ratesAt: new Date() },
+        create: { merchant: m, portal: p, rate: r, category: c, ratesAt: new Date() },
       });
       upserted++;
     }

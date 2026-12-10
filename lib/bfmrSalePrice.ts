@@ -2,9 +2,7 @@ import { prisma } from '@/lib/db';
 import { BFMR_TERMINAL_STATUSES, BFMR_STATUS_RANK } from '@/lib/bfmr';
 import { returnedUnitsByLine, proratedLinkValue } from '@/lib/orderReturns';
 import { linkValueDivergence } from '@/lib/bfmrLinkValue';
-import { selectCanonicalBfmrLinks } from '@/lib/bfmrLinkReconcile';
-import { dropContradictedLinks } from '@/lib/bfmrCrossOrderLinks';
-import { dropOffOrderTracking } from '@/lib/offOrderTracking';
+import { filterPricedLinks, pricedLinkWhere, pricedLinkSelect } from '@/lib/bfmrPricedLinks';
 import { bfmrOwnsPayout } from '@/lib/groupPayoutOwnership';
 import { lockBlocksRecalc } from '@/lib/autoLinkPolicy';
 import { rollUpBfmrStatus } from '@/lib/bfmrStatusRollup';
@@ -106,13 +104,12 @@ export async function recalcBfmrSalePrice(orderId: number, opts: { respectLock?:
   // must not count toward the order's dollar value — otherwise a
   // re-reserved item's value gets summed on top of the reservation it
   // replaced.
-  const rawLinks = await prisma.orderBfmrLink.findMany({
-    where: { orderId, reservation: { status: { notIn: [...BFMR_TERMINAL_STATUSES] } } },
-    select: { id: true, reservationId: true, trackingNumber: true, value: true, quantity: true, reservation: { select: { status: true, totalPayout: true, qty: true, trackingNumber: true, bfmrOrderId: true, reserveId: true, lastSyncedAt: true } } },
-  });
+  const rawLinks = await prisma.orderBfmrLink.findMany({ where: pricedLinkWhere(orderId), select: pricedLinkSelect });
 
   if (rawLinks.length === 0) return null;
 
+  // Which links count (lib/bfmrPricedLinks.ts, shared with the record-price raise so both read the same links):
+  //
   // Drop links whose RESERVATION names a different retailer order than this
   // one. guardLink refuses to create such a link now (lib/bfmrLinkGuard.ts,
   // third invariant), but links made before that guard exists are still in the
@@ -124,37 +121,26 @@ export async function recalcBfmrSalePrice(orderId: number, opts: { respectLock?:
   // Same comparison as the guard (see lib/bfmrCrossOrderLinks.ts): UNKNOWN on
   // either side is NOT a contradiction, so the many legitimate links whose
   // reservation has no captured order number stay in the sum.
-  const ownedLinks = dropContradictedLinks(
-    rawLinks.map(l => ({ ...l, reservationBfmrOrderId: l.reservation.bfmrOrderId })),
-    order?.orderNumber,
-    l => console.warn(
-      `[bfmr/salePrice] order ${orderId} link ${l.id}: reservation ${l.reservationId} belongs to BFMR order ${l.reservationBfmrOrderId}, not ${order?.orderNumber} — excluded from salePrice`,
-    ),
-  );
-
-  // Every link contradicted: there is nothing this order can legitimately be
-  // priced from, so leave its stored values alone rather than writing a $0 —
-  // same conservative stance as the no-links case above.
-  if (ownedLinks.length === 0) return null;
-
+  //
   // Splitting a "purchased" reservation into per-shipment tracked child links
   // leaves the parent no-tracking OrderBfmrLink in place (and can duplicate a
   // trackingNumber owned by another link); summing those phantom links inflated
-  // salePrice/bgExpectedPayout (orders 898/906/907). Drop them before summing.
+  // salePrice/bgExpectedPayout (orders 898/906/907). They are dropped too.
   //
   // reservationTracking is what makes that collision decidable: a tracking
   // number the reservation itself reports is BFMR's own word that the
   // reservation shipped under it, so several reservations may legitimately
   // share one tracking (order 929), while a link claiming a tracking its
   // reservation does not report is the stale mislink (orders 906, 767).
-  // Then drop links on a tracking the order never had (order 943).
-  const links = dropOffOrderTracking(
-    selectCanonicalBfmrLinks(
-      ownedLinks.map(l => ({ ...l, reservationTracking: l.reservation.trackingNumber, reserveId: l.reservation.reserveId, reservationQty: l.reservation.qty, lastSyncedAt: l.reservation.lastSyncedAt })),
-    ),
-    order?.trackingNumbers,
-    l => l.trackingNumber,
-  );
+  // Then links on a tracking the order never had (order 943) are dropped.
+  const { owned: ownedLinks, links } = filterPricedLinks(rawLinks, order, l => console.warn(
+    `[bfmr/salePrice] order ${orderId} link ${l.id}: reservation ${l.reservationId} belongs to BFMR order ${l.reservationBfmrOrderId}, not ${order?.orderNumber} — excluded from salePrice`,
+  ));
+
+  // Every link contradicted: there is nothing this order can legitimately be
+  // priced from, so leave its stored values alone rather than writing a $0 —
+  // same conservative stance as the no-links case above.
+  if (ownedLinks.length === 0) return null;
 
   // Units returned (or rejected and heading back) are not sold. Subtract them
   // per link so a partial return prorates the line instead of the old
