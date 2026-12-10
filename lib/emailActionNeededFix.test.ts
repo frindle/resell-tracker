@@ -273,10 +273,12 @@ test('R3-4: an unrelated "if" line or clause after a stated cancel does not make
     assert.equal(email.cancel?.confirmed, undefined, body);
     assert.deepEqual(cancelsOf(plan), [{ whole: true, amount: 0 }], body);
   }
-  // A real condition still holds it, on the same line or wrapped onto the next.
+  // A real condition still holds it, on the same line or wrapped onto the next, under a subject that would otherwise cancel.
   for (const body of ["Your order is canceled\nif we don't hear from you by Dec 6", 'Your order is cancelled, unless you reply by Dec 6.', "Your order is cancelled, if we don't hear from you by Dec 6."]) {
-    const { plan } = await run(AMZ, 'Your Amazon.com order', `Order #${ORDER}\n${body}\n`);
+    const { email, plan } = await run(AMZ, 'Your order will be cancelled', `Order #${ORDER}\n${body}\n`);
+    assert.equal(email.kind, 'action-needed', body);
     assert.deepEqual(cancelsOf(plan), [], body);
+    assert.deepEqual(plan.held.map(h => h.reason), ['action-needed'], body);
   }
 });
 
@@ -316,29 +318,107 @@ test('R3-6 (A5): each ask is recorded as soon as its push is sent, so a failure 
   assert.deepEqual(pushed, ['m:1', 'm:2'], 'never repeated');
 });
 
-// ---- Round 4
-test('R4: conditional cancel threats are held, real cancels still apply', async () => {
-  const held = [
-    'Please update your payment method by Friday or your order is cancelled.',
-    'Pick up your order by tomorrow or it is cancelled.',
-    'Your order is cancelled, if payment isn\'t received by Dec 6.',
-    'Your order is cancelled, if we don\'t receive payment by Dec 6.',
-    'Your order is cancelled,\nif we don\'t receive payment by Dec 6.',
-    'Your order is cancelled on Dec 6 unless you confirm.',
-    'Orders not picked up by Dec 6 are cancelled.',
-    'Unpaid orders are cancelled.',
-    'Complete checkout today or your order is cancelled.',
-  ];
-  for (const body of held) {
-    const { plan } = await run(AMZ, 'Your Amazon.com order', `Order #${ORDER}\n${body}\n`);
-    assert.equal(plan.cancels.length, 0, body);
+// ---- Rounds 4 and 5: one table through the whole path (parseRawOrderEmail + planAutoImport).
+// APPLY: the email states a cancel; it is applied (one cancel in the plan, nothing held).
+// HOLD: the email threatens a cancel (a condition, a deadline, a rule about unpaid or unclaimed orders, a future cancel); no
+// cancel is applied, it is held as action-needed and the owner is alerted. Each HOLD row sits under a subject that would cancel
+// the order if the body were read as a stated cancel.
+const TGT = 'orders@target.com';
+const BBY = 'orders@emailinfo.bestbuy.com';
+const STORES = ctx(undefined, { learnedMerchants: [{ domain: 'target.com', name: 'Target' }, { domain: 'bestbuy.com', name: 'Best Buy' }] });
+const WILL = 'Your order will be cancelled';
+const DECLINED = 'Payment declined: order will be cancelled';
+const UPDATE = 'Cancellation update';
+type Row = ['APPLY' | 'HOLD', string, string, string?];
+const TABLE: Row[] = [
+  // Round 5 finding 1: courtesy and refund-timing clauses after a stated cancel never make it a threat.
+  ['APPLY', UPDATE, 'Your order is cancelled, if you have questions contact us.'],
+  ['APPLY', UPDATE, 'Your order is canceled\nIf you have any questions, please contact customer service.'],
+  ['APPLY', UPDATE, "Your item is canceled\nIf you didn't request this, contact us"],
+  ['APPLY', 'Item(s) canceled', 'Item(s) canceled\nHello, if you have questions, contact us.', WMT],
+  ['APPLY', UPDATE, 'Your item is canceled, and your refund will post once your bank processes it.'],
+  // Round 5 finding 2: rules about unpaid or unclaimed orders, deadlines on a present-tense cancel, conditions on the next line.
+  ['HOLD', WILL, "Orders that haven't been paid are cancelled."],
+  ['HOLD', WILL, "Orders that aren't picked up by Dec 6 are cancelled."],
+  ['HOLD', WILL, "Items that aren't picked up within 7 days are cancelled."],
+  ['HOLD', WILL, 'Your order is cancelled tomorrow.'],
+  ['HOLD', WILL, 'Your order is cancelled today.'],
+  ['HOLD', WILL, 'Your order is cancelled at midnight.'],
+  ['HOLD', DECLINED, 'Your order has been cancelled\nunless payment is received by Dec 6.'],
+  ['HOLD', DECLINED, 'Your order has been cancelled, pending payment by Dec 6.'],
+  // Round 5 finding 4: "update" in the subject and "one or more" in the body are not a threat.
+  ['APPLY', UPDATE, 'One or more items were cancelled.'],
+  ['APPLY', UPDATE, 'We could not ship your order by the promised date, so one or more items were cancelled.'],
+  // Round 4 threats, now under a cancel subject.
+  ['HOLD', WILL, 'Please update your payment method by Friday or your order is cancelled.'],
+  ['HOLD', WILL, 'Pick up your order by tomorrow or it is cancelled.'],
+  ['HOLD', WILL, "Your order is cancelled, if payment isn't received by Dec 6."],
+  ['HOLD', WILL, "Your order is cancelled, if we don't receive payment by Dec 6."],
+  ['HOLD', WILL, "Your order is cancelled,\nif we don't receive payment by Dec 6."],
+  ['HOLD', WILL, 'Your order is cancelled on Dec 6 unless you confirm.'],
+  ['HOLD', WILL, 'Orders not picked up by Dec 6 are cancelled.'],
+  ['HOLD', WILL, 'Unpaid orders are cancelled.'],
+  ['HOLD', WILL, 'Complete checkout today or your order is cancelled.'],
+  ['HOLD', 'Action needed on your order', 'Update your payment by Friday or your order is cancelled.'],
+  // Round 3 threats (R3-1, R3-4).
+  ['HOLD', WILL, "Your order is canceled\nif we don't hear from you by Dec 6"],
+  ['HOLD', WILL, 'Your order is cancelled, unless you reply by Dec 6.'],
+  ['HOLD', WILL, "Your order is cancelled, if we don't hear from you by Dec 6."],
+  ['HOLD', WILL, 'Items not confirmed by Dec 6 are automatically cancelled.'],
+  ['HOLD', WILL, 'Items not confirmed are automatically cancelled after Dec 6.'],
+  ['HOLD', WILL, 'Unconfirmed items are automatically cancelled after Dec 6.'],
+  ['HOLD', WILL, 'Your order is cancelled after Dec 6.'],
+  ['HOLD', WILL, 'Your order is automatically cancelled.'],
+  ['HOLD', 'Action needed: keep or cancel your Amazon order', 'Do you still want this item? Items not confirmed by Dec 6 are automatically cancelled. Order total: $40.00'],
+  ['HOLD', 'Should we cancel your order?', 'Do you still want this item? Reply by Dec 6. Your order has been cancelled. Order total: $40.00'],
+  ['HOLD', 'Action needed: keep or cancel your Amazon order', 'Your order has been cancelled. Order total: $40.00'],
+  // Rounds 1-2 (A1, R2-2, R3-3).
+  ['HOLD', 'Should we cancel your order?', 'Let us know if you still want it by Dec 6. Once your order is cancelled, you will be refunded.'],
+  ['HOLD', 'Should we cancel your order?', 'Let us know if you still want it by Dec 6. Once your\norder is cancelled, you will be refunded.'],
+  ['HOLD', 'Should we cancel your order?', 'Reply by Dec 6 or your order is automatically cancelled.'],
+  // Threats worded in ways no earlier round used.
+  ['HOLD', WILL, "If you don't pay by Dec 6, your order is cancelled."],
+  ['HOLD', WILL, 'Your order will be cancelled if payment is not received by Dec 6.'],
+  ['HOLD', WILL, 'Your order will be cancelled on Friday.'],
+  ['HOLD', DECLINED, 'Your order has been cancelled until payment is received.'],
+  ['HOLD', WILL, 'Orders which are not paid within 2 days are cancelled.'],
+  // Stated cancels: store wording, courtesy lines, reports with a date or a reason.
+  ['APPLY', 'Your Amazon.com order has been canceled', 'Your order has been cancelled.\nIf you have questions, visit Help.'],
+  ['APPLY', 'Your Target order was cancelled', 'Your order was cancelled. If you have questions, contact us.', TGT],
+  ['APPLY', 'Your order has been canceled', 'Your order has been canceled.\nIf you have questions, please call us.', BBY],
+  ['APPLY', 'Canceled: delivery of Desk Lamp', "You won't be charged for this item.", WMT],
+  ['APPLY', UPDATE, 'The item sold by Acme or one of its sellers has been cancelled.'],
+  ['APPLY', UPDATE, 'Your order has been cancelled\nIf you have questions, visit Help'],
+  ['APPLY', UPDATE, 'Your order has been canceled\nIf you have questions, visit Help', WMT],
+  ['APPLY', UPDATE, 'Your order has been cancelled, if you have questions contact us.'],
+  ['APPLY', UPDATE, "Your order has been cancelled\nIf you didn't request this, contact us"],
+  ['APPLY', UPDATE, 'If you have questions, visit Help\nSee our returns page\nContact us any time\nYour order has been cancelled'],
+  ['APPLY', UPDATE, 'Your order has been cancelled.'],
+  ['APPLY', UPDATE, 'Your order was cancelled on Dec 6.'],
+  ['APPLY', UPDATE, 'Your order has been cancelled on Dec 6.'],
+  ['APPLY', UPDATE, 'Your order was automatically cancelled because the payment failed.'],
+  ['APPLY', UPDATE, 'We had to cancel your order.'],
+  ['APPLY', UPDATE, 'Your order was cancelled when your payment was declined.'],
+  ['APPLY', UPDATE, 'Your order has been cancelled because the item is out of stock. If you were charged, your refund will be issued within 5 days.'],
+  ['APPLY', UPDATE, 'Your order has been cancelled. Once the refund is processed, it may take 5 days to appear.'],
+  ['APPLY', UPDATE, 'Your order was cancelled, and you will not be charged if you used a gift card.'],
+  ['APPLY', 'Your order has been cancelled - action required', 'Your order has been cancelled. Order total: $40.00'],
+  ['APPLY', 'Action required: your Walmart order', 'Your order was canceled.', WMT],
+  ['APPLY', 'Your order was canceled - no action needed', 'Your order was canceled.', WMT],
+];
+
+async function outcome(subject: string, body: string, from = AMZ): Promise<string> {
+  const { email, plan } = await run(from, subject, `Order #${ORDER}\n${body}\n`, STORES);
+  if (email.kind === 'cancelled' && email.cancel?.confirmed === undefined && plan.cancels.length === 1 && plan.held.length === 0) return 'APPLY';
+  if (plan.cancels.length === 0 && plan.held.map(h => h.reason).join() === 'action-needed' && plan.actionNeeded.length === 1) return 'HOLD';
+  return `kind ${email.kind}, cancels ${plan.cancels.length}, held [${plan.held.map(h => h.reason)}]`;
+}
+
+test('R5: threats are held as action-needed and stated cancels are applied, one table through the whole path', async () => {
+  const wrong: string[] = [];
+  for (const [i, [want, subject, body, from]] of TABLE.entries()) {
+    const got = await outcome(subject, body, from);
+    if (got !== want) wrong.push(`row ${i + 1} want ${want}, got ${got}: ${subject} / ${JSON.stringify(body)}`);
   }
-  const { email, plan } = await run(AMZ, 'Action needed on your order', `Order #${ORDER}\nUpdate your payment by Friday or your order is cancelled.\n`);
-  assert.equal(email.kind, 'action-needed');
-  assert.equal(plan.cancels.length, 0);
-  assert.equal(plan.held[0].reason, 'action-needed');
-  for (const body of ['Your order has been cancelled.', 'Your order was cancelled on Dec 6.', 'The item sold by Acme or one of its sellers has been cancelled.']) {
-    const r = await run(AMZ, 'Cancellation update', `Order #${ORDER}\n${body}\n`);
-    assert.equal(r.plan.cancels.length, 1, body);
-  }
+  assert.deepEqual(wrong, []);
 });

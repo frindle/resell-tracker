@@ -685,72 +685,140 @@ const CANCEL_STATED_RES: readonly RegExp[] = [
 // Walmart's cancel subject is a status prefix: "Canceled: delivery of <item>...".
 const CANCEL_PREFIX_RE = /^\s*cancel+ed\b/i;
 
-/** True when the email's subject or body says that something was cancelled. */
+/** True when the email's subject or body says that something was cancelled (and does not only threaten it). */
 export function cancelStated(subject: string, body: string): boolean {
   const s = stripFwdPrefix(String(subject ?? ''));
   if (CANCEL_PREFIX_RE.test(s)) return true;
-  return CANCEL_STATED_RES.some(re => unconditionalMatch(`${s}\n${String(body ?? '')}`, re));
+  return cancelReads(s, body, CANCEL_STATED_RES).includes('stated');
 }
 
-const CONDITIONAL_RE = /\b(?:if|once|when|unless|after|whether)\b/i;
+/**
+ * True when the subject or body threatens a cancel: a cancel with a condition or deadline on it ("Pay by Friday or your order
+ * is cancelled", "Your order has been cancelled unless payment is received by Dec 6", "Unpaid orders are cancelled", "Your
+ * order will be cancelled on Dec 6"). The owner can still act, so it is an ask, never a cancel to apply.
+ */
+export function cancelThreatened(subject: string, body: string): boolean {
+  return cancelReads(stripFwdPrefix(String(subject ?? '')), body, [...CANCEL_STATED_RES, FUTURE_CANCEL_RE]).includes('threat');
+}
+
 const MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
 const WEEKDAY_SRC = String.raw`(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)[a-z]*,?\s+)?`;
 const DATE_SRC = String.raw`(?:(${MONTH})\.?\s+(\d{1,2})(?:st|nd|rd|th)?|(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?)`;
 const DEADLINE_DATE_SRC = String.raw`\b(?:by|before|no later than)\s+${WEEKDAY_SRC}${DATE_SRC}`;
-const SPAN_SRC = String.raw`(?:\d{1,3}|one|two|three|four|five|seven)\s+(?:hours?|days?|business days?)\b`;
-// A cancel that is a threat, not a report: "... or your order is automatically cancelled", "cancelled if we don't hear from you".
-const THREAT_BEFORE_RE = /\b(?:otherwise|unless|if|until)\b[^.?!]{0,40}$|\bor\b(?:\s+[\w'’]+){0,4}\s*$/i;
-// What makes "<...> or <cancel>" a threat: an answer or a deadline before the "or". A bare "by" is neither ("sold by Acme or one
-// of its sellers has been cancelled" is a report).
-const ASK_CUE_RE = new RegExp(String.raw`\b(?:reply|respond|answer|confirm|keep|let us know|hear from you|complete|update|pay|pick up|submit|verify|provide|today|tonight|tomorrow)\b|(?<!\b(?:sold|shipped|fulfilled|delivered|sent|offered|provided|operated|issued) )\b(?:by|before|until)\b|${DEADLINE_DATE_SRC}|\bwithin\s+${SPAN_SRC}`, 'i');
-// Right after the cancel on the same line: "... canceled if we don't hear from you", "... cancelled, unless you reply by Dec 6".
-// A comma then "if" is not enough there ("... cancelled, if you have questions contact us").
-const THREAT_AFTER_LINE_RE = /^ ?(?:or|otherwise|unless|if|until)\b|^[\s,;:-]*(?:or|otherwise|unless|until)\b/i;
-// Further on in the sentence, past a comma or a line break: only a condition about not answering ("...\nif we don't hear from
-// you by Dec 6"). "If you have questions, visit Help" and "If you didn't request this" on the next line are not one.
-const NO_ANSWER_AFTER_RE = /^[\s,;:-]*(?:(?:if|when|or)\b[^.?!]{0,40}?(?:\b(?:not|no|never)\b|n['’]t\b|\bfail)|unless\b|until\b|otherwise\b)[^.?!]{0,30}?\b(?:hear|respond|reply|answer|confirm|response|let us know|tell us|keep|still want)/i;
-// A cancel with a date after it is a deadline: "... automatically cancelled after Dec 6", "... cancelled by 12/6".
-const DEADLINE_AFTER_RE = new RegExp(String.raw`^[\s,;:-]*(?:automatically\s+)?(?:after|by|before|no later than)\s+${WEEKDAY_SRC}${DATE_SRC}`, 'i');
-// Said in the present tense ("is/are cancelled"), a missing answer before or a time span after makes it the store's rule, not a
-// report: "Items not confirmed by Dec 6 are cancelled", "Unconfirmed items are automatically cancelled", "... cancelled in 2 days".
-const UNANSWERED_BEFORE_RE = /\bnot (?:yet )?(?:been )?(?:confirmed|kept|claimed|answered|accepted|picked up|paid|completed|collected)\b|\bun(?:confirmed|claimed|answered|paid|completed|collected)\b/i;
-// After a present-tense "is/are cancelled", any later condition or date in the sentence makes it a rule, not a report.
-const PRESENT_COND_AFTER_RE = /\b(?:if|unless|when|until|once)\b|^[\s,;:-]*on\s+\S/i;
-const SPAN_AFTER_RE = new RegExp(String.raw`^[\s,;:-]*(?:automatically\s+)?(?:after|in|within)\s+${SPAN_SRC}`, 'i');
-// How far back a conditional word still governs the match.
-const LOOKBACK = 60;
+
+// ---------------------------------------------------------------------------
+// Stated cancel or threat: each cancel wording is judged inside its own sentence
+// ---------------------------------------------------------------------------
+//
+// The email is cut into sentences first (see sentencesOf), and only the sentence that holds the cancel wording is read. In it
+// the cancel is a threat when something is attached to it: a condition (if/unless/until/pending, or once/when for a cancel
+// still to come), a deadline (by/before/on/within/at a time, today, tomorrow), "<ask> or <cancel>", or a rule about unpaid or
+// unclaimed orders. Courtesy lines ("if you have questions", "if you didn't request this") and refund timing are never one.
+
+type CancelRead = 'stated' | 'threat' | 'other';
+type Tense = 'past' | 'present' | 'future';
+
+// A cancel still to come: "will be cancelled", "may be cancelled", "is scheduled to be cancelled". Never a stated cancel.
+const FUTURE_CANCEL_RE = /(?:\b(?:will|would|may|might|could|can|shall|should|must|(?:going|set|scheduled|due) to)|['’]ll)(?:\s+\w+ly)?\s+be\s+(?:\w+ly\s+)?cancel+ed\b/i;
+const DATE_NC = DATE_SRC.replace(/\((?!\?)/g, '(?:');
+const WEEKDAY_NAME = String.raw`(?:mon|tues|wednes|thurs|fri|satur|sun)day`;
+const SPAN = String.raw`(?:\d{1,3}|one|two|three|four|five|six|seven|ten|fourteen|thirty)\s+(?:(?:business|calendar)\s+)?(?:hours?|days?|weeks?)\b`;
+// A point or stretch of time: "Dec 6", "Friday", "tomorrow", "midnight", "the end of the day", "5 PM", "7 days".
+const WHEN = String.raw`(?:${WEEKDAY_NAME},?\s+)?(?:${DATE_NC})|${WEEKDAY_NAME}|today|tonight|tomorrow|midnight|noon|(?:the\s+)?end\s+of\s+(?:the\s+)?(?:day|week|month)|\d{1,2}(?::\d{2})?\s*[ap]\.?m\b\.?|${SPAN}`;
+const DEADLINE_RE = new RegExp(String.raw`\b(?:by|before|until|till|no later than|within|after|on|at|in)\s+(?:the\s+(?:next\s+)?)?(?:${WHEN})|\b(?:today|tonight|tomorrow|at midnight)\b`, 'i');
+// Right after the cancel (allowing "automatically"): "... is cancelled tomorrow", "... is cancelled on Dec 6 unless you confirm".
+const DEADLINE_AFTER_RE = new RegExp(String.raw`^[\s,]*(?:(?:automatically|immediately)\s+)?(?:(?:by|before|until|till|no later than|within|after|on|at|in|starting|effective)\s+)?(?:the\s+(?:next\s+)?)?(?:${WHEN})`, 'i');
+// What an "<ask> or <cancel>" needs before the "or": a deadline, a date, or an instruction ("Pay ...", "Please update ...").
+const ASK_BEFORE_OR_RE = new RegExp(String.raw`${DEADLINE_RE.source}|\b(?:${DATE_NC}|${WEEKDAY_NAME})\b|(?:^|[,;:]\s*)(?:please\s+|kindly\s+)?(?:reply|respond|answer|confirm|pay|update|pick\s+up|complete|submit|verify|provide|let\s+us\s+know|tell\s+us|contact\s+us|call\s+us|choose|select|review|accept|claim|collect|add|fix|finish|check\s+out|sign\s+in|log\s+in)\b`, 'i');
+// "or" joining an ask to the cancel's subject ("... by Friday or your order is cancelled", "... or it is cancelled"), and
+// "otherwise". "one or more items", "Acme or one of its sellers" join nouns, not an ask.
+const OR_TAIL_RE = /\b(?:or(?:\s+else)?|otherwise)\b,?((?:\s+[\w'’]+){0,6})\s*$/i;
+const OR_NOUNS_RE = /\bor\s+(?:more|less|fewer|(?:one|some|all|any|both|each|none|several|many)\s+of)\b/i;
+const MODAL_TAIL_RE = /\b(?:will|would|may|might|could|can|shall|should|must)\s+(?:\w+ly\s+)?(?:have\s+)?$/i;
+const NEGATED_TAIL_RE = /(?:\b(?:not|never)|n['’]t)\s+(?:yet\s+)?$/i;
+// A rule's subject: "Orders that haven't been paid", "Items not picked up by Dec 6", "Unpaid orders", "Unconfirmed items".
+const UNDONE_RE = /\b(?:not|never|no longer)\b|n['’]t\b|\bun(?:paid|confirmed|claimed|answered|collected|completed|verified|accepted|fulfilled|picked)\b/i;
+// Where the cancel's own clause ends after it ("..., and your refund will post once ..."), and where the clause before it starts.
+const CLAUSE_AFTER_END_RE = /[;:]|\s[-–—]\s|,?\s+\b(?:and|but|so|because|since|though|although)\b/i;
+const CLAUSE_SPLIT_RE = /[,;:]|\s[-–—]\s|\b(?:and|but|so|because|since|though|although)\b/i;
+// Conditions. Any cancel: if/unless/until/pending. A cancel still to come also: once/when/after ("... is cancelled once the
+// deadline passes"); after a past cancel those only say when it happened ("was cancelled when your payment was declined").
+const COND_ANY_RE = /\b(?:if|unless|until|till|pending|provided that|as long as|in case)\b/gi;
+const COND_LATER_RE = /\b(?:if|unless|until|till|pending|provided that|as long as|in case|once|when|whenever|after|as soon as|before)\b/gi;
+// A condition that is help or refund timing, never a threat: "if you have (any) questions", "if you didn't request this",
+// "if you need help", "if this was a mistake", "once your bank processes the refund".
+const COURTESY_RE = new RegExp(String.raw`^(?:if|when|once|in case)\s+(?:you(?:\s+(?:have|had|still\s+have)|['’]ve\s+got)\s+(?:any\s+|more\s+|further\s+|other\s+)?(?:questions?|concerns?|problems?|issues?|feedback|trouble)|you\s+(?:did\s+not|didn['’]t|do\s+not|don['’]t)\s+(?:request|recognize|recognise|make|place|authorize|initiate|expect)|you(?:\s+(?:need|want|would\s+like)|['’]d\s+like)\s+(?:any\s+|more\s+|further\s+)?(?:help|assistance|support|to\s+(?:re-?order|shop|place|buy|purchase|order|contact|reach|speak|talk|chat))|(?:this|it)\s+(?:was|is)\s+(?:a\s+mistake|an?\s+error|in\s+error|not\s+you)|you\s+think\s+(?:this|it)\s+(?:was|is)|you(?:['’]ve|\s+have)\s+already|applicable|needed|possible|you\s+(?:paid|used|were\s+charged))`, 'i');
+const REFUND_TIMING_RE = /\b(?:refunds?|refunded|credit(?:ed)?|bank|statement|card issuer|charges?|authori[sz]ations?|released?)\b/i;
+// A cancel that is itself the condition: "Once your order is cancelled, you will be refunded", "If your order has been cancelled".
+const ANTECEDENT_RE = /\b(?:if|once|when|whenever|after|whether|in case|as soon as|unless)\b/i;
 
 /**
- * True when `re` matches in a sentence where it is a stated cancel: not conditional ("Once your order is cancelled, you will
- * be refunded", "If your\norder has been cancelled already, ignore this") and not a threat ("reply by Dec 6 or your order is
- * automatically cancelled", "your order is canceled if we don't hear from you", "items not confirmed by Dec 6 are cancelled",
- * "... cancelled after Dec 6"). Only the ~60 characters before the match count (a line break inside them does not end the
- * window: mail wraps mid-sentence), so an "if" in unrelated text further back does not make it conditional.
+ * The email's sentences. The subject is its own. In the body a line break ends a sentence only when the next line starts with a
+ * capital letter or a bullet (or is blank): mail wraps mid-sentence, and a wrapped line goes on in lower case ("Your order has
+ * been cancelled\nunless payment is received by Dec 6"). A period, ? or ! ends one unless a lower-case word or a digit follows.
  */
-function unconditionalMatch(text: string, re: RegExp): boolean {
-  // Same length as `flat`, so indexes line up: `norm` keeps the line breaks, `flat` has them as spaces.
-  const norm = String(text ?? '').replace(/[^\S\n]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n');
-  const flat = norm.replace(/\n/g, ' ');
-  let start = 0;
-  for (const sentence of flat.split(/(?<=[.!?]) /)) {
-    const at = start;
-    start += sentence.length + 1;
-    const m = re.exec(sentence);
-    if (!m) continue;
-    const idx = at + m.index;
-    const before = norm.slice(Math.max(at, idx - LOOKBACK), idx);
-    if (CONDITIONAL_RE.test(before)) continue;
-    const after = sentence.slice(m.index + m[0].length, m.index + m[0].length + LOOKBACK);
-    const end = idx + m[0].length;
-    const afterLine = norm.slice(end, end + after.length).split('\n')[0];
-    if (THREAT_AFTER_LINE_RE.test(afterLine) || NO_ANSWER_AFTER_RE.test(after) || DEADLINE_AFTER_RE.test(after)) continue;
-    const present = /\b(?:is|are)\b/i.test(m[0]) || /^items?\b/i.test(m[0]);
-    if (present && (/\bautomatically\b/i.test(m[0]) || /^\s*automatically\b/i.test(after) || PRESENT_COND_AFTER_RE.test(sentence.slice(m.index + m[0].length)) || UNANSWERED_BEFORE_RE.test(before) || SPAN_AFTER_RE.test(after))) continue;
-    const t = THREAT_BEFORE_RE.exec(before);
-    if (t && (!/^or\b/i.test(t[0]) || ASK_CUE_RE.test(before.slice(0, t.index)))) continue;
-    return true;
+function sentencesOf(subject: string, body: string): string[] {
+  const out: string[] = [];
+  const add = (t: string) => { for (const s of t.split(/(?<=[.!?])\s+(?=[^a-z0-9\s])/)) if (s.trim()) out.push(s.trim()); };
+  add(String(subject ?? '').replace(/\s+/g, ' '));
+  let cur = '';
+  for (const raw of String(body ?? '').split(/\r?\n/)) {
+    const line = raw.replace(/\s+/g, ' ').trim();
+    if (!line || /^(?:[A-Z]|[•·▪◦*>#]|[-–—]\s)/.test(line)) { add(cur); cur = line; continue; }
+    cur = cur ? `${cur} ${line}` : line;
+  }
+  add(cur);
+  return out;
+}
+
+/** True when one of `conds` in `text` is a real condition (not help, not refund timing). */
+function hasCondition(text: string, conds: RegExp): boolean {
+  for (const c of text.matchAll(conds)) {
+    const clause = text.slice(c.index).split(/[,;:]/)[0];
+    if (!COURTESY_RE.test(clause) && !REFUND_TIMING_RE.test(clause)) return true;
   }
   return false;
+}
+
+/** How one cancel wording reads in its sentence: `pre` is the sentence before it, `post` the sentence after it. */
+function readCancel(pre: string, match: string, post: string): CancelRead {
+  if (NEGATED_TAIL_RE.test(pre)) return 'other'; // "has not been cancelled"
+  const tense: Tense = FUTURE_CANCEL_RE.test(match) || MODAL_TAIL_RE.test(pre) ? 'future' : /\b(?:is|are)\b/i.test(match) ? 'present' : 'past';
+  const later = tense !== 'past';
+  const clauses = pre.split(CLAUSE_SPLIT_RE);
+  const tail = clauses[clauses.length - 1];
+  const attached = post.split(CLAUSE_AFTER_END_RE)[0];
+  const or = OR_TAIL_RE.exec(pre);
+  const threat =
+    // "<ask> or <cancel>", "otherwise <cancel>"
+    (!!or && !OR_NOUNS_RE.test(pre.slice(or.index)) && (/^otherwise/i.test(or[0]) || ASK_BEFORE_OR_RE.test(pre.slice(0, or.index)))) ||
+    // a condition right after it: "... cancelled unless payment is received", "..., pending payment by Dec 6"
+    hasCondition(attached, later ? COND_LATER_RE : COND_ANY_RE) ||
+    (later && (
+      // a condition in an earlier clause: "If you don't pay by Dec 6, your order is cancelled"
+      clauses.slice(0, -1).some(c => hasCondition(c, COND_LATER_RE)) ||
+      // a rule about orders not paid or picked up, or a deadline in its subject: "Orders not picked up by Dec 6 are cancelled"
+      UNDONE_RE.test(tail) || DEADLINE_RE.test(tail) || /\b(?:before|until)\b/i.test(tail) ||
+      // a time on it: "... is cancelled tomorrow", "... is automatically cancelled after Dec 6"
+      DEADLINE_AFTER_RE.test(attached) || /\bautomatically\b/i.test(match) || /^[\s,]*automatically\b/i.test(post)
+    ));
+  if (threat) return 'threat';
+  // The cancel is itself the condition ("Once your order is cancelled, ..."), or still to come with nothing attached.
+  if (ANTECEDENT_RE.test(tail) || tense === 'future') return 'other';
+  return 'stated';
+}
+
+/** How each cancel wording in the email reads (see readCancel), for every match of `res` in every sentence. */
+function cancelReads(subject: string, body: string, res: readonly RegExp[]): CancelRead[] {
+  const out: CancelRead[] = [];
+  for (const s of sentencesOf(subject, body)) {
+    for (const re of res) {
+      for (const m of s.matchAll(new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`))) {
+        out.push(readCancel(s.slice(0, m.index), m[0], s.slice(m.index! + m[0].length)));
+      }
+    }
+  }
+  return out;
 }
 
 /** True when a cancel email never says anything was cancelled (the Email tab shows a "cancel not confirmed" note). */
@@ -792,7 +860,7 @@ export function actionDetails(subject: string, body: string): ActionInfo {
 
 export function cancelDetails(subject: string, body: string, undeliverable = false): CancelInfo {
   const t = `${subject}\n${body}`;
-  const whole = unconditionalMatch(t, WHOLE_CANCEL_RE) && !PARTIAL_CANCEL_RE.test(t);
+  const whole = cancelReads(subject, body, [WHOLE_CANCEL_RE]).includes('stated') && !PARTIAL_CANCEL_RE.test(t);
   const released = body.match(RELEASED_RE);
   let amount = released ? money(released[1]) : extractCost(body, 'cancelled');
   if (!amount) {
@@ -935,9 +1003,11 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
     if (kind === 'cancelled' || kind === 'action-needed') {
       // A stated cancel is applied (when the subject asks for an answer the owner is told as well), unless the email also asks
       // whether to keep the order: then the "cancel" is most likely the store's threat in wording not read as one, so it is held
-      // for the owner. A cancel-looking subject whose body states no cancellation but asks a question is the store asking.
+      // for the owner. A cancel-looking subject whose body states no cancellation but asks a question, or threatens a cancel
+      // ("pay by Dec 6 or your order is cancelled"), is the store asking. Threats are read only under a cancel or ask subject: an
+      // order confirmation's pickup rule ("orders not picked up within 7 days are cancelled") is not an ask.
       if (stated) kind = asksKeep ? 'action-needed' : 'cancelled';
-      else if (kind === 'cancelled' && ACTION_NEEDED_BODY_RE.test(body)) kind = 'action-needed';
+      else if (kind === 'cancelled' && (ACTION_NEEDED_BODY_RE.test(body) || cancelThreatened(subject, body))) kind = 'action-needed';
     } else if (['delayed', 'ordered', 'other'].includes(kind) && asksKeep) {
       // A delay, an order or an unknown subject: the body is where a keep-or-cancel question hides.
       kind = 'action-needed';
