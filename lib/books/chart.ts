@@ -38,6 +38,9 @@ export const CHART: ChartDef[] = [
   { key: 'other_income', code: '4300', name: 'Other income', type: 'income', business: 'shared', line: '6' },
   // Bank interest is not business income: no Schedule C line (it goes on Schedule B; flag for the CPA).
   { key: 'interest_income', code: '4400', name: 'Interest income (Schedule B, not Schedule C)', type: 'income', business: 'shared' },
+  // Interest earned in a business account goes to that business (the bank account's business picks it); the shared one is the fallback.
+  { key: 'interest_resell', code: '4410', name: 'Interest income - resell (Schedule B, not Schedule C)', type: 'income', business: 'resell' },
+  { key: 'interest_darkbloom', code: '4420', name: 'Interest income - AI / Darkbloom (Schedule B, not Schedule C)', type: 'income', business: 'darkbloom' },
   // COGS (Schedule C line 4 / Part III)
   { key: 'cogs_goods', code: '5000', name: 'COGS - goods', type: 'cogs', business: 'resell', line: '4' },
   { key: 'cogs_giftcards', code: '5010', name: 'COGS - gift cards', type: 'cogs', business: 'resell', line: '4' },
