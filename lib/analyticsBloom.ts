@@ -35,6 +35,27 @@ export async function loadBloomPart(read: () => Promise<{ money: InvoiceMoney[];
   return buildBloomPart(money, status, now);
 }
 
+/** What the Bloom block shows: nothing yet, the failure state (no dollar figures at all), real figures, or an ok-but-empty $0.00. */
+export type BloomDisplay = {
+  state: 'loading' | 'failed' | 'loaded' | 'empty';
+  figures: { revenue: string; cost: string; net: string } | null;
+};
+
+const money2 = (cents: number) => `${cents < 0 ? '-' : ''}$${(Math.abs(cents) / 100).toFixed(2)}`;
+
+/** `bloom` is the held answer (null if none), `failed` whether the request failed. A failed request with no answer never yields figures, so it can never show as $0.00. */
+export function bloomDisplay(bloom: BloomPart | null, failed: boolean, period: PeriodKey): BloomDisplay {
+  if (!bloom) return { state: failed ? 'failed' : 'loading', figures: null };
+  const b = bloom.periods.find(p => p.period === period)?.bloom.current;
+  const figures = {
+    revenue: money2((b?.grossCents ?? 0) + (b?.otherIncomeCents ?? 0)),
+    cost: money2((b?.costsCents ?? 0) + (b?.feesCents ?? 0)),
+    net: money2(b?.netCents ?? 0),
+  };
+  const empty = bloom.bloomInvoiceCount === 0 && !b?.netCents && !b?.grossCents;
+  return { state: empty ? 'empty' : 'loaded', figures };
+}
+
 /** Join Bloom onto the reselling monthly rows: the same result as withBloomMonthly(resell, invoices, blank). */
 export function mergeBloomMonthly<T extends { month: string; profit: number }>(resell: T[], bloom: BloomMonth[], blank: (month: string) => T): (T & BloomMonth & { combined: number })[] {
   const by = new Map(bloom.map(b => [b.month, b]));

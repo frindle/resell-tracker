@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { centsPerPoint, type PeriodKey } from '@/lib/analytics';
-import { mergeBloomMonthly, type BloomPart } from '@/lib/analyticsBloom';
+import { mergeBloomMonthly, bloomDisplay, type BloomPart } from '@/lib/analyticsBloom';
 import { OWED_COLUMNS, type OwedCell, type OwedColumn } from '@/lib/owedByGroup';
 import type { OwedResponse } from '@/lib/owedByGroupDb';
 
@@ -215,7 +215,6 @@ export default function AnalyticsPage() {
 
   // Any failed read (non-2xx, network error, proxy timeout) lands in bloomFailed; the retry button runs this again.
   const loadBloom = useCallback(() => {
-    setBloomFailed(false);
     fetch('/api/analytics/bloom')
       .then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
       .then(setBloom)
@@ -236,9 +235,10 @@ export default function AnalyticsPage() {
   }, [loadBloom]);
 
   const active = data?.periods.find(p => p.period === activePeriod);
-  const bloomLoading = !bloom && !bloomFailed;
+  const bloomShown = bloomDisplay(bloom, bloomFailed, activePeriod).state;
+  const bloomLoading = bloomShown === 'loading';
   // The Bloom request itself failed: no Bloom or Combined dollar figure is shown until a read succeeds (never a $0).
-  const bloomFetchFailed = !bloom && bloomFailed;
+  const bloomFetchFailed = bloomShown === 'failed';
   const bloomState = bloom?.bloomStatus.state;
   const bloomInvoiceCount = bloom ? bloom.bloomInvoiceCount : (data?.storedInvoiceCount ?? 0);
   const activeBloom = bloom?.periods.find(p => p.period === activePeriod)?.bloom;
@@ -365,7 +365,7 @@ export default function AnalyticsPage() {
                         {name === 'Bloom Ledger' && bloomLoading ? (
                           <td colSpan={3} className="px-4 py-2 text-right text-gray-500">reading Bloom Ledger…</td>
                         ) : name === 'Bloom Ledger' && bloomFetchFailed ? (
-                          <td colSpan={3} className="px-4 py-2 text-right text-amber-400">Bloom Ledger figures could not be loaded <button onClick={loadBloom} className="ml-2 text-blue-400 hover:underline">Retry</button></td>
+                          <td colSpan={3} className="px-4 py-2 text-right text-amber-400">Bloom Ledger figures could not be loaded <button onClick={() => { setBloomFailed(false); loadBloom(); }} className="ml-2 text-blue-400 hover:underline">Retry</button></td>
                         ) : name === 'Bloom Ledger' && bloomDown ? (
                           <td colSpan={3} className="px-4 py-2 text-right text-gray-500">— not reachable</td>
                         ) : (<>
@@ -487,7 +487,7 @@ export default function AnalyticsPage() {
 
       {/* Monthly table: Interest column so each month's profit matches the home page */}
       {monthly && monthly.length > 0 && !!bloomInvoiceCount && bloomFetchFailed && (
-        <p className="text-xs text-amber-400">Bloom Ledger figures could not be loaded, so the Bloom and Combined columns are left blank. <button onClick={loadBloom} className="ml-1 text-blue-400 hover:underline">Retry</button></p>
+        <p className="text-xs text-amber-400">Bloom Ledger figures could not be loaded, so the Bloom and Combined columns are left blank. <button onClick={() => { setBloomFailed(false); loadBloom(); }} className="ml-1 text-blue-400 hover:underline">Retry</button></p>
       )}
       {monthly && monthly.length > 0 && (
         <div className="rounded-lg border border-gray-800 overflow-x-auto">

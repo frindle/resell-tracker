@@ -64,3 +64,21 @@ test('the period ranges come from the injected now, not the wall clock', () => {
   const later = buildBloomPart(m, { state: 'ok', asOf: null }, new Date(2021, 4, 10, 12));
   assert.equal(later.periods.find(x => x.period === 'last_month')!.bloom.current.grossCents, 0);
 });
+
+test('a failed Bloom request never yields dollar figures; an empty but ok response does', async () => {
+  const { bloomDisplay } = await import('./analyticsBloom.ts');
+  const failed = bloomDisplay(null, true, 'current_month');
+  assert.equal(failed.state, 'failed');
+  assert.equal(failed.figures, null);
+  assert.ok(!JSON.stringify(failed).includes('$0.00'));
+  assert.equal(bloomDisplay(null, false, 'current_month').state, 'loading');
+  assert.equal(bloomDisplay(null, false, 'current_month').figures, null);
+  const empty = bloomDisplay(buildBloomPart([], { state: 'ok', asOf: null }, NOW), false, 'current_month');
+  assert.equal(empty.state, 'empty');
+  assert.deepEqual(empty.figures, { revenue: '$0.00', cost: '$0.00', net: '$0.00' });
+  const loaded = bloomDisplay(buildBloomPart(money, { state: 'ok', asOf: null }, NOW), false, 'current_quarter');
+  assert.equal(loaded.state, 'loaded');
+  assert.ok(loaded.figures);
+  // an answer already held is kept when a later retry fails (the page counts the request as failed only with nothing to show)
+  assert.equal(bloomDisplay(buildBloomPart(money, { state: 'ok', asOf: null }, NOW), true, 'current_quarter').state, 'loaded');
+});

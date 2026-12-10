@@ -139,3 +139,15 @@ test('the short-paid amount is bgShortPaid, not expected minus paid', () => {
   const r = owedByGroup([order({ bgPaidAmount: 60, bgExpectedPayout: 100, bgShortPaid: 7.5 })]);
   assert.deepEqual(r.short, { count: 1, amount: 7.5 });
 });
+
+test('zero expected payout with a partial payment is owed on the sale price, as on Home', () => {
+  const r = owedByGroup([order({ salePrice: 100, bgExpectedPayout: 0, bgPaidAmount: 30 })]);
+  assert.deepEqual(r.rows[0].partial, { count: 1, amount: 70, noAmount: 0 });
+  assert.deepEqual(r.totals.total, { count: 1, amount: 70, noAmount: 0 });
+  assert.equal(owedAmount({ salePrice: 100, bgExpectedPayout: 0, bgPaidAmount: 30 }), 70);
+});
+
+test('zero expected payout fully paid on the sale price is still left out', () => {
+  const r = owedByGroup([order({ salePrice: 100, bgExpectedPayout: 0, bgPaidAmount: 100 }), order({ salePrice: 100, bgExpectedPayout: 0, bgPaidAmount: 30, bgShortPaid: 70 })]);
+  assert.deepEqual(r.rows, []);
+});

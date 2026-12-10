@@ -43,6 +43,11 @@ export function owedAmount(o: Pick<OrderForPaymentStatus, 'bgExpectedPayout' | '
 
 export const NO_GROUP = 'No group';
 
+// Intentional differences from Home's "Outstanding by Group" (the owed basis otherwise matches: sale price when the expected
+// payout is not above zero, owed = basis - paid, included when > 0):
+//  - basis is the expected payout when there is one (Home always uses the sale price);
+//  - orders ignored by a rule are excluded;
+//  - orders with no group are shown as "No group".
 export function owedByGroup(orders: OwedOrder[]): OwedByGroup {
   const byGroup = new Map<string, OwedRow>();
   const short = { count: 0, amount: 0 };
@@ -50,7 +55,11 @@ export function owedByGroup(orders: OwedOrder[]): OwedByGroup {
     // Settled orders owe nothing, as on Home: fully returned (even if partly paid) and quarantined ones.
     if (o.blockedAddressPattern) continue;
     if (isFullyReturned(o.returns, [...o.bfmrLinks.map(l => l.quantity), ...o.commitmentLinks.map(l => l.quantity)])) continue;
-    const status = paymentStatus(o);
+    let status = paymentStatus(o);
+    // Home's basis is the sale price. paymentStatus reads an expected payout of 0 as "nothing expected, so paid"; when the
+    // sale price shows a remainder after a partial payment (and it is not a finished short pay), it is still owed.
+    if (status === 'paid' && !o.salePriceSynced && positive(o.bgExpectedPayout) == null && (o.bgPaidAmount ?? 0) > 0
+      && !((o.bgShortPaid ?? 0) > 0.01) && (owedAmount(o) ?? 0) > 0.01) status = 'partial';
     if (status === 'short') { short.count++; short.amount = cents(short.amount + (o.bgShortPaid ?? 0)); continue; }
     if (status !== 'pending' && status !== 'overdue' && status !== 'partial') continue;
     const col: OwedColumn = status === 'pending'
