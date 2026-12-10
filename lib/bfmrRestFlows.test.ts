@@ -282,3 +282,24 @@ test('order push: an empty BFMR reply is not a successful push', async () => {
     /not confirm/,
   );
 });
+
+test('A4: an empty push reply is confirmed when BFMR has the order (lookup before deciding)', async () => {
+  const f = fakeFetch([post([], []), { ok: true, status: 200, body: { my_tracker: [{ order_id: '1000001', reserve_id: 'R9001' }] } }]);
+  const out = await pushOrderNumberRest(f.fetchImpl, CRED, { reserveId: 'R9001', purchaseId: null, qty: 3 }, 3, '1000001');
+  assert.equal(out.split, false);
+  assert.equal(f.calls.length, 2);
+  assert.match(f.calls[1].url, /orders%5B%5D=1000001/);
+});
+
+test('A4: an empty push reply with the order absent from BFMR is still not confirmed', async () => {
+  const f = fakeFetch([post([], []), { ok: true, status: 200, body: { my_tracker: [{ order_id: '1000002', reserve_id: 'R9002' }] } }]);
+  await assert.rejects(
+    pushOrderNumberRest(f.fetchImpl, CRED, { reserveId: 'R9001', purchaseId: null, qty: 3 }, 3, '1000001'),
+    /not confirm/,
+  );
+  const failing = fakeFetch([post([], []), { ok: false, status: 500, body: {} }]);
+  await assert.rejects(
+    pushOrderNumberRest(failing.fetchImpl, CRED, { reserveId: 'R9001', purchaseId: null, qty: 3 }, 3, '1000001'),
+    /not confirm/,
+  );
+});

@@ -161,6 +161,10 @@ export async function POST(req: NextRequest) {
       trackingNumber,
       reservationQty: reservation.qty,
       excludeLinkId: existing?.id,
+      // Refuse a link whose reservation already names a DIFFERENT order: the push below
+      // would otherwise overwrite BFMR's order number on it.
+      reservationBfmrOrderId: reservation.bfmrOrderId,
+      orderNumber: order.orderNumber,
     });
     if (!guard.ok) return Response.json({ error: guard.reason }, { status: 409 });
 

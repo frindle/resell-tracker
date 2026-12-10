@@ -6,7 +6,7 @@ import { linkDisplayValue, linkValueDivergence } from '@/lib/bfmrLinkValue';
 import { linkSubmissionState, submitTrackingGate } from '@/lib/bfmrLinkSubmission';
 import { shouldAutoSyncForOrder, parseExpectedItemCount } from '@/lib/bfmrAutoSync';
 import { readApiResponse, mayHaveTakenEffect } from '@/lib/apiResponse';
-import { isDeadReservationStatus, orderNumberPushState, NOT_RESERVED_STATUS } from '@/lib/bfmrReservationHealth';
+import { isDeadReservationStatus, deadReservationLabel, orderNumberPushState, ORDER_NUMBER_STATE_LABEL, NOT_RESERVED_STATUS } from '@/lib/bfmrReservationHealth';
 import { MANUAL_SYNC_INIT, syncResultMessage, bfmrPushFailureMessage, type SyncResponseData } from '@/lib/bfmrSyncFeedback';
 
 type Reservation = {
@@ -695,7 +695,7 @@ export default function BfmrReservationLinker({ orderId, trackingNumbers, itemDe
                         <a href="/bfmr/deals" className="underline hover:text-red-300">Reserve it again on BFMR</a>, then link the new one.
                       </div>
                     ) : isDeadReservationStatus(r.status) ? (
-                      <div className="text-xs text-gray-500">Cancelled on BFMR — nothing to submit.</div>
+                      <div className="text-xs text-gray-500">{deadReservationLabel(r.status)} — nothing to submit.</div>
                     ) : submission.shipped ? (
                       <div className="flex items-center gap-2 text-xs">
                         <span className="text-emerald-400">Fully submitted to BFMR — {submission.submittedUnits} of {submission.totalUnits} shipped.</span>
@@ -745,7 +745,14 @@ export default function BfmrReservationLinker({ orderId, trackingNumbers, itemDe
                       })()
                     )}
                     {(() => {
-                      if (orderNumberPushState(l.order?.orderNumber, r) !== 'not_sent') return null;
+                      // Every OTHER reservation linked to this order counts too: a partial push
+                      // leaves the reserved row bare and puts the number on a new purchased row.
+                      const siblings = linksForThisOrder.filter(x => x.id !== l.id).map(x => x.reservation);
+                      const pushState = orderNumberPushState(l.order?.orderNumber, r, siblings);
+                      if (pushState === 'different_order_number') {
+                        return <div className="text-xs text-amber-400">{ORDER_NUMBER_STATE_LABEL.different_order_number}</div>;
+                      }
+                      if (pushState !== 'not_sent') return null;
                       return (
                         <div className="flex flex-wrap items-center gap-2 text-xs text-amber-400">
                           <span>Order number is NOT on BFMR yet — BFMR still shows this reservation with no order number and its timer running.</span>

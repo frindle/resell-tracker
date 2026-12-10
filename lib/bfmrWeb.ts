@@ -1,4 +1,5 @@
-import { reservationConfirmed } from '@/lib/bfmrReservationHealth';
+import { confirmReservation, activeListGrew } from '@/lib/bfmrReservationHealth';
+import { getActiveReservations } from '@/lib/bfmr';
 import { getSetting, upsertSetting } from '@/lib/db';
 import { loggedFetch } from '@/lib/apiCallLog';
 import { type TrackerRow, buildOrderIdTrackerRow } from '@/lib/bfmrJoin';
@@ -366,6 +367,16 @@ export async function getDealItems(email: string, password: string, dealSlug: st
   return { dealTitle: deal.title ?? dealSlug, items };
 }
 
+async function activeReservationSnapshot(userId: number | null): Promise<unknown[] | null> {
+  try {
+    const [k, sec] = await Promise.all([getSetting(userId, 'bfmr_api_key'), getSetting(userId, 'bfmr_api_secret')]);
+    if (!k?.value || !sec?.value) return null;
+    return await getActiveReservations({ apiKey: k.value, apiSecret: sec.value });
+  } catch {
+    return null;
+  }
+}
+
 export async function checkAndReserve(
   email: string,
   password: string,
@@ -398,7 +409,12 @@ export async function checkAndReserve(
     return { reserved: false, available: false, qtyReserved: 0 };
   }
 
-  const qtyToReserve = Math.min(qty, item.max_can_reserve);
+  const qtyToReserve = Math.min(qty, Number(item.max_can_reserve));
+
+  // Snapshot of BFMR's active reservations BEFORE the POST: the fallback read-back when the
+  // item is missing from the deal list afterwards. Null (no REST creds / failed) disables it.
+  const activeBefore = await activeReservationSnapshot(userId);
+
   const body = new URLSearchParams();
   body.set('deal_slug', dealSlug);
   body.set('reservations[0][item_id]', String(itemId));
@@ -420,11 +436,13 @@ export async function checkAndReserve(
   // A 2xx is not proof BFMR created the reservation (it has answered 2xx and made none,
   // which left the tracker saying "reserved" while the slot never existed). Read the item
   // back and count it reserved only when BFMR's own capacity dropped by what we asked for.
-  // Three looks, 1.5s apart, to ride out read lag.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await new Promise(r => setTimeout(r, 1500));
-    const after = await readItem().catch(() => null);
-    if (reservationConfirmed(item, after, qtyToReserve)) {
+  // Three looks, 1.5s apart, to ride out read lag. An item missing from the read-back is
+  // 'unknown' (not a failure): fall through to the active-reservation list.
+  const verdict = await confirmReservation({ before: item, qty: qtyToReserve, readItem });
+  if (verdict === 'confirmed') return { reserved: true, available: true, qtyReserved: qtyToReserve };
+  if (verdict === 'unknown' && activeBefore) {
+    const activeAfter = await activeReservationSnapshot(userId);
+    if (activeAfter && activeListGrew(activeBefore, activeAfter)) {
       return { reserved: true, available: true, qtyReserved: qtyToReserve };
     }
   }

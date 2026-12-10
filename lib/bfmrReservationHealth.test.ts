@@ -1,12 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { isFullPullScope } from './bfmrSyncScope.ts';
+import { submitTrackingGate } from './bfmrLinkSubmission.ts';
 import {
   isDeadReservationStatus,
   reservationSubmitBlock,
   ghostReservedRowIds,
   orderNumberPushState,
   reservationConfirmed,
+  reservationVerdict,
+  confirmReservation,
+  planGhostResolution,
+  activeReserveIds,
+  activeListGrew,
+  watcherNotReservedUpdate,
+  reserveResultView,
+  deadReservationLabel,
+  ORDER_NUMBER_STATE_LABEL,
 } from './bfmrReservationHealth.ts';
 
 // Symptom 4: a reservation cancelled on BFMR must be shown as cancelled and never offer Submit.
@@ -48,7 +59,7 @@ test('orderNumberPushState: sent only when the reservation carries this order nu
   assert.equal(orderNumberPushState('111-2223334-5556667', { status: 'purchased', bfmrOrderId: '111-2223334-5556667' }), 'sent');
   assert.equal(orderNumberPushState('111-2223334-5556667', { status: 'reserved', bfmrOrderId: null }), 'not_sent');
   assert.equal(orderNumberPushState('111-2223334-5556667', { status: 'reserved', bfmrOrderId: '' }), 'not_sent');
-  assert.equal(orderNumberPushState('111-2223334-5556667', { status: 'reserved', bfmrOrderId: '999-8887776-6665554' }), 'not_sent');
+  assert.equal(orderNumberPushState('111-2223334-5556667', { status: 'reserved', bfmrOrderId: '999-8887776-6665554' }), 'different_order_number');
   assert.equal(orderNumberPushState(null, { status: 'reserved', bfmrOrderId: null }), 'no_order_number');
   assert.equal(orderNumberPushState('111-2223334-5556667', { status: 'cancelled', bfmrOrderId: null }), 'dead');
 });
@@ -59,4 +70,145 @@ test('reservationConfirmed needs BFMR capacity to drop by the reserved qty', () 
   assert.equal(reservationConfirmed(before, { max_can_reserve: 0, remaining_reservations: 7 }, 3), true);
   assert.equal(reservationConfirmed(before, { max_can_reserve: 3, remaining_reservations: 10 }, 3), false);
   assert.equal(reservationConfirmed(before, null, 3), false);
+});
+
+// ---- Fix round 1 ----
+
+const GH = (id: number, lineKey: string, reserveId: string | null = lineKey.split('|')[0]) =>
+  ({ id, lineKey, reserveId, status: 'reserved', purchaseId: null, shipmentId: null });
+
+test('A1: a ghost row still in the active-reservation list is NOT marked not_reserved', () => {
+  const plan = planGhostResolution([GH(1, 'R9001||'), GH(2, 'R9002||')], new Map(), new Set(['R9001']));
+  assert.deepEqual(plan.notReserved, [2]);
+  assert.deepEqual(plan.terminal, []);
+});
+
+test('A1: a ghost BFMR reports cancelled / set_aside gets that status, not not_reserved', () => {
+  const terminal = new Map([['R9001', 'cancelled'], ['R9002', 'set_aside']]);
+  const plan = planGhostResolution([GH(1, 'R9001||'), GH(2, 'R9002||'), GH(3, 'R9003||')], terminal, new Set());
+  assert.deepEqual(plan.terminal, [{ id: 1, status: 'cancelled' }, { id: 2, status: 'set_aside' }]);
+  assert.deepEqual(plan.notReserved, [3]);
+});
+
+test('A1: active list unavailable marks nothing; rows without a reserve id are left alone', () => {
+  assert.deepEqual(planGhostResolution([GH(1, 'R9001||')], new Map(), null), { terminal: [], notReserved: [] });
+  assert.deepEqual(planGhostResolution([GH(1, '', null)], new Map(), new Set()), { terminal: [], notReserved: [] });
+  assert.deepEqual([...activeReserveIds([{ reserve_id: 'R9001' }, { reserve_id: 5 }, null, {}])].sort(), ['5', 'R9001']);
+});
+
+test('A1: the fullPull gate - only open/all pulls may judge a row missing', () => {
+  assert.equal(isFullPullScope('open'), true);
+  assert.equal(isFullPullScope('all'), true);
+  assert.equal(isFullPullScope('pending'), false);
+});
+
+test('A2: an unconfirmed reserve deactivates the watcher with a check-BFMR reason', () => {
+  const u = watcherNotReservedUpdate({ unconfirmed: true });
+  assert.equal(u.active, false);
+  assert.match(u.lastResult, /check BFMR/);
+  const none = watcherNotReservedUpdate({});
+  assert.equal('active' in none, false);
+  assert.match(none.lastResult, /No slots/);
+});
+
+test('A2: confirm loop - confirmed on a later look, unconfirmed when never dropped, unknown when never read', async () => {
+  const sleeps: number[] = [];
+  const sleep = async (ms: number) => { sleeps.push(ms); };
+  const before = { max_can_reserve: 3 };
+  let n = 0;
+  const lagging = await confirmReservation({ before, qty: 2, sleep, readItem: async () => (++n < 3 ? { max_can_reserve: 3 } : { max_can_reserve: 1 }) });
+  assert.equal(lagging, 'confirmed');
+  assert.equal(n, 3);
+  assert.deepEqual(sleeps, [1500, 1500, 1500]);
+  let m = 0;
+  const never = await confirmReservation({ before, qty: 2, sleep, readItem: async () => { m++; return { max_can_reserve: 3 }; } });
+  assert.equal(never, 'unconfirmed');
+  assert.equal(m, 3);
+  assert.equal(await confirmReservation({ before, qty: 2, sleep, readItem: async () => null }), 'unknown');
+  assert.equal(await confirmReservation({ before, qty: 2, sleep, readItem: async () => { throw new Error('x'); } }), 'unknown');
+});
+
+test('A3: remaining_reservations (deal-wide, moved by other users) is not evidence', () => {
+  const before = { max_can_reserve: 3, remaining_reservations: 10 };
+  assert.equal(reservationConfirmed(before, { max_can_reserve: 3, remaining_reservations: 5 }, 3), false);
+});
+
+test('A3: max_can_reserve clause - confirmed only when it dropped by the qty asked', () => {
+  const before = { max_can_reserve: 3 };
+  assert.equal(reservationVerdict(before, { max_can_reserve: 0 }, 3), 'confirmed');
+  assert.equal(reservationVerdict(before, { max_can_reserve: 1 }, 3), 'unconfirmed');
+  assert.equal(reservationVerdict({}, { max_can_reserve: 1 }, 1), 'unconfirmed');
+});
+
+test('A3: partial drop - a drop of at least qty (>= 1) is kept as confirmed', () => {
+  assert.equal(reservationVerdict({ max_can_reserve: 3 }, { max_can_reserve: 2 }, 1), 'confirmed');
+  assert.equal(reservationVerdict({ max_can_reserve: 3 }, { max_can_reserve: 1 }, 1), 'confirmed');
+  assert.equal(reservationVerdict({ max_can_reserve: 3 }, { max_can_reserve: 2 }, 2), 'unconfirmed');
+});
+
+test('A3: the active-reservation list growing confirms a reserve', () => {
+  assert.equal(activeListGrew([{ reserve_id: 'R9001' }], [{ reserve_id: 'R9001' }, { reserve_id: 'R9002' }]), true);
+  assert.equal(activeListGrew([{ reserve_id: 'R9001' }], [{ reserve_id: 'R9001' }]), false);
+});
+
+test('B4: numeric strings count; an absent item is unknown, not an unconfirmed failure', () => {
+  assert.equal(reservationVerdict({ max_can_reserve: '3' }, { max_can_reserve: '1' }, 2), 'confirmed');
+  assert.equal(reservationVerdict({ max_can_reserve: 3 }, null, 2), 'unknown');
+  assert.equal(reservationVerdict({ max_can_reserve: 'x' }, { max_can_reserve: 0 }, 1), 'unconfirmed');
+});
+
+test('B3: an unconfirmed reserve reads "not confirmed", never "try again"', () => {
+  const v = reserveResultView({ reserved: false, available: true, unconfirmed: true });
+  assert.equal(v.kind, 'unconfirmed');
+  assert.match(v.message, /has not confirmed it — sync or check BFMR before retrying/);
+  assert.equal(reserveResultView({ reserved: false, available: true }).kind, 'failed');
+  assert.equal(reserveResultView({ reserved: true, available: true }).kind, 'reserved');
+  assert.equal(reserveResultView({ reserved: false, available: false }).kind, 'none');
+});
+
+const ON = '111-2223334-5556667';
+
+test('B1: Retry only for reserved/purchased with an empty bfmrOrderId; paid etc. are not pushable', () => {
+  assert.equal(orderNumberPushState(ON, { status: 'reserved', bfmrOrderId: null }), 'not_sent');
+  assert.equal(orderNumberPushState(ON, { status: 'purchased', bfmrOrderId: '' }), 'not_sent');
+  for (const s of ['paid', 'shipped', 'processed', 'pkg received']) {
+    assert.equal(orderNumberPushState(ON, { status: s, bfmrOrderId: null }), 'not_pushable', s);
+  }
+});
+
+test('B1: a different 7+ digit order number on BFMR is its own state with a label', () => {
+  assert.equal(orderNumberPushState(ON, { status: 'paid', bfmrOrderId: '999-8887776-6665554' }), 'different_order_number');
+  assert.equal(orderNumberPushState(ON, { status: 'purchased', bfmrOrderId: '999-8887776-6665554' }), 'different_order_number');
+  assert.equal(ORDER_NUMBER_STATE_LABEL.different_order_number, 'BFMR has a different order number');
+});
+
+test('B2: sent when ANY reservation linked to the same order carries the number', () => {
+  const bare = { status: 'reserved', bfmrOrderId: null };
+  const pushed = { status: 'purchased', bfmrOrderId: ON };
+  assert.equal(orderNumberPushState(ON, bare, [pushed]), 'sent');
+  assert.equal(orderNumberPushState(ON, bare, [{ status: 'purchased', bfmrOrderId: null }]), 'not_sent');
+});
+
+test('A6: not_reserved is dead for the push state', () => {
+  assert.equal(orderNumberPushState(ON, { status: 'not_reserved', bfmrOrderId: null }), 'dead');
+  assert.equal(isDeadReservationStatus('not_reserved'), true);
+});
+
+test('B5: set_aside is dead; returned is not labelled Cancelled; each status has its own message', () => {
+  assert.equal(isDeadReservationStatus('set_aside'), true);
+  assert.equal(deadReservationLabel('returned'), 'Returned on BFMR');
+  assert.equal(deadReservationLabel('set_aside'), 'Set aside on BFMR');
+  assert.equal(deadReservationLabel('cancelled'), 'Cancelled on BFMR');
+  assert.equal(deadReservationLabel('paid'), null);
+  assert.doesNotMatch(reservationSubmitBlock('returned') ?? '', /Cancelled/);
+  assert.match(reservationSubmitBlock('set_aside') ?? '', /Set aside/);
+});
+
+test('submit 409: every terminal status and not_reserved is refused before any BFMR call', () => {
+  for (const s of ['cancelled', 'closed', 'returned', 'return', 'set_aside', 'not_reserved']) {
+    assert.ok(reservationSubmitBlock(s), s);
+    const gate = submitTrackingGate({ bfmrOrderId: ON, myTrackerId: 1, reserveId: 'R9001', purchaseId: 'P9001', status: s }, true, { overAllocated: false });
+    assert.equal(gate.canSubmit, false, s);
+  }
+  assert.equal(reservationSubmitBlock('paid'), null);
 });

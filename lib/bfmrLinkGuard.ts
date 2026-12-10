@@ -150,14 +150,16 @@ export function supersededReservedLinks(
   orderNumber: string | null,
   links: readonly PushedFamilyLink[],
 ): Array<{ linkId: number; newQuantity: number }> {
+  // itemId is the identity; the same item can sit under a different dealId (a re-listed
+  // deal), so dealId is not required. The tracking check in the loop below is what keeps
+  // a deliberately tracked link safe.
   const sameItem = (a: PushedFamilyLink, b: PushedFamilyLink) =>
-    !!a.reservation.dealId && !!a.reservation.itemId &&
-    a.reservation.dealId === b.reservation.dealId && a.reservation.itemId === b.reservation.itemId;
+    !!a.reservation.itemId && a.reservation.itemId === b.reservation.itemId;
   const pushedRows = links
     .filter(l => orderNumbersAgree(l.reservation.bfmrOrderId, orderNumber))
     .sort((a, b) => a.id - b.id);
   const reserved = links
-    .filter(l => l.reservation.status === 'reserved' && !(l.reservation.bfmrOrderId ?? '').trim()
+    .filter(l => (l.reservation.status === 'reserved' || l.reservation.status === 'not_reserved') && !(l.reservation.bfmrOrderId ?? '').trim()
       && normTracking(l.reservation.trackingNumber) === '')
     .sort((a, b) => a.id - b.id);
   const left = new Map(reserved.map(l => [l.id, l.quantity]));

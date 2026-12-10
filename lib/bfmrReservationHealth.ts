@@ -9,18 +9,37 @@
 /** Local status for a row BFMR no longer returns although we never saw it purchased. */
 export const NOT_RESERVED_STATUS = 'not_reserved';
 
-const DEAD = new Set(['cancelled', 'canceled', 'closed', 'returned', 'return']);
+import { BFMR_TERMINAL_STATUSES } from './bfmr.ts';
 
-/** Cancelled / closed / returned on BFMR: nothing more can be done with the row. */
+const norm = (status: string | null | undefined) => String(status ?? '').trim().toLowerCase();
+
+/** Cancelled / closed / returned / set aside on BFMR (or not reserved): nothing more can be done with the row. */
 export function isDeadReservationStatus(status: string | null | undefined): boolean {
-  return DEAD.has(String(status ?? '').trim().toLowerCase());
+  const s = norm(status);
+  return s === 'canceled' || s === NOT_RESERVED_STATUS || BFMR_TERMINAL_STATUSES.has(s);
+}
+
+const DEAD_LABEL: Record<string, string> = {
+  cancelled: 'Cancelled on BFMR',
+  canceled: 'Cancelled on BFMR',
+  closed: 'Closed on BFMR',
+  returned: 'Returned on BFMR',
+  return: 'Returned on BFMR',
+  set_aside: 'Set aside on BFMR',
+  [NOT_RESERVED_STATUS]: 'Not reserved on BFMR',
+};
+
+/** Human label for a dead status; null when the status is not dead. */
+export function deadReservationLabel(status: string | null | undefined): string | null {
+  return isDeadReservationStatus(status) ? (DEAD_LABEL[norm(status)] ?? 'Cancelled on BFMR') : null;
 }
 
 /** Why tracking must not be submitted for a reservation in this status; null when it may. */
 export function reservationSubmitBlock(status: string | null | undefined): string | null {
-  const s = String(status ?? '').trim().toLowerCase();
+  const s = norm(status);
   if (s === NOT_RESERVED_STATUS) return 'BFMR does not hold this reservation (not reserved) — reserve it again on BFMR first';
-  if (isDeadReservationStatus(s)) return `Cancelled on BFMR (${s}) — there is nothing to submit tracking to`;
+  const label = deadReservationLabel(s);
+  if (label) return `${label} (${s}) — there is nothing to submit tracking to`;
   return null;
 }
 
@@ -46,35 +65,165 @@ export function ghostReservedRowIds(rows: readonly GhostCandidate[], seenLineKey
     .map(r => r.id);
 }
 
-export type OrderNumberPushState = 'sent' | 'not_sent' | 'no_order_number' | 'dead';
+export interface GhostRow extends GhostCandidate { reserveId: string | null }
+
+const TERMINAL_REPORTED = new Set(['cancelled', 'canceled', 'set_aside']);
+
+/** reserve_id of each entry of BFMR's active-reservation list. */
+export function activeReserveIds(list: readonly unknown[]): Set<string> {
+  const out = new Set<string>();
+  for (const e of list) {
+    const id = e && typeof e === 'object' ? (e as Record<string, unknown>).reserve_id : null;
+    if (id !== null && id !== undefined && String(id) !== '') out.add(String(id));
+  }
+  return out;
+}
+
+/**
+ * Decide what a ghost row (local 'reserved', absent from the pull) becomes.
+ * - BFMR reports it cancelled / set_aside (terminalByReserveId): that status.
+ * - Still in BFMR's active-reservation list: untouched (the pull just missed it).
+ * - Active list unavailable (null): untouched; absence proves nothing.
+ * - Otherwise: not_reserved.
+ * Rows with no reserve id cannot be checked and are left alone.
+ */
+export function planGhostResolution(
+  ghosts: readonly GhostRow[],
+  terminalByReserveId: ReadonlyMap<string, string>,
+  active: ReadonlySet<string> | null,
+): { terminal: { id: number; status: string }[]; notReserved: number[] } {
+  const terminal: { id: number; status: string }[] = [];
+  const notReserved: number[] = [];
+  for (const g of ghosts) {
+    const rid = g.reserveId ?? (g.lineKey ? g.lineKey.split('|')[0] : '');
+    if (!rid) continue;
+    const t = terminalByReserveId.get(rid);
+    if (t && TERMINAL_REPORTED.has(t)) { terminal.push({ id: g.id, status: t === 'canceled' ? 'cancelled' : t }); continue; }
+    if (active === null || active.has(rid)) continue;
+    notReserved.push(g.id);
+  }
+  return { terminal, notReserved };
+}
+
+export type OrderNumberPushState = 'sent' | 'not_sent' | 'no_order_number' | 'dead' | 'different_order_number' | 'not_pushable';
 
 const digits = (s: string | null | undefined) => (s ?? '').replace(/\D/g, '');
 
-/** Does BFMR's row carry the order number of the order it is linked to? */
+/** Digit-normalised, 7-digit-floor agreement of two order numbers. */
+function numbersAgree(a: string, b: string): boolean {
+  const shorter = a.length <= b.length ? a : b;
+  return shorter.length >= 7 && (a.includes(b) || b.includes(a));
+}
+
+export const ORDER_NUMBER_STATE_LABEL: Record<OrderNumberPushState, string> = {
+  sent: 'Order number on BFMR',
+  not_sent: 'Order number not sent to BFMR',
+  no_order_number: 'Order has no order number',
+  dead: 'Not active on BFMR',
+  different_order_number: 'BFMR has a different order number',
+  not_pushable: 'Past the purchase step',
+};
+
+type PushRes = { status: string | null | undefined; bfmrOrderId: string | null | undefined };
+
+/**
+ * Does BFMR's row carry the order number of the order it is linked to?
+ * `reservation` is the linked row; `siblings` are every other reservation linked to
+ * the same order: a partial push opens a NEW purchased row and the reserved row's
+ * own number is cleared by the next sync, so any sibling carrying the number means sent.
+ */
 export function orderNumberPushState(
   orderNumber: string | null | undefined,
-  reservation: { status: string | null | undefined; bfmrOrderId: string | null | undefined },
+  reservation: PushRes,
+  siblings: readonly PushRes[] = [],
 ): OrderNumberPushState {
   if (isDeadReservationStatus(reservation.status)) return 'dead';
   const o = digits(orderNumber);
   if (o === '') return 'no_order_number';
+  const carries = (r: PushRes) => { const d = digits(r.bfmrOrderId); return d !== '' && numbersAgree(o, d); };
+  if (carries(reservation) || siblings.some(carries)) return 'sent';
   const r = digits(reservation.bfmrOrderId);
-  if (r === '') return 'not_sent';
-  const shorter = o.length <= r.length ? o : r;
-  const agree = shorter.length >= 7 && (o.includes(r) || r.includes(o));
-  return agree ? 'sent' : 'not_sent';
+  if (r !== '') return o.length >= 7 && r.length >= 7 ? 'different_order_number' : 'not_pushable';
+  // Retry is a push of the order number onto a row still at the reserve/purchase step.
+  const st = norm(reservation.status);
+  return st === 'reserved' || st === 'purchased' ? 'not_sent' : 'not_pushable';
 }
 
-export interface ItemCapacity { max_can_reserve?: number; remaining_reservations?: number }
+export interface ItemCapacity { max_can_reserve?: number | string | null; remaining_reservations?: number | string | null }
+
+const num = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+export type ReserveVerdict = 'confirmed' | 'unconfirmed' | 'unknown';
 
 /**
  * BFMR answers the reserve POST with a 2xx even when it created nothing. Count the
- * reservation as made only when the item's capacity (what this account can still
- * reserve, or what is left) dropped by at least the quantity asked for.
+ * reservation as made only when what THIS account can still reserve (max_can_reserve)
+ * dropped by at least the quantity asked for. remaining_reservations is deal-wide
+ * (other users' reservations move it) so it is not evidence. An item missing from the
+ * read-back is 'unknown', not a failure: the caller checks the active reservations.
  */
+export function reservationVerdict(before: ItemCapacity, after: ItemCapacity | null, qty: number): ReserveVerdict {
+  if (!after) return 'unknown';
+  const a = num(before.max_can_reserve);
+  const b = num(after.max_can_reserve);
+  return a !== null && b !== null && a - b >= qty ? 'confirmed' : 'unconfirmed';
+}
+
 export function reservationConfirmed(before: ItemCapacity, after: ItemCapacity | null, qty: number): boolean {
-  if (!after) return false;
-  const dropped = (a: number | undefined, b: number | undefined) =>
-    typeof a === 'number' && typeof b === 'number' && a - b >= qty;
-  return dropped(before.max_can_reserve, after.max_can_reserve) || dropped(before.remaining_reservations, after.remaining_reservations);
+  return reservationVerdict(before, after, qty) === 'confirmed';
+}
+
+/**
+ * Read the item back up to `attempts` times. confirmed as soon as one read shows the
+ * drop; unconfirmed when the item was read but never dropped; unknown when it never
+ * came back at all.
+ */
+export async function confirmReservation(opts: {
+  before: ItemCapacity;
+  qty: number;
+  readItem: () => Promise<ItemCapacity | null>;
+  attempts?: number;
+  delayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}): Promise<ReserveVerdict> {
+  const attempts = opts.attempts ?? 3;
+  const delayMs = opts.delayMs ?? 1500;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
+  let seen = false;
+  for (let i = 0; i < attempts; i++) {
+    await sleep(delayMs);
+    const after = await opts.readItem().catch(() => null);
+    const v = reservationVerdict(opts.before, after, opts.qty);
+    if (v === 'confirmed') return 'confirmed';
+    if (v === 'unconfirmed') seen = true;
+  }
+  return seen ? 'unconfirmed' : 'unknown';
+}
+
+/** Did BFMR's active-reservation list gain an entry since `before`? */
+export function activeListGrew(before: readonly unknown[], after: readonly unknown[]): boolean {
+  const b = activeReserveIds(before);
+  const a = activeReserveIds(after);
+  if (a.size === 0 && b.size === 0) return after.length > before.length;
+  for (const id of a) if (!b.has(id)) return true;
+  return false;
+}
+
+/** What the watcher stores after a reserve attempt that did not return reserved. */
+export function watcherNotReservedUpdate(result: { unconfirmed?: boolean }): { active?: false; lastResult: string } {
+  return result.unconfirmed
+    ? { active: false, lastResult: 'Reserve sent but BFMR did not confirm it — check BFMR before re-enabling' }
+    : { lastResult: 'No slots available' };
+}
+
+/** Reserve button outcome for the deals page. */
+export function reserveResultView(data: { reserved?: boolean; available?: boolean; unconfirmed?: boolean }): { kind: 'reserved' | 'unconfirmed' | 'failed' | 'none'; message: string } {
+  if (data.reserved) return { kind: 'reserved', message: 'Reserved!' };
+  if (data.unconfirmed) return { kind: 'unconfirmed', message: 'Sent but BFMR has not confirmed it — sync or check BFMR before retrying' };
+  if (data.available) return { kind: 'failed', message: 'Slots available but reservation failed — try again' };
+  return { kind: 'none', message: 'No slots available' };
 }

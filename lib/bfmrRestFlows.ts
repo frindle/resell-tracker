@@ -129,6 +129,29 @@ export async function submitReservationRest(
   return { valid };
 }
 
+/** Is a tracker row carrying this order number on BFMR? (REST twin of vanishedLookupFilter.) */
+export async function orderNumberOnBfmr(fetchImpl: FetchLike, creds: RestCreds, orderNumber: string): Promise<boolean> {
+  const o = orderNumber.trim();
+  if (!o) return false;
+  try {
+    const params = new URLSearchParams();
+    params.append('orders[]', o);
+    params.set('quick_filter', 'all');
+    params.set('page_size', '200');
+    const res = await fetchImpl('https://api.bfmr.com/api/v2/my-tracker?' + params.toString(), {
+      method: 'GET',
+      headers: { 'API-KEY': creds.apiKey, 'API-SECRET': creds.apiSecret },
+    });
+    if (!res.ok) return false;
+    const body = await res.json();
+    const rows: Record<string, unknown>[] = Array.isArray(body?.my_tracker) ? body.my_tracker : [];
+    const d = (v: unknown) => String(v ?? '').replace(/\D/g, '');
+    return rows.some((r) => String(r.order_id ?? '').trim() === o || (d(o) !== '' && d(r.order_id) === d(o)));
+  } catch {
+    return false;
+  }
+}
+
 /* ── U6: order-number push on link ───────────────────────────────────── */
 
 /**
@@ -169,10 +192,14 @@ export async function pushOrderNumberRest(
   if (invalid.length > 0) {
     throw new Error('BFMR rejected: ' + JSON.stringify(invalid).slice(0, 300));
   }
-  // A 200 with neither a valid nor an invalid item means BFMR wrote nothing. Recording the
-  // order number locally then would show it as sent while BFMR's row stays empty.
+  // A 200 with neither a valid nor an invalid item proves nothing either way (BFMR has
+  // answered like that for a write it did make). Look the order up on BFMR before deciding:
+  // found there = written; not found, or the lookup failed = not confirmed, and the order
+  // number is NOT recorded locally.
   if (valid.length === 0) {
-    throw new Error('BFMR did not confirm the order number (no valid item in its reply) — it was NOT recorded; retry');
+    if (!(await orderNumberOnBfmr(fetchImpl, creds, orderNumber))) {
+      throw new Error('BFMR did not confirm the order number (no valid item in its reply, and the order is not on BFMR) — it was NOT recorded; retry');
+    }
   }
   return { payload: row, split, bfmrQty: res.qty };
 }

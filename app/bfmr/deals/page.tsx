@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo, useRef } from 'react';
 import { useHideCashback } from '@/lib/useHideCashback';
 import CommitNumberInput from '@/components/CommitNumberInput';
 import { goHref } from '@/lib/portalPicker';
+import { reserveResultView } from '@/lib/bfmrReservationHealth';
 import { CrossGroupBadge, DismissedToggle, SkippedNote, useCrossGroup } from '@/components/CrossGroupBadge';
 
 type Deal = {
@@ -182,6 +183,9 @@ function DirectLinkButton({ linkUrl, vendorName, inStock, portalRates, dealValue
   );
 }
 
+// Module-level so it outlives the panel; cleared by a page reload (the next sync).
+const UNCONFIRMED_ITEMS = new Set<number>();
+
 function WatchPanel({ deal, onWatching, portalRates, items, loadingItems, itemsError }: {
   deal: Deal;
   onWatching: () => void;
@@ -195,7 +199,9 @@ function WatchPanel({ deal, onWatching, portalRates, items, loadingItems, itemsE
   const [adding, setAdding] = useState(false);
   const [reserving, setReserving] = useState(false);
   const [addError, setAddError] = useState('');
-  const [reserveResult, setReserveResult] = useState<{ reserved: boolean; available: boolean; message?: string } | null>(null);
+  const [reserveResult, setReserveResult] = useState<ReturnType<typeof reserveResultView> | null>(null);
+  // Items whose reserve was sent but never confirmed: no second reserve until the next sync/reload.
+  const [unconfirmedItems, setUnconfirmedItems] = useState<Set<number>>(() => new Set(UNCONFIRMED_ITEMS));
 
   useEffect(() => {
     if (items?.length === 1) setSelectedItemId(items[0].item_id);
@@ -231,8 +237,12 @@ function WatchPanel({ deal, onWatching, portalRates, items, loadingItems, itemsE
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dealSlug: deal.slug, itemId: selectedItemId, qty }),
       });
-      const data = await res.json() as { reserved: boolean; available: boolean; qtyReserved?: number };
-      setReserveResult({ reserved: data.reserved, available: data.available });
+      const data = await res.json() as { reserved: boolean; available: boolean; qtyReserved?: number; unconfirmed?: boolean };
+      setReserveResult(reserveResultView(data));
+      if (data.unconfirmed) {
+        UNCONFIRMED_ITEMS.add(selectedItemId);
+        setUnconfirmedItems(new Set(UNCONFIRMED_ITEMS));
+      }
       if (data.reserved) onWatching();
     } catch (e) {
       setAddError(String(e));
@@ -248,8 +258,8 @@ function WatchPanel({ deal, onWatching, portalRates, items, loadingItems, itemsE
   return (
     <div className="space-y-3 py-2">
       {reserveResult && (
-        <div className={`text-xs px-3 py-2 rounded ${reserveResult.reserved ? 'bg-green-900/30 text-green-300 border border-green-800' : reserveResult.available ? 'bg-yellow-900/30 text-yellow-300 border border-yellow-800' : 'bg-gray-800 text-gray-400'}`}>
-          {reserveResult.reserved ? 'Reserved!' : reserveResult.available ? 'Slots available but reservation failed — try again' : 'No slots available'}
+        <div className={`text-xs px-3 py-2 rounded ${reserveResult.kind === 'reserved' ? 'bg-green-900/30 text-green-300 border border-green-800' : reserveResult.kind === 'unconfirmed' || reserveResult.kind === 'failed' ? 'bg-yellow-900/30 text-yellow-300 border border-yellow-800' : 'bg-gray-800 text-gray-400'}`}>
+          {reserveResult.message}
         </div>
       )}
       <div className="space-y-1.5">
@@ -289,14 +299,14 @@ function WatchPanel({ deal, onWatching, portalRates, items, loadingItems, itemsE
         />
         <button
           onClick={reserveNow}
-          disabled={!selectedItemId || reserving || adding}
+          disabled={!selectedItemId || reserving || adding || unconfirmedItems.has(selectedItemId)}
           className="text-xs bg-green-700 hover:bg-green-600 disabled:opacity-40 text-white px-3 py-1 rounded transition-colors"
         >
           {reserving ? 'Reserving…' : 'Reserve Now'}
         </button>
         <button
           onClick={addWatcher}
-          disabled={!selectedItemId || adding || reserving}
+          disabled={!selectedItemId || adding || reserving || unconfirmedItems.has(selectedItemId)}
           className="text-xs bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white px-3 py-1 rounded transition-colors"
         >
           {adding ? 'Adding…' : 'Watch'}

@@ -4,6 +4,7 @@ import { sendPushover } from './pushover';
 import { recordGroupAction } from './groupActionLog';
 import { groupActionOutcome } from './groupActionLabels';
 import { gated } from './primaryFlag.ts';
+import { watcherNotReservedUpdate } from './bfmrReservationHealth.ts';
 
 const POLL_MS = 2 * 60 * 1000; // 2 minutes
 
@@ -75,9 +76,9 @@ async function runCycleOnce() {
       } else {
         await prisma.bfmrWatcher.update({
           where: { id: w.id },
-          // Unconfirmed keeps the watcher ACTIVE: the next cycle looks again instead of
-          // claiming a reservation BFMR never created.
-          data: { lastChecked: new Date(), lastResult: result.unconfirmed ? 'Reserve sent but BFMR did not confirm it — retrying' : 'No slots available' },
+          // Unconfirmed DEACTIVATES the watcher: the POST may have created the reservation,
+          // and a retry without a confirmed read-back would reserve twice.
+          data: { lastChecked: new Date(), ...watcherNotReservedUpdate(result) },
         });
       }
     } catch (e) {
