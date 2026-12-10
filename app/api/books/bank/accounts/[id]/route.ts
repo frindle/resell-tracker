@@ -2,19 +2,15 @@ import { NextRequest } from 'next/server';
 import { withBooks } from '@/lib/books/api';
 import { prisma } from '@/lib/db';
 import { hideRefusal } from '@/lib/books/bank/hide';
-import { setAccountClosed, writeOffClosedBalance, HttpError } from '@/lib/books/bank/service';
+import { setAccountClosed, updateAccountAndBusiness, businessRefusal, writeOffClosedBalance, HttpError } from '@/lib/books/bank/service';
 
-/** Body: any of { creditCardId, ledgerAccountId, last4, name, hidden, closedOn } (null clears a link; closedOn is a YYYY-MM-DD day, or null to reopen; a day before the last posted row is refused). writeOff:true settles what a closed account still holds. hidden:true is refused (409) while the account is in the books. */
+/** Body: any of { creditCardId, ledgerAccountId, business (resell | darkbloom | shared; needs a mapped asset ledger account; refused on a card or loan), last4, name, hidden, closedOn } (null clears a link; closedOn is a YYYY-MM-DD day, or null to reopen; a day before the last posted row is refused). writeOff:true settles what a closed account still holds. hidden:true is refused (409) while the account is in the books. */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   return withBooks(async userId => {
     const { id } = await params;
     const a = await prisma.bankAccount.findFirst({ where: { id: Number(id), userId } });
     if (!a) return Response.json({ error: 'not found' }, { status: 404 });
     const body = await req.json().catch(() => ({}));
-    try {
-      if ('closedOn' in body) await setAccountClosed(userId, a.id, body.closedOn == null ? null : String(body.closedOn));
-      if (body.writeOff === true) return Response.json(await writeOffClosedBalance(userId, a.id));
-    } catch (e) { if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status }); throw e; }
     const data: { creditCardId?: number | null; ledgerAccountId?: number | null; last4?: string | null; name?: string; hidden?: boolean } = {};
     if ('creditCardId' in body) {
       if (body.creditCardId != null && !(await prisma.creditCard.findFirst({ where: { id: Number(body.creditCardId), userId } }))) return Response.json({ error: 'unknown card' }, { status: 400 });
@@ -37,7 +33,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const after = { creditCardId: data.creditCardId !== undefined ? data.creditCardId : a.creditCardId, ledgerAccountId: data.ledgerAccountId !== undefined ? data.ledgerAccountId : a.ledgerAccountId, hidden: data.hidden ?? a.hidden };
     const refusal = hideRefusal(after);
     if (refusal) return Response.json({ error: refusal }, { status: 409 });
-    await prisma.bankAccount.update({ where: { id: a.id }, data });
+    // The business and the mapping it lands on are checked before anything is written; the field writes and the business go in one transaction.
+    const business = 'business' in body ? String(body.business) : undefined;
+    if (business !== undefined) {
+      const r = await businessRefusal(userId, after.ledgerAccountId, business);
+      if (r) return Response.json({ error: r.message }, { status: r.status });
+    }
+    try {
+      if ('closedOn' in body) await setAccountClosed(userId, a.id, body.closedOn == null ? null : String(body.closedOn));
+      if (body.writeOff === true) return Response.json(await writeOffClosedBalance(userId, a.id));
+      await updateAccountAndBusiness(userId, a.id, data, business);
+    } catch (e) { if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status }); throw e; }
     return Response.json({ ok: true });
   });
 }
