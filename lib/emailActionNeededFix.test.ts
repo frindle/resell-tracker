@@ -315,3 +315,30 @@ test('R3-6 (A5): each ask is recorded as soon as its push is sent, so a failure 
   await sendActionNeededAlerts(asks, deps);
   assert.deepEqual(pushed, ['m:1', 'm:2'], 'never repeated');
 });
+
+// ---- Round 4
+test('R4: conditional cancel threats are held, real cancels still apply', async () => {
+  const held = [
+    'Please update your payment method by Friday or your order is cancelled.',
+    'Pick up your order by tomorrow or it is cancelled.',
+    'Your order is cancelled, if payment isn\'t received by Dec 6.',
+    'Your order is cancelled, if we don\'t receive payment by Dec 6.',
+    'Your order is cancelled,\nif we don\'t receive payment by Dec 6.',
+    'Your order is cancelled on Dec 6 unless you confirm.',
+    'Orders not picked up by Dec 6 are cancelled.',
+    'Unpaid orders are cancelled.',
+    'Complete checkout today or your order is cancelled.',
+  ];
+  for (const body of held) {
+    const { plan } = await run(AMZ, 'Your Amazon.com order', `Order #${ORDER}\n${body}\n`);
+    assert.equal(plan.cancels.length, 0, body);
+  }
+  const { email, plan } = await run(AMZ, 'Action needed on your order', `Order #${ORDER}\nUpdate your payment by Friday or your order is cancelled.\n`);
+  assert.equal(email.kind, 'action-needed');
+  assert.equal(plan.cancels.length, 0);
+  assert.equal(plan.held[0].reason, 'action-needed');
+  for (const body of ['Your order has been cancelled.', 'Your order was cancelled on Dec 6.', 'The item sold by Acme or one of its sellers has been cancelled.']) {
+    const r = await run(AMZ, 'Cancellation update', `Order #${ORDER}\n${body}\n`);
+    assert.equal(r.plan.cancels.length, 1, body);
+  }
+});

@@ -702,7 +702,7 @@ const SPAN_SRC = String.raw`(?:\d{1,3}|one|two|three|four|five|seven)\s+(?:hours
 const THREAT_BEFORE_RE = /\b(?:otherwise|unless|if|until)\b[^.?!]{0,40}$|\bor\b(?:\s+[\w'’]+){0,4}\s*$/i;
 // What makes "<...> or <cancel>" a threat: an answer or a deadline before the "or". A bare "by" is neither ("sold by Acme or one
 // of its sellers has been cancelled" is a report).
-const ASK_CUE_RE = new RegExp(String.raw`\b(?:reply|respond|answer|confirm|keep|let us know|hear from you)\b|${DEADLINE_DATE_SRC}|\bwithin\s+${SPAN_SRC}`, 'i');
+const ASK_CUE_RE = new RegExp(String.raw`\b(?:reply|respond|answer|confirm|keep|let us know|hear from you|complete|update|pay|pick up|submit|verify|provide|today|tonight|tomorrow)\b|(?<!\b(?:sold|shipped|fulfilled|delivered|sent|offered|provided|operated|issued) )\b(?:by|before|until)\b|${DEADLINE_DATE_SRC}|\bwithin\s+${SPAN_SRC}`, 'i');
 // Right after the cancel on the same line: "... canceled if we don't hear from you", "... cancelled, unless you reply by Dec 6".
 // A comma then "if" is not enough there ("... cancelled, if you have questions contact us").
 const THREAT_AFTER_LINE_RE = /^ ?(?:or|otherwise|unless|if|until)\b|^[\s,;:-]*(?:or|otherwise|unless|until)\b/i;
@@ -713,7 +713,9 @@ const NO_ANSWER_AFTER_RE = /^[\s,;:-]*(?:(?:if|when|or)\b[^.?!]{0,40}?(?:\b(?:no
 const DEADLINE_AFTER_RE = new RegExp(String.raw`^[\s,;:-]*(?:automatically\s+)?(?:after|by|before|no later than)\s+${WEEKDAY_SRC}${DATE_SRC}`, 'i');
 // Said in the present tense ("is/are cancelled"), a missing answer before or a time span after makes it the store's rule, not a
 // report: "Items not confirmed by Dec 6 are cancelled", "Unconfirmed items are automatically cancelled", "... cancelled in 2 days".
-const UNANSWERED_BEFORE_RE = /\bnot (?:yet )?(?:been )?(?:confirmed|kept|claimed|answered|accepted)\b|\bun(?:confirmed|claimed|answered)\b/i;
+const UNANSWERED_BEFORE_RE = /\bnot (?:yet )?(?:been )?(?:confirmed|kept|claimed|answered|accepted|picked up|paid|completed|collected)\b|\bun(?:confirmed|claimed|answered|paid|completed|collected)\b/i;
+// After a present-tense "is/are cancelled", any later condition or date in the sentence makes it a rule, not a report.
+const PRESENT_COND_AFTER_RE = /\b(?:if|unless|when|until|once)\b|^[\s,;:-]*on\s+\S/i;
 const SPAN_AFTER_RE = new RegExp(String.raw`^[\s,;:-]*(?:automatically\s+)?(?:after|in|within)\s+${SPAN_SRC}`, 'i');
 // How far back a conditional word still governs the match.
 const LOOKBACK = 60;
@@ -743,7 +745,7 @@ function unconditionalMatch(text: string, re: RegExp): boolean {
     const afterLine = norm.slice(end, end + after.length).split('\n')[0];
     if (THREAT_AFTER_LINE_RE.test(afterLine) || NO_ANSWER_AFTER_RE.test(after) || DEADLINE_AFTER_RE.test(after)) continue;
     const present = /\b(?:is|are)\b/i.test(m[0]) || /^items?\b/i.test(m[0]);
-    if (present && (/\bautomatically\b/i.test(m[0]) || /^\s*automatically\b/i.test(after) || UNANSWERED_BEFORE_RE.test(before) || SPAN_AFTER_RE.test(after))) continue;
+    if (present && (/\bautomatically\b/i.test(m[0]) || /^\s*automatically\b/i.test(after) || PRESENT_COND_AFTER_RE.test(sentence.slice(m.index + m[0].length)) || UNANSWERED_BEFORE_RE.test(before) || SPAN_AFTER_RE.test(after))) continue;
     const t = THREAT_BEFORE_RE.exec(before);
     if (t && (!/^or\b/i.test(t[0]) || ASK_CUE_RE.test(before.slice(0, t.index)))) continue;
     return true;
