@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { centsPerPoint, type PeriodKey } from '@/lib/analytics';
 import { mergeBloomMonthly, type BloomPart } from '@/lib/analyticsBloom';
-import { OWED_COLUMNS, type OwedByGroup, type OwedCell, type OwedColumn } from '@/lib/owedByGroup';
+import { OWED_COLUMNS, type OwedCell, type OwedColumn } from '@/lib/owedByGroup';
+import type { OwedResponse } from '@/lib/owedByGroupDb';
 
 const PERIOD_LABELS: Record<PeriodKey, string> = {
   current_month:   'This Month',
@@ -88,7 +89,7 @@ function OwedCellView({ cell, bold }: { cell: OwedCell; bold?: boolean }) {
 }
 
 // What each buying group still owes, over every open order (not the period buttons). Same status logic as the Orders badges.
-function OwedPanel({ owed }: { owed: OwedByGroup | null | 'failed' }) {
+function OwedPanel({ owed }: { owed: OwedResponse | null | 'failed' }) {
   if (owed === 'failed') return <p className="text-xs text-amber-400">Owed by group could not be loaded.</p>;
   if (!owed) return <p className="text-xs text-gray-500">Loading owed by group…</p>;
   if (!owed.rows.length && !owed.short.count) return null;
@@ -98,6 +99,7 @@ function OwedPanel({ owed }: { owed: OwedByGroup | null | 'failed' }) {
         <p className="text-gray-300 text-sm font-medium">Owed by group <span className="text-gray-500 text-xs font-normal">all open orders, not the period</span></p>
         <Link href="/orders?status=pending,overdue,partial" className="text-xs text-blue-400 hover:underline">Open orders</Link>
       </div>
+      {owed.deliveryUnread && <p className="px-4 py-2 text-xs text-amber-400">Delivery status could not be read just now, so pending orders are all shown under In transit.</p>}
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="text-gray-400 text-xs uppercase">
@@ -206,28 +208,38 @@ export default function AnalyticsPage() {
   const [data, setData] = useState<{ periods: PeriodResult[]; monthly: MonthBucket[]; bloomPossible?: boolean; storedInvoiceCount?: number } | null>(null);
   const [bloom, setBloom] = useState<BloomPart | null>(null);
   const [bloomFailed, setBloomFailed] = useState(false);
-  const [owed, setOwed] = useState<OwedByGroup | null | 'failed'>(null);
+  const [owed, setOwed] = useState<OwedResponse | null | 'failed'>(null);
+  const [dataFailed, setDataFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [activePeriod, setActivePeriod] = useState<PeriodKey>('current_month');
 
-  useEffect(() => {
-    fetch('/api/analytics')
-      .then(r => r.json())
-      .then(setData)
-      .finally(() => setLoading(false));
-    fetch('/api/analytics/owed')
-      .then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
-      .then(setOwed)
-      .catch(() => setOwed('failed'));
+  // Any failed read (non-2xx, network error, proxy timeout) lands in bloomFailed; the retry button runs this again.
+  const loadBloom = useCallback(() => {
+    setBloomFailed(false);
     fetch('/api/analytics/bloom')
       .then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
       .then(setBloom)
       .catch(() => setBloomFailed(true));
   }, []);
 
+  useEffect(() => {
+    fetch('/api/analytics')
+      .then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
+      .then(setData)
+      .catch(() => setDataFailed(true))
+      .finally(() => setLoading(false));
+    fetch('/api/analytics/owed')
+      .then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
+      .then(setOwed)
+      .catch(() => setOwed('failed'));
+    loadBloom();
+  }, [loadBloom]);
+
   const active = data?.periods.find(p => p.period === activePeriod);
   const bloomLoading = !bloom && !bloomFailed;
-  const bloomState = bloom?.bloomStatus.state ?? (bloomFailed ? 'unavailable' : undefined);
+  // The Bloom request itself failed: no Bloom or Combined dollar figure is shown until a read succeeds (never a $0).
+  const bloomFetchFailed = !bloom && bloomFailed;
+  const bloomState = bloom?.bloomStatus.state;
   const bloomInvoiceCount = bloom ? bloom.bloomInvoiceCount : (data?.storedInvoiceCount ?? 0);
   const activeBloom = bloom?.periods.find(p => p.period === activePeriod)?.bloom;
   // Reselling rows joined with Bloom once it has answered (the same combined figure as always).
@@ -244,6 +256,8 @@ export default function AnalyticsPage() {
       </div>
 
       <OwedPanel owed={owed} />
+
+      {dataFailed && <p className="text-sm text-amber-400">Analytics could not be loaded. Reload the page to try again.</p>}
 
       {/* Period selector */}
       <div className="flex flex-wrap gap-2">
@@ -310,7 +324,7 @@ export default function AnalyticsPage() {
           </div>
 
           {/* Side hustles: reselling, Bloom Ledger (monthly invoices) and the combined total, with the per-source split */}
-          {(!!data?.bloomPossible || !!bloomInvoiceCount || (!!bloomState && bloomState !== 'off' && bloomState !== 'ok')) && (activeBloom || bloomLoading || bloomFailed) && (() => {
+          {(!!data?.bloomPossible || !!bloomInvoiceCount || (!bloomFetchFailed && !!bloomState && bloomState !== 'off' && bloomState !== 'ok')) && (activeBloom || bloomLoading || bloomFetchFailed) && (() => {
             const b = activeBloom?.current ?? { grossCents: 0, otherIncomeCents: 0, feesCents: 0, costsCents: 0, netCents: 0, months: 0, toDate: 0 };
             // A failed read is never shown as $0: dashes when there is nothing to show, "as of" when it is an older figure.
             const bloomDown = bloomState === 'unavailable' && !bloomInvoiceCount;
@@ -350,6 +364,8 @@ export default function AnalyticsPage() {
                         <td className="px-4 py-2 text-gray-300">{name}</td>
                         {name === 'Bloom Ledger' && bloomLoading ? (
                           <td colSpan={3} className="px-4 py-2 text-right text-gray-500">reading Bloom Ledger…</td>
+                        ) : name === 'Bloom Ledger' && bloomFetchFailed ? (
+                          <td colSpan={3} className="px-4 py-2 text-right text-amber-400">Bloom Ledger figures could not be loaded <button onClick={loadBloom} className="ml-2 text-blue-400 hover:underline">Retry</button></td>
                         ) : name === 'Bloom Ledger' && bloomDown ? (
                           <td colSpan={3} className="px-4 py-2 text-right text-gray-500">— not reachable</td>
                         ) : (<>
@@ -362,7 +378,7 @@ export default function AnalyticsPage() {
                     ))}
                     <tr className="bg-gray-900/60">
                       <td className="px-4 py-2 font-medium text-white">Combined</td>
-                      {bloomLoading ? <td colSpan={3} className="px-4 py-2 text-right text-gray-500">reading Bloom Ledger…</td> : (<>
+                      {bloomLoading ? <td colSpan={3} className="px-4 py-2 text-right text-gray-500">reading Bloom Ledger…</td> : bloomFetchFailed ? <td colSpan={3} className="px-4 py-2 text-right text-gray-500">— needs the Bloom Ledger figures</td> : (<>
                       <td className="px-4 py-2 text-right text-gray-300">{fmtExact(active.current.revenue + bRev)}</td>
                       <td className="px-4 py-2 text-right text-gray-300">{fmtExact(rows[0][2] + bCost)}</td>
                       <td className={`px-4 py-2 text-right font-semibold ${active.current.profit + bNet >= 0 ? 'text-green-400' : 'text-red-400'}`}>{fmtExact(active.current.profit + bNet)}</td>
@@ -470,6 +486,9 @@ export default function AnalyticsPage() {
       })()}
 
       {/* Monthly table: Interest column so each month's profit matches the home page */}
+      {monthly && monthly.length > 0 && !!bloomInvoiceCount && bloomFetchFailed && (
+        <p className="text-xs text-amber-400">Bloom Ledger figures could not be loaded, so the Bloom and Combined columns are left blank. <button onClick={loadBloom} className="ml-1 text-blue-400 hover:underline">Retry</button></p>
+      )}
       {monthly && monthly.length > 0 && (
         <div className="rounded-lg border border-gray-800 overflow-x-auto">
           <table className="w-full text-sm">
@@ -494,8 +513,8 @@ export default function AnalyticsPage() {
                   <td className="px-4 py-2 text-right text-gray-300">{fmtExact(m.cashback)}</td>
                   <td className="px-4 py-2 text-right text-gray-400">{m.interest ? fmtExact(m.interest) : '—'}</td>
                   <td className={`px-4 py-2 text-right font-medium ${m.profit >= 0 ? 'text-green-400' : 'text-red-400'}`}>{fmtExact(m.profit)}</td>
-                  {!!bloomInvoiceCount && <td className="px-4 py-2 text-right text-gray-300">{bloomLoading ? '…' : m.bloomNet ? fmtExact(m.bloomNet) : '—'}{m.bloomToDate && <span className="block text-[10px] text-gray-500">to date</span>}</td>}
-                  {!!bloomInvoiceCount && <td className="px-4 py-2 text-right font-medium text-white">{bloomLoading ? '…' : fmtExact(m.combined ?? m.profit)}</td>}
+                  {!!bloomInvoiceCount && <td className="px-4 py-2 text-right text-gray-300">{bloomLoading ? '…' : bloomFetchFailed ? '—' : m.bloomNet ? fmtExact(m.bloomNet) : '—'}{m.bloomToDate && <span className="block text-[10px] text-gray-500">to date</span>}</td>}
+                  {!!bloomInvoiceCount && <td className="px-4 py-2 text-right font-medium text-white">{bloomLoading ? '…' : bloomFetchFailed ? '—' : fmtExact(m.combined ?? m.profit)}</td>}
                 </tr>
               ))}
             </tbody>

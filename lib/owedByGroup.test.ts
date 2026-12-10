@@ -78,3 +78,64 @@ test('groups are separate rows, sorted by dollars, and the totals row equals the
   }
   assert.equal(r.totals.total.count, 4);
 });
+
+test('a zero expected payout or sale price is a missing amount, not $0', () => {
+  assert.equal(owedAmount({ salePrice: 100, bgExpectedPayout: 0, bgPaidAmount: null }), 100);
+  assert.equal(owedAmount({ salePrice: 100, bgExpectedPayout: -5, bgPaidAmount: 30 }), 70);
+  assert.equal(owedAmount({ salePrice: 0, bgExpectedPayout: null, bgPaidAmount: null }), null);
+  assert.equal(owedAmount({ salePrice: -1, bgExpectedPayout: 0, bgPaidAmount: null }), null);
+  const r = owedByGroup([order({ salePrice: 0 }), order({ salePrice: 0, bgExpectedPayout: 0 }), order({ salePrice: 40 })]);
+  assert.deepEqual(r.rows[0].total, { count: 3, amount: 40, noAmount: 2 });
+});
+
+test('fully returned orders owe nothing, even when partly paid', () => {
+  const returned = { returns: [{ status: 'received', quantity: 1 }], commitmentLinks: [{ quantity: 1 }] };
+  const r = owedByGroup([
+    order({ ...returned }),
+    order({ ...returned, bgPaidAmount: 30, bgExpectedPayout: 80 }),
+    order({ ...returned, overdueAt: '2020-01-01' }),
+  ]);
+  assert.deepEqual(r.rows, []);
+  assert.equal(r.totals.total.count, 0);
+  assert.deepEqual(r.short, { count: 0, amount: 0 });
+  // A short-paid order that was also fully returned is not listed as short either.
+  assert.deepEqual(owedByGroup([order({ ...returned, bgPaidAmount: 70, bgExpectedPayout: 100, bgShortPaid: 30 })]).short, { count: 0, amount: 0 });
+  // A partly returned order is still owed, and a cancelled return does not count as returned.
+  const part = owedByGroup([
+    order({ returns: [{ status: 'received', quantity: 1 }], commitmentLinks: [{ quantity: 2 }] }),
+    order({ returns: [{ status: 'cancelled', quantity: 1 }], commitmentLinks: [{ quantity: 1 }] }),
+  ]);
+  assert.equal(part.totals.total.count, 2);
+});
+
+test('quarantined orders owe nothing; the No group row stays', () => {
+  const r = owedByGroup([
+    order({ blockedAddressPattern: '123 fake st' }),
+    order({ blockedAddressPattern: 'x', overdueAt: '2020-01-01' }),
+    order({ blockedAddressPattern: null, buyer: null, bgCredited: true, salePrice: 9 }),
+  ]);
+  assert.deepEqual(r.rows.map(x => x.group), ['No group']);
+  assert.equal(r.totals.total.count, 1);
+});
+
+test('groups sort by dollars before order count', () => {
+  const r = owedByGroup([
+    order({ buyer: { name: 'Many small' }, salePrice: 1 }), order({ buyer: { name: 'Many small' }, salePrice: 1 }), order({ buyer: { name: 'Many small' }, salePrice: 1 }),
+    order({ buyer: { name: 'One big' }, salePrice: 500 }),
+  ]);
+  assert.deepEqual(r.rows.map(x => x.group), ['One big', 'Many small']);
+});
+
+test('owed is never negative and amounts are rounded to cents', () => {
+  assert.equal(owedAmount({ salePrice: 100, bgExpectedPayout: null, bgPaidAmount: 150 }), 0);
+  assert.equal(owedAmount({ salePrice: 10.123, bgExpectedPayout: null, bgPaidAmount: null }), 10.12);
+  const r = owedByGroup([order({ salePrice: 0.1 }), order({ salePrice: 0.2 })]);
+  assert.equal(r.rows[0].total.amount, 0.3);
+  assert.equal(r.totals.total.amount, 0.3);
+  assert.equal(owedByGroup([order({ bgShortPaid: 0.1, bgPaidAmount: 5, bgExpectedPayout: 10 }), order({ bgShortPaid: 0.2, bgPaidAmount: 5, bgExpectedPayout: 10 })]).short.amount, 0.3);
+});
+
+test('the short-paid amount is bgShortPaid, not expected minus paid', () => {
+  const r = owedByGroup([order({ bgPaidAmount: 60, bgExpectedPayout: 100, bgShortPaid: 7.5 })]);
+  assert.deepEqual(r.short, { count: 1, amount: 7.5 });
+});

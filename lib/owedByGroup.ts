@@ -1,10 +1,13 @@
 // What each buying group still owes, for the Analytics page. Uses paymentStatus (the Orders page badge logic) so the two
 // always agree. Pure: the endpoint feeds it orders plus the carrier/group-receipt facts; nothing here touches the database.
 import { paymentStatus, type OrderForPaymentStatus } from './paymentStatus.ts';
+import { isFullyReturned } from './returnStatus.ts';
 
 export type OwedOrder = OrderForPaymentStatus & {
   /** From the Orders page's delivery display; null when nothing is known. */
   delivery: { deliveredOk: boolean; receivedOk: boolean } | null;
+  /** Set when the order is quarantined (Home leaves these out of Outstanding by Group, so this does too). */
+  blockedAddressPattern?: string | null;
 };
 
 /** Count of orders, dollars still owed on the ones with an expected amount, and how many had no amount (counted, never summed as $0). */
@@ -28,9 +31,12 @@ function add(cell: OwedCell, owed: number | null) {
   if (owed == null) cell.noAmount++; else cell.amount = cents(cell.amount + owed);
 }
 
+// A zero (or negative) amount is a missing one: commitmentSalePrice writes 0 when an order's last commitment link is removed.
+const positive = (n: number | null | undefined) => (n != null && n > 0 ? n : null);
+
 /** Dollars still owed on an order, or null when it has no expected amount. */
 export function owedAmount(o: Pick<OrderForPaymentStatus, 'bgExpectedPayout' | 'salePrice' | 'bgPaidAmount'>): number | null {
-  const expected = o.bgExpectedPayout ?? o.salePrice;
+  const expected = positive(o.bgExpectedPayout) ?? positive(o.salePrice);
   if (expected == null) return null;
   return cents(Math.max(0, expected - (o.bgPaidAmount ?? 0)));
 }
@@ -41,6 +47,9 @@ export function owedByGroup(orders: OwedOrder[]): OwedByGroup {
   const byGroup = new Map<string, OwedRow>();
   const short = { count: 0, amount: 0 };
   for (const o of orders) {
+    // Settled orders owe nothing, as on Home: fully returned (even if partly paid) and quarantined ones.
+    if (o.blockedAddressPattern) continue;
+    if (isFullyReturned(o.returns, [...o.bfmrLinks.map(l => l.quantity), ...o.commitmentLinks.map(l => l.quantity)])) continue;
     const status = paymentStatus(o);
     if (status === 'short') { short.count++; short.amount = cents(short.amount + (o.bgShortPaid ?? 0)); continue; }
     if (status !== 'pending' && status !== 'overdue' && status !== 'partial') continue;

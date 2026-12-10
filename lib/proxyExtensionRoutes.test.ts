@@ -123,3 +123,18 @@ test('middleware: the sign-in redirect keeps the page to come back to', () => {
   assert.deepEqual(go('/extension/pair', '?code=abc'), { pathname: '/login', search: '?next=%2Fextension%2Fpair%3Fcode%3Dabc' });
   assert.deepEqual(go('/', ''), { pathname: '/login', search: '' });
 });
+
+test('middleware: the Analytics owed and Bloom endpoints answer 401 without a session', async () => {
+  const had = process.env.SESSION_SECRET;
+  delete process.env.SESSION_SECRET;
+  try {
+    for (const p of ['/api/analytics/owed', '/api/analytics/bloom']) {
+      const none: any = await proxy.default(fakeReq(p, {}));
+      assert.equal(none.status, 401, `${p} needs a session`);
+      const withCookie: any = await proxy.default({ ...fakeReq(p, {}), cookies: { get: () => ({ value: '1' }) } });
+      assert.equal(withCookie.next_, true, `${p} passes with a session`);
+    }
+  } finally {
+    if (had !== undefined) process.env.SESSION_SECRET = had;
+  }
+});

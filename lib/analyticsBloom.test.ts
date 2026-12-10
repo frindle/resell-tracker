@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildBloomPart, loadBloomPart, mergeBloomMonthly } from './analyticsBloom.ts';
 import { withBloomMonthly, bloomInRange, type InvoiceMoney } from './bloomInvoice.ts';
-import { getRange } from './analytics.ts';
+import { getRange, getPriorYearRange } from './analytics.ts';
 
 const inv = (month: string, gross: number, toDate = false): InvoiceMoney =>
   ({ month, grossCents: gross, otherIncomeCents: 500, feesCents: 200, costsCents: 300, netCents: gross + 500 - 500, toDate });
@@ -44,4 +44,23 @@ test('/api/analytics never touches the ledger', () => {
   assert.doesNotMatch(src, /loadInvoiceMoneyWithStatus|loadInvoiceMoneyToDate|fetchMonthToDate|bloomRead/);
   const bloom = readFileSync(new URL('../app/api/analytics/bloom/route.ts', import.meta.url), 'utf8');
   assert.match(bloom, /loadInvoiceMoneyWithStatus/);
+});
+
+test('the prior-year comparison covers the prior-year range, not the current one', () => {
+  const m = [inv('2025-02', 10_000), inv('2026-02', 20_000)];
+  const now = new Date(2026, 2, 15, 12);
+  const p = buildBloomPart(m, { state: 'ok', asOf: null }, now).periods.find(x => x.period === 'last_month')!.bloom;
+  assert.equal(p.current.grossCents, 20_000);
+  assert.equal(p.comparison.grossCents, 10_000);
+  const prior = getPriorYearRange('last_month', now);
+  assert.deepEqual(p.comparison, bloomInRange(m, prior.start, prior.end));
+});
+
+test('the period ranges come from the injected now, not the wall clock', () => {
+  // A fixed date far from today: only the injected clock can put the 2021 invoice inside "last month".
+  const m = [inv('2021-02', 7_000)];
+  const part = buildBloomPart(m, { state: 'ok', asOf: null }, new Date(2021, 2, 10, 12));
+  assert.equal(part.periods.find(x => x.period === 'last_month')!.bloom.current.grossCents, 7_000);
+  const later = buildBloomPart(m, { state: 'ok', asOf: null }, new Date(2021, 4, 10, 12));
+  assert.equal(later.periods.find(x => x.period === 'last_month')!.bloom.current.grossCents, 0);
 });
