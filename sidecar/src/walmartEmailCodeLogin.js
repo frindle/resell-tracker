@@ -19,6 +19,7 @@ const SIGN_IN_URL = 'https://www.walmart.com/account/login';
 const WAIT_MS = 3 * 60 * 1000;
 const POLL_MS = 10 * 1000;
 const MAX_STEPS = 6;
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const EMAIL_CODE_OPTION = /(?:e-?mail|send)[^.]{0,40}\b(?:one[- ]time\s+)?(?:code|passcode)\b|\b(?:code|passcode)\b[^.]{0,40}\be-?mail\b/i;
 const NOT_EMAIL_CODE = /\b(?:text|sms|phone|call|password)\b/i;
@@ -73,6 +74,14 @@ function makeDriver(page) {
       await el.fill(email);
       return true;
     },
+    // The email the sign-in page already prefilled for a returning user, or ''.
+    async prefilledEmail() {
+      const el = await first(
+        page.locator('input[type="email"]'),
+        page.locator('input[name*="email" i], input[id*="email" i], input[autocomplete="username"]'));
+      if (!el) return '';
+      return String((await el.inputValue().catch(() => '')) || '').trim();
+    },
     async pressContinue() {
       const el = await first(page.getByRole('button', { name: /^(?:continue|next|sign in)$/i }), page.locator('button[type="submit"]'));
       if (!el) return false;
@@ -126,10 +135,11 @@ const stepPause = () => 1500 + Math.floor(Math.random() * 2000);
  * no-email, captcha, password-only, unknown-page, step-failed, stuck, no-code-option,
  * no-code, code-rejected, error.
  */
-async function emailCodeLogin(driver, { email, fetchCode, now = Date.now, sleep = defaultSleep, waitMs = WAIT_MS, pollMs = POLL_MS, pause = stepPause, log = console.log }) {
+async function emailCodeLogin(driver, { email: emailIn, fetchCode, now = Date.now, sleep = defaultSleep, waitMs = WAIT_MS, pollMs = POLL_MS, pause = stepPause, log = console.log }) {
+  let email = String(emailIn || '').trim();
+  let detectedEmail = null; // only set when read from the sign-in page
   const step = name => log(`[walmart-auto-login] step=${name}`);
   const fail = reason => { log(`[walmart-auto-login] outcome=fallback reason=${reason}`); return { ok: false, reason }; };
-  if (!email) return fail('no-email');
   try {
     await driver.open();
     await sleep(pause());
@@ -146,7 +156,16 @@ async function emailCodeLogin(driver, { email, fetchCode, now = Date.now, sleep 
       seen.add(state);
 
       if (state === 'email') {
-        if (!(await driver.fillEmail(email))) return fail('step-failed');
+        if (email) {
+          if (!(await driver.fillEmail(email))) return fail('step-failed');
+        } else {
+          // No address known: use one the page prefilled, else hand back to the manual login.
+          let pre = '';
+          try { pre = driver.prefilledEmail ? String(await driver.prefilledEmail() || '').trim() : ''; } catch { /* none */ }
+          if (!EMAIL_SHAPE.test(pre)) return fail('no-email');
+          email = pre;
+          detectedEmail = pre;
+        }
         await sleep(pause());
         // Walmart may send a code as soon as the email is accepted.
         sentAt = now();
@@ -171,7 +190,7 @@ async function emailCodeLogin(driver, { email, fetchCode, now = Date.now, sleep 
         step('submit-code');
         await driver.submitCode();
         await sleep(pause() + 2000);
-        if (await driver.confirmLoggedIn()) { log('[walmart-auto-login] outcome=logged-in'); return { ok: true }; }
+        if (await driver.confirmLoggedIn()) { log('[walmart-auto-login] outcome=logged-in'); return detectedEmail ? { ok: true, detectedEmail } : { ok: true }; }
         return fail('code-rejected');
       }
       await sleep(pause());
@@ -193,12 +212,29 @@ async function tryAutoLogin({ context, page, lib = require('./lib'), cooldown = 
     if (env.WALMART_AUTO_LOGIN === 'off') return false;
     let settings = {};
     try { settings = await lib.getSettings(); } catch { return false; }
-    const email = String(settings.walmart_login_email || '').trim();
-    if (!email || String(settings.walmart_auto_login || '').toLowerCase() === 'off') return false;
+    if (String(settings.walmart_auto_login || '').toLowerCase() === 'off') return false;
     if (!cooldown.autoLoginAllowed('walmart')) { log('[walmart-auto-login] skipped: cooldown or recent attempt'); return false; }
     cooldown.recordAutoLoginAttempt('walmart'); // before the attempt: a crash must not reopen the window
+    // Source order: manual setting, cached detection, Walmart's own mail; the sign-in page is the last resort (inside run).
+    let email = String(settings.walmart_login_email || '').trim() || String(settings.walmart_login_email_detected || '').trim();
+    if (!email && lib.fetchWalmartEmail) {
+      try {
+        const got = await lib.fetchWalmartEmail();
+        const e = String((got && got.email) || '').trim();
+        if (EMAIL_SHAPE.test(e)) {
+          email = e;
+          try { await lib.setSettings({ walmart_login_email_detected: e }); } catch { /* non-fatal */ }
+        } else {
+          log(`[walmart-auto-login] no account email from Walmart mail (${(got && got.reason) || 'none'}); trying the sign-in page`);
+        }
+      } catch { log('[walmart-auto-login] account email lookup failed; trying the sign-in page'); }
+    }
     const out = await run(driverFor(page), { email, fetchCode: since => lib.fetchWalmartCode(since), log });
-    if (!out.ok) return false;
+    if (!out.ok) {
+      if (out.reason === 'no-email') log('[walmart-auto-login] no Walmart account email known: set walmart_login_email for automatic sign-in');
+      return false;
+    }
+    if (out.detectedEmail) { try { await lib.setSettings({ walmart_login_email_detected: out.detectedEmail }); } catch { /* non-fatal */ } }
     const path = require('path');
     const fsp = require('fs/promises');
     const outPath = lib.sessionPath('walmart');

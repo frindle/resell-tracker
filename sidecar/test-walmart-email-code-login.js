@@ -151,11 +151,49 @@ const mod = require('./src/walmartEmailCodeLogin');
   assert.strictEqual(await mod.tryAutoLogin(args({ ok: true })), true);
   assert.ok(fs.existsSync(path.join(process.env.DATA_DIR, 'w.json')), 'session saved');
   assert.strictEqual(saved[0].walmart_session_status, 'active');
-  // no email configured -> not attempted
+  // no email anywhere -> still attempted, with an empty email so the page prefill can be used;
+  // when that fails ('no-email') the manual path is unchanged
   cd.clearCooldown('walmart'); ran = 0;
   fakeLib.getSettings = async () => ({});
-  assert.strictEqual(await mod.tryAutoLogin(args({ ok: true })), false);
-  assert.strictEqual(ran, 0);
+  const lines = [];
+  let seenEmail = 'unset';
+  const noEmail = { ...args({ ok: false, reason: 'no-email' }), log: l => lines.push(l), run: async (_d, o) => { seenEmail = o.email; return { ok: false, reason: 'no-email' }; } };
+  assert.strictEqual(await mod.tryAutoLogin(noEmail), false);
+  assert.strictEqual(seenEmail, '');
+  assert.strictEqual(lines.filter(l => /set walmart_login_email/.test(l)).length, 1);
+  // setting wins over the cached and the derived address; derived address is looked up only when needed
+  const emailArgs = (settings, derived) => {
+    let looked = 0, got = 'unset'; const sv = [];
+    fakeLib.getSettings = async () => settings;
+    fakeLib.fetchWalmartEmail = async () => { looked++; return derived; };
+    fakeLib.setSettings = async s2 => sv.push(s2);
+    return { a: { ...args({ ok: false }), run: async (_d, o) => { got = o.email; return { ok: false }; } }, res: () => ({ looked, got, sv }) };
+  };
+  let t = emailArgs({ walmart_login_email: 'set@example.com', walmart_login_email_detected: 'old@example.com' }, { email: 'mail@example.com' });
+  cd.clearCooldown('walmart'); await mod.tryAutoLogin(t.a);
+  assert.deepStrictEqual([t.res().got, t.res().looked], ['set@example.com', 0]);
+  t = emailArgs({ walmart_login_email_detected: 'old@example.com' }, { email: 'mail@example.com' });
+  cd.clearCooldown('walmart'); await mod.tryAutoLogin(t.a);
+  assert.deepStrictEqual([t.res().got, t.res().looked], ['old@example.com', 0], 'cached value used without a new lookup');
+  t = emailArgs({}, { email: 'mail@example.com', reason: 'found' });
+  cd.clearCooldown('walmart'); await mod.tryAutoLogin(t.a);
+  assert.strictEqual(t.res().got, 'mail@example.com');
+  assert.deepStrictEqual(t.res().sv, [{ walmart_login_email_detected: 'mail@example.com' }], 'derived address cached');
+  // two distinct addresses (server answers none) -> no address, nothing cached
+  t = emailArgs({}, { email: null, reason: 'ambiguous' });
+  cd.clearCooldown('walmart'); await mod.tryAutoLogin(t.a);
+  assert.deepStrictEqual([t.res().got, t.res().sv.length], ['', 0]);
+  // page prefill used when mail gives nothing, and cached after a successful login
+  t = emailArgs({}, { email: null, reason: 'none' });
+  const prefillDriver = fakeDriver([EMAIL_PAGE, OPTIONS_PAGE, CODE_PAGE]);
+  prefillDriver.prefilledEmail = async () => 'page@example.com';
+  mailbox.push({ at: clock + 5000, code: '777777', used: false });
+  out = await mod.emailCodeLogin(prefillDriver, { ...base({ email: '' }) });
+  assert.strictEqual(out.ok, true);
+  assert.strictEqual(out.detectedEmail, 'page@example.com');
+  assert.ok(!prefillDriver.calls.includes('fillEmail'), 'prefilled address is not retyped');
+  fakeLib.fetchWalmartEmail = undefined;
+  fakeLib.setSettings = async s2 => saved.push(s2);
   // active throttle cooldown -> not attempted
   fakeLib.getSettings = async () => ({ walmart_login_email: 'sam@example.com' });
   cd.recordThrottle('walmart');

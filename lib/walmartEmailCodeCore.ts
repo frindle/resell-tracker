@@ -72,3 +72,63 @@ export function parseSince(v: string | null): number {
   if (!v) return NaN;
   return /^\d{10,15}$/.test(v) ? Number(v) : Date.parse(v);
 }
+
+// ---- Which address does Walmart know this user by? ----
+// The header To (parsed, not the envelope) of Walmart's own mail, so forwarded
+// mail still shows the original account address. Never logged by callers.
+
+const DAY_MS = 86_400_000;
+export const DETECT_WINDOW_DAYS = 90;
+const DETECT_MAX_MESSAGES = 60;
+const EMAIL_SHAPE = /^[a-z0-9._%+'-]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i;
+
+export function looksLikeEmail(a: string): boolean {
+  return a.length <= 254 && EMAIL_SHAPE.test(a);
+}
+
+/** Valid, lower-cased header To addresses of a raw message if it is from walmart.com, else null. */
+export async function walmartToFromRaw(raw: Buffer | string): Promise<string[] | null> {
+  const parsed = await simpleParser(raw);
+  const from = (parsed.from?.value ?? []).map(v => v.address ?? '');
+  if (!isWalmartSender(from)) return null;
+  const to = parsed.to ? (Array.isArray(parsed.to) ? parsed.to : [parsed.to]) : [];
+  const out = to.flatMap(t => t.value.map(v => (v.address ?? '').trim().toLowerCase())).filter(looksLikeEmail);
+  return [...new Set(out)];
+}
+
+export type DetectDeps = {
+  now: number;
+  inboxAddresses: readonly string[];
+  list: () => Promise<ListedCodeMessage[]>;
+  raw: (id: string) => Promise<Buffer | null>;
+};
+export type DetectResult = { email: string | null; reason: 'found' | 'none' | 'ambiguous' };
+
+export async function detectWalmartEmail(d: DetectDeps): Promise<DetectResult> {
+  const mine = (to: string) => {
+    if (!d.inboxAddresses.length) return true;
+    const t = to.toLowerCase();
+    return d.inboxAddresses.some(a => a && t.includes(a.toLowerCase()));
+  };
+  const msgs = (await d.list())
+    .filter(m => mine(m.to) && Number.isFinite(Date.parse(m.receivedAt)))
+    .sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt))
+    .slice(0, DETECT_MAX_MESSAGES);
+  const cutoff = d.now - DETECT_WINDOW_DAYS * DAY_MS;
+  let newest: string[] | null = null;
+  const recent = new Set<string>();
+  for (const m of msgs) {
+    const old = Date.parse(m.receivedAt) < cutoff;
+    if (old && newest) break;
+    const raw = await d.raw(m.id);
+    if (!raw) continue;
+    const to = await walmartToFromRaw(raw).catch(() => null);
+    if (!to || !to.length) continue;
+    if (!newest) newest = to;
+    if (!old) to.forEach(a => recent.add(a));
+  }
+  const seen = recent.size ? recent : new Set(newest ?? []);
+  if (seen.size > 1) return { email: null, reason: 'ambiguous' };
+  const [only] = [...seen];
+  return only ? { email: only, reason: 'found' } : { email: null, reason: 'none' };
+}

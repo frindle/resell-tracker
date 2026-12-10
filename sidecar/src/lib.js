@@ -88,6 +88,11 @@ async function fetchWalmartCode(sinceMs) {
   return fetchJson(`/api/extension/walmart-code?since=${encodeURIComponent(String(sinceMs))}`, { headers: authHeaders() });
 }
 
+// The Walmart account email derived from Walmart's own mail (app/api/extension/walmart-email).
+async function fetchWalmartEmail() {
+  return fetchJson('/api/extension/walmart-email', { headers: authHeaders() });
+}
+
 async function fetchCommands() {
   return fetchJson('/api/extension/commands', { headers: authHeaders({ 'X-Extension-Browser': 'sidecar' }) });
 }
@@ -586,7 +591,7 @@ module.exports = {
   fetchMgcpLinks, saveMgcpCapture, setMgcpLinkStatus,
   DATA_DIR, TRACKER_URL, TRACKER_USER_ID,
   sessionPath, hasSession, captureFailure,
-  getSettings, setSettings, fetchWalmartCode, fetchCommands, patchCommand, pushOrders,
+  getSettings, setSettings, fetchWalmartCode, fetchWalmartEmail, fetchCommands, patchCommand, pushOrders,
   pushCostcoReceipts, pushPortalRates, fetchBfmrVendors,
   fetchLockedOrderNumbers,
   logApiError, SessionExpiredError,
