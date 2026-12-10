@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { ParsedEmailOrder } from '@/lib/emailSync';
 import { emailOrderedAt } from '@/lib/orderedAt';
-import { mergeEmailImportRows, appendExtraOrderRows, type EmailKind, type EmailRowInput } from '@/lib/emailParse';
+import { mergeEmailImportRows, cancelNotConfirmed, appendExtraOrderRows, type EmailKind, type EmailRowInput } from '@/lib/emailParse';
 import type { ResolvedMerchant } from '@/lib/merchants';
 import { COSTCO_REWARD_DEFAULT_RATE, COSTCO_REWARD_RATE_KEY, costcoReward, parseRewardRate } from '@/lib/costcoReward';
 
@@ -300,7 +300,7 @@ export default function EmailImport({
         shippingAddress: r.shippingAddress || '',
         trackingNumbers: r.trackingNumbers,
         ...(r.merchandiseSubtotal != null ? { merchandiseSubtotal: r.merchandiseSubtotal } : {}),
-        ...(r.kind === 'cancelled' && r.cancel?.confirmed === false ? { cancelUnconfirmed: true } : {}),
+        ...(cancelNotConfirmed(r) ? { cancelUnconfirmed: true } : {}),
       }));
       // The other orders in a multi-order shipping or delivery email get their
       // own rows, as in the automatic import (see planAutoImport).
@@ -508,6 +508,9 @@ export default function EmailImport({
                           <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-xs ${KIND_BADGE[r.kind] ?? KIND_BADGE.other}`}>
                             {r.kind}
                           </span>
+                          {cancelNotConfirmed(r) && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs bg-amber-900/40 text-amber-300" title="The email never says anything was cancelled, so it will not cancel the order">cancel not confirmed</span>
+                          )}
                           {r.forwarded && (
                             <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs bg-gray-800 text-gray-400" title="Forwarded to the order inbox">Fwd</span>
                           )}
