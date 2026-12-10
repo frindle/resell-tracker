@@ -130,11 +130,11 @@ test('middleware: the sign-in redirect keeps the page to come back to', () => {
 test('middleware: the extension can post portal rates with the secret, not without it; click-url stays closed', () => {
   process.env.EXTENSION_SHARED_SECRET = 's3cret';
   try {
-    const ok: any = proxy.default(fakeReq('/api/portal-rates/bulk', { 'X-Extension-User-Id': '1', 'X-Extension-Secret': 's3cret' }));
+    const ok = proxy.default(fakeReq('/api/portal-rates/bulk', { 'X-Extension-User-Id': '1', 'X-Extension-Secret': 's3cret' })) as unknown as { next_?: boolean; status?: number };
     assert.equal(ok.next_, true);
-    const bad: any = proxy.default(fakeReq('/api/portal-rates/bulk', { 'X-Extension-User-Id': '1', 'X-Extension-Secret': 'nope' }));
+    const bad = proxy.default(fakeReq('/api/portal-rates/bulk', { 'X-Extension-User-Id': '1', 'X-Extension-Secret': 'nope' })) as unknown as { next_?: boolean; status?: number };
     assert.equal(bad.status, 401);
-    const click: any = proxy.default(fakeReq('/api/portal-rates/click-url', { 'X-Extension-User-Id': '1', 'X-Extension-Secret': 's3cret' }));
+    const click = proxy.default(fakeReq('/api/portal-rates/click-url', { 'X-Extension-User-Id': '1', 'X-Extension-Secret': 's3cret' })) as unknown as { next_?: boolean; status?: number };
     assert.notEqual(click.next_, true, 'click-url is not an extension route');
     assert.equal(click.status, 401, 'it needs the session cookie');
   } finally {
