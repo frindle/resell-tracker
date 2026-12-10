@@ -11,10 +11,11 @@
 // A pre-go-live payout's deposit clears 1100 the same way: the opening carried it in undepositedCents. A row with several parts posts ONE entry (`bank:<id>`): same-key
 // entries are merged, because the reconciler keeps one entry per sourceKey.
 import { MOVE_ACCOUNT, MOVE_MEMO } from './bank/moves.ts';
+import { interestAccountKey, interestBusiness } from './bank/interest.ts';
 import type { DesiredEntry } from './desired.ts';
 import type { AcctRef, LineInput } from './types.ts';
 
-export type BankAcctForBooks = { id: number; creditCardId: number | null; ledgerAccountId: number | null };
+export type BankAcctForBooks = { id: number; creditCardId: number | null; ledgerAccountId: number | null; /** resell | darkbloom | shared; the mapped ledger account's business. Unset = shared. */ business?: string | null };
 export type BankRowForBooks = { id: number; accountId: number; postedDate: string; amountCents: number; pending: boolean; description: string };
 export type BankLinkForBooks = { txnId: number; kind: string; refId: number; amountCents: number; note?: string | null };
 
@@ -175,7 +176,11 @@ export function desiredBankEntries(input: {
           if (p.ax) lines.push({ ...ln('amex_offer_recv', -p.ax), orderId: l.refId });
           if (p.portal) lines.push({ ...ln('cashback_portal_recv', -p.portal), orderId: l.refId });
           out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Cashback received, ${row.description}`, source: 'bank', lines });
-        } else if (l.kind === 'darkbloom' || l.kind === 'interest') {
+        } else if (l.kind === 'interest') {
+          // Interest goes to the business of the account it was earned in (Schedule B either way; the P&L splits it by business).
+          const biz = interestBusiness(accts.get(row.accountId)?.business);
+          out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `${MOVE_MEMO[l.kind]}, ${row.description}`, source: 'bank', lines: [ln(ref, l.amountCents), { ...ln(interestAccountKey(biz), -l.amountCents), business: biz }] });
+        } else if (l.kind === 'darkbloom') {
           out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `${MOVE_MEMO[l.kind]}, ${row.description}`, source: 'bank', lines: [ln(ref, l.amountCents), ln(MOVE_ACCOUNT[l.kind], -l.amountCents)] });
         }
       }
