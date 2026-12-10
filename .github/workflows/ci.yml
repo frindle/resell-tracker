@@ -50,6 +50,11 @@ jobs:
         env:
           DATABASE_URL: file:./ci.db
 
+      - name: Analytics routes DB tests
+        run: npm run test:analytics-db
+        env:
+          DATABASE_URL: file:./ci.db
+
       - name: Cancel commitment reduction DB tests
         run: npm run test:cancel-reduce-db
         env:
@@ -64,6 +69,12 @@ jobs:
         run: npm run test:store-card-db
         env:
           DATABASE_URL: file:./ci.db
+
+      - name: Group cross-check tests
+        run: npm run test:group-checks
+
+      - name: Group cross-check route DB tests
+        run: npm run test:group-checks-route-db
 
       - name: Books DB tests
         run: npm run test:books-db

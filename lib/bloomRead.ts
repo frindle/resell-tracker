@@ -19,8 +19,8 @@ export type BloomStatus = { state: BloomState; /** ISO time of the figure shown,
 
 export const READ_TTL_MS = 5 * 60_000;
 export const READ_FAIL_TTL_MS = 60_000;
-/** A good figure this recent is shown at once while a new read runs in the background (the ledger can take 10-30 s to
- *  tally a month, longer right after it restarts). Older than this, the page waits for the read. */
+/** A good figure older than this is shown with its as-of time (it is still served at once; a new read runs in the
+ *  background). The ledger can take 10-30 s to tally a month, longer right after it restarts. */
 export const READ_SERVE_STALE_MS = 30 * 60_000;
 /** How long one live read may take before it counts as failed. */
 export const READ_TIMEOUT_MS = 30_000;
@@ -44,10 +44,11 @@ export function isFresh(e: ReadEntry | undefined, now: number): boolean {
   return !!e && now - e.checkedAt < (e.failed ? READ_FAIL_TTL_MS : READ_TTL_MS);
 }
 
-/** Whether a page can use this entry now and let the new read finish in the background: the last read succeeded and its
- *  figure is under READ_SERVE_STALE_MS old. A failed entry is never served this way, so its "could not be read" note stays. */
-export function canServeWhileRefreshing(e: ReadEntry | undefined, now: number): boolean {
-  return !!e && !e.failed && !!e.good && e.goodAt != null && now - e.goodAt < READ_SERVE_STALE_MS;
+/** Whether a page can use this entry now and let the new read finish in the background: any good figure, whatever its
+ *  age and even when the latest read failed (its age and the failure are shown, see summarizeReads). Only an entry that has
+ *  never held a good figure since the process started makes the page wait. */
+export function canServeWhileRefreshing(e: ReadEntry | undefined): boolean {
+  return !!e && !!e.good && e.goodAt != null;
 }
 
 /** The figure to count in the P&L: the last good one, even when the latest read failed; null when there is none or it is empty. */
@@ -56,8 +57,9 @@ export function moneyToShow(e: ReadEntry | undefined): InvoiceMoney | null {
   return e.good;
 }
 
-/** One state for all the months read live. Worst first: unavailable, stale, ok, none. `reads` empty means nothing needed reading. */
-export function summarizeReads(reads: (ReadEntry | undefined)[]): BloomStatus {
+/** One state for all the months read live. Worst first: unavailable, stale, ok, none. `reads` empty means nothing needed reading.
+ *  With `now`, a good figure older than READ_SERVE_STALE_MS (served while a new read runs) stays 'ok' but carries its as-of time. */
+export function summarizeReads(reads: (ReadEntry | undefined)[], now?: number): BloomStatus {
   if (!reads.length) return { state: 'ok', asOf: null };
   if (reads.some(e => !e || (e.failed && !e.good))) return { state: 'unavailable', asOf: null };
   const stale = reads.filter((e): e is ReadEntry => !!e && e.failed);
@@ -65,5 +67,10 @@ export function summarizeReads(reads: (ReadEntry | undefined)[]): BloomStatus {
     const oldest = Math.min(...stale.map(e => e.goodAt ?? 0));
     return { state: 'stale', asOf: new Date(oldest).toISOString() };
   }
-  return reads.every(e => e && e.good && isEmptyMoney(e.good)) ? { state: 'none', asOf: null } : { state: 'ok', asOf: null };
+  if (reads.every(e => e && e.good && isEmptyMoney(e.good))) return { state: 'none', asOf: null };
+  if (now != null) {
+    const old = reads.filter((e): e is ReadEntry => !!e && e.goodAt != null && now - e.goodAt > READ_SERVE_STALE_MS);
+    if (old.length) return { state: 'ok', asOf: new Date(Math.min(...old.map(e => e.goodAt!))).toISOString() };
+  }
+  return { state: 'ok', asOf: null };
 }

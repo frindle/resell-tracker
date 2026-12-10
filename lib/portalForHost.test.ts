@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { bestForHost, cleanHost } from './portalForHost.ts';
-import { latestRatesAt } from './portalPicker.ts';
+import { latestRatesAt, type PortalRateRow } from './portalPicker.ts';
 
 const rows = [
-  { id: 1, merchant: 'Best Buy', category: '', portal: 'TopCashback', rate: '2%', clickUrl: 'https://portal.example/topcashback/bestbuy', ratesAt: '2026-12-01T00:00:00.000Z' },
+  { id: 1, merchant: 'Best Buy', category: '', portal: 'TopCashback', rate: '2%', clickUrl: 'https://portal.example/topcashback/bestbuy', ratesAt: '2026-12-03T00:00:00.000Z' },
   { id: 2, merchant: 'Best Buy', category: '', portal: 'Rebates', rate: '4%', clickUrl: null, ratesAt: '2026-12-03T00:00:00.000Z' },
-  { id: 3, merchant: 'Best Buy', category: '', portal: 'Rakuten', rate: '8%', clickUrl: null, ratesAt: '2026-12-02T00:00:00.000Z' },
+  { id: 3, merchant: 'Best Buy', category: '', portal: 'Rakuten', rate: '8%', clickUrl: null, ratesAt: '2026-12-03T00:00:00.000Z' },
   { id: 4, merchant: 'Target', category: '', portal: 'Rebates', rate: 'Excluded', clickUrl: null, ratesAt: '2026-12-02T00:00:00.000Z' },
 ];
 
@@ -45,7 +45,7 @@ test('asOf is the newest ratesAt; a link edit (newer updatedAt) does not move it
 test('click-url route never writes ratesAt; bulk refresh and manual add do', () => {
   const src = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
   assert.doesNotMatch(src('../app/api/portal-rates/click-url/route.ts'), /ratesAt/);
-  assert.match(src('../app/api/portal-rates/bulk/route.ts'), /update: \{ rate: r, ratesAt: new Date\(\) \}/);
+  assert.match(src('../app/api/portal-rates/bulk/route.ts'), /update: \{ rate: r, ratesAt: now, manual: false \}/);
   assert.match(src('../app/api/portal-rates/route.ts'), /ratesAt: new Date\(\)/);
 });
 
@@ -57,4 +57,48 @@ test('migration seeds ratesAt from updatedAt for existing rows', () => {
 test('for-host resolves the user like the other extension routes', () => {
   const s = readFileSync(new URL('../app/api/portal-rates/for-host/route.ts', import.meta.url), 'utf8');
   assert.match(s, /resolveExtensionUserId\(req, await getSessionUserId\(\)\)/);
+});
+
+test('asOf and the pick come from the row shown: a row the latest refresh did not carry is stale, not best', () => {
+  const stale: PortalRateRow[] = [
+    { id: 1, merchant: 'Best Buy', category: '', portal: 'Rakuten', rate: '9%', ratesAt: '2026-06-01T00:00:00.000Z' }, // portal dropped it months ago
+    { id: 2, merchant: 'Best Buy', category: '', portal: 'Rebates', rate: '3%', ratesAt: '2026-12-03T00:00:00.000Z' },
+    { id: 3, merchant: 'Best Buy', category: '', portal: 'TopCashback', rate: '2%', ratesAt: '2026-12-03T00:00:00.000Z' },
+  ];
+  const r = bestForHost('www.bestbuy.com', stale);
+  assert.equal(r?.best.portal, 'Rebates');
+  assert.equal(r?.asOf, '2026-12-03T00:00:00.000Z');
+  // Only old rows (no fresh refresh at all): the age is that row's own.
+  const old = bestForHost('www.bestbuy.com', [stale[0]]);
+  assert.equal(old?.asOf, '2026-06-01T00:00:00.000Z');
+});
+
+test('bulk refresh stamps every row of a post with one timestamp', () => {
+  const s = readFileSync(new URL('../app/api/portal-rates/bulk/route.ts', import.meta.url), 'utf8');
+  assert.match(s, /const now = new Date\(\);/);
+  assert.match(s, /create: \{[^}]*ratesAt: now, manual: false \}/);
+});
+
+test('bulk route requires the same extension or session auth as the other extension write routes', () => {
+  const s = readFileSync(new URL('../app/api/portal-rates/bulk/route.ts', import.meta.url), 'utf8');
+  assert.match(s, /resolveExtensionUserId\(req, await getSessionUserId\(\)\) == null/);
+  assert.match(s, /status: 401/);
+});
+
+test('asOf is the best row\'s own ratesAt, even when a sibling row from the same refresh is a little newer', () => {
+  const r = bestForHost('www.bestbuy.com', [
+    { id: 1, merchant: 'Best Buy', category: '', portal: 'Rebates', rate: '5%', ratesAt: '2026-12-03T00:00:00.000Z' },
+    { id: 2, merchant: 'Best Buy', category: '', portal: 'TopCashback', rate: '2%', ratesAt: '2026-12-03T00:20:00.000Z' },
+  ]);
+  assert.equal(r?.best.portal, 'Rebates');
+  assert.equal(r?.asOf, '2026-12-03T00:00:00.000Z');
+});
+
+test('manual flag: the add form sets it, the bulk upsert clears it in update and create', () => {
+  const src = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
+  assert.match(src('../app/api/portal-rates/route.ts'), /ratesAt: new Date\(\), manual: true/);
+  const bulk = src('../app/api/portal-rates/bulk/route.ts');
+  assert.match(bulk, /update: \{ rate: r, ratesAt: now, manual: false \}/);
+  assert.match(bulk, /create: \{[^}]*manual: false \}/);
+  assert.match(src('../prisma/schema.prisma'), /model PortalRate \{[^}]*manual\s+Boolean\s+@default\(false\)/);
 });

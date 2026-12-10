@@ -6,6 +6,7 @@ import type { TrackerItem } from '@/lib/bfmr';
 import { collectRejectedItems } from '@/lib/bfmrRejected';
 import { getShipmentStatus, deriveBfmrStatus, BFMR_STATUS_RANK, computeBfmrPaidRollup } from '@/lib/bfmr';
 import { NextRequest } from 'next/server';
+import { alertGroupChecks } from '@/lib/groupChecksAlert';
 import { createOrderOnce } from '@/lib/orderCreateOnce';
 import { mergeGroupsByTracking } from '@/lib/bfmrGroupMerge';
 import { getReturnableLines, recalcAfterReturnChange } from '@/lib/orderReturns';
@@ -185,6 +186,8 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // The orders whose tracker row is in this run's items: the only ones this run can say are paid or unpaid.
+  const trackerOrderIds = new Set<number>();
   let updated = 0;
   let unmatched = 0;
   let created = 0;
@@ -303,6 +306,9 @@ export async function POST(req: NextRequest) {
       Date.now() - receivedAt.getTime() > 14 * 24 * 60 * 60 * 1000 &&
       !isPaid;
 
+    // Only a tracker row that carries an order number and matched an order. A tracking-only row can still mark the order paid, so
+    // leaving it out can only miss a push, never cause a false one.
+    if (group.some(i => i.order_id)) trackerOrderIds.add(order.id);
     if (order.lost) continue;
 
     const patch: Record<string, unknown> = {};
@@ -512,5 +518,7 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // This sync has just marked the paid orders among its own items paid, so the group checks may judge paid-vs-unpaid for those orders only. Never delays the answer.
+  if (uid != null) void alertGroupChecks(uid, 'bfmr', trackerOrderIds);
   return Response.json({ updated, created, unmatched, total: items.length, withOrderNo: withOrderNo.length });
 }
