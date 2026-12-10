@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import ExpiryRiskBadge, { useExpiryRisks } from '@/components/ExpiryRiskBadge';
 import { useBigSkySync } from '@/lib/useBigSkySync';
 
 type LinkedOrder = { id: number; orderNumber: string | null; platform: string; orderDate: string; cost: number; itemDescription: string | null };
@@ -56,6 +57,7 @@ export default function BigSkyCommitmentsPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('open');
+  const risks = useExpiryRisks('bigsky');
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
 
   async function load() {
@@ -176,6 +178,7 @@ export default function BigSkyCommitmentsPage() {
                         Expires {fmtDate(c.dealExpiration)}
                         {left != null && left >= 0 && <span className="ml-1">({left}d)</span>}
                       </span>
+                      <ExpiryRiskBadge risk={risks.get(c.id)} />
                       {c.unmatchedUnits > 0 && <span className="text-amber-400">{c.unmatchedUnits} filled with no tracker order</span>}
                     </div>
                   </div>
