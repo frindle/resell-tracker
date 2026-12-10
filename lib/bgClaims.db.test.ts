@@ -1,0 +1,80 @@
+// DB-level: storing payment rows, matching, confirm (idempotent), normal payouts untouched. Made-up data only.
+// Run with `npm run test:bg-claims-db`.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const dir = mkdtempSync(path.join(tmpdir(), 'bgclaims-db-'));
+process.env.DATABASE_URL = `file:${path.join(dir, 'test.db')}`;
+process.env.EXTENSION_DATA_KEY = 'ab'.repeat(32);
+execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 'pipe' });
+
+const { prisma } = await import('./db.ts');
+const run = await import('./bgClaimsRun.ts');
+const { confirmClaim } = await import('./bgClaimsConfirm.ts');
+const { recordGroupPaymentTotal } = await import('./groupPayments.ts');
+
+after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
+
+async function setup() {
+  const user = await prisma.user.create({ data: { name: `claims ${Math.random()}` } });
+  const buyer = await prisma.buyer.create({ data: { name: `BuyingGroup ${user.id}` } });
+  const mk = (num: string, extra: Record<string, unknown> = {}) => prisma.order.create({
+    data: { userId: user.id, platform: 'Acme', orderNumber: num, orderDate: new Date('2027-01-10T12:00:00Z'), cost: 10, bgExpectedPayout: 398,
+      overdueAt: new Date('2027-02-01T12:00:00Z'), buyerId: buyer.id, ...extra },
+  });
+  return { u: user.id, mk };
+}
+const row = (id: string, over: Record<string, unknown> = {}) => ({ payment_id: id, amount: '398.00', type: 'CLAIM', status: 'PAID', paid_dt: '02-10-2027 10:00:00', created_dt: '02-09-2027 10:00:00', ...over });
+
+test('exact tracking match links the claim fields only; the normal payout is untouched', async () => {
+  const { u, mk } = await setup();
+  const o = await mk('A1', { trackingNumbers: 'TBA000111222', bgPaidAmount: 12.5 });
+  const p = row('P-T1', { memo: 'TBA000111222' });
+  await recordGroupPaymentTotal(u, 'bg', 'P-T1', 398, '2027-02-10', null);
+  await run.storeBgPaymentRaw(u, [p]);
+  assert.equal((await prisma.groupPayment.findFirst({ where: { userId: u, externalRef: 'P-T1' } }))?.payType, 'CLAIM');
+  const c = await run.syncBgClaims(u, [p], new Set(), new Map());
+  assert.equal(c.matched, 1);
+  const after = await prisma.order.findUniqueOrThrow({ where: { id: o.id } });
+  assert.equal(after.bgClaimPaidAmount, 398);
+  assert.equal(after.bgClaimPaidAt, '2027-02-10');
+  assert.equal(after.bgPaidAmount, 12.5);
+});
+
+test('a suggestion writes nothing to the order until confirmed; confirm is idempotent', async () => {
+  const { u, mk } = await setup();
+  const o = await mk('B1');
+  const p = row('P-S1');
+  assert.equal((await run.syncBgClaims(u, [p], new Set(), new Map())).suggested, 1);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).bgClaimPaidAmount, null);
+  assert.deepEqual(await confirmClaim(u, 'P-S1', o.id + 999), { ok: false, status: 400, error: 'order is not a candidate for this claim payment' });
+  assert.deepEqual(await confirmClaim(u, 'P-S1', o.id), { ok: true, already: false });
+  assert.deepEqual(await confirmClaim(u, 'P-S1', o.id), { ok: true, already: true });
+  const after = await prisma.order.findUniqueOrThrow({ where: { id: o.id } });
+  assert.equal(after.bgClaimPaidAmount, 398);
+  assert.equal(after.bgPaidAmount, null);
+  // a later sync leaves the confirmed match alone
+  await run.syncBgClaims(u, [p], new Set(), new Map());
+  assert.equal((await prisma.groupClaim.findFirstOrThrow({ where: { userId: u, paymentId: 'P-S1' } })).status, 'matched');
+});
+
+test('two same-amount orders stay unmatched; the user picks one', async () => {
+  const { u, mk } = await setup();
+  const a = await mk('C1'), b = await mk('C2');
+  assert.equal((await run.syncBgClaims(u, [row('P-X1')], new Set(), new Map())).unmatched, 1);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: a.id } })).bgClaimPaidAmount, null);
+  assert.deepEqual(await confirmClaim(u, 'P-X1', b.id), { ok: true, already: false });
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: b.id } })).bgClaimPaidAmount, 398);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: a.id } })).bgClaimPaidAmount, null);
+});
+
+test('a normal payment creates no claim row', async () => {
+  const { u, mk } = await setup();
+  await mk('D1');
+  await run.syncBgClaims(u, [row('P-N1', { type: 'ACH' })], new Set(), new Map());
+  assert.equal(await prisma.groupClaim.count({ where: { userId: u } }), 0);
+});
