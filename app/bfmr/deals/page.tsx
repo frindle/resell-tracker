@@ -183,7 +183,7 @@ function DirectLinkButton({ linkUrl, vendorName, inStock, portalRates, dealValue
   );
 }
 
-// Module-level so it outlives the panel; cleared by a page reload (the next sync).
+// Module-level so it outlives the panel; refilled from the server (GET /api/bfmr/reserve) until a sync completes.
 const UNCONFIRMED_ITEMS = new Set<number>();
 
 function WatchPanel({ deal, onWatching, portalRates, items, loadingItems, itemsError }: {
@@ -200,12 +200,24 @@ function WatchPanel({ deal, onWatching, portalRates, items, loadingItems, itemsE
   const [reserving, setReserving] = useState(false);
   const [addError, setAddError] = useState('');
   const [reserveResult, setReserveResult] = useState<ReturnType<typeof reserveResultView> | null>(null);
-  // Items whose reserve was sent but never confirmed: no second reserve until the next sync/reload.
+  // Items whose reserve was sent but never confirmed: no second reserve until the next BFMR sync completes.
   const [unconfirmedItems, setUnconfirmedItems] = useState<Set<number>>(() => new Set(UNCONFIRMED_ITEMS));
 
   useEffect(() => {
     if (items?.length === 1) setSelectedItemId(items[0].item_id);
   }, [items]);
+
+  // Server-side memory of unconfirmed reserves: stays blocked past a reload until a BFMR sync completes.
+  useEffect(() => {
+    fetch('/api/bfmr/reserve')
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { itemIds?: number[] } | null) => {
+        if (!d?.itemIds) return;
+        for (const id of d.itemIds) UNCONFIRMED_ITEMS.add(id);
+        setUnconfirmedItems(new Set(UNCONFIRMED_ITEMS));
+      })
+      .catch(() => {});
+  }, []);
 
   async function addWatcher() {
     if (!selectedItemId) return;
@@ -237,15 +249,21 @@ function WatchPanel({ deal, onWatching, portalRates, items, loadingItems, itemsE
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dealSlug: deal.slug, itemId: selectedItemId, qty }),
       });
-      const data = await res.json() as { reserved: boolean; available: boolean; qtyReserved?: number; unconfirmed?: boolean };
+      // A non-2xx (e.g. 500) is not "no slots": the POST may have gone through.
+      const data = (res.ok
+        ? await res.json()
+        : { reserved: false, available: false, error: `HTTP ${res.status}` }) as { reserved: boolean; available: boolean; qtyReserved?: number; unconfirmed?: boolean; error?: string };
       setReserveResult(reserveResultView(data));
-      if (data.unconfirmed) {
+      if (data.unconfirmed || data.error) {
         UNCONFIRMED_ITEMS.add(selectedItemId);
         setUnconfirmedItems(new Set(UNCONFIRMED_ITEMS));
       }
       if (data.reserved) onWatching();
     } catch (e) {
-      setAddError(String(e));
+      // Network failure after sending: the reserve may still have landed.
+      setReserveResult(reserveResultView({ error: String(e) }));
+      UNCONFIRMED_ITEMS.add(selectedItemId);
+      setUnconfirmedItems(new Set(UNCONFIRMED_ITEMS));
     } finally {
       setReserving(false);
     }

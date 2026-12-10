@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 
 import {
   guardLink,
+  linkGuardParams,
   applyLinkAdjustments,
   orderNumbersAgree,
   reservationContradictsOrder,
@@ -250,4 +251,24 @@ test('B1: guardLink refuses a link whose reservation names a different order (wh
     reservationBfmrOrderId: '999-8887776-6665554', orderNumber: '111-2223334-5556667',
   });
   assert.equal(g.ok, false);
+});
+
+test('G1: linkGuardParams carries the reservation\'s order number and the order\'s number into guardLink', () => {
+  const params = linkGuardParams({
+    body: { orderId: 9001, reservationId: 9002, quantity: 1, trackingNumber: null },
+    reservation: { qty: 2, bfmrOrderId: '1000002' },
+    order: { orderNumber: '1000001' },
+    existingId: 77,
+  });
+  assert.equal(params.reservationBfmrOrderId, '1000002');
+  assert.equal(params.orderNumber, '1000001');
+  assert.equal(params.reservationQty, 2);
+  assert.equal(params.excludeLinkId, 77);
+  const g = guardLink([], params);
+  assert.equal(g.ok, false);
+  assert.match((g as { reason: string }).reason, /belongs to BFMR order 1000002, not 1000001/);
+  assert.equal(guardLink([], linkGuardParams({
+    body: { orderId: 9001, reservationId: 9002, quantity: 1, trackingNumber: null },
+    reservation: { qty: 2, bfmrOrderId: '1000001' }, order: { orderNumber: '1000001' },
+  })).ok, true);
 });

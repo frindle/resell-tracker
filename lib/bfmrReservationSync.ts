@@ -437,7 +437,9 @@ export async function syncBfmrReservations(uid: number, req: Request | null, tri
             if (rid) terminalByReserveId.set(rid, deriveBfmrStatus(it as Record<string, unknown>));
           }
         }
-        const active = activeReserveIds(await getActiveReservations(creds));
+        // null (list missing / unreadable) means unknown: planGhostResolution then marks nothing.
+        const activeList = await getActiveReservations(creds);
+        const active = activeList === null ? null : activeReserveIds(activeList);
         const plan = planGhostResolution(ghosts, terminalByReserveId, active);
         for (const t of plan.terminal) {
           await prisma.bfmrReservation.updateMany({ where: { id: t.id, userId: uid, status: 'reserved' }, data: { status: t.status } });

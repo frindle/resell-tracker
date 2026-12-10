@@ -442,7 +442,7 @@ export async function checkAndReserve(
   if (verdict === 'confirmed') return { reserved: true, available: true, qtyReserved: qtyToReserve };
   if (verdict === 'unknown' && activeBefore) {
     const activeAfter = await activeReservationSnapshot(userId);
-    if (activeAfter && activeListGrew(activeBefore, activeAfter)) {
+    if (activeAfter && activeListGrew(activeBefore, activeAfter, itemId)) {
       return { reserved: true, available: true, qtyReserved: qtyToReserve };
     }
   }

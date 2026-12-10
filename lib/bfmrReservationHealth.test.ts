@@ -14,6 +14,9 @@ import {
   planGhostResolution,
   activeReserveIds,
   activeListGrew,
+  reservationSubmitPreflight,
+  pendingUnconfirmedItemIds,
+  UNCONFIRMED_RESERVE_KEY_PREFIX,
   watcherNotReservedUpdate,
   reserveResultView,
   deadReservationLabel,
@@ -93,7 +96,7 @@ test('A1: a ghost BFMR reports cancelled / set_aside gets that status, not not_r
 test('A1: active list unavailable marks nothing; rows without a reserve id are left alone', () => {
   assert.deepEqual(planGhostResolution([GH(1, 'R9001||')], new Map(), null), { terminal: [], notReserved: [] });
   assert.deepEqual(planGhostResolution([GH(1, '', null)], new Map(), new Set()), { terminal: [], notReserved: [] });
-  assert.deepEqual([...activeReserveIds([{ reserve_id: 'R9001' }, { reserve_id: 5 }, null, {}])].sort(), ['5', 'R9001']);
+  assert.deepEqual([...(activeReserveIds([{ reserve_id: 'R9001' }, { reserve_id: 5 }, null, {}]) as Set<string>)].sort(), ['5', 'R9001']);
 });
 
 test('A1: the fullPull gate - only open/all pulls may judge a row missing', () => {
@@ -147,8 +150,8 @@ test('A3: partial drop - a drop of at least qty (>= 1) is kept as confirmed', ()
 });
 
 test('A3: the active-reservation list growing confirms a reserve', () => {
-  assert.equal(activeListGrew([{ reserve_id: 'R9001' }], [{ reserve_id: 'R9001' }, { reserve_id: 'R9002' }]), true);
-  assert.equal(activeListGrew([{ reserve_id: 'R9001' }], [{ reserve_id: 'R9001' }]), false);
+  assert.equal(activeListGrew([{ reserve_id: 'R9001' }], [{ reserve_id: 'R9001' }, { reserve_id: 'R9002', item_id: 9001 }], 9001), true);
+  assert.equal(activeListGrew([{ reserve_id: 'R9001' }], [{ reserve_id: 'R9001' }], 9001), false);
 });
 
 test('B4: numeric strings count; an absent item is unknown, not an unconfirmed failure', () => {
@@ -211,4 +214,62 @@ test('submit 409: every terminal status and not_reserved is refused before any B
     assert.equal(gate.canSubmit, false, s);
   }
   assert.equal(reservationSubmitBlock('paid'), null);
+});
+
+test('C2: an active list with no reserve_id on any entry is unknown (null), not an empty set', () => {
+  assert.equal(activeReserveIds([{ status: 'x' }, {}]), null);
+  assert.deepEqual([...(activeReserveIds([]) as Set<string>)], []);
+  assert.deepEqual([...(activeReserveIds([{ reserve_id: 'R9001' }, {}]) as Set<string>)], ['R9001']);
+});
+
+test('C2: getActiveReservations returns null when the list key is missing', async () => {
+  const { getActiveReservations } = await import('./bfmr.ts');
+  const real = globalThis.fetch;
+  try {
+    for (const [body, want] of [[{}, null], [{ reservation_list: null }, null], [{ reservation_list: [] }, []], [{ reservation_list: [{ reserve_id: 'R9001' }] }, [{ reserve_id: 'R9001' }]]] as const) {
+      globalThis.fetch = (async () => new Response(JSON.stringify(body), { status: 200 })) as typeof fetch;
+      assert.deepEqual(await getActiveReservations({ apiKey: 'k', apiSecret: 's' }), want);
+    }
+  } finally { globalThis.fetch = real; }
+});
+
+test('C2: ghost resolution never marks not_reserved when the active ids are unknown', () => {
+  const ghost = [{ id: 1, lineKey: 'R9001|1', status: 'reserved', purchaseId: null, shipmentId: null, reserveId: 'R9001' }];
+  assert.deepEqual(planGhostResolution(ghost, new Map(), activeReserveIds([{ foo: 1 }])).notReserved, []);
+});
+
+test('C4: another item\'s new reservation, or an entry we cannot attribute, is not confirmation', () => {
+  const before = [{ reserve_id: 'R9001', item_id: 9001 }];
+  assert.equal(activeListGrew(before, [...before, { reserve_id: 'R9002', item_id: 9002 }], 9001), false);
+  assert.equal(activeListGrew(before, [...before, { reserve_id: 'R9002' }], 9001), false);
+  assert.equal(activeListGrew([], [{ foo: 1 }], 9001), false, 'length fallback is gone');
+  assert.equal(activeListGrew([{ foo: 1 }], [{ foo: 1 }, { foo: 2 }], 9001), false);
+  assert.equal(activeListGrew(before, [...before, { reserve_id: 'R9002', item_id: '9001' }], 9001), true);
+});
+
+test('C3: reserve-request failure view is not "No slots available"', () => {
+  const v = reserveResultView({ error: 'Error: Reserve POST 502' });
+  assert.equal(v.message, 'Reserve request failed — check BFMR before retrying');
+  assert.equal(v.kind, 'unconfirmed');
+});
+
+test('C5: an unconfirmed item stays blocked until a sync completes after it', () => {
+  const at = new Date('2026-12-01T10:00:00Z');
+  const entries = [{ itemId: 9001, at }, { itemId: 9002, at: new Date('2026-11-01T00:00:00Z') }];
+  assert.deepEqual(pendingUnconfirmedItemIds(entries, null), [9001, 9002]);
+  assert.deepEqual(pendingUnconfirmedItemIds(entries, new Date('2026-11-15T00:00:00Z')), [9001]);
+  assert.deepEqual(pendingUnconfirmedItemIds(entries, new Date('2026-12-01T10:00:01Z')), []);
+  assert.equal(UNCONFIRMED_RESERVE_KEY_PREFIX, 'bfmr_unconfirmed_reserve:');
+});
+
+test('S1: submit preflight answers 409 for a dead reservation and for one with no order number', () => {
+  const dead = reservationSubmitPreflight({ status: 'not_reserved', bfmrOrderId: '1000001' });
+  assert.equal(dead?.status, 409);
+  assert.match(dead?.error ?? '', /not reserved/);
+  const cancelled = reservationSubmitPreflight({ status: 'cancelled', bfmrOrderId: '1000001' });
+  assert.equal(cancelled?.status, 409);
+  const none = reservationSubmitPreflight({ status: 'reserved', bfmrOrderId: null });
+  assert.equal(none?.status, 409);
+  assert.match(none?.error ?? '', /no order number yet/);
+  assert.equal(reservationSubmitPreflight({ status: 'purchased', bfmrOrderId: '1000001' }), null);
 });

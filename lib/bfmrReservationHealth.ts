@@ -69,13 +69,17 @@ export interface GhostRow extends GhostCandidate { reserveId: string | null }
 
 const TERMINAL_REPORTED = new Set(['cancelled', 'canceled', 'set_aside']);
 
-/** reserve_id of each entry of BFMR's active-reservation list. */
-export function activeReserveIds(list: readonly unknown[]): Set<string> {
+/**
+ * reserve_id of each entry of BFMR's active-reservation list. null (unknown) when the list
+ * has entries but none carries a reserve_id: an unreadable list must never read as "empty".
+ */
+export function activeReserveIds(list: readonly unknown[]): Set<string> | null {
   const out = new Set<string>();
   for (const e of list) {
     const id = e && typeof e === 'object' ? (e as Record<string, unknown>).reserve_id : null;
     if (id !== null && id !== undefined && String(id) !== '') out.add(String(id));
   }
+  if (list.length > 0 && out.size === 0) return null;
   return out;
 }
 
@@ -204,13 +208,40 @@ export async function confirmReservation(opts: {
   return seen ? 'unconfirmed' : 'unknown';
 }
 
-/** Did BFMR's active-reservation list gain an entry since `before`? */
-export function activeListGrew(before: readonly unknown[], after: readonly unknown[]): boolean {
+/**
+ * Did BFMR's active-reservation list gain an entry for THIS item since `before`? Only a new
+ * reserve_id whose item_id matches counts; if ids or item ids cannot be read the answer is
+ * false (unconfirmed), never a guess from the list length (another item's new reservation
+ * would look the same).
+ */
+export function activeListGrew(before: readonly unknown[], after: readonly unknown[], itemId: number | string): boolean {
   const b = activeReserveIds(before);
   const a = activeReserveIds(after);
-  if (a.size === 0 && b.size === 0) return after.length > before.length;
-  for (const id of a) if (!b.has(id)) return true;
+  if (b === null || a === null) return false;
+  for (const e of after) {
+    const rec = e && typeof e === 'object' ? (e as Record<string, unknown>) : null;
+    if (!rec) continue;
+    const rid = rec.reserve_id;
+    if (rid === null || rid === undefined || String(rid) === '' || b.has(String(rid))) continue;
+    if (rec.item_id !== null && rec.item_id !== undefined && String(rec.item_id) === String(itemId)) return true;
+  }
   return false;
+}
+
+/** Why the submit route refuses before touching BFMR (always a 409); null when it may go on. */
+export function reservationSubmitPreflight(r: { status: string | null | undefined; bfmrOrderId: string | null | undefined }): { status: 409; error: string } | null {
+  const dead = reservationSubmitBlock(r.status);
+  if (dead) return { status: 409, error: dead };
+  if (!r.bfmrOrderId) return { status: 409, error: 'reservation has no order number yet — link it to an order (or sync from BFMR) first.' };
+  return null;
+}
+
+/** Setting-key prefix under which the reserve route remembers an item whose reserve is unconfirmed. */
+export const UNCONFIRMED_RESERVE_KEY_PREFIX = 'bfmr_unconfirmed_reserve:';
+
+/** Items still blocked from Reserve Now: flagged after the last completed BFMR sync (null = none yet). */
+export function pendingUnconfirmedItemIds(entries: readonly { itemId: number; at: Date }[], lastSync: Date | null): number[] {
+  return entries.filter(e => lastSync === null || e.at.getTime() > lastSync.getTime()).map(e => e.itemId);
 }
 
 /** What the watcher stores after a reserve attempt that did not return reserved. */
@@ -221,7 +252,8 @@ export function watcherNotReservedUpdate(result: { unconfirmed?: boolean }): { a
 }
 
 /** Reserve button outcome for the deals page. */
-export function reserveResultView(data: { reserved?: boolean; available?: boolean; unconfirmed?: boolean }): { kind: 'reserved' | 'unconfirmed' | 'failed' | 'none'; message: string } {
+export function reserveResultView(data: { reserved?: boolean; available?: boolean; unconfirmed?: boolean; error?: string }): { kind: 'reserved' | 'unconfirmed' | 'failed' | 'none'; message: string } {
+  if (data.error) return { kind: 'unconfirmed', message: 'Reserve request failed — check BFMR before retrying' };
   if (data.reserved) return { kind: 'reserved', message: 'Reserved!' };
   if (data.unconfirmed) return { kind: 'unconfirmed', message: 'Sent but BFMR has not confirmed it — sync or check BFMR before retrying' };
   if (data.available) return { kind: 'failed', message: 'Slots available but reservation failed — try again' };

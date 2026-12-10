@@ -264,3 +264,27 @@ export function reservationContradictsOrder(
   if (rNorm.length < 7 || oNorm.length < 7) return false;
   return !orderNumbersAgree(reservationBfmrOrderId, orderNumber);
 }
+
+/**
+ * The one place the links route builds guardLink's arguments, so a test can pin them:
+ * dropping reservationBfmrOrderId / orderNumber silently disables the cross-order refusal.
+ */
+export function linkGuardParams(a: {
+  body: { orderId: number; reservationId: number; quantity: number; trackingNumber: string | null };
+  reservation: { qty: number; bfmrOrderId: string | null };
+  order: { orderNumber: string | null };
+  existingId?: number;
+}): GuardParams {
+  return {
+    orderId: a.body.orderId,
+    reservationId: a.body.reservationId,
+    quantity: a.body.quantity,
+    trackingNumber: a.body.trackingNumber,
+    reservationQty: a.reservation.qty,
+    excludeLinkId: a.existingId,
+    // Refuse a link whose reservation already names a DIFFERENT order: the push would
+    // otherwise overwrite BFMR's order number on it.
+    reservationBfmrOrderId: a.reservation.bfmrOrderId,
+    orderNumber: a.order.orderNumber,
+  };
+}
