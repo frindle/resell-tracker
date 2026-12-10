@@ -2,7 +2,7 @@ import { prisma, getSetting } from '@/lib/db';
 import { getBgAccessToken, isBgConfigured } from '@/lib/bgAuth';
 import { isBgSessionExpired } from '@/lib/bgAuthTokens';
 import { storeBgPaymentRaw, syncBgClaims } from '@/lib/bgClaimsRun';
-import { getAllReceipts, getAllOrders, getPayments, getActivities, bgFetch, bgClaimForm } from '@/lib/buyinggroup';
+import { getAllReceipts, getAllOrders, getPayments, getActivities, getClaims } from '@/lib/buyinggroup';
 import { buildPaymentLedger, heldReceiptKeys, receiptCreditsOf, bgRefKey, bgTime, toCents, orderCentsOfReceipts, type PaymentLedger, type ReceiptCredit } from '@/lib/bgPaymentLedger';
 import { syncBgReturns } from '@/lib/bgReturnsRun';
 import { submitBgTicketLabels } from '@/lib/bgTicketLabelRun';
@@ -213,7 +213,7 @@ export async function runBgReceiptSync(force = false): Promise<{ updated: number
           }
           const unassignedIds = new Set((ledger?.unassignedPayments ?? []).map(u => u.id));
           const c = await syncBgClaims(user.id, payments, unassignedIds, receiptOrderIds,
-            (claimId) => bgFetch('/claim/get_claim', token, { method: 'POST', body: bgClaimForm(claimId) }));
+            (claimId) => getClaims(token, claimId));
           if (c.matched || c.suggested || c.unmatched) console.log(`[bg/claims] user ${user.id}: ${c.matched} matched, ${c.suggested} suggested, ${c.unmatched} unmatched`);
         } catch (e) {
           console.warn(`[BG sync] user ${user.id}: claim matching failed:`, String(e).slice(0, 160));

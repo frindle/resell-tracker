@@ -1,7 +1,8 @@
 // Pure matcher for BuyingGroup claim payments: a claim reimbursement the group paid for a package it lost. No I/O, unit tested.
 // The sync (lib/bgClaimsRun.ts) feeds it the group's payment rows and the user's orders. It never writes; it only decides.
 //
-//   exact      the payment names a claim id or a tracking number an order carries, or a receipt that resolves to one order
+//   exact      the payment names a claim id or a tracking number an order carries (its claim row, found by payment id, names the
+//              order's tracking number or group order id), or a receipt that resolves to one order
 //              -> matched (auto-linked)
 //   amount     the payment equals one lost/overdue, unpaid order's expected payout (+-1 cent), paid within 30 days after the
 //              order was flagged -> suggested (only a user's confirm links it)
@@ -21,12 +22,15 @@ export type ClaimPayment = {
   claim?: ClaimInfo | null;
 };
 
-export type ClaimInfo = { trackingNumbers: string[]; orderRef: string | null };
+/** What one row of the group's claims list names: the claim, its payment, the order's tracking number(s) and the group's order id. */
+export type ClaimInfo = { claimId: string | null; paymentId: string | null; trackingNumbers: string[]; orderRef: string | null };
+export type ClaimRow = Record<string, unknown>;
 
 export type ClaimOrder = {
   id: number;
   bgClaimId: string | null;
   trackingNumbers: string | null; // comma-separated
+  groupRef?: string | null;       // the group's order reference, when the tracker stores one (groupReferenceId)
   expectedCents: number | null;   // bgExpectedPayout ?? salePrice
   paidCents: number | null;       // bgPaidAmount
   claimPaid: boolean;             // already has a matched claim payment
@@ -38,7 +42,7 @@ export type ClaimOrder = {
 export type ClaimResult = {
   status: 'matched' | 'suggested' | 'unmatched';
   orderId: number | null;
-  via: 'claim-id' | 'tracking' | 'receipt' | 'amount' | null;
+  via: 'claim-id' | 'tracking' | 'order-ref' | 'receipt' | 'amount' | null;
   claimId: string | null;
   candidates: number[];
 };
@@ -83,40 +87,62 @@ export function claimIdOf(p: ClaimPayment): string | null {
   return null;
 }
 
-/** Tracking number(s) and the group's order reference from a /claim/get_claim response (tolerant of the wrapper and of field spelling). */
-export function parseClaim(resp: unknown): ClaimInfo | null {
-  if (resp == null || typeof resp !== 'object') return null;
-  const r = resp as { payload?: { data?: unknown } };
-  const body = r.payload?.data ?? r.payload ?? resp;
-  const nums = new Set<string>();
-  let orderRef: string | null = null;
-  for (const l of leaves(body)) {
-    const last = l.key.split('.').pop()!.toLowerCase();
-    if (/^(tracking|tracking_id|tracking_number|tracking_numbers)$/.test(last)) {
-      for (const t of l.value.split(/[,;|]+/)) if (norm(t).length >= 8) nums.add(t.trim());
-    } else if (!orderRef && /^(order_id|order_number|order_ref|order_reference|reference_id)$/.test(last) && l.value.trim()) orderRef = l.value.trim();
-  }
-  return nums.size || orderRef ? { trackingNumbers: [...nums], orderRef } : null;
+const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
+
+/** The rows of a /claim/get_claims reply. Anything but status SUCCESS with a data array is no rows. */
+export function parseClaimRows(resp: unknown): ClaimRow[] {
+  if (resp == null || typeof resp !== 'object') return [];
+  const r = resp as { status?: unknown; payload?: { data?: unknown } };
+  if (r.status !== 'SUCCESS') return [];
+  const rows = r.payload?.data;
+  return Array.isArray(rows) ? rows.filter((x): x is ClaimRow => x != null && typeof x === 'object') : [];
+}
+
+/** What one claim row names. Null when it names no tracking number and no order id. */
+export function parseClaim(row: unknown): ClaimInfo | null {
+  if (row == null || typeof row !== 'object') return null;
+  const r = row as ClaimRow;
+  const order = (r.order != null && typeof r.order === 'object' ? r.order : {}) as Record<string, unknown>;
+  const nums = str(order.tracking_id).split(/[,;|]+/).map(t => t.trim()).filter(t => norm(t).length >= 8);
+  const orderRef = str(order.order_id) || null;
+  const claimId = str(r.claim_id) || null;
+  const paymentId = str(r.payment_id) || null;
+  return nums.length || orderRef || claimId || paymentId ? { claimId, paymentId, trackingNumbers: nums, orderRef } : null;
+}
+
+/**
+ * The claim row for a payment: the row whose payment_id is the payment's id; failing that, when the list was filtered by this
+ * payment's claim id, the one row of that claim.
+ */
+export function pickClaimRow(paymentId: string, rows: ClaimRow[], filteredClaimId: string | null): ClaimRow | null {
+  const byPay = rows.filter(r => str(r.payment_id) !== '' && norm(str(r.payment_id)) === norm(paymentId));
+  if (byPay.length === 1) return byPay[0];
+  if (byPay.length > 1 || !filteredClaimId) return null;
+  const byId = rows.filter(r => norm(str(r.claim_id)) === norm(filteredClaimId) && str(r.payment_id) === '');
+  return byId.length === 1 ? byId[0] : null;
 }
 
 export const MAX_CLAIM_FETCHES = 25;
+/** Cache key of the one unfiltered page. */
+export const UNFILTERED = '';
 
 /**
- * Fetch each distinct claim id once (cache per call), at most `cap` fetches. A failed fetch is reported through onError (no ids)
- * and skipped; this never throws. Returns claim id -> { info, json } for the claims that came back.
+ * Fetch the claims list once per distinct claim id (null = the unfiltered page), cached for the run, at most `cap` calls. A failed
+ * or SUCCESS-less call is skipped (a failure is reported through onError); this never throws. Returns key -> rows.
  */
-export async function fetchClaims(
-  claimIds: string[], fetchClaim: (claimId: string) => Promise<unknown>, onError: () => void = () => {}, cap = MAX_CLAIM_FETCHES,
-): Promise<Map<string, { info: ClaimInfo | null; json: unknown }>> {
-  const out = new Map<string, { info: ClaimInfo | null; json: unknown }>();
+export async function fetchClaimRows(
+  claimIds: (string | null)[], fetchList: (claimId: string | null) => Promise<unknown>, onError: () => void = () => {}, cap = MAX_CLAIM_FETCHES,
+): Promise<Map<string, ClaimRow[]>> {
+  const out = new Map<string, ClaimRow[]>();
   const tried = new Set<string>();
   let calls = 0;
   for (const id of claimIds) {
-    if (tried.has(id)) continue;
-    tried.add(id);
+    const key = id ?? UNFILTERED;
+    if (tried.has(key)) continue;
+    tried.add(key);
     if (calls >= cap) break;
     calls++;
-    try { const json = await fetchClaim(id); out.set(id, { info: parseClaim(json), json }); } catch { onError(); }
+    try { out.set(key, parseClaimRows(await fetchList(id))); } catch { onError(); }
   }
   return out;
 }
@@ -136,9 +162,9 @@ function claimable(o: ClaimOrder): boolean {
 export function matchClaim(p: ClaimPayment, orders: ClaimOrder[], receiptOrderIds: Map<string, number> = new Map()): ClaimResult {
   const none: ClaimResult = { status: 'unmatched', orderId: null, via: null, claimId: null, candidates: [] };
   if (!isClaimCandidate(p)) return none;
-  const claimId = claimIdOf(p);
+  const claimId = p.claim?.claimId ?? claimIdOf(p);
   const open = orders.filter(o => !o.claimPaid);
-  const values = [...leaves(p.raw).flatMap(l => l.value.split(/[\s,;|]+/)), ...(p.claim?.trackingNumbers ?? []), ...(p.claim?.orderRef ? [p.claim.orderRef] : [])].map(norm).filter(Boolean);
+  const values = [...leaves(p.raw).flatMap(l => l.value.split(/[\s,;|]+/)), ...(p.claim?.trackingNumbers ?? []), ...(p.claim?.claimId ? [p.claim.claimId] : [])].map(norm).filter(Boolean);
 
   // (a) exact. Claim ids first, then tracking numbers (8+ characters, so a short value never collides), then a receipt.
   const byClaim = new Set<number>();
@@ -148,9 +174,12 @@ export function matchClaim(p: ClaimPayment, orders: ClaimOrder[], receiptOrderId
     const nums = (o.trackingNumbers ?? '').split(',').map(norm).filter(n => n.length >= 8);
     if (nums.some(n => values.includes(n))) byTrack.add(o.id);
   }
+  const ref = norm(p.claim?.orderRef ?? '');
+  const byRef = new Set<number>();
+  if (ref.length >= 4) for (const o of open) if (o.groupRef && norm(o.groupRef) === ref) byRef.add(o.id);
   const byReceipt = new Set<number>();
   for (const [rid, oid] of receiptOrderIds) if (values.includes(norm(rid)) && open.some(o => o.id === oid)) byReceipt.add(oid);
-  for (const [via, ids] of [['claim-id', byClaim], ['tracking', byTrack], ['receipt', byReceipt]] as const) {
+  for (const [via, ids] of [['claim-id', byClaim], ['tracking', byTrack], ['order-ref', byRef], ['receipt', byReceipt]] as const) {
     if (ids.size === 1) return { status: 'matched', orderId: [...ids][0], via, claimId, candidates: [] };
     if (ids.size > 1) return { ...none, claimId, candidates: [...ids].sort((a, b) => a - b) };
   }

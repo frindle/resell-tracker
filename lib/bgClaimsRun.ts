@@ -3,7 +3,7 @@
 // a suggestion writes nothing to the order; a matched claim is never changed by a later sync.
 import { prisma } from '@/lib/db';
 import { dayOf } from './groupPaymentDay.ts';
-import { matchAll, claimIdOf, isClaimCandidate, fetchClaims, type ClaimOrder, type ClaimPayment } from './bgClaims.ts';
+import { matchAll, claimIdOf, isClaimCandidate, fetchClaimRows, pickClaimRow, parseClaim, UNFILTERED, type ClaimOrder, type ClaimPayment } from './bgClaims.ts';
 
 export type BgPaymentRow = Record<string, unknown>;
 
@@ -24,7 +24,7 @@ export async function storeBgPaymentRaw(userId: number, payments: BgPaymentRow[]
 /** Match this sync's PAID payments. unassignedIds: payments the activity ledger could not tie to receipts. */
 export async function syncBgClaims(
   userId: number, payments: BgPaymentRow[], unassignedIds: Set<string>, receiptOrderIds: Map<string, number>,
-  fetchClaim?: (claimId: string) => Promise<unknown>,
+  fetchList?: (claimId: string | null) => Promise<unknown>,
 ): Promise<{ matched: number; suggested: number; unmatched: number }> {
   const cands: ClaimPayment[] = [];
   for (const p of payments) {
@@ -37,12 +37,12 @@ export async function syncBgClaims(
   }
   const rows = await prisma.order.findMany({
     where: { userId, buyer: { name: { contains: 'BuyingGroup' } } },
-    select: { id: true, bgClaimId: true, trackingNumbers: true, bgExpectedPayout: true, salePrice: true, bgPaidAmount: true, bgClaimPaidAmount: true, lost: true, overdueAt: true, orderDate: true },
+    select: { id: true, bgClaimId: true, trackingNumbers: true, groupReferenceId: true, bgExpectedPayout: true, salePrice: true, bgPaidAmount: true, bgClaimPaidAmount: true, lost: true, overdueAt: true, orderDate: true },
   });
   const orders: ClaimOrder[] = rows.map(o => {
     const exp = o.bgExpectedPayout ?? o.salePrice;
     return {
-      id: o.id, bgClaimId: o.bgClaimId, trackingNumbers: o.trackingNumbers,
+      id: o.id, bgClaimId: o.bgClaimId, trackingNumbers: o.trackingNumbers, groupRef: o.groupReferenceId,
       expectedCents: exp == null ? null : Math.round(exp * 100), paidCents: o.bgPaidAmount == null ? null : Math.round(o.bgPaidAmount * 100),
       claimPaid: o.bgClaimPaidAmount != null, lost: o.lost, overdueAt: toDay(o.overdueAt), orderDate: toDay(o.orderDate) ?? '',
     };
@@ -50,19 +50,21 @@ export async function syncBgClaims(
   const existing = new Map((await prisma.groupClaim.findMany({ where: { userId } })).map(c => [c.paymentId, c]));
   // Orders a confirmed claim already holds are not offered again.
   const held = new Set([...existing.values()].filter(c => c.status === 'matched' && c.orderId != null).map(c => c.orderId!));
-  // Fetch each unlinked claim payment's claim once (capped) so its tracking number can match exactly.
-  const todo = cands.filter(c => existing.get(c.paymentId)?.status !== 'matched' && isClaimCandidate(c));
+  // Read the claims list for each unlinked claim payment (one call per claim id, or one unfiltered page when it names none; cached,
+  // capped), pick the row whose payment_id is the payment's, and let its tracking number / order id pick the order.
   const known = new Set(orders.map(o => (o.bgClaimId ?? '').trim().toUpperCase()).filter(Boolean));
-  const ids = fetchClaim ? todo.map(c => claimIdOf(c)).filter((x): x is string => !!x && !known.has(x.toUpperCase())) : [];
+  const idOf = (c: ClaimPayment) => claimIdOf(c);
+  // A payment naming a claim id an order already carries matches on that id and needs no list call.
+  const todo = cands.filter(c => existing.get(c.paymentId)?.status !== 'matched' && isClaimCandidate(c) && !known.has((idOf(c) ?? '').toUpperCase()));
   let failed = 0;
-  const claims = fetchClaim ? await fetchClaims(ids, fetchClaim, () => { failed++; }) : new Map();
-  if (failed) console.warn(`[bg/claims] user ${userId}: ${failed} claim fetch(es) failed, skipped`);
+  const lists = fetchList ? await fetchClaimRows(todo.map(idOf), fetchList, () => { failed++; }) : new Map();
+  if (failed) console.warn(`[bg/claims] user ${userId}: ${failed} claims list call(s) failed, skipped`);
   for (const c of todo) {
-    const id = claimIdOf(c);
-    const got = id ? claims.get(id) : undefined;
-    if (!got) continue;
-    c.claim = got.info;
-    await prisma.groupPayment.updateMany({ where: { userId, group: 'bg', externalRef: c.paymentId }, data: { claimJson: JSON.stringify(got.json) } });
+    const id = idOf(c);
+    const row = pickClaimRow(c.paymentId, lists.get(id ?? UNFILTERED) ?? [], id);
+    if (!row) continue;
+    c.claim = parseClaim(row);
+    await prisma.groupPayment.updateMany({ where: { userId, group: 'bg', externalRef: c.paymentId }, data: { claimJson: JSON.stringify(row) } });
   }
   const results = matchAll(cands.filter(c => existing.get(c.paymentId)?.status !== 'matched'), orders.filter(o => !held.has(o.id)), receiptOrderIds);
   const count = { matched: 0, suggested: 0, unmatched: 0 };
@@ -74,7 +76,7 @@ export async function syncBgClaims(
       if (!isClaimCandidate(p)) continue;
     }
     const data = {
-      claimId: r.claimId ?? claimIdOf(p), payType: p.type, amountCents: p.amountCents, paidDate: p.paidDate,
+      claimId: r.claimId ?? p.claim?.claimId ?? claimIdOf(p), payType: p.type, amountCents: p.amountCents, paidDate: p.paidDate,
       orderId: r.orderId, status: r.status, via: r.via, candidates: r.candidates.length ? JSON.stringify(r.candidates) : null,
     };
     await prisma.groupClaim.upsert({ where: { userId_paymentId: { userId, paymentId: p.paymentId } }, update: data, create: { userId, paymentId: p.paymentId, ...data } });
