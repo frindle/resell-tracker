@@ -104,12 +104,12 @@ function readMonth(baseUrl: string, month: string): Promise<ReadEntry> {
   return p;
 }
 
-/** The month's live figure. A fresh one is used as is; a recent good one is used now while a new read runs in the
- *  background (the ledger is slow to tally); otherwise the page waits for the read. */
+/** The month's live figure. A fresh one is used as is; any good one, whatever its age, is used now while a new read runs
+ *  in the background (the ledger is slow to tally); only when there has never been a good one does the caller wait. */
 async function monthToDate(baseUrl: string, month: string): Promise<ReadEntry> {
   const hit = toDateCache.get(month), now = Date.now();
   if (hit && isFresh(hit, now)) return hit;
-  if (canServeWhileRefreshing(hit, now)) {
+  if (canServeWhileRefreshing(hit)) {
     void readMonth(baseUrl, month);
     return hit!;
   }
@@ -126,7 +126,14 @@ export async function loadInvoiceMoneyWithStatus(userId: number | null): Promise
   const reads = await Promise.all(recentMonths().filter(m => !have.has(m)).map(m => monthToDate(base, m)));
   const extra = reads.map(moneyToShow).filter((i): i is InvoiceMoney => i != null);
   const money = extra.length ? [...stored, ...extra].sort((a, b) => a.month.localeCompare(b.month)) : stored;
-  return { money, status: summarizeReads(reads) };
+  return { money, status: summarizeReads(reads, Date.now()) };
+}
+
+/** Whether the Bloom side hustle can show anything for this user (stored invoices, or the live ledger for the owner). Database only: never reads the ledger. */
+export async function bloomPossible(userId: number | null): Promise<{ possible: boolean; storedCount: number }> {
+  const stored = await loadInvoiceMoney(userId);
+  const live = userId != null && !!process.env.BLOOM_LEDGER_URL && (await isOwner(userId));
+  return { possible: stored.length > 0 || live, storedCount: stored.length };
 }
 
 /** Same as loadInvoiceMoneyWithStatus, money only. */
