@@ -188,8 +188,9 @@ export const digitsOf = (s: string | null | undefined) => String(s ?? '').replac
  *      does not doubt the cancel, any clear cancel, or the order already cancelled, says the same thing.
  *   2. dismiss: the order shipped or was delivered after the email's date, so it was not cancelled. Never for an email about
  *      only some items: the rest ships anyway.
- *   3. apply: a refund of the order's full total (a Walmart refund with no stated reason), for an email that names the whole
- *      order and does not doubt the cancel.
+ *   3. apply: a refund of the order's full total (a Walmart refund with no stated reason) dated after the email, for a dated
+ *      email that names the whole order and does not doubt the cancel, about an order that nothing says shipped or was
+ *      delivered (the database has no ship or delivery date, and no shipped or delivered email is in the batch).
  *   4. open: nothing settles it yet.
  * An undated email (or event) is never "after" anything. Pure: no database, no inbox.
  */
@@ -200,7 +201,14 @@ export function resolveHeldCancel(held: HeldCancelInfo, events: readonly OrderEv
   if (evidence?.cancelled && !held.doubt) return 'superseded';
   const moved = after(evidence?.shippedAt) || after(evidence?.deliveredAt) || events.some(e => (e.kind === 'shipped' || e.kind === 'delivered') && after(e.date));
   if (!held.partial && moved) return 'dismiss';
-  if (!held.partial && !held.doubt && evidence && !evidence.cancelled && evidence.cost > 0 && events.some(e => e.refund != null && e.refund >= evidence.cost - 1)) return 'apply';
+  // Applied only for an order that had not shipped or been delivered by the email's date (nothing at all says it moved), on a
+  // refund dated after the email: a refund from before it, or after a delivery, may be for something else (a return).
+  const unmoved = evidence != null && evidence.shippedAt == null && evidence.deliveredAt == null
+    && !events.some(e => e.kind === 'shipped' || e.kind === 'delivered');
+  if (!held.partial && !held.doubt && held.date != null && evidence && unmoved && !evidence.cancelled && evidence.cost > 0) {
+    const refund = Math.max(0, ...events.filter(e => e.refund != null && after(e.date)).map(e => e.refund ?? 0));
+    if (refund >= evidence.cost - 1) return 'apply';
+  }
   return 'open';
 }
 
@@ -367,7 +375,8 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     }
     resolvedCancels.push({ id, userId: owner, platform: email.platform, order: num, outcome });
     if (outcome === 'apply') {
-      const amount = Math.max(...others.map(e => e.refund ?? 0));
+      // The refund that settled it: dated after the held email (resolveHeldCancel).
+      const amount = Math.max(0, ...others.filter(e => e.refund != null && e.date != null && e.date > t).map(e => e.refund ?? 0));
       cancels.push({ id, userId: owner, platform: email.platform, order: num, amount, whole: true, item: email.itemDescription, ...(email.undated ? {} : { date: email.date }) });
     }
   }
@@ -570,19 +579,23 @@ export type ActionAlertDeps = {
   alerted: () => Promise<string[]>;
   save: (ids: string[]) => Promise<void>;
   findOrder: (userId: number, order: string) => Promise<{ id: number; item: string | null } | undefined>;
-  push: (userId: number, a: ActionNeededEmail, text: string) => Promise<void>;
+  /** Sends one push: false when it could not be sent (no Pushover keys), and throws when the push fails. */
+  push: (userId: number, a: ActionNeededEmail, text: string) => Promise<boolean | void>;
   log?: (line: string) => void;
 };
 
 /**
  * A store asked the owner a question: one push per email, never repeated (deduped by email id with the held alerts, and by
- * user + order + deadline so a forward or a "Re:" quoting the same ask is not a second one). Each id is recorded as soon as its
- * push is sent, so a failure later in the loop cannot repeat the earlier pushes on every run.
+ * user + order + deadline so a forward or a "Re:" quoting the same ask is not a second one). Each id is recorded only once its
+ * push really went out, and as soon as it did, so a failure later in the loop cannot repeat the earlier pushes on every run. A
+ * push that fails, or could not be sent, is tried again next run; the other asks still go out, and the failures are thrown
+ * together at the end so the caller logs them.
  */
 export async function sendActionNeededAlerts(list: readonly ActionNeededEmail[], deps: ActionAlertDeps): Promise<void> {
   if (!list.length) return;
   const seen = await deps.alerted();
   const fresh = list.filter(a => !seen.includes(a.id));
+  const failed: unknown[] = [];
   for (const a of fresh) {
     const askKey = a.userId != null && a.order && a.deadline ? `ask:${a.userId}:${a.order}:${a.deadline}` : '';
     if (askKey && seen.includes(askKey)) {
@@ -594,11 +607,23 @@ export async function sendActionNeededAlerts(list: readonly ActionNeededEmail[],
     deps.log?.(`[email-action-needed] platform=${a.platform} order=${order ? 'matched' : 'unmatched'} deadline=${a.deadline ? 'yes' : 'no'} user=${a.userId ?? 'none'}`);
     // Never to everyone: a priority push needs an owner (the plan only lists emails with one).
     if (a.userId == null) continue;
-    await deps.push(a.userId, a, actionNeededText(a, order));
+    let sent: boolean | void;
+    try {
+      sent = await deps.push(a.userId, a, actionNeededText(a, order));
+    } catch (e) {
+      failed.push(e);
+      deps.log?.(`[email-action-needed] push failed platform=${a.platform} user=${a.userId}`);
+      continue;
+    }
+    if (sent === false) {
+      deps.log?.(`[email-action-needed] push not sent platform=${a.platform} user=${a.userId}`);
+      continue;
+    }
     seen.push(a.id);
     if (askKey) seen.push(askKey);
     await deps.save(seen);
   }
+  if (failed.length) throw new AggregateError(failed, `${failed.length} action-needed push(es) failed`);
 }
 
 /**

@@ -531,8 +531,9 @@ test('cancelDetails: released amount and whole-order wording', async () => {
   const { parseOrderEmail } = await import('./emailParse.ts');
   const wm = parseOrderEmail({ subject: 'Canceled: Laptop +1 item from delivery', from: 'help@walmart.com', text: 'Order number: 2000000-00000001\nSome items were canceled\n2 items canceled\nLaptop\nQty: 2\nTemporary hold released\nVISA ending in 0000\n$898.00\n' });
   assert.equal(wm.kind, 'cancelled');
-  // "Some items were canceled": item-level handling (partial), never the whole order.
-  assert.deepEqual(wm.cancel, { amount: 898, whole: false, partial: true });
+  // "Some items were canceled": not a whole-order cancel by its words, and not a hard partial either, so cancelAction can
+  // still cancel the whole order when the amount covers it (r8: was partial: true, which blocked that, as main does not).
+  assert.deepEqual(wm.cancel, { amount: 898, whole: false });
   const amz = parseOrderEmail({ subject: '2 items cancelled successfully: Consoles', from: 'auto-confirm@amazon.com', text: 'Your items were cancelled\nYour order was cancelled. You have not been charged for this order.\nOrder #\n111-2223334-4445556\n' });
   assert.deepEqual(amz.cancel, { amount: 0, whole: true });
   assert.deepEqual(amz.trackingNumbers, []);

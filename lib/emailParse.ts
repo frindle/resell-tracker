@@ -42,6 +42,18 @@ export function emailAddresses(s: string | null | undefined): string[] {
   return out;
 }
 
+/**
+ * The sender's own address from a From header, lower case: the addr-spec inside the last angle brackets, else the header when
+ * it is one bare address. Never an address written in the display name, and '' for anything else (two addresses, a quote, a
+ * second "@", letters outside ASCII). `"auto-confirm@amazon.com" <alerts@example.test>` is alerts@example.test's.
+ */
+export function senderAddress(from: string | null | undefined): string {
+  const raw = String(from ?? '').trim();
+  const angle = /<([^<>]*)>[^<>]*$/.exec(raw);
+  const addr = (angle ? angle[1] : raw).trim().toLowerCase();
+  return /^[a-z0-9._%+'-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(addr) ? addr : '';
+}
+
 // addy.io rewrites a sender as a reverse alias, alias+local=domain@alias-domain.
 const REVERSE_ALIAS_RE = /\b[a-z0-9._%-]+\+([a-z0-9._%+-]+)=([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/gi;
 
@@ -683,18 +695,24 @@ const DEADLINE_DATE_SRC = String.raw`\b(?:by|before|no later than)\s+${WEEKDAY_S
 //     negation, a question, or an undo ("reinstated").
 // A cancel subject with a condition, deadline or ask is the store asking ('action-needed'). Everything else with a
 // cancel word waits as an unconfirmed cancel: later mail settles it (resolveHeldCancel) and inbox triage reads it.
-// Every check is one pass over at most CANCEL_TEXT_MAX characters, so a long email costs no more than a short one.
+// The whole email is read (a cue far down a long email still holds it), and every check is linear in its length.
 
-/** At most this much of the subject or body is read for cancel wording. */
-const CANCEL_TEXT_MAX = 32 * 1024;
+// Letters from other scripts that look like Latin ones ("unlеss" with a Cyrillic "е"), folded so the cues still match.
+const CONFUSABLES: Record<string, string> = {
+  'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'у': 'y', 'х': 'x', 'і': 'i', 'ј': 'j', 'ѕ': 's', 'ԁ': 'd', 'һ': 'h', 'ӏ': 'l',
+  'ԛ': 'q', 'ԝ': 'w', 'ɑ': 'a', 'ı': 'i', 'ο': 'o', 'α': 'a', 'ι': 'i', 'κ': 'k', 'ν': 'v', 'ρ': 'p', 'υ': 'u', 'ε': 'e', 'ϲ': 'c',
+};
+const CONFUSABLE_RE = new RegExp(`[${Object.keys(CONFUSABLES).join('')}]`, 'g');
 
 /**
- * Text as one lower-case line for the cancel checks: tags dropped, entities decoded, zero-width and control characters
- * removed, every space and line break one space, curly quotes plain, and a dash between words a ", " (a dash between
- * digits stays "-": "3-5 business days").
+ * Text as one lower-case line for the cancel checks: tags dropped, entities decoded, full-width and other compatibility
+ * forms folded (NFKC), zero-width and control characters removed, look-alike letters made Latin, every space and line
+ * break one space, curly quotes plain, and a dash between words a ", " (a dash between digits stays "-": "3-5 business days").
  */
 export function plainCancelText(s: string | null | undefined): string {
-  return decodeEntities(String(s ?? '').slice(0, CANCEL_TEXT_MAX).replace(/<[^<>]{0,500}>/g, ' '))
+  // A tag never spans a line marker (cancelSentences).
+  return decodeEntities(String(s ?? '').replace(/<[^<>\uE000\uE001]{0,500}>/g, ' '))
+    .normalize('NFKC')
     .replace(/\p{Cf}/gu, '')
     .replace(/[\p{Cc}\s]+/gu, ' ')
     .replace(/[‘’‚‛′`´]/g, "'")
@@ -703,6 +721,7 @@ export function plainCancelText(s: string | null | undefined): string {
     .replace(/(\d) ?[‒-―−] ?(?=\d)/g, '$1-')
     .replace(/ ?[‒-―−]+ ?| -+ |-{2,}/g, ', ')
     .toLowerCase()
+    .replace(CONFUSABLE_RE, c => CONFUSABLES[c])
     .replace(/ {2,}/g, ' ')
     .trim();
 }
@@ -712,7 +731,10 @@ const WROTE_LINE_RE = /^\s*on\b.{0,200}\bwrote:\s*$/i;
 
 /** The body without quoted text: no line starting with ">", and nothing from "On ... wrote:" or "-----Original Message-----" on. */
 export function unquotedBody(body: string | null | undefined): string {
-  const lines = String(body ?? '').slice(0, CANCEL_TEXT_MAX).split(/\r?\n/);
+  const all = String(body ?? '');
+  // Nothing quoted: no ">" anywhere, no "wrote:" and no "original message".
+  if (!all.includes('>') && !/wrote:|original message/i.test(all)) return all.replace(/\r\n/g, '\n');
+  const lines = all.split(/\r?\n/);
   const out: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -724,6 +746,40 @@ export function unquotedBody(body: string | null | undefined): string {
   }
   return out.join('\n');
 }
+
+// A line that runs on into the next: it ends with a comma, colon or semicolon, or with a word a sentence cannot end on.
+const RUNS_ON_RE = /(?:[,;:]|\b(?:by|on|before|until|till|within|in|at|or|and|the|a|an|your|our|is|are|was|were|will|would|be|been|to|of|for|if|unless|has|have|had|not|no|this|that|from|after|once))$/;
+// A sentence end: "!" or "?", or "." not after a short form ("Dec.", "Mon.", "No.").
+const SENTENCE_END_RE = /(?<=[!?]|(?<!\b(?:jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun|no|st|mr|mrs|ms|dr))\.)\s+/;
+
+/**
+ * The unquoted body (unquotedBody) as sentences, plain (plainCancelText). Lines are kept apart (an email's lines are often labels and
+ * values with no end punctuation: "Order date: Mon, Nov 30, 2026", "Questions?"); a line is joined to the next only when it
+ * runs on (RUNS_ON_RE) or the next starts in lower case, and a blank line always ends one.
+ */
+function cancelSentences(unquoted: string): string[] {
+  // One plainCancelText pass over the whole body, not one per line (a 200 KB email of short lines stays fast): each line
+  // break becomes a marker that also says whether the next line starts in lower case.
+  const lines = unquoted.replace(/[\uE000\uE001]/g, ' ').split(/\r?\n/);
+  const marked = lines.map((l, i) => (i === 0 ? '' : /^\s*[a-z]/.test(l) ? LINE_LOWER : LINE_OTHER) + l).join('');
+  const parts = plainCancelText(marked).split(/([\uE000\uE001])/);
+  const out: string[] = [];
+  let cur: string[] = [];
+  const flush = () => {
+    if (cur.length) for (const s of cur.join(' ').split(SENTENCE_END_RE)) if (s) out.push(s);
+    cur = [];
+  };
+  for (let i = 0; i < parts.length; i += 2) {
+    const line = parts[i].trim();
+    if (!line) { flush(); continue; }
+    if (cur.length && !(RUNS_ON_RE.test(cur[cur.length - 1]) || parts[i - 1] === LINE_LOWER)) flush();
+    cur.push(line);
+  }
+  flush();
+  return out;
+}
+const LINE_LOWER = '\uE000';
+const LINE_OTHER = '\uE001';
 
 /** A reply or forward subject ("Re:", "Fwd:", "FW:", and the German "AW:"/"WG:"). Never an applied cancel. */
 const REPLY_OR_FORWARD_RE = /^\s*(?:re|fwd?|fw|aw|wg)\s*(?:\[\d{1,3}\])?\s*:/i;
@@ -746,11 +802,18 @@ const CANCEL_TEMPLATES: readonly { domain: RegExp; subjects: readonly RegExp[] }
   },
   { domain: /(?:^|\.)costco\.com$/, subjects: [orderCancelledRe(String.raw`costco(?:\.com)?`)] },
   { domain: /(?:^|\.)lenovo\.com$/, subjects: [orderCancelledRe('lenovo')] },
+  { domain: /(?:^|\.)target\.com$/, subjects: [orderCancelledRe(String.raw`target(?:\.com)?`)] },
+  { domain: /(?:^|\.)bestbuy\.com$/, subjects: [orderCancelledRe('best buy')] },
+  { domain: /(?:^|\.)samsclub\.com$/, subjects: [orderCancelledRe("(?:sam's club|sams club|club pickup|sam's club pickup)")] },
 ];
 
-/** True when `from` is a store in CANCEL_TEMPLATES and `subject` is one of that store's stated-cancel subjects. */
+/**
+ * True when `from` is a store in CANCEL_TEMPLATES and `subject` is one of that store's stated-cancel subjects. Only the
+ * sender's real address counts (senderAddress): a display name ("auto-confirm@amazon.com" <x@elsewhere.test>) or a
+ * forwarding alias that only names the store never does, and the domain must be the store's own or a subdomain of it.
+ */
 export function storeCancelSubject(from: string, subject: string): boolean {
-  const domain = emailAddresses(from)[0]?.split('@')[1] ?? '';
+  const domain = senderAddress(from).split('@')[1] ?? '';
   const store = CANCEL_TEMPLATES.find(t => t.domain.test(domain));
   if (!store) return false;
   const s = plainCancelText(String(subject ?? '').slice(0, 300));
@@ -758,6 +821,9 @@ export function storeCancelSubject(from: string, subject: string): boolean {
 }
 
 const WEEKDAY = String.raw`(?:mon|tues|wednes|thurs|fri|satur|sun)day`;
+// A date written day first ("6 December", "6th of Dec") or ISO ("2026-12-06").
+const DAY_MONTH = String.raw`\d{1,2}(?:st|nd|rd|th)? (?:of )?${MONTH}\b`;
+const ISO_DATE = String.raw`\d{4}-\d{2}-\d{2}\b`;
 // Conditions and asks, anywhere in the email. "If you have questions" and "if you didn't request this" are not conditions.
 const CONDITION_RE = new RegExp([
   String.raw`\bunless\b`,
@@ -781,22 +847,63 @@ const DEADLINE_RE = new RegExp([
   String.raw`\bat (?:\d{1,2}(?::\d{2})? ?[ap]\.?m\b|midnight|noon|\d{1,2}:\d{2})`,
   String.raw`\b\d{1,2}(?::\d{2})? ?[ap]\.?m\b`,
 ].join('|'));
-// A date: "on Friday", "on Dec 6", "on the 6th", "on 12/6" in any sentence, and a weekday, a month with a day or a numeric
-// date in a sentence with a cancel word. Not an ask by itself, but the cancel may still be to come, so it is never applied.
-const ON_DATE_RE = new RegExp(String.raw`\bon (?:${WEEKDAY}|${MONTH}\b|the \d{1,2}(?:st|nd|rd|th)?\b|\d{1,2}/\d{1,2})`);
-const DATE_NEAR_RE = new RegExp(String.raw`\b(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?\b|\b${MONTH}\.? \d{1,2}\b|\b\d{1,2}/\d{1,2}\b`);
-const REFUND_LINE_RE = /\b(?:refunds?|refunded|credit(?:ed)?|statement|bank|card issuer|reversed|reversal|authori[sz]ations?)\b/;
+// A payment or answer due on a date: "Payment due 6 December", "due by Friday", "due 2026-12-06". Not "due to".
+const DUE_RE = new RegExp(String.raw`\bdue (?!to\b)(?:(?:by|on|before) )?(?:${WEEKDAY}|${MONTH}\b|${DAY_MONTH}|\d{1,2}/\d{1,2}\b|${ISO_DATE}|today|tonight|tomorrow|now|immediately)`);
+// An ask to keep the order: "Complete payment to keep your order", "Reply YES to keep it". A stated cancel never asks this.
+const KEEP_ASK_RE = new RegExp([
+  String.raw`\bto keep (?:it|them|this (?:order|item)|these items|(?:your|the) (?:order|items?|purchase|reservation))\b`,
+  String.raw`\breply (?:with )?["']?(?:yes|y|keep|cancel|no(?! (?:later|longer|need)\b))\b`,
+].join('|'));
+// A date: "on Friday", "on Dec 6", "on the 6th", "on 6 December", "on 12/6" in any sentence, and a weekday or a date in a
+// sentence with a cancel word. Not an ask by itself, but the cancel may still be to come, so it is never applied.
+const ON_DATE_RE = new RegExp(String.raw`\bon (?:${WEEKDAY}|${MONTH}\b|the \d{1,2}(?:st|nd|rd|th)?\b|\d{1,2}/\d{1,2}|${DAY_MONTH}|${ISO_DATE})`);
+const DATE_NEAR_RE = new RegExp(String.raw`\b(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?\b|\b${MONTH}\.? \d{1,2}(?:st|nd|rd|th)?\b|\b${DAY_MONTH}|\b\d{1,2}/\d{1,2}\b|\b${ISO_DATE}`);
+const REFUND_LINE_RE = /\b(?:refunds?|refunded|credit(?:ed)?|statement|bank|card issuer|reversed|reversal|authori[sz]ations?|pending charges?|(?:temporary|pending) holds?|holds? (?:(?:will be|have been|has been|were|was|are|is) )?released)\b/;
+// A date that labels when the order was placed ("Order date: Mon, Nov 30, 2026", "Placed on Monday, November 30, 2026"),
+// and a deadline already missed given as the reason ("it wasn't picked up by Dec 6"): both past, so never a cancel still
+// to come. Dropped from a sentence before its date checks.
+const LABEL_DATE_RE = new RegExp(String.raw`\b(?:order date|order placed(?: on)?|placed(?: on)?|ordered(?: on)?|date (?:ordered|placed)|purchase date|purchased(?: on)?|invoice date):? ${WEEKDAY_SRC}(?:${DATE_SRC}|${DAY_MONTH}|${ISO_DATE})(?:,? \d{4})?`, 'g');
+const PAST_MISS_RE = new RegExp(String.raw`\b(?:was not|wasn't|were not|weren't|had not been|hadn't been|was never|were never) (?:picked up|collected|claimed|paid(?: for)?|received|confirmed)(?: in time)? (?:by|before|on|within) (?:${WEEKDAY_SRC}(?:${DATE_SRC}|${DAY_MONTH})(?:,? \d{4})?|the (?:due date|deadline|pickup date)|\d{1,2}(?:-\d{1,2})? (?:business )?(?:days?|hours?))`, 'g');
 // Something that may not be a cancel at all: a negation before a cancel word ("no items were cancelled", "has not been
 // cancelled", "we were unable to cancel"), or an undo. Read within one clause: "we couldn't verify your payment, so we cancelled
 // your order" states a cancel. A courtesy line ("if you didn't request this cancellation") is not a negation.
 const NEGATED_CANCEL_RE = /(?:\b(?:no|not|never|none|nothing|unable|cannot)\b|n't\b)(?! (?:request|recogni[sz]e|make|place|authori[sz]e|initiate|expect)\b)[^.!?,;]{0,50}?cancel/;
-const UNDONE_RE = /\b(?:reinstat|restor|un-?cancel|re-?activat)/;
-// Only some of the order: "an item", "some items", "one of your items", "the rest of your order", "will still ship".
-const PARTIAL_RE = /\b(?:an|one) item\b|\bsome (?:of (?:your|the) )?items?\b|\bone of (?:your|the) items\b|\bone or more items?\b|\bpartial(?:ly)?\b/;
+const UNDONE_RE = /\b(?:reinstat|restor|un-?cancel|re-?activat)|\bput (?:it|them|(?:your|the) (?:order|items?)) back\b|\bundo\b/;
+// A cancel that waits on something ("cancelled pending verification"), takes effect later ("effective December 6th"), or
+// sits next to another order. Held for later mail to settle; not an ask.
+const UNSETTLED_RE = new RegExp([
+  String.raw`\bpending (?:verification|review|payment|confirmation|approval|investigation|further review|your)\b`,
+  String.raw`\bcancel+ed,? pending\b`,
+  String.raw`\beffective\b(?! (?:immediately|now|today)\b)`,
+  String.raw`\btakes? effect\b`,
+  String.raw`\b(?:your|the|any|an) other orders?\b|\banother order\b`,
+].join('|'));
+// A cancel of something that is not the order: a return, a refund, an exchange, a subscription, an appointment ("Canceled:
+// return pickup for Desk Lamp", "Your return was canceled"). Read one sentence at a time; never applied as an order cancel.
+// "Cancellation refund" and "a refund for the items that were cancelled" are about the order's own cancel.
+const OTHER_THING = String.raw`(?:returns?|refunds?|exchanges?|replacements?|subscriptions?|memberships?|appointments?|reservations?|bookings?|trials?|auto-?renewals?)`;
+const OTHER_CANCEL_RE = new RegExp([
+  String.raw`\bcancel+(?:ed|ation):? (?:of )?(?:your |the |a |this )?(?!refund)${OTHER_THING}\b`,
+  String.raw`\bcancel+ation of (?:your |the |a |this )?refunds?\b`,
+  String.raw`\b${OTHER_THING}(?: (?:pick-?up|request|label|shipment|order))?(?: (?:for|of) (?:(?!\b(?:that|which|who)\b)[^.!?,;]){1,60}?)? (?:was|were|has been|have been|is|are|got|had been)(?: (?:also|now|successfully))? cancel+ed\b`,
+].join('|'));
+const TAKES_EFFECT_RE = /\b(?:takes? effect|effective)\b/;
+// Only some of the order: "an item", "one of your items", "one or more items", "partially". Never the whole order.
+const PARTIAL_RE = /\b(?:an|one) item\b|\bone of (?:your|the) items\b|\bone or more items?\b|\bpartial(?:ly)?\b/;
+// "Some items were canceled": not a whole-order cancel by its wording, but an amount that covers the order still is one.
+const SOME_ITEMS_RE = /\bsome (?:of (?:your|the) )?items?\b/;
 // Wording that says other items remain: the cancel never covers the whole order, whatever the amount.
-const OTHERS_REMAIN_RE = /\b(?:other|remaining) items?\b|\brest of (?:your|the) order\b|\bwill still (?:ship|arrive|be (?:shipped|delivered))\b|\b(?:items?|others?) will (?:ship|arrive)\b|\bwill arrive as scheduled\b/;
+const OTHERS_REMAIN_RE = new RegExp([
+  String.raw`\b(?:other|remaining) items?\b|\brest of (?:your|the) order\b`,
+  String.raw`\bwill still (?:ship|arrive|be (?:shipped|delivered))\b|\b(?:items?|others?) will (?:ship|arrive)\b|\bwill arrive as scheduled\b`,
+  String.raw`\b(?:you'll|you will) still (?:receive|get)\b|\bstill on (?:its|their) way\b`,
+  String.raw`\bthe rest\b(?: of (?:your|the) (?:order|items?))? (?:ships?|will|is|are)\b`,
+  String.raw`\b(?:(?:was|were|is|are) not|(?:has|have) not been|isn't|aren't|wasn't|weren't) affected\b|\bunaffected\b`,
+].join('|'));
 
-const WHOLE_CANCEL_RE = /\b(?<!\b(?:in|from|of|on|to) )(?:your|the|this) (?:entire |whole )?order (?:has been|was|is|has) (?:been )?cancel+ed\b|\bcancel+ed your (?:entire |whole )?order\b|\border cancel+ation confirmed\b/i;
+// "Your order", "your Target order", "your Club Pickup order" has been cancelled: the whole order.
+const STORE_WORD = String.raw`(?:(?:amazon(?:\.com)?|walmart(?:\.com)?|target|best buy|costco(?:\.com)?|lenovo|sam's club|club pickup|drive up|pickup|online) )?`;
+const WHOLE_CANCEL_RE = new RegExp(String.raw`\b(?<!\b(?:in|from|of|on|to) )(?:your|the|this) ${STORE_WORD}(?:entire |whole )?order (?:has been|was|is|has) (?:been )?cancel+ed\b|\bcancel+ed your (?:entire |whole )?order\b|\border cancel+ation confirmed\b`, 'i');
 // Wording that says something WAS cancelled ("will cancel", "cancel your order" and "request to cancel" are not in it).
 const STATED_RE = new RegExp([
   WHOLE_CANCEL_RE.source,
@@ -810,44 +917,101 @@ const STATED_RE = new RegExp([
   String.raw`\bsuccessfully cancel+ed\b|\bcancel+ed successfully\b`,
 ].join('|'), 'i');
 
+// Asks. A keep-or-cancel question, read anywhere in the email.
+const KEEP_OR_CANCEL_RE = /\bkeep or cancel\b|\bcancel or keep\b/;
+const ASK_CORE_RE = new RegExp([
+  KEEP_OR_CANCEL_RE.source, STILL_WANT_SRC,
+  String.raw`\bconfirm (?:that |whether |if )?you (?:still (?:want|need|wish)|(?:want|wish) to keep)\b`,
+  String.raw`\blet(?:ting)? us know (?:if|whether) you(?:'d| would)? (?:still (?:want|need|wish)\b|like to (?:keep|cancel)\b)`,
+].join('|'));
+// An answer due by a date ("reply by Dec 6", "if we don't hear from you by 6 December"), read one sentence at a time.
+// "Please do not reply to this email" never is one.
+const ASK_DATE_SRC = String.raw`\b(?:by|before|no later than) ${WEEKDAY_SRC}(?:${DATE_SRC}|${DAY_MONTH}|${ISO_DATE})`;
+const REPLY_BY_DATE_RE = new RegExp(String.raw`(?<!\b(?:do not|don't|never|no need to) )\b(?:respond|reply|answer|confirm|let us know)\b[^.?!]{0,60}?${ASK_DATE_SRC}|${HEAR_FROM_YOU_SRC}[^.?!]{0,30}?${ASK_DATE_SRC}`);
+// What a dated ask must be about to be the store asking: keeping or cancelling, paying, or picking up. "Reply by Dec 4 if
+// your address is wrong" and "let us know by Dec 4 if anything looks wrong" are not.
+const ASK_TOPIC_RE = /\b(?:keep|cancel\w*|still (?:want|need|wish)|pay|payment|paid|billing|pick(?:ed)?[ -]?up|pickup|collect(?:ed)?)\b/;
+const ENDS_IN_QUESTION_RE = /\?['")\]]*$/;
+
+/** An answer due by a date about keeping, cancelling, paying or picking up: in one sentence, or the question just before it. */
+function datedAsk(segments: readonly string[]): boolean {
+  for (let i = 0; i < segments.length; i++) {
+    if (!REPLY_BY_DATE_RE.test(segments[i])) continue;
+    if (ASK_TOPIC_RE.test(segments[i])) return true;
+    const prev = i > 0 ? segments[i - 1] : '';
+    if (ENDS_IN_QUESTION_RE.test(prev) && ASK_TOPIC_RE.test(prev)) return true;
+  }
+  return false;
+}
+
 /** What the cancel checks read in one email. `text` is the subject and the unquoted body, plain (plainCancelText). */
 export type CancelCues = {
   text: string;
+  /** The subject, then the unquoted body one sentence at a time (lines kept apart, see cancelSentences). */
+  segments: readonly string[];
   /** A cancel word appears. */
   cancel: boolean;
   /** A condition, deadline, time, ask or cancel still to come: the store may be asking, so nothing is applied. */
   threat: boolean;
   /** A date on or next to the cancel ("on Dec 6"): it may still be to come, so nothing is applied. */
   dated: boolean;
-  /** A negation, a question or an undo next to a cancel word: it may not be a cancel at all. */
+  /** A cancel that waits on something, takes effect later or sits next to another order: held, not an ask. */
+  unsettled: boolean;
+  /** A negation, a question, an undo, or a cancel of something else (a return, a subscription): it may not be an order cancel. */
   review: boolean;
-  /** Wording about only some of the order. */
+  /** Wording about only some of the order (or other items remaining). */
   partial: boolean;
+  /** "Some items": not a whole-order cancel by its wording, though the amount may still cover the order. */
+  some: boolean;
   /** Wording that says other items remain: the cancel never covers the whole order. */
   othersRemain: boolean;
 };
 
-/** Every cancel cue in the email, each one pass over the plain text (no sentence-by-match nesting). */
+/**
+ * Every cancel cue in the email. Each check is one pass over the text or over one sentence: linear in the email's length.
+ * The last answer is kept, as parsing one email asks more than once.
+ */
 export function cancelCues(subject: string, body: string): CancelCues {
-  const text = `${plainCancelText(stripFwdPrefix(String(subject ?? '')).slice(0, 1000))} . ${plainCancelText(unquotedBody(body))}`;
-  let threat = CONDITION_RE.test(text) || ACTION_NEEDED_BODY_RE.test(text) || ACTION_STRICT_BODY_RE.test(text);
+  if (lastCues && lastCues.subject === subject && lastCues.body === body) return lastCues.cues;
+  const cues = readCancelCues(subject, body);
+  lastCues = { subject, body, cues };
+  return cues;
+}
+let lastCues: { subject: string; body: string; cues: CancelCues } | undefined;
+
+function readCancelCues(subject: string, body: string): CancelCues {
+  const subj = plainCancelText(stripFwdPrefix(String(subject ?? '')).slice(0, 1000));
+  const unquoted = unquotedBody(body);
+  const text = `${subj} . ${plainCancelText(unquoted)}`;
+  const segments = [subj, ...cancelSentences(unquoted)];
+  let threat = CONDITION_RE.test(text) || ACTION_NEEDED_BODY_RE.test(text) || ASK_CORE_RE.test(text) || KEEP_ASK_RE.test(text);
   let dated = false;
   let review = NEGATED_CANCEL_RE.test(text) || UNDONE_RE.test(text);
-  for (const s of text.split(/(?<=[.!?]) +/)) {
+  for (const seg of segments) {
+    const s = seg.replace(LABEL_DATE_RE, ' ').replace(PAST_MISS_RE, ' ');
     const hasCancel = s.includes('cancel');
     const timed = hasCancel || !REFUND_LINE_RE.test(s);
-    if (!threat && timed && DEADLINE_RE.test(s)) threat = true;
+    // When a cancel takes effect ("This takes effect at 23:59") is not a deadline for the buyer: UNSETTLED_RE holds it.
+    if (!threat && timed && !TAKES_EFFECT_RE.test(s) && (DEADLINE_RE.test(s) || DUE_RE.test(s) || REPLY_BY_DATE_RE.test(s))) threat = true;
     if (!dated && ((timed && ON_DATE_RE.test(s)) || (hasCancel && DATE_NEAR_RE.test(s)))) dated = true;
-    if (!review && hasCancel && /\?['")\]]*$/.test(s)) review = true;
+    if (!review && hasCancel && (ENDS_IN_QUESTION_RE.test(s) || OTHER_CANCEL_RE.test(s))) review = true;
   }
   const othersRemain = OTHERS_REMAIN_RE.test(text);
-  return { text, cancel: text.includes('cancel'), threat, dated, review, partial: othersRemain || PARTIAL_RE.test(text), othersRemain };
+  return {
+    text, segments, cancel: text.includes('cancel'), threat, dated, unsettled: UNSETTLED_RE.test(text), review,
+    partial: othersRemain || PARTIAL_RE.test(text), some: SOME_ITEMS_RE.test(text), othersRemain,
+  };
+}
+
+/** True when something in the email holds a cancel (cancelCues): it is never applied. */
+function cancelHeld(c: CancelCues): boolean {
+  return c.threat || c.dated || c.unsettled || c.review;
 }
 
 /** True when the subject or body says something was cancelled and nothing in the email holds it (see cancelCues). */
 export function cancelStated(subject: string, body: string): boolean {
   const c = cancelCues(subject, body);
-  return STATED_RE.test(c.text) && !c.threat && !c.dated && !c.review;
+  return STATED_RE.test(c.text) && !cancelHeld(c);
 }
 
 /**
@@ -868,27 +1032,8 @@ export function cancelNotConfirmed(r: { kind: string; cancel?: { confirmed?: boo
 export type ActionInfo = { deadline: string };
 
 const DEADLINE_DATE_RE = new RegExp(DEADLINE_DATE_SRC, 'i');
-/**
- * A real keep-or-cancel question. For an order, delay or unknown email the body must hold one: "No further action is required",
- * "Let us know if you want to change your address" and "Reply by email" are boilerplate there. Next to a stated cancel it holds
- * the email for the owner instead of applying the cancel.
- */
-const ACTION_STRICT_BODY_RE = new RegExp([
-  String.raw`\bkeep or cancel\b`, String.raw`\bcancel or keep\b`, STILL_WANT_SRC,
-  String.raw`\bconfirm (?:that |whether |if )?you (?:still (?:want|need|wish)|(?:want|wish) to keep)\b`,
-  String.raw`\blet(?:ting)? us know (?:if|whether) you(?:['’]d| would)? (?:still (?:want|need|wish)\b|like to (?:keep|cancel)\b)`,
-  String.raw`\b(?:respond|reply|answer)\b[^.?!]{0,40}?${DEADLINE_DATE_SRC}`,
-  String.raw`${HEAR_FROM_YOU_SRC}[^.?!]{0,30}?${DEADLINE_DATE_SRC}`,
-].join('|'), 'i');
 // A date right after the ask ("respond by Dec 6") beats an earlier delivery date ("due to arrive by Dec 10").
 const DEADLINE_ASKED_RE = new RegExp(String.raw`\b(?:respon(?:d|se)|reply|answer|confirm|let us know)\b[^.?!]{0,40}?${DEADLINE_DATE_SRC}`, 'i');
-// An order confirmation asks only with a keep-or-cancel question or an answer due by a date. "Do you still want it delivered to
-// your home?" and "let us know if you'd like to cancel" are courtesy lines there.
-const ORDER_ASK_RE = new RegExp([
-  String.raw`\bkeep or cancel\b`, String.raw`\bcancel or keep\b`,
-  String.raw`\b(?:respond|reply|answer|confirm|let us know)\b[^.?!]{0,60}?${DEADLINE_DATE_SRC}`,
-  String.raw`${HEAR_FROM_YOU_SRC}[^.?!]{0,30}?${DEADLINE_DATE_SRC}`,
-].join('|'), 'i');
 // Subjects under which a cancel threat in the body is the store asking: payment trouble, or an order waiting to be picked up.
 const PAY_OR_PICKUP_SUBJECT_RE = /\b(?:payment|billing|declined)\b|\bpick-?\s?up\b|\bpicked up\b|\bready to collect\b/;
 const RETURN_PICKUP_RE = /\breturn pick-?\s?up\b|\breturn will be picked up\b/;
@@ -913,8 +1058,8 @@ export function actionDetails(subject: string, body: string): ActionInfo {
 export function cancelDetails(subject: string, rawBody: string, undeliverable = false, applies?: boolean): CancelInfo {
   const body = String(rawBody ?? '');
   const cues = cancelCues(subject, body);
-  const held = cues.threat || cues.dated || cues.review;
-  const whole = WHOLE_CANCEL_RE.test(cues.text) && !cues.partial && !held;
+  const held = cancelHeld(cues);
+  const whole = WHOLE_CANCEL_RE.test(cues.text) && !cues.partial && !cues.some && !held;
   const released = body.match(RELEASED_RE);
   let amount = released ? money(released[1]) : extractCost(body, 'cancelled');
   if (!amount) {
@@ -1057,15 +1202,17 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
     const cues = cancelCues(subject, body);
     if (kind === 'cancelled') {
       const replyOrForward = !!fwd || REPLY_OR_FORWARD_RE.test(outerSubject) || REPLY_OR_FORWARD_RE.test(subject);
-      if (!replyOrForward && !cues.threat && !cues.dated && !cues.review && storeCancelSubject(from, subject)) applies = true;
+      // The sender as it reached us (outerFrom), not as an alias unwraps it: only the store's own address applies a cancel.
+      if (!replyOrForward && !cancelHeld(cues) && storeCancelSubject(outerFrom, subject)) applies = true;
       // A condition, deadline, ask or cancel still to come under a cancel subject: the store is asking.
       else if (cues.threat) kind = 'action-needed';
     } else if (kind === 'ordered' || kind === 'delayed' || kind === 'other') {
       // An order confirmation's courtesy lines ("let us know if you'd like to cancel") never hold the import; a delay or an
-      // unknown subject is where a keep-or-cancel question hides.
+      // unknown subject is where a keep-or-cancel question hides. A dated ask counts only about keeping, cancelling, paying
+      // or picking up, within one sentence (datedAsk): "Reply by Dec 4 if your address is wrong" is not one.
       const asks = kind === 'ordered'
-        ? ORDER_ASK_RE.test(cues.text)
-        : ACTION_STRICT_BODY_RE.test(subjectHead(subject)) || ACTION_STRICT_BODY_RE.test(cues.text);
+        ? KEEP_OR_CANCEL_RE.test(cues.text) || datedAsk(cues.segments)
+        : ASK_CORE_RE.test(subjectHead(subject)) || ASK_CORE_RE.test(cues.text) || datedAsk(cues.segments);
       // "Payment declined" or "Ready for pickup" with "pay by Dec 6 or your order is cancelled".
       const s = plainCancelText(stripFwdPrefix(subject).slice(0, 300));
       const threatened = cues.cancel && cues.threat && PAY_OR_PICKUP_SUBJECT_RE.test(s) && !RETURN_PICKUP_RE.test(s);

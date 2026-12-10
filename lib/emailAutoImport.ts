@@ -5,11 +5,11 @@ import { cloudflareCreds, INBOX_MODE_KEY } from '@/lib/emailCreds';
 import { extractLabelPdf } from '@/lib/walmartLabelPdf';
 import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessages, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
 import { mergeEmailImportRows } from '@/lib/emailParse';
-import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, sendActionNeededAlerts, parseMissLine, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail, type OrderEvidence } from '@/lib/emailAutoImportPlan';
+import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, sendActionNeededAlerts, parseMissLine, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type OrderEvidence } from '@/lib/emailAutoImportPlan';
 import type { ParsedEmailOrder } from '@/lib/emailMessage';
 import { carrierKey } from '@/lib/carrierQueue';
 import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
-import { cancelOrder, releaseCancelledOrder } from '@/lib/orderCancel';
+import { cancelLiveOrder, releaseCancelledOrder } from '@/lib/orderCancel';
 import { planBfmrCancel, type BfmrCancelPlan } from '@/lib/bfmrCancelPlan';
 import { bfmrLinesFor, cancelOnBfmr } from '@/lib/bfmrCancelRun';
 import { MERCHANTS_KEY, parseLearnedMerchants } from '@/lib/merchants';
@@ -134,11 +134,23 @@ async function alertActionNeeded(list: ActionNeededEmail[]): Promise<void> {
       const hit = rows.find(o => digitsOf(o.orderNumber) === num);
       return hit ? { id: hit.id, item: hit.itemDescription } : undefined;
     },
-    push: (userId, _a, text) => notify([userId], text, { priority: 1 }),
+    push: (userId, _a, text) => pushAsk(userId, text),
     log: line => console.log(line),
   });
 }
 
+/**
+ * One high-priority push for a store's question. Unlike notify, a failure is not swallowed: false when the user has no
+ * Pushover keys, and a Pushover error throws, so sendActionNeededAlerts records the ask only once a push really went out.
+ */
+async function pushAsk(userId: number, message: string): Promise<boolean> {
+  const [key, token] = await Promise.all([getSetting(userId, 'pushover_user_key'), getSetting(userId, 'pushover_app_token')]);
+  if (!key?.value || !token?.value) return false;
+  await sendPushover(key.value, token.value, message, 'Order email: answer needed', { priority: 1 });
+  return true;
+}
+
+const loggedAsks = new Set<string>();
 /**
  * Held emails (a cancel not applied, partial cancels, negations, forwards, new stores, ...) are settled by later mail (resolveHeldCancel) or inbox triage,
  * never by the owner: they get a log line and the order's "cancel not applied" badge, and no push. Only alertActionNeeded (a store's question or a deadline) pushes.
@@ -147,11 +159,16 @@ async function alertHeld(held: HeldEmail[]): Promise<void> {
   const worth = held.filter(h => needsAttention(h.reason) && h.reason !== 'action-needed');
   if (!worth.length) return;
   const seen = await alertedIds();
-  const fresh = worth.filter(h => !seen.includes(h.id));
+  const fresh = worth.filter(h => !seen.includes(h.id) && !loggedAsks.has(h.id));
   if (!fresh.length) return;
   for (const h of fresh) console.log(parseMissLine(h));
+  // A store's question held for now (its order not imported yet) is not recorded: the alerted ids also dedupe the asks'
+  // pushes (sendActionNeededAlerts), and it must still be pushed once its order is known. It is logged once per process.
+  for (const h of fresh) if (h.kind === 'action-needed') loggedAsks.add(h.id);
+  while (loggedAsks.size > ALERTED_MAX) loggedAsks.delete(loggedAsks.values().next().value as string);
+  const record = fresh.filter(h => h.kind !== 'action-needed').map(h => h.id);
   // Inbox mail expires after 30 days, so the newest ids are all that matter.
-  await upsertSetting(null, ALERTED_KEY, JSON.stringify([...seen, ...fresh.map(h => h.id)].slice(-ALERTED_MAX)));
+  if (record.length) await upsertSetting(null, ALERTED_KEY, JSON.stringify([...seen, ...record].slice(-ALERTED_MAX)));
 }
 
 // Orders that shipped with no tracking number in the email and still have none
@@ -469,7 +486,17 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
         if (action === 'cancel' && o) {
           // Read the BFMR side before the cancel drops the links.
           const bfmrPlan = planBfmrCancel(o, await bfmrLinesFor(o.id, uid));
-          const { released } = await cancelOrder(o.id, uid, { total: c.amount });
+          const res = await cancelLiveOrder(o.id, uid, { total: c.amount });
+          if (!res) {
+            // Cancelled or locked since it was read (another run, or by hand): nothing is changed. A cancelled order is
+            // done; a locked one waits like any locked order.
+            const now = await prisma.order.findUnique({ where: { id: o.id }, select: { cancelled: true } });
+            console.log(`[email-auto-cancel] platform=${c.platform} action=skipped-${now?.cancelled ? 'already-cancelled' : 'locked'} user=${uid}`);
+            if (now?.cancelled) done.push(c.id);
+            else held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: 'locked-order' });
+            continue;
+          }
+          const { released } = res;
           if (c.undeliverable) await dropUndeliverableReturns(o.id, o.orderNumber);
           const bfmr = released.some(r => r.group === 'BFMR') ? await cancelOnBfmr(o.id, uid, bfmrPlan) : undefined;
           notes.push({ platform: c.platform, orderId: o.id, wasCost: o.cost, released, bfmr, groupLines: await bgReduceLines(uid, released, reduceOn, undefined, { orderId: o.id, source: 'auto' }), ...(c.undeliverable ? { undeliverable: true } : {}) });

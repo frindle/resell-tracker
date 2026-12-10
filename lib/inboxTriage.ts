@@ -3,8 +3,8 @@ import { MAX_LINE_CHARS, cutLine } from './digestPrivate.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 
 // Inbox triage: mail the app did not recognize, mail it recognized but reads nothing from (dataUnused: kind 'other',
-// and refunds the import only holds), and cancel emails it did not apply (heldCancel), is redacted and sent to a local
-// model for a recommendation. Pure, no I/O (lib/inboxTriageRun.ts does the work).
+// and refunds the import only holds), cancel emails it did not apply (heldCancel) and a store's questions (heldAsk), is
+// redacted and sent to a local model for a recommendation. Pure, no I/O (lib/inboxTriageRun.ts does the work).
 
 /**
  * True when the importer matched the mail (kind 'other' or 'refund') but nothing in the app uses its data, so triage
@@ -43,16 +43,24 @@ export function heldCancel(row: ParsedEmailOrder): boolean {
   return row.kind === 'cancelled' && row.cancel?.confirmed === false;
 }
 
-/** The importer's platform and kind for a row triage judges with a "Note:" line (dataUnused or heldCancel); else undefined. */
+/**
+ * True for a store's question (kind 'action-needed'). The plan pushes one that names a known order and holds the rest (an
+ * order not imported yet, account or cart mail): triage judges them all, so an ask is never only held. Still a recognized row.
+ */
+export function heldAsk(row: ParsedEmailOrder): boolean {
+  return row.kind === 'action-needed';
+}
+
+/** The importer's platform and kind for a row triage judges with a "Note:" line (dataUnused, heldCancel or heldAsk); else undefined. */
 export function triageMatched(row: ParsedEmailOrder | null | undefined): { platform: string; kind: string } | undefined {
-  return row && (dataUnused(row) || heldCancel(row)) ? { platform: row.platform, kind: row.kind } : undefined;
+  return row && (dataUnused(row) || heldCancel(row) || heldAsk(row)) ? { platform: row.platform, kind: row.kind } : undefined;
 }
 
 type CacheEntries = Iterable<readonly [string, ParsedEmailOrder | null]>;
 
-/** Ids triage may judge: mail the importer did not recognize (null), mail whose data nothing uses, and cancel emails not applied. */
+/** Ids triage may judge: mail the importer did not recognize (null), mail whose data nothing uses, cancel emails not applied, and a store's questions. */
 export function triageCandidates(entries: CacheEntries): string[] {
-  return [...entries].filter(([, v]) => v === null || dataUnused(v) || heldCancel(v)).map(([id]) => id);
+  return [...entries].filter(([, v]) => v === null || dataUnused(v) || heldCancel(v) || heldAsk(v)).map(([id]) => id);
 }
 
 /** Ids of mail the importer really reads: never a dataUnused row, so no sender it reads is marked as shared noise. */
@@ -264,7 +272,9 @@ export function redactForTriage(m: { fromDomain: string; subject: string; text: 
     ? `Note: The app read this as ${platform ? platform + ' ' : ''}refund mail but nothing records it. A refund is money the tracker keeps: answer "ingest" (ingest_kind "refund") or "review", never "ignore".\n`
     : m.matchedKind === 'cancelled'
       ? `Note: The app read this as ${platform ? platform + ' ' : ''}cancel mail but did not cancel the order: the store may be asking for something, or the cancel is not stated plainly. Answer "ingest" (ingest_kind "cancel") when it says the order or items were cancelled, otherwise "review", never "ignore".\n`
-      : platform ? `Note: The app matched this to ${platform} order mail but reads nothing from it.\n` : '';
+      : m.matchedKind === 'action-needed'
+        ? `Note: The app read this as ${platform ? platform + ' ' : ''}mail asking the buyer something (keep or cancel, pay, pick up) and changed nothing. Answer "review" when it asks about an order, never "ignore".\n`
+        : platform ? `Note: The app matched this to ${platform} order mail but reads nothing from it.\n` : '';
   return `From domain: ${domain}\n${note}Subject: ${cutChars(redactText(m.subject, extra, true), SUBJECT_MAX_CHARS)}\n\n${cutChars(redactText(m.text, extra), BODY_MAX_CHARS)}`;
 }
 
@@ -302,12 +312,13 @@ const MAX_FIELDS = 12;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
- * A refund or a held cancel is never dismissed by the model alone: an "ignore" answer for mail the importer read as a refund
- * or a cancel becomes "review" (no ignore rule), so the next step sees it. Everything else is returned unchanged.
+ * A refund, a held cancel or a store's question is never dismissed by the model alone: an "ignore" answer for mail the
+ * importer read as one of them becomes "review" (no ignore rule), so the next step sees it. Everything else is returned unchanged.
  */
 export function guardRefund(r: TriageResult, matchedKind: string | null | undefined): TriageResult {
-  if ((matchedKind !== 'refund' && matchedKind !== 'cancelled') || r.recommend !== 'ignore') return r;
-  return { ...r, recommend: 'review', ignoreRule: null, reason: cutChars(`${matchedKind === 'refund' ? 'Refund' : 'Cancel'} mail kept for review. ${r.reason}`, 200) };
+  const label = matchedKind === 'refund' ? 'Refund' : matchedKind === 'cancelled' ? 'Cancel' : matchedKind === 'action-needed' ? 'Store question' : '';
+  if (!label || r.recommend !== 'ignore') return r;
+  return { ...r, recommend: 'review', ignoreRule: null, reason: cutChars(`${label} mail kept for review. ${r.reason}`, 200) };
 }
 
 /** The model's answer checked field by field; null when it is not the shape asked for. Unknown keys are dropped. */

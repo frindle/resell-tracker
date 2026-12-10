@@ -18,6 +18,7 @@ const CF = 'http://inbox.test';
 const inbox = new Map<string, { raw: string; receivedAt: string }>();
 const pushes: URLSearchParams[] = [];
 const escalations: unknown[] = [];
+let pushFails = false;
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -32,7 +33,10 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     const m = inbox.get(decodeURIComponent(url.pathname.split('/').pop()!));
     return m ? new Response(m.raw) : new Response('', { status: 404 });
   }
-  if (url.host === 'api.pushover.net') { pushes.push(new URLSearchParams(String(init?.body ?? ''))); return json({ status: 1 }); }
+  if (url.host === 'api.pushover.net') {
+    if (pushFails) return json({ status: 0 }, 500);
+    pushes.push(new URLSearchParams(String(init?.body ?? ''))); return json({ status: 1 });
+  }
   if (/escalation|intake/i.test(url.href)) { escalations.push(JSON.parse(String(init?.body ?? 'null'))); return new Response('{}', { status: 202 }); }
   return json({}, 404);
 }) as typeof fetch;
@@ -125,4 +129,32 @@ test('a forward of the same ask (another email id, same order and deadline) is o
   assert.equal(pushes.length, 1);
   await run('f2', mail('Fwd: Action needed: keep or cancel your Amazon order', body('222-3334445-5556667')));
   assert.equal(pushes.length, 0, 'same user, order and deadline');
+});
+
+const ask = (n: string, day: number) => mail('Action needed: keep or cancel your Amazon order', ['Do you still want this item?', `Order #${n}`, `Please reply by December ${day}, 2026.`, ''].join('\r\n'));
+
+test('an ask for an order not in the tracker yet is pushed once the order is known, and only once', async () => {
+  const raw = ask('333-4445556-6677788', 8);
+  const first = await run('n1', raw);
+  assert.equal(pushes.length, 0, 'no order yet: held, no push');
+  assert.equal(first.stillInInbox, true);
+  await makeOrder('333-4445556-6677788', 30);
+  await run('n1', raw, true);
+  assert.equal(pushes.length, 1, 'pushed once its order is known');
+  await run('n1', raw, true);
+  assert.equal(pushes.length, 0, 'never repeated');
+});
+
+test('a push that fails is not recorded and goes out on the next run', async () => {
+  await makeOrder('444-5556667-7788899', 30);
+  const raw = ask('444-5556667-7788899', 9);
+  pushFails = true;
+  let first;
+  try { first = await run('e1', raw); } finally { pushFails = false; }
+  assert.equal(pushes.length, 0);
+  assert.ok(first.lines.some(l => /\[email-action-needed\] push failed/.test(l)), 'the failure is logged');
+  await run('e1', raw, true);
+  assert.equal(pushes.length, 1, 'tried again and sent');
+  await run('e1', raw, true);
+  assert.equal(pushes.length, 0, 'recorded once sent');
 });

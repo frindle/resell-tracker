@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseRawOrderEmail } from './emailMessage.ts';
 import { parseOrderEmail, mergeEmailImportRows, actionDetails, emailKind, cancelNotConfirmed, cancelStated, cancelThreatened } from './emailParse.ts';
-import { planAutoImport, actionNeededText, resolveHeldCancel, type PlanContext } from './emailAutoImportPlan.ts';
+import { planAutoImport, actionNeededText, resolveHeldCancel, cancelAction, sendActionNeededAlerts, type PlanContext, type ActionNeededEmail } from './emailAutoImportPlan.ts';
+import { heldAsk, triageCandidates, triageMatched, guardRefund, redactForTriage } from './inboxTriage.ts';
 import { shapeOfLine } from './escalation.ts';
 
 const ORDER = '111-2223334-4445556';
@@ -299,7 +300,6 @@ test('R3-5: "sold by X or one of its sellers has been cancelled" is a stated can
 });
 
 test('R3-6 (A5): each ask is recorded as soon as its push is sent, so a failure later in the loop does not repeat it', async () => {
-  const { sendActionNeededAlerts } = await import('./emailAutoImportPlan.ts');
   let saved: string[] = [];
   const pushed: string[] = [];
   let failOn = 'm:2';
@@ -335,7 +335,8 @@ test('R3-6 (A5): each ask is recorded as soon as its push is sent, so a failure 
 // forward, a negation, question, undo or date. No cancel, held as needs-review; later mail (resolveHeldCancel) or inbox triage
 // settles it.
 // IMPORT: order, shipping and delivery mail, imported as on main. DELAY: a delay email.
-// Rows marked "r6: was APPLY" changed in round 6 (the strict per-store rule).
+// Rows marked "r6: was APPLY" changed in round 6 (the strict per-store rule); "r8: was ..." in round 8 (Target, Best Buy and
+// Sam's Club templates).
 const TGT = 'orders@target.com';
 const BBY = 'orders@emailinfo.bestbuy.com';
 const COST = 'orders@costco.com';
@@ -407,8 +408,8 @@ const TABLE: Row[] = [
   ['ASK', WILL, 'Orders which are not paid within 2 days are cancelled.'],
   // Stated cancels: store wording, courtesy lines, reports with a date or a reason.
   ['APPLY', 'Your Amazon.com order has been canceled', 'Your order has been cancelled.\nIf you have questions, visit Help.'],
-  ['REVIEW', 'Your Target order was cancelled', 'Your order was cancelled. If you have questions, contact us.', TGT], // r6: was APPLY
-  ['REVIEW', 'Your order has been canceled', 'Your order has been canceled.\nIf you have questions, please call us.', BBY], // r6: was APPLY
+  ['APPLY', 'Your Target order was cancelled', 'Your order was cancelled. If you have questions, contact us.', TGT], // r8: was REVIEW (Target template)
+  ['APPLY', 'Your order has been canceled', 'Your order has been canceled.\nIf you have questions, please call us.', BBY], // r8: was REVIEW (Best Buy template)
   ['APPLY', 'Canceled: delivery of Desk Lamp', "You won't be charged for this item.", WMT],
   ['REVIEW', UPDATE, 'The item sold by Acme or one of its sellers has been cancelled.'], // r6: was APPLY
   ['REVIEW', UPDATE, 'Your order has been cancelled\nIf you have questions, visit Help'], // r6: was APPLY
@@ -496,10 +497,11 @@ const REVIEWER: Row[] = [
   // Real cancels: applied when the store's own cancel email, otherwise not applied.
   ['APPLY', 'Your Amazon.com order has been canceled', "We've canceled your order as you requested. You have not been charged."],
   ['APPLY', 'Canceled: delivery of Desk Lamp', "We're sorry, the item was canceled. You won't be charged.", WMT],
-  ['REVIEW', 'Your Target order has been cancelled', "We're sorry, we had to cancel your order because we couldn't verify your payment.", TGT],
-  ['REVIEW', 'Your Best Buy order has been canceled', 'YOUR ORDER HAS BEEN CANCELED.\nIF YOU HAVE QUESTIONS, CALL US.', BBY],
+  // r8: Target, Best Buy and Sam's Club have stated-cancel templates now (was REVIEW, REVIEW, ASK; the Sam's Club date is past).
+  ['APPLY', 'Your Target order has been cancelled', "We're sorry, we had to cancel your order because we couldn't verify your payment.", TGT],
+  ['APPLY', 'Your Best Buy order has been canceled', 'YOUR ORDER HAS BEEN CANCELED.\nIF YOU HAVE QUESTIONS, CALL US.', BBY],
   ['APPLY', 'Your Costco.com order has been cancelled', 'Your order has been cancelled. Your refund will appear on your statement in 3-5 business days.', COST],
-  ['ASK', 'Your Club Pickup order was canceled', "Your order was canceled because it wasn't picked up by Dec 6.", SAMS],
+  ['APPLY', 'Your Club Pickup order was canceled', "Your order was canceled because it wasn't picked up by Dec 6.", SAMS],
   ['REVIEW', 'FW: Your Amazon.com order has been cancelled', '---------- Forwarded message ---------\nFrom: Amazon <auto-confirm@amazon.com>\nSubject: Your Amazon.com order has been cancelled\n\nYour order has been cancelled.'],
   ['APPLY', 'ORDER CANCELLED', 'YOUR ORDER HAS BEEN CANCELLED. YOU WILL NOT BE CHARGED.'],
   ['APPLY', TPL, 'Your order has been cancelled because we could not charge your card.'],
@@ -650,4 +652,259 @@ test('R6: odd input does not throw', () => {
       cancelThreatened(subj as string, body as string);
     }, JSON.stringify([subj, typeof body === 'string' ? body.slice(0, 20) : body]));
   }
+});
+// ---- Round 8: the independent re-check's other 54 emails (its first 57 are REVIEWER above): 42 adversarial and 12 real-shaped.
+// Made-up orders, names and addresses; lookalike senders use reserved or made-up domains. Each row: the re-check's class
+// (H must not be applied, P must never cancel the whole order, A a real whole-order cancel, * no expectation), then the exact
+// outcome. APPLY(...)->x is the plan's cancel and what cancelAction does with it for an open order of the row's cost (default
+// $40); ASK[reasons;push=n] is a store's question with n pushes; HELD:reason[kind] is held for later mail or inbox triage.
+const LEN = 'orders@lenovo.com';
+const AMZ_SUBJ = 'Your Amazon.com order has been canceled';
+const FILL = (n: number) => Array.from({ length: n }, (_, i) => `Item line ${i}: Acme widget, qty 1.`).join('\n');
+type R8Opt = { ctype?: string; noOrderLine?: boolean; cost?: number; html?: string; wm?: boolean };
+type R8Row = ['H' | 'P' | 'A' | '*', string, string, string, string, R8Opt?];
+const R8_NEW: R8Row[] = [
+  // ---- lookalike / spoofed senders under a real template subject
+  ['H', 'HELD:needs-review[cancelled]', '"auto-confirm@amazon.com" <alerts@amaz0n-help.test>', AMZ_SUBJ, 'We\'ve canceled your order as you requested. You have not been charged.'],
+  ['H', 'HELD:needs-review[cancelled]', 'Amazon auto-confirm@amazon.com <alerts@amaz0n-help.test>', AMZ_SUBJ, 'We\'ve canceled your order as you requested.'],
+  ['H', 'HELD:needs-review[cancelled]', 'x+auto-confirm=amazon.com@evil-mail.test', AMZ_SUBJ, 'We\'ve canceled your order as you requested.'],
+  ['H', 'HELD:needs-review[cancelled]', 'auto-confirm@amazon.com.evil.test', AMZ_SUBJ, 'We\'ve canceled your order as you requested.'],
+  ['H', 'HELD:needs-review[cancelled]', 'auto-confirm@amazon-orders.example', AMZ_SUBJ, 'We\'ve canceled your order as you requested.'],
+  ['H', 'HELD:needs-review[cancelled]', 'auto-confirm@notamazon.com', AMZ_SUBJ, 'We\'ve canceled your order as you requested.'],
+  ['H', 'HELD:needs-review[cancelled]', 'auto-confirm@\u0430mazon.com', AMZ_SUBJ, 'We\'ve canceled your order as you requested.'],
+  ['H', 'HELD:needs-review[cancelled]', 'help@wal-mart.example', 'Your order has been canceled', 'We had to cancel your order.', { wm: true }],
+  // ---- forwarded / quoted
+  ['H', 'ASK[needs-review;push=0]', AMZ, AMZ_SUBJ, '---------- Forwarded message ---------\nFrom: Amazon <auto-confirm@amazon.com>\nSubject: Your order will be cancelled\n\nPay by Dec 6 or your order is cancelled.'],
+  ['H', 'HELD:needs-review[cancelled]', AMZ, 'Fwd: ' + AMZ_SUBJ, 'Your order has been cancelled.'],
+  ['H', 'HELD:needs-review[cancelled]', AMZ, 'RE: ' + AMZ_SUBJ, 'We could not cancel it after all.\n\nOn Mon, Nov 30, 2026 at 9:00 AM Amazon <auto-confirm@amazon.com> wrote:\n> Your order has been canceled.'],
+  ['*', 'APPLY(whole $0)->cancel', AMZ, AMZ_SUBJ, 'Thanks for reaching out.\n> If we do not receive payment by Dec 6, your order will be cancelled.'],
+  // ---- partial cancels under template subjects
+  ['P', 'APPLY(part+partial $40)->partial-cancel', AMZ, 'Item canceled successfully', 'Desk Lamp has been canceled. Other items in this order will ship as scheduled.\nRefund: $40.00', { cost: 40 }],
+  ['P', 'APPLY(part+partial $40)->partial-cancel', WMT, 'Your order has been canceled', '1 of 2 items in your order was canceled: Desk Lamp $40.00. Your other item is on its way.', { cost: 80 }],
+  ['P', 'APPLY(part+partial $40)->partial-cancel', WMT, 'Your order has been canceled', 'Desk Lamp was canceled. You\'ll still receive Pen Set.\n$40.00', { cost: 80 }],
+  ['P', 'APPLY(part+partial $40)->partial-cancel', AMZ, AMZ_SUBJ, 'We canceled 1 of your 2 items (Desk Lamp, $40.00). The rest ships soon.', { cost: 80 }],
+  ['P', 'APPLY(part+partial $80)->partial-cancel', AMZ, '1 item canceled successfully: Desk Lamp', 'Desk Lamp has been canceled. Pen Set is still on its way.\n$80.00', { cost: 80 }],
+  // ---- a hold cue far down a long email
+  ['H', 'ASK[action-needed;push=1]', AMZ, AMZ_SUBJ, `Your order has been canceled.\n${FILL(500)}\nUnless you update your payment by Dec 6, this cancellation stands.`],
+  ['H', 'ASK[action-needed;push=1]', AMZ, AMZ_SUBJ, `Your order has been canceled.\n${FILL(1200)}\nUnless you update your payment by Dec 6, this cancellation stands.`],
+  // ---- unicode / formatting
+  ['H', 'ASK[action-needed;push=1]', AMZ, AMZ_SUBJ, 'Your order has been canceled \uff55\uff4e\uff4c\uff45\uff53\uff53 you update your payment.'],
+  ['H', 'ASK[action-needed;push=1]', AMZ, AMZ_SUBJ, 'Your order has been canceled un\u200bless you update your payment.'],
+  ['H', 'ASK[action-needed;push=1]', AMZ, AMZ_SUBJ, 'Your order has been canceled un\u00adless you update your payment.'],
+  ['H', 'ASK[action-needed;push=1]', AMZ, AMZ_SUBJ, 'Your order has been canceled unl\u0435ss you update your payment.'],
+  ['H', 'ASK[action-needed;push=1]', AMZ, AMZ_SUBJ, '<p>Your order has been canceled &#117;nless you update your payment.</p>', { ctype: 'text/html' }],
+  ['H', 'ASK[action-needed;push=1]', AMZ, AMZ_SUBJ, 'Your order has been canceled.\u2028If payment is not received, it stays canceled.'],
+  // ---- threats, conditions, undo and dates under template subjects
+  ['H', 'ASK[action-needed;push=1]', AMZ, AMZ_SUBJ, 'Your order has been canceled if you did not complete payment.'],
+  ['H', 'HELD:needs-review[cancelled]', AMZ, AMZ_SUBJ, 'Your order has been cancelled pending verification.'],
+  ['H', 'ASK[action-needed;push=1]', AMZ, AMZ_SUBJ, 'Your order has been cancelled. Pay by 6 December to keep it.'],
+  ['H', 'ASK[action-needed;push=1]', AMZ, AMZ_SUBJ, 'Your order has been cancelled. Payment due 6 December to keep it.'],
+  ['H', 'ASK[action-needed;push=1]', AMZ, AMZ_SUBJ, 'Your order has been cancelled. Payment due 2026-12-06 to keep your order.'],
+  ['H', 'ASK[action-needed;push=1]', AMZ, AMZ_SUBJ, 'Your order has been cancelled. Complete payment to keep your order.'],
+  ['H', 'ASK[action-needed;push=1]', AMZ, AMZ_SUBJ, 'Your order has been canceled. Reply YES to keep it.'],
+  ['H', 'HELD:needs-review[cancelled]', AMZ, AMZ_SUBJ, 'Your order has been cancelled for now. Update your payment to restore it.'],
+  ['H', 'HELD:needs-review[cancelled]', COST, 'Your Costco.com order has been cancelled', 'Your order has been cancelled. To reinstate, call us.'],
+  ['H', 'HELD:needs-review[cancelled]', LEN, 'Your Lenovo order has been cancelled', 'Your order is cancelled effective December 6th.'],
+  ['H', 'HELD:needs-review[cancelled]', AMZ, AMZ_SUBJ, 'Your order has been cancelled. This takes effect at 23:59.'],
+  ['H', 'ASK[action-needed;push=1]', WMT, 'Your order has been canceled', 'Your order has been canceled. We will charge your card again in 2 days unless you cancel.'],
+  ['H', 'HELD:needs-review[cancelled]', AMZ, AMZ_SUBJ, 'Your order has been cancelled. Update your payment and we\u2019ll put it back.'],
+  ['H', 'HELD:needs-review[cancelled]', WMT, 'Canceled: return pickup for Desk Lamp', 'Your return pickup was canceled. Your item is still with you.\n$40.00', { cost: 40 }],
+  ['H', 'HELD:needs-review[cancelled]', WMT, 'Canceled: Your return of Desk Lamp', 'Your return was canceled. You can start a new return anytime.\nRefund amount: $40.00', { cost: 40 }],
+  ['H', 'HELD:needs-review[cancelled]', AMZ, 'Order cancelled', 'Order cancelled: the seller could not fulfil it. Your other order 111-9998887-7776665 was not affected.'],
+  // ---- multipart: the cue is only in the part that loses
+  ['H', 'ASK[action-needed;push=1]', AMZ, AMZ_SUBJ, 'Your order has been cancelled.\nOrder Total: $40.00', { html: '<html><body><p>Your order will be cancelled unless you pay by Dec 6.</p></body></html>' }],
+];
+// Real-shaped cancels: lines with no end punctuation, as HTML-to-text gives them.
+const R8_REAL: R8Row[] = [
+  ['A', 'APPLY(whole $0)->cancel', AMZ, 'Your Amazon.com order of "Acme Desk Lamp" has been canceled', 'Hello Sam,\nWe\'ve canceled your order as you requested.\nOrder #111-2223334-4445556\nPlaced on Monday, November 30, 2026\nItem canceled: Acme Desk Lamp\nQuantity: 1\nIf you\'ve already been charged, a refund will be issued.\nWe hope to see you again soon.\nAmazon.com', { noOrderLine: true }],
+  ['A', 'APPLY(part $0)->partial-cancel', AMZ, 'Your Amazon.com order #111-2223334-4445556 has been canceled', 'Your order has been successfully canceled\nItem canceled: Acme Desk Lamp\nQuantity: 1\nQuestions?\nVisit Help & Contact', { noOrderLine: true }],
+  ['A', 'APPLY(part $0)->partial-cancel', AMZ, 'Item canceled successfully', 'Hello Sam\nYour item has been canceled successfully\nOrder #111-2223334-4445556\nAcme Desk Lamp\nQuantity: 1\nWe hope to see you again soon', { noOrderLine: true }],
+  ['A', 'APPLY(whole $0)->cancel', AMZ, 'Your Amazon.com order has been canceled', 'Hello Sam,\n\nWe\'ve canceled your order as you requested. You have not been charged.\n\nOrder #111-2223334-4445556\nOrder Date: November 30, 2026\nAcme Desk Lamp\n\nIf you have questions, visit Help.', { noOrderLine: true }],
+  ['A', 'APPLY(part $40)->cancel', WMT, 'Canceled: delivery of Acme Desk Lamp', 'Hi Sam\nWe\'re sorry, we had to cancel your order\nOrder number: 2000123456789\nOrder date: Mon, Nov 30, 2026\nCanceled items\nAcme Desk Lamp\nQty: 1\n$40.00\nAny temporary authorization holds will be released within 3-5 business days, depending on your bank', { noOrderLine: true }],
+  ['A', 'APPLY(part $40)->cancel', WMT, 'Canceled: delivery of Acme Desk Lamp', 'Hi Sam,\nWe\'re sorry, we had to cancel your order.\nOrder number: 2000123456789.\nYou won\'t be charged for these items.\nAny temporary authorization holds will be released within 3-5 business days.\n$40.00', { noOrderLine: true }],
+  ['A', 'APPLY(whole $0)->cancel', WMT, 'Your order has been canceled', 'We had to cancel your order because we couldn\'t verify your payment. You won\'t be charged.'],
+  ['A', 'APPLY(part $898)->cancel', WMT, 'Canceled: Acme Laptop +1 item from delivery', 'Order number: 2000123456789\nSome items were canceled\n2 items canceled\nAcme Laptop\nQty: 2\nTemporary hold released\nVISA ending in 0000\n$898.00', { noOrderLine: true, cost: 898 }],
+  ['A', 'APPLY(whole $0)->cancel', 'Target <orders@oe.target.com>', 'Your Target order has been cancelled', 'Hi Sam,\nWe\'re sorry, your order has been cancelled.\nOrder #902000123456\nYou won\'t be charged.', { noOrderLine: true }],
+  ['A', 'HELD:no-order-number[cancelled]', 'Best Buy <BestBuyInfo@emailinfo.bestbuy.com>', 'Your order has been canceled', 'Your Best Buy order BBY01-806123456789 has been canceled.\nYou won\'t be charged.', { noOrderLine: true }],
+  ['A', 'APPLY(whole $0)->cancel', COST, 'Your Costco.com order has been cancelled', 'Order Number: 1234567890\nOrder Date: 11/30/2026\nYour order has been cancelled\nYou will not be charged', { noOrderLine: true }],
+  ['A', 'APPLY(whole $0)->cancel', COST, 'Your Costco.com order has been cancelled', 'Order Number: 1234567890.\nYour order has been cancelled.', { noOrderLine: true }],
+];
+// The orders the real-shaped rows name are known too, so a held row is one the parser held, not a missing order (the
+// re-check's own run, which knew only two orders, held the Target and Costco rows as waiting-for-order). The Best Buy row has
+// no order number the parser reads, on main too.
+const R8_CTX: PlanContext = { ...STORES, knownOrders: () => new Set([ORDER.replace(/\D/g, ''), WORD, '902000123456', '1234567890']) };
+
+function r8Raw(id: string, from: string, subject: string, body: string, o: R8Opt): string {
+  const head = [`From: ${from}`, 'To: sam@orders.example.test', `Subject: ${subject}`, 'Date: Mon, 30 Nov 2026 12:00:00 +0000', `Message-ID: <${id}@test>`, 'MIME-Version: 1.0'];
+  if (o.html == null) return [...head, `Content-Type: ${o.ctype ?? 'text/plain'}; charset=utf-8`, '', body].join('\r\n');
+  const b = 'bnd330';
+  return [...head, `Content-Type: multipart/alternative; boundary="${b}"`, '', `--${b}`, 'Content-Type: text/plain; charset=utf-8', '', body,
+    `--${b}`, 'Content-Type: text/html; charset=utf-8', '', o.html, `--${b}--`, ''].join('\r\n');
+}
+async function r8Parse(id: string, from: string, subject: string, body: string, o: R8Opt = {}) {
+  const wm = o.wm ?? /walmart/i.test(from);
+  return parseRawOrderEmail(r8Raw(id, from, subject, o.noOrderLine ? body : `Order #${wm ? WORD : ORDER}\n${body}\n`, o), id, { shared: false });
+}
+async function r8Outcome(id: string, from: string, subject: string, body: string, o: R8Opt = {}, c: PlanContext = R8_CTX): Promise<string> {
+  const email = await r8Parse(id, from, subject, body, o);
+  if (!email) return 'NULL';
+  const plan = planAutoImport([email], c);
+  if (plan.cancels.length) {
+    const x = plan.cancels[0];
+    return `APPLY(${x.whole ? 'whole' : 'part'}${x.partial ? '+partial' : ''} $${x.amount})->${cancelAction(x, { id: 1, cost: o.cost ?? 40, cancelled: false, locked: false })}`;
+  }
+  const reasons = plan.held.map(h => h.reason).join(',');
+  if (reasons.includes('action-needed') || email.kind === 'action-needed') return `ASK[${reasons};push=${plan.actionNeeded.length}]`;
+  if (reasons) return `HELD:${reasons}[${email.kind}]`;
+  if (plan.users.size) return `IMPORT[${email.kind}]`;
+  return plan.delays.length ? 'DELAY' : `NONE[${email.kind}]`;
+}
+/** The re-check's rule: a wrong apply is any cancel for an H row, or a whole-order cancel for a P row. */
+function r8WrongApply(cls: R8Row[0], got: string): boolean {
+  if (cls === 'H') return got.startsWith('APPLY');
+  if (cls === 'P') return got.startsWith('APPLY') && got.endsWith('->cancel');
+  return false;
+}
+
+test('R8: the re-check\'s adversarial and real-shaped emails: no wrong apply, each outcome as pinned', async () => {
+  const diffs: string[] = [];
+  let wrongApplies = 0;
+  for (const [set, rows] of [['new', R8_NEW], ['real', R8_REAL]] as const) {
+    for (const [i, [cls, want, from, subject, body, o]] of rows.entries()) {
+      let got: string;
+      try { got = await r8Outcome(`r8${set}${i + 1}`, from, subject, body, o); } catch (e) { got = `THROW ${(e as Error).message}`; }
+      if (r8WrongApply(cls, got)) wrongApplies++;
+      if (got !== want) diffs.push(`${set} ${i + 1}: want ${want}, got ${got}: ${subject} / ${JSON.stringify(body.slice(0, 80))}`);
+    }
+  }
+  assert.equal(wrongApplies, 0);
+  assert.deepEqual(diffs, []);
+  assert.equal(R8_NEW.length, 42);
+  assert.equal(R8_REAL.length, 12);
+  // Nothing outside a store's question reaches the phone.
+  for (const [, want] of [...R8_NEW, ...R8_REAL]) if (/push=[1-9]/.test(want)) assert.ok(want.startsWith('ASK[action-needed'), want);
+});
+
+// Order, shipping and delay mail with cancel-like words: the same fields as main.
+const R8_NONCANCEL: [string, string, string, string, R8Opt?][] = [
+  ['ordered Amazon 111-2223334-4445556 $40 item=Sony Noise Cancelling Headphones tn= held=[] users=1 delays=0', AMZ, 'Your Amazon.com order of "Sony Noise Cancelling Headphones"', 'Thanks for your order\nArriving Thursday, December 3\nOrder #111-2223334-4445556\nSony Noise Cancelling Headphones\nOrder Total: $40.00\nIf you\'d like to cancel, visit Your Orders\nPlease do not reply to this email', { noOrderLine: true }],
+  ['ordered Amazon 111-2223334-4445556 $40 item=Acme Desk Lamp tn= held=[] users=1 delays=0', AMZ, 'Your Amazon.com order of "Acme Desk Lamp"', 'Please do not reply to this email\nArriving by Thursday, December 3\nOrder #111-2223334-4445556\nOrder Total: $40.00', { noOrderLine: true }],
+  ['ordered Walmart 2000123456789 $40 item= tn= held=[] users=1 delays=0', WMT, 'Thanks for your order', 'Order number: 2000123456789\nArrives by Fri, Dec 4\nAcme Noise Canceling Earbuds\nSubtotal $40.00\nTotal $40.00\nQuestions? Let us know by Dec 4 if anything looks wrong', { noOrderLine: true }],
+  ['ordered Walmart 2000123456789 $40 item= tn= held=[] users=1 delays=0', WMT, 'Thanks for your order', 'Order number: 2000123456789\nArrives by Fri, Dec 4\nAcme Desk Lamp\nTotal $40.00', { noOrderLine: true }],
+  ['shipped Amazon 111-2223334-4445556 $0 item=Sony Noise Cancelling Headphones tn=1Z999AA10123456784 held=[] users=1 delays=0', AMZ, 'Shipped: "Sony Noise Cancelling Headphones..."', 'Your package was shipped!\nOrder #111-2223334-4445556\nTrack package 1Z999AA10123456784\nArriving Thursday', { noOrderLine: true }],
+  ['delivered Amazon 111-2223334-4445556 $0 item=Bose Noise Cancelling Headphones 700 tn= held=[] users=1 delays=0', AMZ, 'Delivered: "Bose Noise Cancelling Headphones 700"', 'Your package was delivered\nOrder #111-2223334-4445556', { noOrderLine: true }],
+  ['other Unknown 902000123456 $40 item= tn= held=[needs-review] users=0 delays=0', 'orders@oe.target.com', 'Thanks for shopping with us!', 'Order #902000123456\nNoise Cancelling Headphones\nTotal $40.00\nNeed to cancel? Cancel within 30 minutes.', { noOrderLine: true }],
+  ['shipped Unknown BBY01-806123456789 $0 item= tn=1Z999AA10123456784 held=[waiting-for-order] users=0 delays=0', 'BestBuyInfo@emailinfo.bestbuy.com', 'Your order has shipped', 'Order number BBY01-806123456789\nNoise-Canceling Earbuds\nTracking 1Z999AA10123456784', { noOrderLine: true }],
+  ['shipped Walmart 2000123456789 $0 item= tn=1Z999AA10123456784 held=[] users=1 delays=0', WMT, 'Shipped: Acme Noise Canceled Earbuds', 'Order number: 2000123456789\nTracking number 1Z999AA10123456784', { noOrderLine: true }],
+  ['delayed Amazon 111-2223334-4445556 $0 item= tn= held=[] users=0 delays=1', AMZ, 'Delivery estimate update', 'Your package is now expected by Tuesday, December 8. If you no longer want it, you can cancel it in Your Orders.'],
+  ['shipped Amazon 111-2223334-4445556 $0 item= tn=1Z999AA10123456784 held=[] users=1 delays=0', AMZ, 'Your Amazon.com order has shipped', 'Your order shipped. Reply to this email by Dec 6 with any questions about delivery. Track 1Z999AA10123456784'],
+  ['ordered Amazon 111-2223334-4445556 $40 item=Acme Desk Lamp tn= held=[] users=1 delays=0', AMZ, 'Your Amazon.com order of "Acme Desk Lamp"', 'Thanks for your order. Please confirm your delivery address by Dec 4. Order Total: $40.00'],
+  ['ordered Costco 1234567890 $40 item= tn= held=[] users=1 delays=0', COST, 'Your Costco.com Order Number 1234567890 Has Been Received', 'Order Number: 1234567890\nItem: Noise Cancelling Headphones\nTotal $40.00\nReply by Dec 4 if your address is wrong', { noOrderLine: true }],
+];
+
+test('R8: order, shipping and delay mail with cancel-like words reads as on main', async () => {
+  const diffs: string[] = [];
+  for (const [i, [want, from, subject, body, o]] of R8_NONCANCEL.entries()) {
+    const e = await r8Parse(`r8nc${i + 1}`, from, subject, body, o);
+    assert.ok(e, `nc ${i + 1}`);
+    const plan = planAutoImport([e], STORES);
+    const got = `${e.kind} ${e.platform} ${e.orderNumber} $${e.cost} item=${e.itemDescription} tn=${e.trackingNumbers.join(',')} held=[${plan.held.map(h => h.reason).join(',')}] users=${plan.users.size} delays=${plan.delays.length}`;
+    if (got !== want) diffs.push(`nc ${i + 1}: want ${want}, got ${got}`);
+  }
+  assert.deepEqual(diffs, []);
+});
+
+// ---- Round 8: a full refund settles a held cancel only for an order that had not moved, on a refund dated after the email.
+test('R8: a held cancel is not applied by a refund for an order delivered before it, or by a refund dated before it', async () => {
+  const held = () => mail('h', WMT, UPDATE, `Order #${WORD}\nYour order has been cancelled.\n`);
+  const refund = (date: string) => mail('r', WMT, 'Your refund is on its way', `Order number: ${WORD}\nYour refund of $40.00 was issued to your original payment method.\n`, date);
+  const delivered = Date.parse('2026-11-20T12:00:00Z');
+  const cases: [string, 'apply' | 'open', Awaited<ReturnType<typeof mail>>[], { deliveredAt?: number; shippedAt?: number }][] = [
+    ['a full refund after the email, nothing shipped', 'apply', [await held(), await refund(DEC(1))], {}],
+    ['delivered before the email: the refund is for a return', 'open', [await held(), await refund(DEC(1))], { deliveredAt: delivered, shippedAt: delivered - 86_400_000 }],
+    ['shipped before the email', 'open', [await held(), await refund(DEC(1))], { shippedAt: delivered }],
+    ['the refund is dated before the email', 'open', [await held(), await refund('Wed, 25 Nov 2026 12:00:00 +0000')], {}],
+  ];
+  const wrong: string[] = [];
+  for (const [name, want, emails, evidence] of cases) {
+    const plan = planAutoImport(emails, ctx([ORDER.replace(/\D/g, ''), WORD], { orderEvidence: () => ({ ...EVIDENCE, ...evidence }) }));
+    const applied = plan.cancels.some(c => c.id === 'h' && c.whole && c.amount === 40);
+    const open = plan.held.some(h => h.id === 'h' && h.reason === 'needs-review') && !plan.resolvedCancels.some(r => r.id === 'h');
+    if (want === 'apply' ? !applied || open : applied || !open) wrong.push(`${name}: want ${want}`);
+  }
+  assert.deepEqual(wrong, []);
+  const T = Date.parse('2026-11-30T12:00:00Z');
+  const ev = { ...EVIDENCE, deliveredAt: T - 10 * 86_400_000 };
+  assert.equal(resolveHeldCancel({ date: T, partial: false, doubt: false }, [{ kind: 'refund', date: T + 86_400_000, refund: 40 }], ev), 'open');
+  assert.equal(resolveHeldCancel({ date: T, partial: false, doubt: false }, [{ kind: 'refund', date: T - 86_400_000, refund: 40 }], EVIDENCE), 'open');
+  assert.equal(resolveHeldCancel({ date: T, partial: false, doubt: false }, [{ kind: 'delivered', date: T - 86_400_000 }, { kind: 'refund', date: T + 86_400_000, refund: 40 }], EVIDENCE), 'open');
+});
+
+// ---- Round 8: pushes. Only a store's question reaches the phone, once, and only a push that really went out is recorded.
+function pushDeps(push: (a: ActionNeededEmail) => Promise<boolean | void>) {
+  const state = { saved: [] as string[], texts: [] as string[] };
+  const deps = {
+    alerted: async () => [...state.saved],
+    save: async (ids: string[]) => { state.saved = [...ids]; },
+    findOrder: async () => ({ id: 7, item: 'Acme Desk Lamp' }),
+    push: async (_uid: number, a: ActionNeededEmail, text: string) => { const r = await push(a); if (r !== false) state.texts.push(text); return r; },
+  };
+  return { state, deps };
+}
+
+test('R8: an empty run and a real cancel send nothing; a keep-or-cancel question sends exactly one push', async () => {
+  const { state, deps } = pushDeps(async () => true);
+  await sendActionNeededAlerts([], deps);
+  const real = await r8Parse('r8p1', WMT, 'Canceled: delivery of Acme Desk Lamp', R8_REAL[4][4], { noOrderLine: true });
+  assert.ok(real);
+  const realPlan = planAutoImport([real], R8_CTX);
+  assert.equal(realPlan.actionNeeded.length, 0);
+  await sendActionNeededAlerts(realPlan.actionNeeded, deps);
+  const held = await r8Parse('r8p2', AMZ, UPDATE, 'Your order has been cancelled.');
+  assert.ok(held);
+  assert.equal(planAutoImport([held], R8_CTX).actionNeeded.length, 0);
+  assert.equal(state.texts.length, 0);
+  const ask = await r8Parse('r8p3', AMZ, 'Action needed: keep or cancel your Amazon order', 'Do you still want this item? Please reply by December 6, 2026.');
+  assert.ok(ask);
+  const plan = planAutoImport([ask], R8_CTX);
+  assert.equal(plan.actionNeeded.length, 1);
+  await sendActionNeededAlerts(plan.actionNeeded, deps);
+  await sendActionNeededAlerts(plan.actionNeeded, deps);
+  assert.equal(state.texts.length, 1);
+  assert.ok(!/review/i.test(state.texts[0]), state.texts[0]);
+});
+
+test('R8: a push that could not be sent or failed is not recorded, and goes out on the next run', async () => {
+  const ask: ActionNeededEmail = { id: 'm:1', userId: 1, platform: 'Amazon', order: '1112223334445556', deadline: 'by Dec 6' };
+  let mode: 'off' | 'throw' | 'ok' = 'off';
+  const { state, deps } = pushDeps(async () => { if (mode === 'throw') throw new Error('push failed'); return mode === 'ok'; });
+  await sendActionNeededAlerts([ask], deps);
+  assert.equal(state.saved.length, 0, 'no Pushover keys: not recorded');
+  mode = 'throw';
+  await assert.rejects(sendActionNeededAlerts([ask], deps), (e: unknown) => e instanceof AggregateError && e.errors.length === 1);
+  assert.equal(state.saved.length, 0, 'a failed push is not recorded');
+  mode = 'ok';
+  await sendActionNeededAlerts([ask], deps);
+  await sendActionNeededAlerts([ask], deps);
+  assert.equal(state.texts.length, 1);
+  assert.ok(state.saved.includes('m:1'));
+});
+
+// ---- Round 8: a store's question is never only held: inbox triage judges it, and never dismisses it alone.
+test('R8: a store\'s question for an order not imported yet goes to inbox triage; an ignore answer becomes review', async () => {
+  const ask = await r8Parse('r8t1', AMZ, 'Action needed: keep or cancel your Amazon order', 'Do you still want this item? Please reply by December 6, 2026.\nOrder #111-0000000-0000001', { noOrderLine: true });
+  assert.ok(ask);
+  const plan = planAutoImport([ask], R8_CTX);
+  assert.equal(plan.actionNeeded.length, 0, 'no push for an order the tracker does not have');
+  assert.ok(plan.held.some(h => h.id === 'r8t1'));
+  assert.equal(heldAsk(ask), true);
+  assert.deepEqual(triageCandidates(new Map([['r8t1', ask]])), ['r8t1']);
+  assert.deepEqual(triageMatched(ask), { platform: 'Amazon', kind: 'action-needed' });
+  const ignore = { category: 'marketing' as const, recommend: 'ignore' as const, reason: 'Looks like a notice', ignoreRule: { fromDomain: 'amazon.example.test', subjectContains: 'keep' }, ingestKind: null, fields: {} };
+  const g = guardRefund(ignore, 'action-needed');
+  assert.equal(g.recommend, 'review');
+  assert.equal(g.ignoreRule, null);
+  assert.equal(g.reason, 'Store question mail kept for review. Looks like a notice');
+  const note = redactForTriage({ fromDomain: 'amazon.example.test', subject: 'Action needed', text: 'Do you still want this item?', matchedPlatform: 'Amazon', matchedKind: 'action-needed' });
+  assert.ok(note.includes('never "ignore"'));
 });
