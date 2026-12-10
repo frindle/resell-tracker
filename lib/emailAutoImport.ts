@@ -5,7 +5,7 @@ import { cloudflareCreds, INBOX_MODE_KEY } from '@/lib/emailCreds';
 import { extractLabelPdf } from '@/lib/walmartLabelPdf';
 import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessages, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
 import { mergeEmailImportRows } from '@/lib/emailParse';
-import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, actionNeededText, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail } from '@/lib/emailAutoImportPlan';
+import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, sendActionNeededAlerts, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail } from '@/lib/emailAutoImportPlan';
 import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
 import { cancelOrder, releaseCancelledOrder } from '@/lib/orderCancel';
 import { planBfmrCancel, type BfmrCancelPlan } from '@/lib/bfmrCancelPlan';
@@ -123,34 +123,18 @@ async function notify(userIds: number[], message: string, opts?: PushoverOptions
  * with the tracker's order id and item when the order is found. The order itself is never touched.
  */
 async function alertActionNeeded(list: ActionNeededEmail[]): Promise<void> {
-  if (!list.length) return;
-  const seen = await alertedIds();
-  const fresh = list.filter(a => !seen.includes(a.id));
-  if (!fresh.length) return;
-  for (const a of fresh) {
-    // A forward or a "Re:" reply quoting the same ask is another email id: the same user, order and deadline is one alert.
-    const askKey = a.userId != null && a.order && a.deadline ? `ask:${a.userId}:${a.order}:${a.deadline}` : '';
-    if (askKey && seen.includes(askKey)) {
-      seen.push(a.id);
-      await upsertSetting(null, ALERTED_KEY, JSON.stringify(seen.slice(-ALERTED_MAX)));
-      continue;
-    }
-    let order: { id: number; item: string | null } | undefined;
-    if (a.userId != null && a.order) {
-      const rows = await prisma.order.findMany({ where: { userId: a.userId, orderNumber: { not: null } }, select: { id: true, orderNumber: true, itemDescription: true } });
-      const hit = rows.find(o => digitsOf(o.orderNumber) === a.order);
-      if (hit) order = { id: hit.id, item: hit.itemDescription };
-    }
-    console.log(`[email-action-needed] platform=${a.platform} order=${order ? 'matched' : 'unmatched'} deadline=${a.deadline ? 'yes' : 'no'} user=${a.userId ?? 'none'}`);
-    // Never to everyone: a priority push needs an owner (the plan only lists emails with one).
-    if (a.userId == null) continue;
-    await notify([a.userId], actionNeededText(a, order), { priority: 1 });
-    // Recorded as soon as it is pushed, so a later failure in this loop cannot repeat it every run.
+  await sendActionNeededAlerts(list, {
+    alerted: alertedIds,
     // Inbox mail expires after 30 days, so the newest ids are all that matter.
-    seen.push(a.id);
-    if (askKey) seen.push(askKey);
-    await upsertSetting(null, ALERTED_KEY, JSON.stringify(seen.slice(-ALERTED_MAX)));
-  }
+    save: async ids => { await upsertSetting(null, ALERTED_KEY, JSON.stringify(ids.slice(-ALERTED_MAX))); },
+    findOrder: async (userId, num) => {
+      const rows = await prisma.order.findMany({ where: { userId, orderNumber: { not: null } }, select: { id: true, orderNumber: true, itemDescription: true } });
+      const hit = rows.find(o => digitsOf(o.orderNumber) === num);
+      return hit ? { id: hit.id, item: hit.itemDescription } : undefined;
+    },
+    push: (userId, _a, text) => notify([userId], text, { priority: 1 }),
+    log: line => console.log(line),
+  });
 }
 
 async function alertHeld(held: HeldEmail[], allUserIds: number[]): Promise<void> {

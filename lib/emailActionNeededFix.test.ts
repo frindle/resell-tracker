@@ -195,3 +195,123 @@ test('R2-8: the Email tab note shows only for an unconfirmed cancel', () => {
   assert.equal(cancelNotConfirmed({ kind: 'cancelled', cancel: {} }), false);
   assert.equal(cancelNotConfirmed({ kind: 'ordered' }), false);
 });
+
+// ---- round 3
+const WMT = 'help@walmart.com';
+const cancelsOf = (plan: { cancels: { whole: boolean; amount: number }[] }) => plan.cancels.map(c => ({ whole: c.whole, amount: c.amount }));
+
+test('R3-1: "not confirmed by <date> ... automatically cancelled" and "cancelled after <date>" are threats: held as action-needed, never a cancel', async () => {
+  const bodies = [
+    'Do you still want this item? Items not confirmed by Dec 6 are automatically cancelled. Order total: $40.00',
+    'Do you still want this item? Reply by Dec 6. Items not confirmed by Dec 6 are automatically cancelled. Order total: $40.00',
+    'Do you still want this item? Items not confirmed are automatically cancelled after Dec 6. Order total: $40.00',
+    'Do you still want this item? Unconfirmed items are automatically cancelled after Dec 6. Order total: $40.00',
+  ];
+  for (const subject of ['Action needed: keep or cancel your Amazon order', 'Should we cancel your order?']) {
+    for (const body of bodies) {
+      const { email, plan } = await run(AMZ, subject, `Order #${ORDER}\n${body}\n`);
+      assert.equal(email.kind, 'action-needed', `${subject} / ${body}`);
+      assert.deepEqual(cancelsOf(plan), [], `${subject} / ${body}`);
+      assert.deepEqual(plan.held.map(h => h.reason), ['action-needed'], `${subject} / ${body}`);
+      assert.equal(plan.actionNeeded.length, 1, `${subject} / ${body}`);
+    }
+  }
+  const { cancelStated } = await import('./emailParse.ts');
+  for (const b of ['Items not confirmed by Dec 6 are cancelled.', 'Your order is cancelled after Dec 6.', 'Your order is cancelled after December 6, 2026.', 'Your order is automatically cancelled.'])
+    assert.equal(cancelStated('Update', b), false, b);
+  // Reports still count.
+  for (const b of ['Your order was automatically cancelled because the payment failed.', 'Your order has been cancelled on Dec 6.', 'Your item is canceled.'])
+    assert.equal(cancelStated('Update', b), true, b);
+});
+
+test('R3-1b: a stated cancel next to a keep-or-cancel question is held as action-needed, not applied', async () => {
+  const { email, plan } = await run(AMZ, 'Should we cancel your order?', `Order #${ORDER}\nDo you still want this item? Reply by Dec 6. Your order has been cancelled. Order total: $40.00\n`);
+  assert.equal(email.kind, 'action-needed');
+  assert.deepEqual(cancelsOf(plan), []);
+  assert.equal(plan.actionNeeded.length, 1);
+  const k = await run(AMZ, 'Action needed: keep or cancel your Amazon order', `Order #${ORDER}\nYour order has been cancelled. Order total: $40.00\n`);
+  assert.equal(k.email.kind, 'action-needed');
+  assert.deepEqual(cancelsOf(k.plan), []);
+});
+
+test('R3-2: "confirm (that) you still want" and "let us know if you still want it by <date>" on delay and order mail are action-needed', async () => {
+  for (const [subject, body] of [
+    ['Delivery estimate update', 'Please confirm that you still want this item.'],
+    ['Delivery estimate update', 'Please confirm you still want this item.'],
+    ['Delivery estimate update', 'Let us know if you still want it by Dec 6.'],
+    ['Your Amazon.com order', 'Please confirm you still want this item by Dec 6.'],
+    ['Your Amazon.com order', 'Let us know if you still want it by Dec 6.'],
+  ]) {
+    const { email, plan } = await run(AMZ, subject, `Order #${ORDER}\n${body}\n`);
+    assert.equal(email.kind, 'action-needed', `${subject} / ${body}`);
+    assert.equal(plan.actionNeeded.length, 1, `${subject} / ${body}`);
+    assert.equal(plan.delays.length + plan.users.size, 0, `${subject} / ${body}`);
+  }
+  const { email } = await run(AMZ, 'Delivery estimate update', `Order #${ORDER}\nLet us know if you still want it by Dec 6.\n`);
+  assert.deepEqual(email.action, { deadline: 'by Dec 6' });
+});
+
+test('R3-3: a conditional wrapped across a line break is still conditional', async () => {
+  const a = await run(AMZ, 'Should we cancel your order?', `Order #${ORDER}\nLet us know if you still want it by Dec 6. Once your\norder is cancelled, you will be refunded.\n`);
+  assert.equal(a.email.kind, 'action-needed');
+  assert.deepEqual(cancelsOf(a.plan), []);
+  const b = await run(AMZ, 'Need to cancel your order?', `Order #${ORDER}\nIf your\norder has been cancelled already, ignore this.\n`);
+  assert.deepEqual(cancelsOf(b.plan), []);
+  assert.equal(b.email.cancel?.confirmed, false);
+  assert.deepEqual(b.plan.held.map(h => h.reason), ['needs-review']);
+});
+
+test('R3-4: an unrelated "if" line or clause after a stated cancel does not make it a threat', async () => {
+  for (const [from, body] of [
+    [AMZ, 'Your order has been cancelled\nIf you have questions, visit Help'],
+    [WMT, 'Your order has been canceled\nIf you have questions, visit Help'],
+    [AMZ, 'Your order has been cancelled, if you have questions contact us.'],
+    [AMZ, "Your order has been cancelled\nIf you didn't request this, contact us"],
+  ]) {
+    const { email, plan } = await run(from, 'Cancellation update', `Order #${ORDER}\n${body}\n`);
+    assert.equal(email.kind, 'cancelled', body);
+    assert.equal(email.cancel?.confirmed, undefined, body);
+    assert.deepEqual(cancelsOf(plan), [{ whole: true, amount: 0 }], body);
+  }
+  // A real condition still holds it, on the same line or wrapped onto the next.
+  for (const body of ["Your order is canceled\nif we don't hear from you by Dec 6", 'Your order is cancelled, unless you reply by Dec 6.', "Your order is cancelled, if we don't hear from you by Dec 6."]) {
+    const { plan } = await run(AMZ, 'Your Amazon.com order', `Order #${ORDER}\n${body}\n`);
+    assert.deepEqual(cancelsOf(plan), [], body);
+  }
+});
+
+test('R3-5: "sold by X or one of its sellers has been cancelled" is a stated cancel ("by" without a date is no reply cue)', async () => {
+  const { email, plan } = await run(AMZ, 'Cancellation update', `Order #${ORDER}\nThe item sold by Acme or one of its sellers has been cancelled.\n`);
+  assert.equal(email.kind, 'cancelled');
+  assert.equal(email.cancel?.confirmed, undefined);
+  assert.equal(plan.cancels.length, 1);
+  const { cancelStated } = await import('./emailParse.ts');
+  assert.equal(cancelStated('Update', 'Reply by Dec 6 or your item is cancelled.'), false);
+});
+
+test('R3-6 (A5): each ask is recorded as soon as its push is sent, so a failure later in the loop does not repeat it', async () => {
+  const { sendActionNeededAlerts } = await import('./emailAutoImportPlan.ts');
+  let saved: string[] = [];
+  const pushed: string[] = [];
+  let failOn = 'm:2';
+  const deps = {
+    alerted: async () => [...saved],
+    save: async (ids: string[]) => { saved = [...ids]; },
+    findOrder: async () => undefined,
+    push: async (_uid: number, a: { id: string }) => { if (a.id === failOn) throw new Error('push failed'); pushed.push(a.id); },
+  };
+  const asks = [
+    { id: 'm:1', userId: 1, platform: 'Amazon', order: '1112223334445556', deadline: 'by Dec 6' },
+    { id: 'm:2', userId: 1, platform: 'Walmart', order: '2000000000001', deadline: 'by Dec 7' },
+  ];
+  await assert.rejects(sendActionNeededAlerts(asks, deps));
+  assert.deepEqual(pushed, ['m:1']);
+  assert.ok(saved.includes('m:1'), 'the first push is recorded before the second one fails');
+  assert.ok(!saved.includes('m:2'));
+  // Next run: only the one that failed is pushed.
+  failOn = '';
+  await sendActionNeededAlerts(asks, deps);
+  assert.deepEqual(pushed, ['m:1', 'm:2']);
+  await sendActionNeededAlerts(asks, deps);
+  assert.deepEqual(pushed, ['m:1', 'm:2'], 'never repeated');
+});

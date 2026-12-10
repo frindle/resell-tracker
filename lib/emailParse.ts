@@ -693,18 +693,37 @@ export function cancelStated(subject: string, body: string): boolean {
 }
 
 const CONDITIONAL_RE = /\b(?:if|once|when|unless|after|whether)\b/i;
+const MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
+const WEEKDAY_SRC = String.raw`(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)[a-z]*,?\s+)?`;
+const DATE_SRC = String.raw`(?:(${MONTH})\.?\s+(\d{1,2})(?:st|nd|rd|th)?|(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?)`;
+const DEADLINE_DATE_SRC = String.raw`\b(?:by|before|no later than)\s+${WEEKDAY_SRC}${DATE_SRC}`;
+const SPAN_SRC = String.raw`(?:\d{1,3}|one|two|three|four|five|seven)\s+(?:hours?|days?|business days?)\b`;
 // A cancel that is a threat, not a report: "... or your order is automatically cancelled", "cancelled if we don't hear from you".
-const THREAT_BEFORE_RE = /\b(?:otherwise|unless|if|until)\b[^.?!]{0,40}$|\bor\b(?:\s+[\w'\u2019]+){0,4}\s*$/i;
-const THREAT_AFTER_RE = /^[\s,;:-]*(?:or|otherwise|unless|if|until)\b/i;
-const ASK_CUE_RE = /\b(?:by|before|within|reply|respond|answer|let us know|hear from you)\b/i;
+const THREAT_BEFORE_RE = /\b(?:otherwise|unless|if|until)\b[^.?!]{0,40}$|\bor\b(?:\s+[\w'’]+){0,4}\s*$/i;
+// What makes "<...> or <cancel>" a threat: an answer or a deadline before the "or". A bare "by" is neither ("sold by Acme or one
+// of its sellers has been cancelled" is a report).
+const ASK_CUE_RE = new RegExp(String.raw`\b(?:reply|respond|answer|confirm|keep|let us know|hear from you)\b|${DEADLINE_DATE_SRC}|\bwithin\s+${SPAN_SRC}`, 'i');
+// Right after the cancel on the same line: "... canceled if we don't hear from you", "... cancelled, unless you reply by Dec 6".
+// A comma then "if" is not enough there ("... cancelled, if you have questions contact us").
+const THREAT_AFTER_LINE_RE = /^ ?(?:or|otherwise|unless|if|until)\b|^[\s,;:-]*(?:or|otherwise|unless|until)\b/i;
+// Further on in the sentence, past a comma or a line break: only a condition about not answering ("...\nif we don't hear from
+// you by Dec 6"). "If you have questions, visit Help" and "If you didn't request this" on the next line are not one.
+const NO_ANSWER_AFTER_RE = /^[\s,;:-]*(?:(?:if|when|or)\b[^.?!]{0,40}?(?:\b(?:not|no|never)\b|n['’]t\b|\bfail)|unless\b|until\b|otherwise\b)[^.?!]{0,30}?\b(?:hear|respond|reply|answer|confirm|response|let us know|tell us|keep|still want)/i;
+// A cancel with a date after it is a deadline: "... automatically cancelled after Dec 6", "... cancelled by 12/6".
+const DEADLINE_AFTER_RE = new RegExp(String.raw`^[\s,;:-]*(?:automatically\s+)?(?:after|by|before|no later than)\s+${WEEKDAY_SRC}${DATE_SRC}`, 'i');
+// Said in the present tense ("is/are cancelled"), a missing answer before or a time span after makes it the store's rule, not a
+// report: "Items not confirmed by Dec 6 are cancelled", "Unconfirmed items are automatically cancelled", "... cancelled in 2 days".
+const UNANSWERED_BEFORE_RE = /\bnot (?:yet )?(?:been )?(?:confirmed|kept|claimed|answered|accepted)\b|\bun(?:confirmed|claimed|answered)\b/i;
+const SPAN_AFTER_RE = new RegExp(String.raw`^[\s,;:-]*(?:automatically\s+)?(?:after|in|within)\s+${SPAN_SRC}`, 'i');
 // How far back a conditional word still governs the match.
 const LOOKBACK = 60;
 
 /**
  * True when `re` matches in a sentence where it is a stated cancel: not conditional ("Once your order is cancelled, you will
- * be refunded", "If your order has been cancelled already, ignore this") and not a threat ("reply by Dec 6 or your order is
- * automatically cancelled", "your order is canceled if we don't hear from you"). Only the ~60 characters before the match
- * (and not past the start of its line) count, so an "if" in unrelated text earlier does not make it conditional.
+ * be refunded", "If your\norder has been cancelled already, ignore this") and not a threat ("reply by Dec 6 or your order is
+ * automatically cancelled", "your order is canceled if we don't hear from you", "items not confirmed by Dec 6 are cancelled",
+ * "... cancelled after Dec 6"). Only the ~60 characters before the match count (a line break inside them does not end the
+ * window: mail wraps mid-sentence), so an "if" in unrelated text further back does not make it conditional.
  */
 function unconditionalMatch(text: string, re: RegExp): boolean {
   // Same length as `flat`, so indexes line up: `norm` keeps the line breaks, `flat` has them as spaces.
@@ -717,14 +736,16 @@ function unconditionalMatch(text: string, re: RegExp): boolean {
     const m = re.exec(sentence);
     if (!m) continue;
     const idx = at + m.index;
-    let before = norm.slice(Math.max(at, idx - LOOKBACK), idx);
-    before = before.slice(before.lastIndexOf('\n') + 1);
+    const before = norm.slice(Math.max(at, idx - LOOKBACK), idx);
     if (CONDITIONAL_RE.test(before)) continue;
     const after = sentence.slice(m.index + m[0].length, m.index + m[0].length + LOOKBACK);
-    if (THREAT_AFTER_RE.test(after) || (/^(?:is|are)\b/i.test(m[0]) && /^\s*automatically\b/i.test(after))) continue;
-    const near = before.slice(-LOOKBACK);
-    const t = THREAT_BEFORE_RE.exec(near);
-    if (t && (!/^or\b/i.test(t[0]) || ASK_CUE_RE.test(near.slice(0, t.index)))) continue;
+    const end = idx + m[0].length;
+    const afterLine = norm.slice(end, end + after.length).split('\n')[0];
+    if (THREAT_AFTER_LINE_RE.test(afterLine) || NO_ANSWER_AFTER_RE.test(after) || DEADLINE_AFTER_RE.test(after)) continue;
+    const present = /\b(?:is|are)\b/i.test(m[0]) || /^items?\b/i.test(m[0]);
+    if (present && (/\bautomatically\b/i.test(m[0]) || /^\s*automatically\b/i.test(after) || UNANSWERED_BEFORE_RE.test(before) || SPAN_AFTER_RE.test(after))) continue;
+    const t = THREAT_BEFORE_RE.exec(before);
+    if (t && (!/^or\b/i.test(t[0]) || ASK_CUE_RE.test(before.slice(0, t.index)))) continue;
     return true;
   }
   return false;
@@ -738,15 +759,16 @@ export function cancelNotConfirmed(r: { kind: string; cancel?: { confirmed?: boo
 /** What an action-needed email gives: the deadline as the email states it ('by Dec 6', 'within 2 days'), or ''. */
 export type ActionInfo = { deadline: string };
 
-const MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
-const DEADLINE_DATE_SRC = String.raw`\b(?:by|before|no later than)\s+(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)[a-z]*,?\s+)?(?:(${MONTH})\.?\s+(\d{1,2})(?:st|nd|rd|th)?|(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?)`;
 const DEADLINE_DATE_RE = new RegExp(DEADLINE_DATE_SRC, 'i');
 /**
- * For an order, delay or unknown email the body must hold a real keep-or-cancel question: "No further action is required",
- * "Let us know if you want to change your address" and "Reply by email" are boilerplate there.
+ * A real keep-or-cancel question. For an order, delay or unknown email the body must hold one: "No further action is required",
+ * "Let us know if you want to change your address" and "Reply by email" are boilerplate there. Next to a stated cancel it holds
+ * the email for the owner instead of applying the cancel.
  */
 const ACTION_STRICT_BODY_RE = new RegExp([
   String.raw`\bkeep or cancel\b`, String.raw`\bcancel or keep\b`, STILL_WANT_SRC,
+  String.raw`\bconfirm (?:that |whether |if )?you (?:still (?:want|need|wish)|(?:want|wish) to keep)\b`,
+  String.raw`\blet(?:ting)? us know (?:if|whether) you(?:['’]d| would)? (?:still (?:want|need|wish)\b|like to (?:keep|cancel)\b)`,
   String.raw`\b(?:respond|reply|answer)\b[^.?!]{0,40}?${DEADLINE_DATE_SRC}`,
   String.raw`${HEAR_FROM_YOU_SRC}[^.?!]{0,30}?${DEADLINE_DATE_SRC}`,
 ].join('|'), 'i');
@@ -904,13 +926,21 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
   // Buying-group mail has its own path (lib/escalation.ts): it never becomes 'action-needed'.
   const store = platform !== 'BuyingGroup' && !isGroupSender(emailAddresses(from));
   let kind: EmailKind = payment ? 'payment' : undeliverable ? 'cancelled' : emailKind(subject, store);
-  // A cancel-looking subject whose body asks a question and states no cancellation is the store asking, not a cancel.
-  // The same goes for a delay, an order or an unknown subject: the body is where a keep-or-cancel question hides.
-  if (!payment && !undeliverable && store && !cancelStated(subject, body)) {
-    if (kind === 'cancelled' ? ACTION_NEEDED_BODY_RE.test(body) : ['delayed', 'ordered', 'other'].includes(kind) && ACTION_STRICT_BODY_RE.test(body)) kind = 'action-needed';
+  if (!payment && !undeliverable && store) {
+    const stated = cancelStated(subject, body);
+    // A real keep-or-cancel question ("Do you still want this item?", "keep or cancel", "reply by Dec 6").
+    const asksKeep = ACTION_STRICT_BODY_RE.test(subjectHead(subject)) || ACTION_STRICT_BODY_RE.test(body);
+    if (kind === 'cancelled' || kind === 'action-needed') {
+      // A stated cancel is applied (when the subject asks for an answer the owner is told as well), unless the email also asks
+      // whether to keep the order: then the "cancel" is most likely the store's threat in wording not read as one, so it is held
+      // for the owner. A cancel-looking subject whose body states no cancellation but asks a question is the store asking.
+      if (stated) kind = asksKeep ? 'action-needed' : 'cancelled';
+      else if (kind === 'cancelled' && ACTION_NEEDED_BODY_RE.test(body)) kind = 'action-needed';
+    } else if (['delayed', 'ordered', 'other'].includes(kind) && asksKeep) {
+      // A delay, an order or an unknown subject: the body is where a keep-or-cancel question hides.
+      kind = 'action-needed';
+    }
   }
-  // An action subject whose body says the order was cancelled: the cancel is applied (the owner is told as well).
-  if (kind === 'action-needed' && !payment && !undeliverable && store && cancelStated(subject, body)) kind = 'cancelled';
   // A stated cancel wins and is applied; when the subject also asks for an answer the owner is told as well.
   const alsoAsks = kind === 'cancelled' && !payment && !undeliverable && store && subjectAsks(subject);
 

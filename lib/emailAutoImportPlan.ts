@@ -472,6 +472,43 @@ export function actionNeededText(a: Pick<ActionNeededEmail, 'platform' | 'deadli
   return `${store} needs an answer${what}.${a.deadline ? ` Deadline: ${a.deadline}.` : ''} ${a.cancelled ? 'The email also says it was cancelled: the tracker applied that cancel.' : 'Answer the store. The tracker did not change the order.'}`;
 }
 
+/** What sendActionNeededAlerts reads and writes (lib/emailAutoImport.ts passes the settings store, the orders and Pushover). */
+export type ActionAlertDeps = {
+  /** Email ids (and ask keys) already alerted. */
+  alerted: () => Promise<string[]>;
+  save: (ids: string[]) => Promise<void>;
+  findOrder: (userId: number, order: string) => Promise<{ id: number; item: string | null } | undefined>;
+  push: (userId: number, a: ActionNeededEmail, text: string) => Promise<void>;
+  log?: (line: string) => void;
+};
+
+/**
+ * A store asked the owner a question: one push per email, never repeated (deduped by email id with the held alerts, and by
+ * user + order + deadline so a forward or a "Re:" quoting the same ask is not a second one). Each id is recorded as soon as its
+ * push is sent, so a failure later in the loop cannot repeat the earlier pushes on every run.
+ */
+export async function sendActionNeededAlerts(list: readonly ActionNeededEmail[], deps: ActionAlertDeps): Promise<void> {
+  if (!list.length) return;
+  const seen = await deps.alerted();
+  const fresh = list.filter(a => !seen.includes(a.id));
+  for (const a of fresh) {
+    const askKey = a.userId != null && a.order && a.deadline ? `ask:${a.userId}:${a.order}:${a.deadline}` : '';
+    if (askKey && seen.includes(askKey)) {
+      seen.push(a.id);
+      await deps.save(seen);
+      continue;
+    }
+    const order = a.userId != null && a.order ? await deps.findOrder(a.userId, a.order) : undefined;
+    deps.log?.(`[email-action-needed] platform=${a.platform} order=${order ? 'matched' : 'unmatched'} deadline=${a.deadline ? 'yes' : 'no'} user=${a.userId ?? 'none'}`);
+    // Never to everyone: a priority push needs an owner (the plan only lists emails with one).
+    if (a.userId == null) continue;
+    await deps.push(a.userId, a, actionNeededText(a, order));
+    seen.push(a.id);
+    if (askKey) seen.push(askKey);
+    await deps.save(seen);
+  }
+}
+
 /**
  * One log line per email the import could not take, with no names,
  * addresses, order numbers or item titles, so the error digest can count
