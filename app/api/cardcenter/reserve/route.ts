@@ -213,7 +213,13 @@ export async function POST(req: NextRequest) {
     // Mark only submitted cards as submitted
     await prisma.giftCard.updateMany({
       where: { id: { in: cardsToSubmit.map(c => c.id) } },
-      data: { ccSubmittedAt: new Date(), ccReservationId: offerReservationId(firstOffer, reservation.id) },
+      data: {
+        ccSubmittedAt: new Date(),
+        ccReservationId: offerReservationId(firstOffer, reservation.id),
+        // The rate this reservation was made at, read off the reservation itself.
+        ...(typeof firstOffer.reservation.rate === 'number' && firstOffer.reservation.rate > 0
+          ? { ccRate: firstOffer.reservation.rate, ccRateSource: 'reservation' } : {}),
+      },
     });
 
     // Populate ccGiftCardId by matching card code suffix from submittedCards

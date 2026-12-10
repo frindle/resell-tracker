@@ -94,6 +94,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ccReservationId?: number | null;
       ccSubmissionId?: string | null;
       ccPurchasePrice?: number | null;
+      ccRate?: number | null;
       ccPaymentStatus?: string | null;
       ccPaymentName?: string | null;
       ccPaymentDueAt?: string | null;
@@ -119,6 +120,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if ('ccReservationId' in body) data.ccReservationId = body.ccReservationId ?? null;
     if ('ccSubmissionId' in body) data.ccSubmissionId = body.ccSubmissionId ?? null;
     if ('ccPurchasePrice' in body) data.ccPurchasePrice = body.ccPurchasePrice ?? null;
+    if ('ccRate' in body) {
+      // A rate typed by hand is marked so the rate backfill never overwrites it; clearing it clears the mark.
+      const r = typeof body.ccRate === 'number' && Number.isFinite(body.ccRate) && body.ccRate > 0 && body.ccRate <= 2 ? body.ccRate : null;
+      data.ccRate = r;
+      data.ccRateSource = r == null ? null : 'manual';
+    }
     if ('ccPaymentStatus' in body) data.ccPaymentStatus = body.ccPaymentStatus || null;
     if ('ccPaymentName' in body) data.ccPaymentName = body.ccPaymentName || null;
     if ('ccPaymentDueAt' in body) data.ccPaymentDueAt = body.ccPaymentDueAt ? new Date(body.ccPaymentDueAt) : null;

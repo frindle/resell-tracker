@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { backfillRates, runRateBackfillGuarded, type RateBackfillDeps, type RateCard } from './ccRateBackfill.ts';
+import type { CcRateItem } from './ccRateOn.ts';
+
+const T1 = new Date('2026-08-10T12:00:00Z');
+const T2 = new Date('2026-10-01T12:00:00Z');
+const cards: RateCard[] = [
+  { id: 1, merchant: 'Fake Mart', value: 100, ccSubmittedAt: T1, ccRate: null, ccRateSource: null },
+  { id: 2, merchant: 'Fake Mart', value: 100, ccSubmittedAt: T2, ccRate: 0.5, ccRateSource: 'manual' },
+  { id: 3, merchant: 'Fake Mart', value: 100, ccSubmittedAt: T2, ccRate: 0.99, ccRateSource: 'current' },
+  { id: 4, merchant: 'Fake Mart', value: 100, ccSubmittedAt: T2, ccRate: 0.7, ccRateSource: null }, // legacy, treated as by hand
+  { id: 5, merchant: 'Other Shop', value: 25, ccSubmittedAt: T1, ccRate: null, ccRateSource: null },
+  { id: 6, merchant: 'Gone Brand', value: 25, ccSubmittedAt: T1, ccRate: null, ccRateSource: null },
+  { id: 7, merchant: 'Fake Mart', value: 100, ccSubmittedAt: T1, ccRate: 0.9, ccRateSource: 'history' }, // already right
+];
+const hist: CcRateItem[] = [
+  { id: 20, value: 100, rate: 0.92, startDate: '2026-09-25T02:48:31Z' },
+  { id: 10, value: 100, rate: 0.9, startDate: '2026-08-02T14:10:05Z', endDate: '2026-09-25T02:48:31Z' },
+  { id: 30, value: 25, rate: 0.8, startDate: '2026-01-01T00:00:00Z' },
+];
+
+function mk() {
+  const calls = { fetch: [] as Array<{ brand: number; start?: string; end?: string }>, brandLookup: 0, writes: [] as Array<{ id: number; rate: number }> };
+  const deps: RateBackfillDeps = {
+    listCards: async () => cards,
+    getAuth: async () => ({ userId: 1, email: 'seller@example.invalid', password: 'x' }),
+    brandIds: async () => { calls.brandLookup++; return new Map([['fake mart', 136], ['other shop', 137]]); },
+    fetchHistory: async (_a, brand, w) => { calls.fetch.push({ brand, ...w }); return brand === 136 ? hist.filter(h => h.value === 100) : hist.filter(h => h.value === 25); },
+    applyRate: async (id, rate) => { calls.writes.push({ id, rate }); return true; },
+  };
+  return { calls, deps };
+}
+
+test('dry run: counts, no writes, one history call per brand', async () => {
+  const { calls, deps } = mk();
+  const r = await backfillRates(1, { dryRun: true }, deps);
+  assert.equal(r.dryRun, true);
+  assert.deepEqual(calls.writes, []);
+  assert.equal(calls.fetch.length, 2); // Fake Mart, Other Shop; Gone Brand has no id
+  assert.equal(r.wouldChange, 3); // cards 1, 3, 5
+  assert.equal(r.unresolvedBrands, 1);
+  assert.equal(r.skippedHandEntered, 2); // cards 2 and 4
+  assert.equal(r.alreadyRight, 1);
+  assert.equal(r.updated, undefined);
+});
+
+test('window is min..max record time of the brand, end exclusive', async () => {
+  const { calls, deps } = mk();
+  await backfillRates(1, { dryRun: true }, deps);
+  const fm = calls.fetch.find(c => c.brand === 136)!;
+  assert.equal(fm.start, '2026-08-10T12:00:00Z');
+  assert.equal(fm.end, '2026-10-01T12:00:01Z');
+});
+
+test('apply writes history rates and never touches hand-entered ones', async () => {
+  const { calls, deps } = mk();
+  const r = await backfillRates(1, {}, deps);
+  assert.deepEqual(calls.writes.sort((a, b) => a.id - b.id), [{ id: 1, rate: 0.9 }, { id: 3, rate: 0.92 }, { id: 5, rate: 0.8 }]);
+  assert.equal(r.updated, 3);
+  assert.ok(!calls.writes.some(w => w.id === 2 || w.id === 4 || w.id === 7));
+});
+
+test('a write the database refuses (rate entered meanwhile) is not counted', async () => {
+  const { deps } = mk();
+  deps.applyRate = async id => id !== 3;
+  const r = await backfillRates(1, {}, deps);
+  assert.equal(r.updated, 2);
+  assert.equal(r.lostRace, 1);
+});
+
+test('one brand failing does not stop the others, and the error has no detail', async () => {
+  const { deps } = mk();
+  const orig = deps.fetchHistory;
+  deps.fetchHistory = async (a, b, w) => { if (b === 136) throw new Error('boom token=abc'); return orig(a, b, w); };
+  const r = await backfillRates(1, {}, deps);
+  assert.equal(r.failedBrands, 1);
+  assert.equal(r.updated, 1);
+  assert.ok(!JSON.stringify(r).includes('abc'));
+});
+
+test('missing credentials: error, no calls', async () => {
+  const { calls, deps } = mk();
+  deps.getAuth = async () => null;
+  const r = await backfillRates(1, {}, deps);
+  assert.ok(r.error);
+  assert.equal(calls.fetch.length, 0);
+});
+
+test('guard: a second apply while one runs is busy; dry runs are not blocked', async () => {
+  const { deps } = mk();
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  const slow: RateBackfillDeps = { ...deps, listCards: async () => { await gate; return cards; } };
+  const first = runRateBackfillGuarded(1, {}, slow);
+  assert.deepEqual(await runRateBackfillGuarded(1, {}, deps), { busy: true });
+  const dry = await runRateBackfillGuarded(1, { dryRun: true }, deps);
+  assert.ok('wouldChange' in dry);
+  release();
+  await first;
+  assert.ok('updated' in (await runRateBackfillGuarded(1, {}, deps)));
+});
