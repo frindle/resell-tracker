@@ -425,6 +425,21 @@ test('a held whole-order cancel is applied by a refund of the order\'s full tota
   }
 });
 
+test('held no-reason Walmart refunds that add up to the order\'s full total cancel it; a partial refund or an order with a return does not', () => {
+  const W = '2000123456789';
+  const wm = { platform: 'Walmart' as const, from: 'help@walmart.com', senders: ['help@walmart.com'], orderNumber: W };
+  const refund = (uid: string, amount: number) => email({ ...wm, uid, kind: 'refund', refund: { reason: 'unknown', amount, whole: false } });
+  const c = (hasReturn = false) => ctx({ knownOrders: () => new Set([W]), refundFacts: (uid, order) => (uid === 1 && order === W ? { cost: 40.01, hasReturn } : undefined) });
+  const full = planAutoImport([refund('a', 25), refund('b', 15)], c());
+  assert.deepEqual(full.cancels.map(x => [x.id, x.order, x.whole, x.amount, x.refund]), [['a', W, true, 40, true]]);
+  assert.ok(!full.held.some(h => h.id === 'a') && !full.refundChecks.some(r => r.id === 'a'));
+  assert.ok(full.held.some(h => h.id === 'b'));
+  for (const [name, plan] of [['a partial refund', planAutoImport([refund('a', 25)], c())], ['a return on file', planAutoImport([refund('a', 25), refund('b', 15)], c(true))]] as const) {
+    assert.deepEqual(plan.cancels, [], name);
+    assert.ok(plan.held.some(h => h.id === 'a') && plan.refundChecks.some(r => r.id === 'a'), name);
+  }
+});
+
 test('a partial cancel is item-level: cancelAction never cancels the whole order for it, whatever the amount', () => {
   const o = { id: 7, cancelled: false, cost: 40, locked: false };
   assert.equal(cancelAction({ amount: 40, whole: false, partial: true }, o), 'partial-cancel');

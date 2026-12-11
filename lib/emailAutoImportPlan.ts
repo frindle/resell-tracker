@@ -147,6 +147,8 @@ export type PlanContext = {
   commitmentOwners?: (commitmentId: string) => readonly number[];
   /** What the database knows about a user's order (digits only), for held cancel emails. Undefined when it has none, or several share the number. */
   orderEvidence?: (userId: number, order: string) => OrderEvidence | undefined;
+  /** A user's live Walmart order (digits only): its total (tax and shipping included) and whether a return is on file. Undefined when it has none, or several share the number. */
+  refundFacts?: (userId: number, order: string) => { cost: number; hasReturn: boolean } | undefined;
   now: number;
 };
 
@@ -247,6 +249,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
   const refunds: RefundEmail[] = [];
   const refundChecks: { id: string; userId: number; order: string }[] = [];
   const refundDone: string[] = [];
+  const noReasonRefunds: { id: string; owner: number; order: string; amount: number; date?: string; item?: string }[] = [];
   const amazonVisits: AmazonVisitHint[] = [];
   const receipts: BgReceiptEmail[] = [];
   const payments: PaymentEmail[] = [];
@@ -329,6 +332,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
         else {
           held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'needs-review', refund: r.reason });
           refundChecks.push({ id, userId: owner, order: num });
+          if (r.amount > 0) noReasonRefunds.push({ id, owner, order: num, amount: r.amount, ...(email.undated ? {} : { date: email.date }), ...(email.itemDescription ? { item: email.itemDescription } : {}) });
         }
       } else if (r.reason === 'unknown' || !num || !ctx.knownOrders(owner).has(num)) {
         held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'needs-review', refund: r.reason });
@@ -359,6 +363,25 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
       continue;
     }
     candidates.push({ email, userId: owner, platform: merchant.platform });
+  }
+
+  // Held no-reason refunds that add up to the order's full total (cents, so within 1 cent) on an order with no return: Walmart
+  // refunded the whole order, which is a cancel. Applied like a Walmart cancel email (applyCancels) through the first email;
+  // the others are read as that cancel's money back on the next run (refundDone). Held emails stay in the inbox, so an order
+  // whose refunds were held before this rule existed is decided again by the next run.
+  const refundGroups = new Map<string, typeof noReasonRefunds>();
+  for (const n of noReasonRefunds) refundGroups.set(`${n.owner}:${n.order}`, [...(refundGroups.get(`${n.owner}:${n.order}`) ?? []), n]);
+  for (const group of refundGroups.values()) {
+    const f = ctx.refundFacts?.(group[0].owner, group[0].order);
+    const cents = (x: number) => Math.round(x * 100);
+    const total = cents(group.reduce((a, g) => a + g.amount, 0));
+    if (!f || f.hasReturn || f.cost <= 0 || total < cents(f.cost) - 1) continue;
+    const [first] = group;
+    const at = held.findIndex(h => h.id === first.id);
+    if (at >= 0) held.splice(at, 1);
+    const check = refundChecks.findIndex(c => c.id === first.id);
+    if (check >= 0) refundChecks.splice(check, 1);
+    cancels.push({ id: first.id, userId: first.owner, platform: 'Walmart', order: first.order, amount: total / 100, whole: true, ...(first.item ? { item: first.item } : {}), ...(first.date ? { date: first.date } : {}), refund: true });
   }
 
   for (const { id, owner, email } of heldCancels) {

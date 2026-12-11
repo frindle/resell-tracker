@@ -851,6 +851,14 @@ function allGroupsCancelled(statuses) {
   return Array.isArray(statuses) && statuses.length > 0 && statuses.every(s => CANCEL_STATUS_RE.test(String(s ?? '').trim().toUpperCase()));
 }
 
+// What a refund-check read reports about a page: the group status words allGroupsCancelled sees and whether it reads delivered.
+// Words and a boolean only (never an order number); a status that is not a plain word is reported as OTHER.
+function pageStatusOf(detail) {
+  const d = detail || {};
+  const words = Array.isArray(d.groupStatuses) ? d.groupStatuses.map(s => String(s ?? '').trim().toUpperCase()).map(w => (/^[A-Z_]{1,30}$/.test(w) ? w : 'OTHER')) : [];
+  return { groupStatuses: words, isDelivered: !!d.isDelivered };
+}
+
 function walmartRowFromDetail(orderNumber, detail) {
   const d = detail || {};
   const tracking = resolveWalmartTracking({
@@ -913,7 +921,7 @@ function orderPageMatches(n, url, detail) {
 // walmart_sidecar_last_sync. Every asked-for order is read in this one command
 // (the command is marked done when this returns, so none may be left over).
 // Logs counts only.
-async function syncWalmartOrders(page, orderNumbers) {
+async function syncWalmartOrders(page, orderNumbers, purpose) {
   const wanted = [...new Set((orderNumbers || []).map(orderDigits).filter(Boolean))];
   if (!wanted.length) {
     console.log('[walmart] SYNC_WALMART_ORDER: no order numbers in payload');
@@ -926,6 +934,7 @@ async function syncWalmartOrders(page, orderNumbers) {
     return [];
   }
   const orders = [];
+  const pageStatus = [];
   let failed = 0;
   for (let i = 0; i < todo.length; i++) {
     if (i > 0) await sleep(DETAIL_FETCH_DELAY_MS);
@@ -938,6 +947,7 @@ async function syncWalmartOrders(page, orderNumbers) {
     });
     if (!orderPageMatches(n, page.url(), detail)) { failed++; continue; }
     const row = walmartRowFromDetail(n, detail);
+    pageStatus.push(pageStatusOf(detail));
     // A delivered order's photo too (the tracker keeps the first one it gets, so a repeat is harmless).
     if (detail.isDelivered) {
       await completeWalmartPhoto(page, n, detail);
@@ -952,7 +962,8 @@ async function syncWalmartOrders(page, orderNumbers) {
   const c = k => orders.filter(o => k(o)).length;
   console.log(`[walmart] SYNC_WALMART_ORDER: ${orders.length}/${todo.length} order(s) read, item=${c(o => o.itemDescription)} address=${c(o => o.shippingAddress)} card=${c(o => o.paymentLast4)} tracking=${c(o => o.trackingNumbers.length)} qty=${c(o => o.quantity)} failed=${failed}`);
   if (!orders.length && failed) throw new Error(`Walmart order pages: none of ${failed} page(s) could be read`);
-  return orders;
+  // A refund-check read also reports what each page said, in the command's result (sidecar/src/poll.js).
+  return purpose === 'refund-check' ? { orders, pageStatus } : orders;
 }
 
-module.exports = { syncWalmart, syncWalmartOrders, walmartRowFromDetail, allGroupsCancelled, isLoggedOut, loggedOutFromSignals, ORDERS_URL, computeWalmartSinceDate, walmartOrdersFromPurchaseHistory, mergeWalmartPage, PHOTO_BUTTON_RE, extractDetailInBrowser };
+module.exports = { syncWalmart, syncWalmartOrders, walmartRowFromDetail, pageStatusOf, allGroupsCancelled, isLoggedOut, loggedOutFromSignals, ORDERS_URL, computeWalmartSinceDate, walmartOrdersFromPurchaseHistory, mergeWalmartPage, PHOTO_BUTTON_RE, extractDetailInBrowser };
