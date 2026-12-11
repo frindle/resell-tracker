@@ -41,10 +41,7 @@ function changedRanges() {
 }
 
 // Unit tests: the files the root "test" script runs, plus sidecar test-*.js.
-const rootTests = (() => {
-  const script = JSON.parse(readFileSync('package.json', 'utf8')).scripts.test;
-  return script.split(/\s+/).filter((t) => /\.test\.(ts|js)$/.test(t));
-})();
+const rootTests = findUnitTests();
 const sidecarTests = readdirSync('sidecar').filter((f) => /^test(-.*)?\.js$/.test(f));
 const stem = (f) => basename(f).replace(/\.(ts|js)$/, '');
 const mentions = (testPath, f) => {

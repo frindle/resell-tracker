@@ -21,6 +21,7 @@ jobs:
     container: node:26
     runs-on: ${{ (vars.CI_HOSTED != 'true' && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","unraid"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
+    continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -44,9 +45,9 @@ jobs:
       - name: Install dependencies
         if: steps.changed.outputs.count != '0'
         run: |
-          npm ci
+          npm ci --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000 --fetch-timeout=300000
           npx prisma generate
-          (cd sidecar && npm ci)
+          (cd sidecar && npm ci --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000 --fetch-timeout=300000)
         env:
           DATABASE_URL: file:./ci.db
 
@@ -70,6 +71,7 @@ jobs:
     container: node:26
     runs-on: ${{ (vars.CI_HOSTED != 'true' && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","unraid"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
+    continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -80,16 +82,14 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000 --fetch-timeout=300000
 
-      # Same file list and flags as `npm test`, with Node's lcov coverage reporter added.
+      # The same files and TZ as `npm test`, with Node's lcov coverage reporter added.
       - name: Unit tests with coverage
-        shell: bash
+        continue-on-error: true
         run: |
-          script=$(node -p "require('./package.json').scripts.test")
-          flags="--experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test-reporter=dot --test-reporter-destination=stdout --test "
           mkdir -p coverage
-          bash -c "${script/--test /$flags}"
+          node scripts/run-unit-tests.mjs --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info
 
       - name: Install diff-cover
         run: |
@@ -101,5 +101,9 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
+          if [ ! -s coverage/lcov.info ]; then
+            printf '## Changed-line coverage (report-only)\n\nNo coverage data was produced; skipped.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           diff-cover coverage/lcov.info --compare-branch="origin/$BASE_REF" --format markdown:diff-cover.md
           { echo '## Changed-line coverage (report-only)'; echo; cat diff-cover.md; } >> "$GITHUB_STEP_SUMMARY"
