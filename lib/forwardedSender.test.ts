@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { trustedOriginalSender, trustedForward, type HeaderLine } from './forwardedSender.ts';
+import { trustedOriginalSender, trustedForward, directDmarcPass, type HeaderLine } from './forwardedSender.ts';
 import { parseRawOrderEmail } from './emailMessage.ts';
 import { parseAmazonReturnEmail, qrImageUrlFromHtml } from './amazonReturnEmail.ts';
 
@@ -267,4 +267,23 @@ test('two dmarc results in the MX header (one pass, one fail): not trusted', () 
   assert.equal(run([RCV, mx, SENDER, FWD, ORIG_TO]), null);
   const mx2 = mxOf(`dkim=pass header.d=${D}; dmarc=pass header.from=${D}; dmarc=pass header.from=amazon.com`);
   assert.equal(run([RCV, mx2, SENDER, FWD, ORIG_TO]), null);
+});
+
+test('direct mail: two From header lines are not trusted', () => {
+  const mx = mxOf('dkim=pass header.d=amazon.com; dmarc=pass header.from=amazon.com');
+  const from = ['return@amazon.com'];
+  assert.equal(directDmarcPass({ headers: [RCV, mx, h('From', 'return@amazon.com'), h('From', 'x@evil.example')], from }), null);
+  assert.equal(directDmarcPass({ headers: [RCV, mx, h('From', 'return@amazon.com')], from }), 'amazon.com');
+});
+
+test('direct mail: two dmarc results in the MX header (both pass) are not trusted', () => {
+  const from = ['return@amazon.com'];
+  const two = mxOf('dkim=pass header.d=evil.example; dmarc=pass header.from=evil.example; dmarc=pass header.from=amazon.com');
+  assert.equal(directDmarcPass({ headers: [RCV, two, h('From', 'return@amazon.com')], from }), null);
+});
+
+test('forwarder header with two dmarc results (both pass): not trusted', () => {
+  const fwd2 = h('X-AnonAddy-Authentication-Results', 'mail.anonaddy.example; dkim=pass header.d=evil.example; dkim=pass header.d=amazon.com; dmarc=pass header.from=evil.example; dmarc=pass header.from=amazon.com');
+  assert.equal(run([RCV, MX, SENDER, fwd2, ORIG_TO]), null);
+  assert.equal(run([RCV, MX, SENDER, FWD, ORIG_TO]), 'return@amazon.com');
 });

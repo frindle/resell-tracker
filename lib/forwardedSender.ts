@@ -156,7 +156,7 @@ export function trustedForward(
   if (!fwd) return null;
   const aligned = methodPasses(fwd.results, 'dkim',
     r => r.domains.some(x => x.includes('.') && (od === x || od.endsWith(`.${x}`))))
-    && methodPasses(fwd.results, 'dmarc', r => r.headerFrom === od);
+    && soleDmarcPasses(fwd.results, r => r.headerFrom === od);
   return aligned ? { originalSender: orig[0], originalTo: origTo[0] } : null;
 }
 
