@@ -24,7 +24,7 @@ export interface RateBackfillDeps {
   /** Lower-cased brand name -> Card Center brand id. One call for all brands. */
   brandIds(auth: RateAuth): Promise<Map<string, number>>;
   fetchHistory(auth: RateAuth, brandId: number, window: { start: string; end: string }): Promise<CcRateItem[]>;
-  /** Writes only while the row still has no rate or a 'current' one. False = refused. */
+  /** Writes only while the row still has no rate, a 'current' one, or a 'history' one. False = refused. */
   applyRate(cardId: number, rate: number): Promise<boolean>;
 }
 
@@ -55,8 +55,28 @@ export function brandIdFor(merchant: string, ids: Map<string, number>): number |
   if (m === '') return null;
   const exact = ids.get(m);
   if (exact != null) return exact;
-  for (const [name, id] of ids) if (name.includes(m) || m.includes(name)) return id;
-  return null;
+  // Otherwise a substring hit counts only when it is unambiguous ("Brand" vs "Brand Plus" must not guess).
+  const hits = new Set<number>();
+  for (const [name, id] of ids) if (name.includes(m) || m.includes(name)) hits.add(id);
+  return hits.size === 1 ? [...hits][0] : null;
+}
+
+/** Where clause for the backfill write: rows with no rate, a 'current' one, or an earlier 'history' one
+ *  (CardCenter may correct its history). Never 'manual', 'reservation', or a legacy unsourced rate. */
+export function rateWriteWhere(cardId: number) {
+  return { id: cardId, OR: [{ ccRate: null }, { ccRateSource: 'current' }, { ccRateSource: 'history' }] };
+}
+
+/** Where clause for stamping a reservation rate on submitted cards: a hand-entered rate is kept. */
+export function reservationRateWhere(ids: number[]) {
+  return { id: { in: ids }, OR: [{ ccRateSource: null }, { ccRateSource: { not: 'manual' } }] };
+}
+
+/** A PATCHed ccRate: null clears it, a number in (0, 2] sets it, anything else is rejected. */
+export function parseCcRateInput(v: unknown): { ok: true; value: number | null } | { ok: false } {
+  if (v === null) return { ok: true, value: null };
+  if (typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 2) return { ok: true, value: v };
+  return { ok: false };
 }
 
 const isoSec = (ms: number): string => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace('.000Z', 'Z');

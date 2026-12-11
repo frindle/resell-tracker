@@ -9,6 +9,7 @@ import { isReviewCard } from '@/lib/giftCardReview';
 import { autoSendImages } from '@/lib/cardcenterImages';
 import { NextRequest } from 'next/server';
 import { matchBySuffix } from '@/lib/ccCodeMatch';
+import { reservationRateWhere } from '@/lib/ccRateBackfill';
 import { claimCards, CLAIM_MARKER } from '@/lib/ccClaim';
 
 // POST /api/cardcenter/reserve
@@ -216,11 +217,15 @@ export async function POST(req: NextRequest) {
       data: {
         ccSubmittedAt: new Date(),
         ccReservationId: offerReservationId(firstOffer, reservation.id),
-        // The rate this reservation was made at, read off the reservation itself.
-        ...(typeof firstOffer.reservation.rate === 'number' && firstOffer.reservation.rate > 0
-          ? { ccRate: firstOffer.reservation.rate, ccRateSource: 'reservation' } : {}),
       },
     });
+    // The rate this reservation was made at, read off the reservation itself (a hand-entered rate is kept).
+    if (typeof firstOffer.reservation.rate === 'number' && firstOffer.reservation.rate > 0) {
+      await prisma.giftCard.updateMany({
+        where: reservationRateWhere(cardsToSubmit.map(c => c.id)),
+        data: { ccRate: firstOffer.reservation.rate, ccRateSource: 'reservation' },
+      });
+    }
 
     // Populate ccGiftCardId by matching card code suffix from submittedCards
     const submittedCards = detail.groups.flatMap(g => g.submittedCards ?? []);

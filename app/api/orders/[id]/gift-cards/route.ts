@@ -6,6 +6,7 @@ import { scheduleBooksReconcile } from '@/lib/books/service';
 import { getSessionUserId } from '@/lib/auth';
 import { requireOrderUnlocked } from '@/lib/orderLock';
 import { codeSourceAfterEdit } from '@/lib/giftCardReview';
+import { parseCcRateInput } from '@/lib/ccRateBackfill';
 import { NextRequest } from 'next/server';
 import { linkOrderPhotos } from '@/lib/cardcenterImagesDeps';
 
@@ -122,7 +123,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if ('ccPurchasePrice' in body) data.ccPurchasePrice = body.ccPurchasePrice ?? null;
     if ('ccRate' in body) {
       // A rate typed by hand is marked so the rate backfill never overwrites it; clearing it clears the mark.
-      const r = typeof body.ccRate === 'number' && Number.isFinite(body.ccRate) && body.ccRate > 0 && body.ccRate <= 2 ? body.ccRate : null;
+      const parsed = parseCcRateInput(body.ccRate);
+      if (!parsed.ok) return Response.json({ error: 'ccRate must be a number above 0 and at most 2, or null to clear it' }, { status: 400 });
+      const r = parsed.value;
       data.ccRate = r;
       data.ccRateSource = r == null ? null : 'manual';
     }

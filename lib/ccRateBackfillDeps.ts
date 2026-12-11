@@ -3,7 +3,7 @@
 import { prisma, getSetting } from '@/lib/db';
 import { ccApiFetch, ccJson } from '@/lib/cardcenter';
 import { fetchRateHistory } from '@/lib/ccRateHistory';
-import type { RateBackfillDeps } from './ccRateBackfill.ts';
+import { rateWriteWhere, type RateBackfillDeps } from './ccRateBackfill.ts';
 
 export const rateBackfillDeps: RateBackfillDeps = {
   listCards: userId => prisma.giftCard.findMany({
@@ -31,7 +31,7 @@ export const rateBackfillDeps: RateBackfillDeps = {
   async applyRate(cardId, rate) {
     // The where clause is the hand-entered guard, checked by the database at write time.
     const r = await prisma.giftCard.updateMany({
-      where: { id: cardId, OR: [{ ccRate: null }, { ccRateSource: 'current' }] },
+      where: rateWriteWhere(cardId),
       data: { ccRate: rate, ccRateSource: 'history' },
     });
     return r.count === 1;

@@ -100,3 +100,54 @@ test('guard: a second apply while one runs is busy; dry runs are not blocked', a
   await first;
   assert.ok('updated' in (await runRateBackfillGuarded(1, {}, deps)));
 });
+
+import { brandIdFor, rateWriteWhere, reservationRateWhere, parseCcRateInput } from './ccRateBackfill.ts';
+
+// Minimal evaluator for the flat where shapes above.
+const matchRow = (w: Record<string, unknown>, row: { ccRate: number | null; ccRateSource: string | null }): boolean =>
+  (w.OR as Array<Record<string, unknown>>).some(c => Object.entries(c).every(([k, v]) => {
+    const val = row[k as 'ccRate' | 'ccRateSource'];
+    if (v !== null && typeof v === 'object') return val !== null && val !== (v as { not: string }).not; // prisma not: excludes null
+    return val === v;
+  }));
+
+test('applyRate where clause lets a corrected history rate through, never manual or reservation', () => {
+  const w = rateWriteWhere(7);
+  assert.equal(matchRow(w, { ccRate: 0.9, ccRateSource: 'history' }), true);
+  assert.equal(matchRow(w, { ccRate: 0.9, ccRateSource: 'current' }), true);
+  assert.equal(matchRow(w, { ccRate: null, ccRateSource: null }), true);
+  assert.equal(matchRow(w, { ccRate: 0.9, ccRateSource: 'manual' }), false);
+  assert.equal(matchRow(w, { ccRate: 0.9, ccRateSource: 'reservation' }), false);
+  assert.equal(matchRow(w, { ccRate: 0.9, ccRateSource: null }), false);
+});
+
+test('brandIdFor: exact wins, unique substring resolves, ambiguous is unresolved', () => {
+  const ids = new Map([['fake brand', 1], ['fake brand plus', 2], ['other shop', 3]]);
+  assert.equal(brandIdFor('Fake Brand', ids), 1);
+  assert.equal(brandIdFor('FAKE BRAND PLUS', ids), 2);
+  assert.equal(brandIdFor('Other Shop Online', ids), 3);
+  assert.equal(brandIdFor('Fake', ids), null); // matches two brands
+});
+
+test('brandIdFor ambiguity is counted as unresolved by the backfill', async () => {
+  const { deps, calls } = mk();
+  const amb: RateCard[] = [{ id: 40, merchant: 'Fake', value: 100, ccSubmittedAt: T1, ccRate: null, ccRateSource: null }];
+  deps.listCards = async () => amb;
+  deps.brandIds = async () => new Map([['fake mart', 136], ['fake shop', 137]]);
+  const r = await backfillRates(1, {}, deps);
+  assert.equal(r.unresolvedBrands, 1);
+  assert.equal(calls.writes.length, 0);
+});
+
+test('reservation stamp where clause keeps a manual rate', () => {
+  const w = reservationRateWhere([1, 2]);
+  assert.equal(matchRow(w, { ccRate: 0.8, ccRateSource: 'manual' }), false);
+  assert.equal(matchRow(w, { ccRate: null, ccRateSource: null }), true);
+  assert.equal(matchRow(w, { ccRate: 0.8, ccRateSource: 'history' }), true);
+});
+
+test('parseCcRateInput rejects bad input instead of clearing, null clears', () => {
+  assert.deepEqual(parseCcRateInput(null), { ok: true, value: null });
+  assert.deepEqual(parseCcRateInput(0.93), { ok: true, value: 0.93 });
+  for (const bad of [5, 0, -1, 'abc', '0.9', NaN, undefined]) assert.deepEqual(parseCcRateInput(bad), { ok: false });
+});
