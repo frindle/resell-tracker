@@ -129,19 +129,23 @@ export function qrImageUrlFromHtml(html: string): string | null {
 }
 
 /** True when a From header's address is on an Amazon sending domain (amazon.com or a subdomain of it). */
+export function isAmazonDomain(d: string | null | undefined): boolean {
+  const x = (d ?? '').toLowerCase();
+  return x === 'amazon.com' || x.endsWith('.amazon.com');
+}
+
 export function isAmazonSender(from: string | null | undefined): boolean {
   const addrs = emailAddresses(from);
   return addrs.length > 0 && addrs.every(a => {
-    const d = a.slice(a.lastIndexOf('@') + 1);
-    return d === 'amazon.com' || d.endsWith('.amazon.com');
+    return isAmazonDomain(a.slice(a.lastIndexOf('@') + 1));
   });
 }
 
 export function parseAmazonReturnEmail(
-  e: { subject: string; body: string; html?: string; receivedAt: Date; from?: string; originalFrom?: string; fromAuthenticated?: boolean },
+  e: { subject: string; body: string; html?: string; receivedAt: Date; originalFrom?: string; authenticatedFromDomain?: string | null },
 ): AmazonReturn | null {
   if (!/^\s*return request confirmed/i.test(e.subject)) return null;
-  const fromAmazon = (isAmazonSender(e.from) && e.fromAuthenticated === true) || isAmazonSender(e.originalFrom);
+  const fromAmazon = isAmazonDomain(e.authenticatedFromDomain) || isAmazonSender(e.originalFrom);
   const ids = findIds(e.body) ?? (e.html ? findIds(e.html) : null);
   if (!ids) return null;
   const text = e.body.trim() ? e.body : htmlToPlain(e.html ?? '');

@@ -199,7 +199,7 @@ export async function parseRawOrderEmail(
   const returnLabel = labelParse && { ...labelParse, ...(labelPdfs.length ? { labelPdfs } : {}) };
   // The text part keeps the plain link; the HTML part is the fallback (parseAmazonReturnEmail reads both).
   const originalFrom = trustedForwardFromParsed(parsed)?.originalSender;
-  const amazonReturn = parseAmazonReturnEmail({ subject: p.subject, from: p.from, ...(originalFrom ? { originalFrom } : {}), fromAuthenticated: directDmarcPassFromParsed(parsed), body: parsed.text || p.body, html, receivedAt: parsed.date ?? new Date() });
+  const amazonReturn = parseAmazonReturnEmail({ subject: p.subject, ...(originalFrom ? { originalFrom } : {}), authenticatedFromDomain: directDmarcPassFromParsed(parsed), body: parsed.text || p.body, html, receivedAt: parsed.date ?? new Date() });
   // An undeliverable package is a cancel (p.cancel.undeliverable), never a return.
   const amazonReturnEvent = p.platform === 'Amazon' && !p.cancel?.undeliverable
     ? parseAmazonReturnEvent({ subject: p.subject, body: parsed.text || p.body, html, messageId: parsed.messageId ?? String(id), receivedAt: parsed.date ?? new Date() })

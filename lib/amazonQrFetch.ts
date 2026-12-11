@@ -9,7 +9,7 @@ export const QR_MAX_REDIRECTS = 3;
 export const QR_TIMEOUT_MS = 10_000;
 const TYPES = new Set(['image/png', 'image/gif', 'image/jpeg']);
 
-export const QR_BUCKET_HOST = /^trans-qrcode-images-(na|eu|fe)\.s3(\.[a-z0-9-]+)?\.amazonaws\.com$/;
+export const QR_BUCKET_HOST = /^trans-qrcode-images-(na|eu)\.s3(\.[a-z0-9-]+)?\.amazonaws\.com$/;
 
 /** The one host rule for the QR image, used for the first URL and every redirect hop: https, no credentials or port,
  * and either Amazon's pinned QR bucket or an amazon.com host. */

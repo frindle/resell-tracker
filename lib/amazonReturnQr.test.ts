@@ -14,7 +14,8 @@ const PREP = `https://www.amazon.com/spr/returns/prep?contractId=${CONTRACT}&rma
 const BODY = `Your return request is confirmed. View return request (${PREP}) Order # 111-0000001-0000002 Reason for return: Damaged`;
 const SUBJECT = 'Return request confirmed for Example Headset';
 const FROM = 'Amazon <returns@amazon.com>';
-const parse = (html: string, from: string = FROM) => parseAmazonReturnEmail({ subject: SUBJECT, from, body: BODY, html, fromAuthenticated: true, receivedAt: new Date('2026-01-20T12:00:00Z') });
+const domainOfFrom = (from: string): string | null => { const a = /<([^>]*)>/.exec(from)?.[1] ?? from; return a.includes('@') ? a.slice(a.lastIndexOf('@') + 1).toLowerCase() : null; };
+const parse = (html: string, from: string = FROM) => parseAmazonReturnEmail({ subject: SUBJECT, authenticatedFromDomain: domainOfFrom(from), body: BODY, html, receivedAt: new Date('2026-01-20T12:00:00Z') });
 
 test('parses the QR image by alt text', () => {
   const r = parse('<p>hi</p><img alt="QR Code Label" src="https://trans-qrcode-images-na.s3.amazonaws.com/qr/abc.png">');
@@ -347,12 +348,15 @@ test('polling does not re-queue after failures, but a lone old failure may retry
   assert.equal((await queueAmazonReturnLabelFetches([email(null)], recent.deps)).queued, 0);
 });
 
-test('QR bucket is pinned to the na/eu/fe buckets: look-alike bucket names are rejected', () => {
+test('QR bucket is pinned to the na/eu buckets: look-alike bucket names are rejected', () => {
   const at = (src: string) => qrImageUrlFromHtml(`<img src="${src}" alt="QR code">`);
   assert.equal(at('https://trans-qrcode-images-evil-attacker.s3.amazonaws.com/q.png'), null);
   assert.equal(at('https://trans-qrcode-images-nax.s3.amazonaws.com/q.png'), null);
   assert.equal(at('https://trans-qrcode-images-na.s3.amazonaws.com/q.png'), 'https://trans-qrcode-images-na.s3.amazonaws.com/q.png');
-  assert.equal(at('https://trans-qrcode-images-fe.s3.ap-northeast-1.amazonaws.com/q.png'), 'https://trans-qrcode-images-fe.s3.ap-northeast-1.amazonaws.com/q.png');
+  assert.equal(at('https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/q.png'), 'https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/q.png');
+  // the -fe bucket does not exist, so anyone could register it
+  assert.equal(at('https://trans-qrcode-images-fe.s3.ap-northeast-1.amazonaws.com/q.png'), null);
+  assert.equal(at('https://trans-qrcode-images-fe.s3.amazonaws.com/q.png'), null);
 });
 
 test('fetch: a redirect from the real bucket to another bucket is refused; between allowed hosts it is followed', async () => {

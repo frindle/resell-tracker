@@ -1,7 +1,7 @@
 // Mail reaches the app through a forwarding service (addy.io style) that rewrites From. The forwarder's headers are
 // only believed when the message came in through our own MX (first header is its Received line, and the topmost
 // Authentication-Results is the MX's), the MX's DMARC verdict is for the From domain, that exact domain is listed in
-// FORWARDER_FROM_DOMAINS, and the forwarder's own record shows the original sender's DKIM passed. No domain is
+// FORWARDER_FROM_DOMAINS, and the forwarder's own record shows the original sender's DKIM passed and dmarc=pass for the original sender's domain. No domain is
 // hardcoded; an unset FORWARDER_FROM_DOMAINS trusts nothing.
 import { emailAddresses } from './emailParse.ts';
 
@@ -33,6 +33,7 @@ function segments(value: string): string[] | null {
       else cur += '_';
     } else if (depth > 0) {
       if (c === '\\') { if (i + 1 >= value.length) return null; i++; }
+      else if (c === '"') return null; // a quote inside a comment is plain text to RFC 8601 but not to sloppy readers
       else if (c === '(') depth++;
       else if (c === ')') depth--;
       if (depth === 0) cur += ' ';
@@ -78,20 +79,21 @@ function methodPasses(rs: readonly Result[], method: string, ok: (r: Result) => 
 }
 
 /**
- * True when mail sent directly by `fromDomain` came through our own MX and the MX's topmost Authentication-Results
- * shows dmarc=pass for exactly that From domain (same rules as the forwarded path).
+ * The DMARC-authenticated header.from domain when the mail came through our own MX and the MX's topmost
+ * Authentication-Results shows dmarc=pass for exactly the From header's domain; else null. Callers must base trust
+ * on this domain only, never on an unwrapped or forwarded-block sender.
  */
-export function directDmarcPass(input: { headers: readonly HeaderLine[]; from: readonly string[] | undefined }): boolean {
+export function directDmarcPass(input: { headers: readonly HeaderLine[]; from: readonly string[] | undefined }): string | null {
   const top = input.headers[0];
   if (!top || top.key.toLowerCase() !== 'received'
-    || !/(?:^|\s)by\s+cloudflare-email\.net(?=[\s;]|$)/i.test(unfold(top.line, 'received'))) return false;
+    || !/(?:^|\s)by\s+cloudflare-email\.net(?=[\s;]|$)/i.test(unfold(top.line, 'received'))) return null;
   const first = input.headers.findIndex(h => h.key.toLowerCase() === 'authentication-results');
-  if (first < 0) return false;
+  if (first < 0) return null;
   const fromAddrs = (input.from ?? []).map(a => a.toLowerCase()).filter(a => a.includes('@'));
-  if (fromAddrs.length !== 1) return false;
+  if (fromAddrs.length !== 1) return null;
   const d = domainOf(fromAddrs[0]);
   const mx = parseAuth(unfold(input.headers[first].line, 'authentication-results'));
-  return !!mx && mx.id === MX_ID && methodPasses(mx.results, 'dmarc', r => r.headerFrom === d);
+  return mx && mx.id === MX_ID && methodPasses(mx.results, 'dmarc', r => r.headerFrom === d) ? d : null;
 }
 
 export type TrustedForward = { originalSender: string; originalTo: string };
@@ -145,14 +147,15 @@ export function trustedForward(
   const fwd = parseAuth(unfold(fwdAuth[0].line, 'x-anonaddy-authentication-results'));
   if (!fwd) return null;
   const aligned = methodPasses(fwd.results, 'dkim',
-    r => r.domains.some(x => x.includes('.') && (od === x || od.endsWith(`.${x}`))));
+    r => r.domains.some(x => x.includes('.') && (od === x || od.endsWith(`.${x}`))))
+    && methodPasses(fwd.results, 'dmarc', r => r.headerFrom === od);
   return aligned ? { originalSender: orig[0], originalTo: origTo[0] } : null;
 }
 
 /** directDmarcPass for a parsed message. */
 export function directDmarcPassFromParsed(
   parsed: { headerLines?: readonly HeaderLine[]; from?: { value: readonly { address?: string }[] } },
-): boolean {
+): string | null {
   return directDmarcPass({
     headers: (parsed.headerLines ?? []).map(h => ({ key: h.key, line: h.line })),
     from: parsed.from?.value.map(v => v.address ?? ''),

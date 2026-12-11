@@ -10,7 +10,7 @@ const RCV = h('Received', 'from mail.sender.example (mail.sender.example [203.0.
 const MX = h('Authentication-Results', `mx.cloudflare.net; dkim=pass header.d=${D} header.s=dk1 header.b=abc; spf=pass (sender ok) smtp.mailfrom=x@${D}; dmarc=pass header.from=${D} policy.dmarc=quarantine; arc=pass`);
 const SENDER = h('X-AnonAddy-Original-Sender', 'return@amazon.com');
 const ORIG_TO = h('X-AnonAddy-Original-To', `buyer@${D}`);
-const FWD = h('X-AnonAddy-Authentication-Results', 'mail.anonaddy.example; dkim=pass header.d=amazon.com header.s=sel header.b=xyz; dkim=pass header.d=amazonses.com; spf=pass (ok)');
+const FWD = h('X-AnonAddy-Authentication-Results', 'mail.anonaddy.example; dkim=pass header.d=amazon.com header.s=sel header.b=xyz; dkim=pass header.d=amazonses.com; spf=pass (ok); dmarc=pass header.from=amazon.com');
 const FROM = [`amazon+return=x@${D}`];
 const GOOD = [RCV, MX, SENDER, FWD, ORIG_TO];
 const run = (headers: HeaderLine[], from: string[] | undefined = FROM, env: string | undefined = D) =>
@@ -27,12 +27,13 @@ test('the address form "dkim=pass user@domain" is accepted, and folded lines', (
 });
 
 test('a subdomain original sender is covered by a parent DKIM domain', () => {
-  assert.equal(run([RCV, MX, h('X-AnonAddy-Original-Sender', 'x@sub.amazon.com'), FWD, ORIG_TO]), 'x@sub.amazon.com');
+  const fwd = h('X-AnonAddy-Authentication-Results', 'f; dkim=pass header.d=amazon.com; dmarc=pass header.from=sub.amazon.com');
+  assert.equal(run([RCV, MX, h('X-AnonAddy-Original-Sender', 'x@sub.amazon.com'), fwd, ORIG_TO]), 'x@sub.amazon.com');
 });
 
 test('forwarder DKIM for another domain, or a failing one, is refused', () => {
   assert.equal(run([RCV, MX, SENDER, h('X-AnonAddy-Authentication-Results', 'f; dkim=pass header.d=amazonses.com'), ORIG_TO]), null);
-  assert.equal(run([RCV, MX, SENDER, h('X-AnonAddy-Authentication-Results', 'f; dkim=fail header.d=amazon.com'), ORIG_TO]), null);
+  assert.equal(run([RCV, MX, SENDER, h('X-AnonAddy-Authentication-Results', 'f; dkim=fail header.d=amazon.com; dmarc=pass header.from=amazon.com'), ORIG_TO]), null);
   assert.equal(run([RCV, MX, h('X-AnonAddy-Original-Sender', 'x@notamazon.com'), FWD, ORIG_TO]), null);
   assert.equal(run([RCV, MX, h('X-AnonAddy-Original-Sender', 'x@amazon.com.evil.example'), FWD, ORIG_TO]), null);
 });
@@ -209,7 +210,7 @@ test('spoof: dkim=fail next to an injected dkim=pass fails the method', () => {
 });
 
 test('genuine message with comments and quoted values is still trusted', () => {
-  const mx = mxOf(`dkim=pass (good signature) header.d=${D} header.s=dk1; spf=pass (ok; "q") smtp.mailfrom="x"@${D}; dmarc=pass header.from=${D}`);
+  const mx = mxOf(`dkim=pass (good signature) header.d=${D} header.s=dk1; spf=pass (ok; q) smtp.mailfrom="x"@${D}; dmarc=pass header.from=${D}`);
   assert.equal(run([RCV, mx, SENDER, FWD, ORIG_TO]), 'return@amazon.com');
 });
 
@@ -225,4 +226,31 @@ test('direct Amazon mail: QR only with a genuine MX dmarc=pass for the From doma
   // No Cloudflare Received first: the AR cannot be believed.
   const noRcv = mime([...rawOf([h('Received', 'by mx.evil.example with SMTP id 1')]), pass], img(QR), 'Amazon <return@amazon.com>');
   assert.equal(await qrOf(noRcv), null);
+});
+
+// Round 6.
+test('forwarder must show its own dmarc=pass for the original sender domain, not just aligned DKIM', () => {
+  const dk = 'f; dkim=pass header.d=amazon.com';
+  assert.equal(run([RCV, MX, SENDER, FWD_OF(dk), ORIG_TO]), null);
+  assert.equal(run([RCV, MX, SENDER, FWD_OF(`${dk}; dmarc=fail header.from=amazon.com`), ORIG_TO]), null);
+  assert.equal(run([RCV, MX, SENDER, FWD_OF(`${dk}; dmarc=pass header.from=example.net`), ORIG_TO]), null);
+  assert.equal(run([RCV, MX, SENDER, FWD_OF(`${dk}; dmarc=pass header.from=amazon.com`), ORIG_TO]), 'return@amazon.com');
+});
+
+test('spoof: a quote inside a comment makes the whole header untrusted (smuggling probe)', () => {
+  const v = 'f; spf=pass (mailfrom a"b;dkim=pass header.d=amazon.com;dmarc=pass header.from=amazon.com;x=) smtp.mailfrom="a\\"b;dkim=pass header.d=amazon.com;dmarc=pass header.from=amazon.com;x="@evil.example';
+  assert.equal(run([RCV, MX, SENDER, FWD_OF(v), ORIG_TO]), null);
+  assert.equal(run([RCV, MX, SENDER, FWD_OF('f; dkim=none; spf=pass (a"b) smtp.mailfrom="a"@evil.example; dkim=pass header.d=amazon.com'), ORIG_TO]), null);
+  assert.equal(run([RCV, mxOf(`dkim=pass header.d=${D} (q"); dmarc=pass header.from=${D}`), SENDER, FWD, ORIG_TO]), null);
+});
+
+// The direct path trusts only the DMARC-authenticated From domain.
+test('direct mail: unwrapped reverse alias or forwarded block cannot lend Amazon identity to another domain', async () => {
+  const E = 'evil.example';
+  const ar = `Authentication-Results: mx.cloudflare.net; dkim=pass header.d=${E}; dmarc=pass header.from=${E}`;
+  const direct = (from: string, html = img(QR)) => mime([...rawOf([RCV]), ar], html, from);
+  assert.equal(await qrOf(direct(`Mallory <x+return=amazon.com@${E}>`)), null); // P1
+  const fwdBody = ['---------- Forwarded message ---------', 'From: Amazon <return@amazon.com>', 'Subject: Return request confirmed', ''].join('\r\n');
+  const raw = direct(`Mallory <x@${E}>`).replace(BODY_TXT, `${fwdBody}\r\n${BODY_TXT}`);
+  assert.equal(await qrOf(raw), null); // P2
 });
