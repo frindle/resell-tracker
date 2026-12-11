@@ -901,7 +901,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
     } else if (act.action === 'deposit') {
       if (!open(t)) throw new HttpError(409, 'this transaction is already linked; undo it first');
       const parts = act.parts === undefined ? undefined : depositParts(act.parts, act.orderIds ?? []);
-      // the bonus is never assumed: it is whatever the deposit holds above what the orders were paid, 0 to 5 cents an order
+      // the bonus is never assumed: it is whatever the deposit holds above what the orders were paid, 0 or more; the cap is 5 cents a tracking number
       const bonus = act.bonusCents ?? 0;
       if (bonus !== 0 && !parts) throw new HttpError(400, 'a bonus needs the parts');
       if (parts && (!Number.isInteger(bonus) || bonus < 0)) throw new HttpError(400, 'a bonus is 0 or more cents'); // the cap (5 cents a tracking number) is checked in writeDepositLinks
