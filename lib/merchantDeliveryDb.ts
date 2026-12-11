@@ -12,8 +12,7 @@ const locked = <T>(uid: number, work: () => Promise<T>) => withKeyedLock(`carrie
 export type DeliveredNumber = { trackingNumber: string; carrierName?: string | null };
 
 /**
- * Records that Amazon or Walmart delivered these numbers of one order at `deliveredAt`. Numbers that belong to a
- * carrier's own page (FedEx, UPS) are left alone. Returns how many rows were written.
+ * Records that Amazon or Walmart delivered these numbers of one order at `deliveredAt`. A carrier-page delivered date for the number is kept. Returns how many rows were written.
  */
 export async function recordMerchantDelivery(
   userId: number,
@@ -31,8 +30,8 @@ export async function recordMerchantDelivery(
       if (!trackingNumber || trackingNumber.length > 40 || done.has(trackingNumber)) continue;
       done.add(trackingNumber);
       const where = { userId_trackingNumber: { userId, trackingNumber } };
-      const existing = await prisma.carrierDelivery.findUnique({ where, select: { source: true, deliveredAt: true, attempts: true } });
-      const source = merchantSourceFor(order, trackingNumber, n.carrierName, !!existing && existing.attempts > 0 && !existing.deliveredAt);
+      const existing = await prisma.carrierDelivery.findUnique({ where, select: { source: true, deliveredAt: true } });
+      const source = merchantSourceFor(order, trackingNumber, n.carrierName);
       if (!source) continue;
       const decision = decideMerchantDelivery(existing, deliveredAt, now, orderDate);
       if (decision.action === 'skip') continue;

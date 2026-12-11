@@ -4,7 +4,7 @@ import { AMAZON_EXTENSION_TARGET } from '@/lib/amazonSync';
 import { withKeyedLock } from '@/lib/keyedLock';
 import {
   parseState, addVisits, pickAuto, pickClick, completeStage, needsListRead, markListRead, pauseAuto, resumeAuto,
-  markRead, settleAutoRun, chargeExtraLoads, plannedLoads, LIST_READ_IDLE_CLICK_MS,
+  markRead, settleAutoRun, reopenOverdue, chargeExtraLoads, plannedLoads, LIST_READ_IDLE_CLICK_MS,
   planAmazonVisit, type VisitState, type Visit, type Stage,
 } from '@/lib/amazonVisitPlan';
 
@@ -100,6 +100,23 @@ async function visitCommandInFlight(now: Date): Promise<boolean> {
   return n > 0;
 }
 
+/** Amazon orders past their expected delivery end that are not cancelled and have no delivered carrier row. */
+async function overdueOrders(uid: number, now: Date): Promise<string[]> {
+  const rows = await prisma.order.findMany({
+    where: { userId: uid, platform: 'Amazon', cancelled: false, expectedDeliveryEnd: { lt: now }, orderNumber: { not: null } },
+    select: { orderNumber: true, trackingNumbers: true },
+    orderBy: { expectedDeliveryEnd: 'asc' },
+    take: 50,
+  });
+  const nums = [...new Set(rows.flatMap(r => String(r.trackingNumbers ?? '').split(',').map(t => t.trim().replace(/\s+/g, '').toUpperCase()).filter(Boolean)))];
+  const done = nums.length
+    ? new Set((await prisma.carrierDelivery.findMany({ where: { userId: uid, trackingNumber: { in: nums }, deliveredAt: { not: null } }, select: { trackingNumber: true } })).map(d => d.trackingNumber))
+    : new Set<string>();
+  return rows
+    .filter(r => !String(r.trackingNumbers ?? '').split(',').some(t => done.has(t.trim().replace(/\s+/g, '').toUpperCase())))
+    .map(r => r.orderNumber!);
+}
+
 /**
  * Called when the extension polls for commands: when an email's random delay
  * has passed, hands it a VISIT_AMAZON command (a few orders, within the day's
@@ -109,16 +126,19 @@ async function visitCommandInFlight(now: Date): Promise<boolean> {
 export async function materializeAutoVisits(now = new Date()): Promise<number> {
   const uid = trackingUserId();
   return locked(uid, async () => {
-    const state = await load(uid);
-    if (state.pausedAt || !state.entries.some(e => e.stages.length)) return 0;
+    const loaded = await load(uid);
+    if (loaded.pausedAt) return 0;
     if (await visitCommandInFlight(now)) return 0;
+    // Orders past their expected date get their order page read again (at most every 12h each).
+    const state = reopenOverdue(loaded, await overdueOrders(uid, now), now);
+    if (!state.entries.some(e => e.stages.length)) return 0;
     const refreshed = await refresh(uid, state);
     const { visits, state: next } = pickAuto(refreshed, now);
     // The command first: if it cannot be created, the orders keep their try.
     if (visits.length) {
       await prisma.extensionCommand.create({ data: { type: VISIT_AMAZON, targetBrowser: AMAZON_EXTENSION_TARGET, payload: JSON.stringify({ userId: uid, visits }) } });
     }
-    if (refreshed !== state || next !== refreshed) await save(uid, next);
+    if (state !== loaded || refreshed !== state || next !== refreshed) await save(uid, next);
     if (visits.length) console.log(`[amazon-visits] queued run of ${visits.length} order(s) user=${uid}`);
     return visits.length;
   });
