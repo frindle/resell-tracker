@@ -1082,8 +1082,8 @@ const optionOf = (how: DepositOption['how'], buyerId: number | null, orders: Mat
   return { how, buyerId, parts, totalCents: total, shortfallCents: total - deposit, ...(payment ? { payment } : {}) };
 };
 
-/** BuyingGroup adds up to this many cents per item when tracking is submitted before the carrier's first scan. */
-export const BONUS_MAX_CENTS_PER_ORDER = 5;
+/** BuyingGroup adds up to this many cents per item when tracking is submitted before the carrier's first scan; the rewards land unevenly across payments. */
+export const BONUS_MAX_CENTS_PER_ORDER = 10;
 /** The buyer BuyingGroup deposits come from, by name. */
 export const isBuyingGroupName = (name: string | null | undefined): boolean => !!name && /buying\s*group/i.test(name);
 /** subsetSums stops looking after this many hits. */

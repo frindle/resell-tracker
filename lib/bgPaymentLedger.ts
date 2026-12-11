@@ -132,9 +132,16 @@ export function buildPaymentLedger(credits: ReceiptCredit[], payments: LedgerPay
   };
 }
 
+type BgPay = { status?: string; payment_id?: unknown; key?: unknown };
+const statusOf = (p: BgPay) => String(p.status ?? '').toUpperCase();
+/** Payments that can still pay: VOIDED ones are dropped. */
+export const notVoided = <T extends BgPay>(payments: T[]): T[] => payments.filter(p => statusOf(p) !== 'VOIDED');
+/** Ids of the payments not paid yet: REQUESTED only (SENT is paid, VOIDED never pays). */
+export const openPaymentIds = (payments: BgPay[]): Set<string> => new Set(payments.filter(p => statusOf(p) === 'REQUESTED').map(p => String(p.payment_id ?? p.key ?? '')));
+
 /**
  * Receipts that are credited but not paid out yet (attributeReceipts must not count them as paid). `openPaymentIds` are the
- * payments not PAID (REQUESTED / SENT). Held: receipts of an open payment, and every unassigned credit except those in the
+ * payments not yet sent (REQUESTED; SENT counts as paid). Held: receipts of an open payment, and every unassigned credit except those in the
  * request window of an unassigned PAID payment. A credit left over after a PAID payment was matched by the subset fallback is in
  * no window, and is held: when unsure, it reads as "not paid yet".
  */

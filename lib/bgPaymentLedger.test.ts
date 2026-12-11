@@ -1,7 +1,7 @@
 // Unit tests for the BG payment -> receipts ledger. Made-up ids and amounts only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPaymentLedger, heldReceiptKeys, uniqueSubset, receiptCreditsOf, orderCentsOfReceipts, bgTime, type ReceiptCredit } from './bgPaymentLedger.ts';
+import { buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, uniqueSubset, receiptCreditsOf, orderCentsOfReceipts, bgTime, type ReceiptCredit } from './bgPaymentLedger.ts';
 
 const t = (s: string) => bgTime(s)!;
 const cr = (receiptId: string, cents: number, at: string): ReceiptCredit => ({ receiptId, cents, at: t(at) });
@@ -104,4 +104,19 @@ test('orderCentsOfReceipts: per-order cents carry the 5 cent reward and add up t
   assert.deepEqual([...m].sort(), [[1, 10005], [2, 5010]]);
   assert.equal(orderCentsOfReceipts(['1', '9'], byKey, cents, orders), null);
   assert.equal(orderCentsOfReceipts(['1'], byKey, new Map([['1', 19999]]), orders), null); // not a few cents over its total
+});
+
+test('a voided payment before its PAID re-request: the PAID one takes the receipts and nothing is held; SENT is not open', () => {
+  const credits = [cr('A', 1000, '2027-01-01 10:00:00'), cr('B', 500, '2027-01-01 10:10:00')];
+  const pays = [
+    { payment_id: 'V', status: 'VOIDED', ...pay('V', 1500, '2027-01-01 11:00:00') },
+    { payment_id: 'P', status: 'PAID', ...pay('P', 1500, '2027-01-01 11:45:00') },
+    { payment_id: 'S', status: 'SENT', ...pay('S', 700, '2027-01-02 11:00:00') },
+  ];
+  const live = notVoided(pays);
+  assert.deepEqual(live.map(p => p.id), ['P', 'S']);
+  const l = buildPaymentLedger(credits, live);
+  assert.deepEqual(l.byPayment.get('P'), ['A', 'B']);
+  assert.deepEqual([...heldReceiptKeys(l, openPaymentIds(pays))], []);
+  assert.deepEqual([...openPaymentIds([{ payment_id: 'R', status: 'REQUESTED' }])], ['R']);
 });
