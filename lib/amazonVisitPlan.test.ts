@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   planAmazonVisit, addVisits, pickAuto, pickClick, completeStage, parseState, needsListRead, markListRead, pauseAuto, resumeAuto,
   markRead, settleAutoRun, failBackoffMs, chargeExtraLoads, plannedLoads,
+  pickPayments, paymentsPlanPayload, PAYMENTS_PAGES, PAYMENTS_EVERY_MS, PAYMENTS_PLAN, PAYMENTS_URL, PAYMENTS_PAYLOAD_MARK,
   AUTO_MAX_ORDERS_PER_RUN, AUTO_DAILY_PAGE_LOADS, EMAIL_DELAY_MIN_MS, EMAIL_DELAY_MAX_MS, RECENT_VISIT_MS, CLICK_MAX_ORDERS, emptyState,
   AUTO_MAX_RUNS, AUTO_GIVE_UP_MS, FAIL_BACKOFF_MS, FAIL_QUICK_RETRIES, FAIL_SLOW_RETRY_MS, CLICK_RECENT_READ_MS, LIST_READ_IDLE_CLICK_MS,
   type VisitRow, type VisitState,
@@ -282,4 +283,23 @@ test('amazonOrderLink: only the email\'s own order, only a safe link', () => {
   assert.match(amazonOrderLink(body, '111-0000000-0000001'), /^https:\/\/www\.amazon\.com\/gp\/your-account\/order-details\?orderID=/);
   assert.equal(amazonOrderLink(body, '111-0000000-0000002'), '');
   assert.equal(amazonOrderLink('https://evil.example/order-details?orderID=111-0000000-0000001', '111-0000000-0000001'), '');
+});
+
+test('payments plan run: once a day, only within the page budget, never while paused', () => {
+  const s0 = emptyState();
+  const a = pickPayments(s0, T0);
+  assert.equal(a.due, true);
+  assert.equal(a.state.paymentsAt, T0.toISOString());
+  assert.equal(a.state.auto?.pageLoads, PAYMENTS_PAGES);
+  // Not again within the day, due again after it.
+  assert.equal(pickPayments(a.state, new Date(T0.getTime() + PAYMENTS_EVERY_MS - 1)).due, false);
+  assert.equal(pickPayments(a.state, new Date(T0.getTime() + PAYMENTS_EVERY_MS)).due, true);
+  // Budget: the order visits left too little of the day's page loads.
+  const spent: VisitState = { ...s0, auto: { day: T0.toISOString().slice(0, 10), pageLoads: AUTO_DAILY_PAGE_LOADS - PAYMENTS_PAGES + 1 } };
+  assert.equal(pickPayments(spent, T0).due, false);
+  // A block page paused the automatic runs.
+  assert.equal(pickPayments({ ...s0, pausedAt: T0.toISOString() }, T0).due, false);
+  // The payload is the plan with its fixed page.
+  assert.deepEqual(JSON.parse(paymentsPlanPayload()), { plan: PAYMENTS_PLAN, inputs: { pageUrl: PAYMENTS_URL } });
+  assert.ok(paymentsPlanPayload().includes(PAYMENTS_PAYLOAD_MARK));
 });

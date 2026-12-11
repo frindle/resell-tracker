@@ -183,8 +183,8 @@ test('manual deposit with parts: two group payments that each paid part of an or
   await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9700 }]), /add up to the deposit/);
   await assert.rejects(svc.applyMatchAction(u, one.id, { action: 'deposit', orderIds: [a.id], bonusCents: 5 }), /needs the parts/);
   await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 50000 }, { orderId: b.id, cents: 700 }], 5), /more than that order is still owed/);
-  await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9694 }], 11), /0 to 5 cents an order/);
-  await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9710 }], -5), /0 to 5 cents an order/);
+  await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9694 }], 11), /no longer fits/);
+  await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9710 }], -5), /0 or more cents/);
   assert.equal(await prisma.bankMatch.count({ where: { txnId: one.id } }), 0);
 
   await dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9700 }], 5);

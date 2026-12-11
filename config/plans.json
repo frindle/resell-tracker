@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -578,6 +578,485 @@
               ]
             }
           ]
+        }
+      ]
+    },
+    "amazonPayments": {
+      "format": 2,
+      "minInterpreter": 4,
+      "needs": [
+        "pause",
+        "pageWindow"
+      ],
+      "hosts": [
+        "www.amazon.com"
+      ],
+      "inputs": {
+        "pageUrl": {
+          "type": "url",
+          "path": "^/cpe/yourpayments/transactions/?$"
+        }
+      },
+      "limits": {
+        "steps": 120,
+        "runMs": 420000,
+        "tabs": 1
+      },
+      "steps": [
+        {
+          "id": "spaceOut",
+          "do": "pause",
+          "minMs": 3000,
+          "maxMs": 8000
+        },
+        {
+          "id": "open",
+          "do": "open",
+          "url": "{pageUrl}"
+        },
+        {
+          "id": "ready1",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "text": "\\bending in\\b|\\bno transactions\\b"
+              },
+              {
+                "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
+              },
+              {
+                "url": "/ap/signin|/ax/claim"
+              }
+            ]
+          },
+          "timeoutMs": 40000,
+          "pollMs": 2000,
+          "else": "page-timeout"
+        },
+        {
+          "id": "signedOut1",
+          "do": "if",
+          "when": {
+            "url": "/ap/signin|/ax/claim"
+          },
+          "then": [
+            {
+              "id": "signedOutFail1",
+              "do": "fail",
+              "code": "signed-out"
+            }
+          ]
+        },
+        {
+          "id": "checkpoint1",
+          "do": "if",
+          "when": {
+            "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
+          },
+          "then": [
+            {
+              "id": "checkpointFail1",
+              "do": "fail",
+              "code": "checkpoint"
+            }
+          ]
+        },
+        {
+          "id": "read1",
+          "do": "read",
+          "fields": {
+            "text": {
+              "selector": "body"
+            }
+          },
+          "into": "page1"
+        },
+        {
+          "id": "post1",
+          "do": "post",
+          "to": "amazon-page",
+          "data": {
+            "url": "{pageUrl}",
+            "kind": "payments",
+            "html": "{page1.text}"
+          }
+        },
+        {
+          "id": "last1",
+          "do": "if",
+          "when": {
+            "not": {
+              "clickable": "Next"
+            }
+          },
+          "then": [
+            {
+              "id": "stop1",
+              "do": "stop"
+            }
+          ]
+        },
+        {
+          "id": "next1",
+          "do": "click",
+          "clickable": "Next"
+        },
+        {
+          "id": "spaceNext1",
+          "do": "pause",
+          "minMs": 3000,
+          "maxMs": 8000
+        },
+        {
+          "id": "ready2",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "text": "\\bending in\\b|\\bno transactions\\b"
+              },
+              {
+                "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
+              },
+              {
+                "url": "/ap/signin|/ax/claim"
+              }
+            ]
+          },
+          "timeoutMs": 40000,
+          "pollMs": 2000,
+          "else": "page-timeout"
+        },
+        {
+          "id": "signedOut2",
+          "do": "if",
+          "when": {
+            "url": "/ap/signin|/ax/claim"
+          },
+          "then": [
+            {
+              "id": "signedOutFail2",
+              "do": "fail",
+              "code": "signed-out"
+            }
+          ]
+        },
+        {
+          "id": "checkpoint2",
+          "do": "if",
+          "when": {
+            "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
+          },
+          "then": [
+            {
+              "id": "checkpointFail2",
+              "do": "fail",
+              "code": "checkpoint"
+            }
+          ]
+        },
+        {
+          "id": "read2",
+          "do": "read",
+          "fields": {
+            "text": {
+              "selector": "body"
+            }
+          },
+          "into": "page2"
+        },
+        {
+          "id": "post2",
+          "do": "post",
+          "to": "amazon-page",
+          "data": {
+            "url": "{pageUrl}",
+            "kind": "payments",
+            "html": "{page2.text}"
+          }
+        },
+        {
+          "id": "last2",
+          "do": "if",
+          "when": {
+            "not": {
+              "clickable": "Next"
+            }
+          },
+          "then": [
+            {
+              "id": "stop2",
+              "do": "stop"
+            }
+          ]
+        },
+        {
+          "id": "next2",
+          "do": "click",
+          "clickable": "Next"
+        },
+        {
+          "id": "spaceNext2",
+          "do": "pause",
+          "minMs": 3000,
+          "maxMs": 8000
+        },
+        {
+          "id": "ready3",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "text": "\\bending in\\b|\\bno transactions\\b"
+              },
+              {
+                "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
+              },
+              {
+                "url": "/ap/signin|/ax/claim"
+              }
+            ]
+          },
+          "timeoutMs": 40000,
+          "pollMs": 2000,
+          "else": "page-timeout"
+        },
+        {
+          "id": "signedOut3",
+          "do": "if",
+          "when": {
+            "url": "/ap/signin|/ax/claim"
+          },
+          "then": [
+            {
+              "id": "signedOutFail3",
+              "do": "fail",
+              "code": "signed-out"
+            }
+          ]
+        },
+        {
+          "id": "checkpoint3",
+          "do": "if",
+          "when": {
+            "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
+          },
+          "then": [
+            {
+              "id": "checkpointFail3",
+              "do": "fail",
+              "code": "checkpoint"
+            }
+          ]
+        },
+        {
+          "id": "read3",
+          "do": "read",
+          "fields": {
+            "text": {
+              "selector": "body"
+            }
+          },
+          "into": "page3"
+        },
+        {
+          "id": "post3",
+          "do": "post",
+          "to": "amazon-page",
+          "data": {
+            "url": "{pageUrl}",
+            "kind": "payments",
+            "html": "{page3.text}"
+          }
+        },
+        {
+          "id": "last3",
+          "do": "if",
+          "when": {
+            "not": {
+              "clickable": "Next"
+            }
+          },
+          "then": [
+            {
+              "id": "stop3",
+              "do": "stop"
+            }
+          ]
+        },
+        {
+          "id": "next3",
+          "do": "click",
+          "clickable": "Next"
+        },
+        {
+          "id": "spaceNext3",
+          "do": "pause",
+          "minMs": 3000,
+          "maxMs": 8000
+        },
+        {
+          "id": "ready4",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "text": "\\bending in\\b|\\bno transactions\\b"
+              },
+              {
+                "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
+              },
+              {
+                "url": "/ap/signin|/ax/claim"
+              }
+            ]
+          },
+          "timeoutMs": 40000,
+          "pollMs": 2000,
+          "else": "page-timeout"
+        },
+        {
+          "id": "signedOut4",
+          "do": "if",
+          "when": {
+            "url": "/ap/signin|/ax/claim"
+          },
+          "then": [
+            {
+              "id": "signedOutFail4",
+              "do": "fail",
+              "code": "signed-out"
+            }
+          ]
+        },
+        {
+          "id": "checkpoint4",
+          "do": "if",
+          "when": {
+            "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
+          },
+          "then": [
+            {
+              "id": "checkpointFail4",
+              "do": "fail",
+              "code": "checkpoint"
+            }
+          ]
+        },
+        {
+          "id": "read4",
+          "do": "read",
+          "fields": {
+            "text": {
+              "selector": "body"
+            }
+          },
+          "into": "page4"
+        },
+        {
+          "id": "post4",
+          "do": "post",
+          "to": "amazon-page",
+          "data": {
+            "url": "{pageUrl}",
+            "kind": "payments",
+            "html": "{page4.text}"
+          }
+        },
+        {
+          "id": "last4",
+          "do": "if",
+          "when": {
+            "not": {
+              "clickable": "Next"
+            }
+          },
+          "then": [
+            {
+              "id": "stop4",
+              "do": "stop"
+            }
+          ]
+        },
+        {
+          "id": "next4",
+          "do": "click",
+          "clickable": "Next"
+        },
+        {
+          "id": "spaceNext4",
+          "do": "pause",
+          "minMs": 3000,
+          "maxMs": 8000
+        },
+        {
+          "id": "ready5",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "text": "\\bending in\\b|\\bno transactions\\b"
+              },
+              {
+                "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
+              },
+              {
+                "url": "/ap/signin|/ax/claim"
+              }
+            ]
+          },
+          "timeoutMs": 40000,
+          "pollMs": 2000,
+          "else": "page-timeout"
+        },
+        {
+          "id": "signedOut5",
+          "do": "if",
+          "when": {
+            "url": "/ap/signin|/ax/claim"
+          },
+          "then": [
+            {
+              "id": "signedOutFail5",
+              "do": "fail",
+              "code": "signed-out"
+            }
+          ]
+        },
+        {
+          "id": "checkpoint5",
+          "do": "if",
+          "when": {
+            "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
+          },
+          "then": [
+            {
+              "id": "checkpointFail5",
+              "do": "fail",
+              "code": "checkpoint"
+            }
+          ]
+        },
+        {
+          "id": "read5",
+          "do": "read",
+          "fields": {
+            "text": {
+              "selector": "body"
+            }
+          },
+          "into": "page5"
+        },
+        {
+          "id": "post5",
+          "do": "post",
+          "to": "amazon-page",
+          "data": {
+            "url": "{pageUrl}",
+            "kind": "payments",
+            "html": "{page5.text}"
+          }
         }
       ]
     }
