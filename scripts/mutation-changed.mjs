@@ -9,6 +9,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { basename, join } from 'node:path';
+import { findUnitTests } from './run-unit-tests.mjs';
 
 const base = process.argv[2];
 if (!base) { console.error('usage: mutation-changed.mjs <base-ref>'); process.exit(2); }
