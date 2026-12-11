@@ -1,17 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBgApiDeadline, trackingFromRecord, trackingDueInfo, orderTrackingDue } from './bgTrackingDue.ts';
-
-test('parseBgApiDeadline reads the stamp as US Pacific', () => {
-  assert.equal(parseBgApiDeadline('12-20-2026, 23:59:59')?.toISOString(), '2026-12-21T07:59:59.000Z');
-  assert.equal(parseBgApiDeadline('07-04-2026')?.toISOString(), '2026-07-05T06:59:59.000Z'); // date only: end of day
-  assert.equal(parseBgApiDeadline('soon'), null);
-  assert.equal(parseBgApiDeadline(null), null);
-});
+import { trackingFromRecord, trackingDueInfo, orderTrackingDue } from './bgTrackingDue.ts';
 
 test('trackingFromRecord: deadline only when tracking is required', () => {
   const rec = { tracking_linked_required: true, tracking_link_expiry_date: '12-20-2026, 23:59:59', tracking_link_state: 'pending' };
-  assert.deepEqual(trackingFromRecord(rec), { dueAt: new Date('2026-12-21T07:59:59Z'), state: 'PENDING' });
+  assert.deepEqual(trackingFromRecord(rec), { dueAt: new Date('2026-12-20T23:59:59Z'), state: 'PENDING' });
   assert.deepEqual(trackingFromRecord({ ...rec, tracking_linked_required: false }), { dueAt: null, state: 'PENDING' });
   assert.deepEqual(trackingFromRecord(null), { dueAt: null, state: null });
 });

@@ -1,4 +1,4 @@
-import { pacificToUtc } from './pacificTime.ts';
+import { parseBgDateTime } from './bgAutoRelease.ts';
 
 // A BuyingGroup commitment's tracking upload deadline: read from the API record, kept on the commitment row, shown on
 // the order pages. Pure, no I/O (lib/bgCommitmentSync.ts stores it; app/orders shows it).
@@ -8,18 +8,11 @@ export const TRACKING_LINK_DONE = /^(NOT_REQUIRED|LINKED|COMPLETE|COMPLETED|DONE
 /** Highlight when the deadline is this close or past. */
 export const TRACKING_DUE_NEAR_MS = 2 * 86_400_000;
 
-/** BG's "MM-DD-YYYY, HH:MM:SS" (US Pacific, like BG's other deadlines) as an instant; null when it is not one. */
-export function parseBgApiDeadline(s: unknown): Date | null {
-  const m = String(s ?? '').trim().match(/^(\d{1,2})-(\d{1,2})-(\d{4})(?:,?\s+(\d{1,2}):(\d{2}):(\d{2}))?$/);
-  if (!m) return null;
-  return pacificToUtc(+m[3], +m[1], +m[2], +(m[4] ?? 23), +(m[5] ?? 59), +(m[6] ?? 59));
-}
-
 /** What the sync stores from a commitment's raw API record: the deadline only when the deal requires tracking linked. */
 export function trackingFromRecord(rec: { tracking_linked_required?: unknown; tracking_link_expiry_date?: unknown; tracking_link_state?: unknown } | null | undefined): { dueAt: Date | null; state: string | null } {
   if (!rec) return { dueAt: null, state: null };
   const state = typeof rec.tracking_link_state === 'string' && rec.tracking_link_state.trim() ? rec.tracking_link_state.trim().toUpperCase() : null;
-  const dueAt = rec.tracking_linked_required === true ? parseBgApiDeadline(rec.tracking_link_expiry_date) : null;
+  const dueAt = rec.tracking_linked_required === true ? parseBgDateTime(rec.tracking_link_expiry_date) : null;
   return { dueAt, state };
 }
 
@@ -41,10 +34,11 @@ export type TrackingDueInfo = {
   detail: string;
 };
 
-const fmtDay = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Los_Angeles' });
-const fmtTime = (d: Date) => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Los_Angeles', timeZoneName: 'short' });
+// Same instant and format as the auto-release warning (lib/bgAutoReleaseRun.ts laTime).
+const fmtDay = (d: Date) => d.toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric' });
+const fmtTime = (d: Date) => d.toLocaleString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) + ' PT';
 
-/** The display state of a tracking deadline, or null when there is none. Dates are shown as Pacific, the zone BG states its deadlines in. */
+/** The display state of a tracking deadline, or null when there is none. Shown in Pacific like the auto-release warning. */
 export function trackingDueInfo(i: TrackingDueInput): TrackingDueInfo | null {
   if (!i.dueAt) return null;
   const due = i.dueAt instanceof Date ? i.dueAt : new Date(i.dueAt);
