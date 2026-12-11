@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { senderDomain, redactForTriage, parseTriageResult, matchesIgnoreRule, normalizeDomain, safeIgnoreRule, cleanRuleSubject, planAutoTriage, isPendingRow, submitErrorKind, submitStep, cutChars, triageRef, triageDigestLine, TRIAGE_SYSTEM, dataUnused, triageCandidates, recognizedIds, triageGroup, safeIngestKind, guardRefund, isReviewReportable, reviewReportCutoff, reportSignalFor, REVIEW_REPORT_WAIT_MS } from './inboxTriage.ts';
+import { senderDomain, redactForTriage, parseTriageResult, matchesIgnoreRule, normalizeDomain, safeIgnoreRule, cleanRuleSubject, planAutoTriage, isPendingRow, submitErrorKind, submitStep, cutChars, triageRef, triageDigestLine, TRIAGE_SYSTEM, dataUnused, heldCancel, triageMatched, triageCandidates, recognizedIds, triageGroup, safeIngestKind, guardRefund, isReviewReportable, reviewReportCutoff, reportSignalFor, REVIEW_REPORT_WAIT_MS } from './inboxTriage.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 import { lineLooksPrivate, MAX_LINE_CHARS } from './digestPrivate.ts';
 
@@ -522,6 +522,44 @@ test('guardRefund: an ignore answer for a refund becomes review with no rule; ev
   assert.equal(guardRefund(ingest, 'refund'), ingest);
   // A guarded row is a pending review row, and the auto plan leaves it for a person.
   assert.equal(planAutoTriage([{ id: 1, status: 'done', decision: null, ...g }] as never, []).decisions.length, 0);
+});
+
+test('heldCancel: a cancel email the import did not apply goes to triage, and its sender stays recognized', () => {
+  const held = parsedRow({ kind: 'cancelled', subject: 'Cancellation update', cancel: { amount: 0, whole: true, confirmed: false } });
+  const applied = parsedRow({ kind: 'cancelled', subject: 'Your order has been cancelled', cancel: { amount: 0, whole: true } });
+  assert.equal(heldCancel(held), true);
+  assert.equal(heldCancel(applied), false);
+  assert.equal(heldCancel(parsedRow({ kind: 'cancelled' })), false);
+  assert.equal(heldCancel(parsedRow({ kind: 'action-needed', cancel: { amount: 0, whole: true, confirmed: false } } as never)), false);
+  assert.equal(dataUnused(held), false);
+  const cache = new Map<string, ParsedEmailOrder | null>([['held', held], ['applied', applied], ['unused', parsedRow()]]);
+  assert.deepEqual(triageCandidates(cache), ['held', 'unused']);
+  assert.deepEqual(recognizedIds(cache), ['held', 'applied']);
+  assert.deepEqual(triageMatched(held), { platform: 'Amazon', kind: 'cancelled' });
+  assert.deepEqual(triageMatched(parsedRow()), { platform: 'Amazon', kind: 'other' });
+  assert.equal(triageMatched(applied), undefined);
+  assert.equal(triageMatched(null), undefined);
+});
+
+test('the prompt says a held cancel was not applied and asks for ingest or review, never ignore', () => {
+  const m = { fromDomain: 'amazon.example.test', subject: 'Cancellation update', text: 'Order 111-2223334-4445556: your order has been cancelled.' };
+  const out = redactForTriage({ ...m, matchedPlatform: 'Amazon', matchedKind: 'cancelled' });
+  assert.ok(out.includes('\nNote: The app read this as Amazon cancel mail but did not cancel the order'));
+  assert.ok(out.includes('ingest_kind "cancel"'));
+  assert.ok(out.includes('never "ignore"'));
+  assert.ok(!/a person|someone|review it yourself/i.test(out.slice(0, out.indexOf('Subject:'))));
+  assert.ok(!out.includes('4445556'));
+  assert.ok(!redactForTriage({ ...m, matchedPlatform: 'Sam <sam@home.example.test>', matchedKind: 'cancelled' }).includes('sam@'));
+});
+
+test('guardRefund: an ignore answer for a held cancel becomes review with no rule', () => {
+  const ignore = { category: 'marketing' as const, recommend: 'ignore' as const, reason: 'Looks like a notice', ignoreRule: { fromDomain: 'amazon.example.test', subjectContains: 'cancel' }, ingestKind: null, fields: {} };
+  const g = guardRefund(ignore, 'cancelled');
+  assert.equal(g.recommend, 'review');
+  assert.equal(g.ignoreRule, null);
+  assert.equal(g.reason, 'Cancel mail kept for review. Looks like a notice');
+  const ingest = { ...ignore, recommend: 'ingest' as const, ignoreRule: null, ingestKind: 'cancel' };
+  assert.equal(guardRefund(ingest, 'cancelled'), ingest);
 });
 
 test('triageGroup: the platform, else the buying group, else other; always a plain lowercase name', () => {

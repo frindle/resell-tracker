@@ -1,5 +1,8 @@
+import { confirmReservation, activeListGrew, ReserveNotSentError } from '@/lib/bfmrReservationHealth';
+import { getActiveReservations } from '@/lib/bfmr';
 import { getSetting, upsertSetting } from '@/lib/db';
 import { loggedFetch } from '@/lib/apiCallLog';
+import { conflictingOrderNumber } from '@/lib/bfmrOrderGuard';
 import { type TrackerRow, buildOrderIdTrackerRow } from '@/lib/bfmrJoin';
 import { ALL_WEB_STATUSES, WEB_BACKFILL_FETCH, verifySubmission, type TrackerFetchOptions } from '@/lib/bfmrVerify';
 
@@ -365,6 +368,16 @@ export async function getDealItems(email: string, password: string, dealSlug: st
   return { dealTitle: deal.title ?? dealSlug, items };
 }
 
+async function activeReservationSnapshot(userId: number | null): Promise<unknown[] | null> {
+  try {
+    const [k, sec] = await Promise.all([getSetting(userId, 'bfmr_api_key'), getSetting(userId, 'bfmr_api_secret')]);
+    if (!k?.value || !sec?.value) return null;
+    return await getActiveReservations({ apiKey: k.value, apiSecret: sec.value });
+  } catch {
+    return null;
+  }
+}
+
 export async function checkAndReserve(
   email: string,
   password: string,
@@ -372,23 +385,38 @@ export async function checkAndReserve(
   itemId: number,
   qty: number,
   userId: number | null = null,
-): Promise<{ reserved: boolean; available: boolean; qtyReserved: number }> {
-  const session = await getSession(email, password, userId);
+): Promise<{ reserved: boolean; available: boolean; qtyReserved: number; unconfirmed?: boolean }> {
+  const session = await getSession(email, password, userId).catch((e) => { throw new ReserveNotSentError(String(e instanceof Error ? e.message : e)); });
 
+  const readItem = async (): Promise<DealItem | null> => {
+    const r = await loggedFetch({ group: 'BFMR', userId }, `${BASE}/deals/${dealSlug}/items-reservations?isTracker=0&_ts=${Date.now()}`, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${session.token}`, Cookie: session.cookieStr },
+    });
+    if (!r.ok) return null;
+    const d = await r.json();
+    return ((d.data?.deal?.items ?? []) as DealItem[]).find(i => i.item_id === itemId) ?? null;
+  };
+
+  const notSent = (e: unknown): never => { throw new ReserveNotSentError(String(e instanceof Error ? e.message : e)); };
   const checkRes = await loggedFetch({ group: 'BFMR', userId }, `${BASE}/deals/${dealSlug}/items-reservations?isTracker=0&_ts=${Date.now()}`, {
     headers: { Accept: 'application/json', Authorization: `Bearer ${session.token}`, Cookie: session.cookieStr },
-  });
-  if (!checkRes.ok) throw new Error(`Availability check ${checkRes.status}`);
-  const checkData = await checkRes.json();
+  }).catch(notSent);
+  if (!checkRes.ok) throw new ReserveNotSentError(`Availability check ${checkRes.status}`);
+  const checkData = await checkRes.json().catch(notSent);
   const items: DealItem[] = checkData.data?.deal?.items ?? [];
   const item = items.find(i => i.item_id === itemId);
-  if (!item) throw new Error(`Item ${itemId} not found in deal ${dealSlug}`);
+  if (!item) throw new ReserveNotSentError(`Item ${itemId} not found in deal ${dealSlug}`);
 
   if (item.is_reservation_closed === 1 || item.max_can_reserve <= 0) {
     return { reserved: false, available: false, qtyReserved: 0 };
   }
 
-  const qtyToReserve = Math.min(qty, item.max_can_reserve);
+  const qtyToReserve = Math.min(qty, Number(item.max_can_reserve));
+
+  // Snapshot of BFMR's active reservations BEFORE the POST: the fallback read-back when the
+  // item is missing from the deal list afterwards. Null (no REST creds / failed) disables it.
+  const activeBefore = await activeReservationSnapshot(userId);
+
   const body = new URLSearchParams();
   body.set('deal_slug', dealSlug);
   body.set('reservations[0][item_id]', String(itemId));
@@ -407,7 +435,20 @@ export async function checkAndReserve(
   });
   if (!res.ok) throw new Error(`Reserve POST ${res.status}: ${await res.text()}`);
 
-  return { reserved: true, available: true, qtyReserved: qtyToReserve };
+  // A 2xx is not proof BFMR created the reservation (it has answered 2xx and made none,
+  // which left the tracker saying "reserved" while the slot never existed). Read the item
+  // back and count it reserved only when BFMR's own capacity dropped by what we asked for.
+  // Three looks, 1.5s apart, to ride out read lag. An item missing from the read-back is
+  // 'unknown' (not a failure): fall through to the active-reservation list.
+  const verdict = await confirmReservation({ before: item, qty: qtyToReserve, readItem });
+  if (verdict === 'confirmed') return { reserved: true, available: true, qtyReserved: qtyToReserve };
+  if (verdict === 'unknown' && activeBefore) {
+    const activeAfter = await activeReservationSnapshot(userId);
+    if (activeAfter && activeListGrew(activeBefore, activeAfter, itemId)) {
+      return { reserved: true, available: true, qtyReserved: qtyToReserve };
+    }
+  }
+  return { reserved: false, available: true, qtyReserved: 0, unconfirmed: true };
 }
 
 // One submitted row, as actually accepted by BFMR — qty comes from BFMR's
@@ -731,6 +772,13 @@ export async function pushReservationOrderNumber(
     dryRun: opts.dryRun === true,
   };
   if (opts.dryRun) return result;
+
+  // Never overwrite an order number BFMR already holds on THIS row (my_tracker_id is unique,
+  // so the two halves of a split are never confused). Retry must not clobber another order.
+  const held = conflictingOrderNumber(match.order_id, orderNumber);
+  if (held !== null) {
+    throw new Error(`BFMR already has a different order number (${held}) on this reservation — not overwritten`);
+  }
 
   const window = dateWindow();
   const res = await loggedFetch({ group: 'BFMR', userId }, `${BASE}/my-tracker`, {

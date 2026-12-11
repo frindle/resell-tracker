@@ -102,7 +102,8 @@ export function planPayout(i: PlanInput): PayoutPlan {
   if (cents <= 0) return skip('bad-balance');
   const threshold = Math.max(MIN_PAYOUT_FLOOR, min);
   if (cents < Math.round(threshold * 100)) return skip('below-threshold');
-  const recent = i.payments.some(p => {
+  // Only payouts count. A CLAIM row is a claim reimbursement the group pays on its own, not one of our requests.
+  const recent = i.payments.filter(p => String(p.type ?? '').trim().toUpperCase() !== 'CLAIM').some(p => {
     const at = payTime(p.created_dt);
     // An open request whose date cannot be read counts as recent: never risk a second one.
     if (at == null) return String(p.status ?? '').trim().toUpperCase() === 'REQUESTED';

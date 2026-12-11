@@ -21,6 +21,26 @@ export type QueueDeps = {
   saveQr: (userId: number, body: unknown) => Promise<{ status: number; json: Record<string, unknown> }>;
 };
 
+/** The most label fetches the email import queues for one return; past it only the popup's Retry runs it again. */
+export const FETCH_RETURN_LABEL_MAX_QUEUED = 3;
+
+/** An earlier FETCH_RETURN_LABEL for the same return: its status and stored result (JSON text, or null). */
+export type PriorFetch = { status: string; result: string | null };
+
+const reapedTimeout = (result: string | null): boolean => {
+  try { return (JSON.parse(result ?? '') as { error?: unknown }).error === 'timed out'; } catch { return false; }
+};
+
+/**
+ * Whether earlier commands for a return stop the email import queueing another. Any command still waiting, running or done
+ * blocks, and so does one that failed on the page: the import runs every few minutes, so re-queueing a page failure retried
+ * it forever. Only a run the reaper failed ('timed out': the browser died mid-run) may be queued again, up to the cap.
+ */
+export function blocksRequeue(prior: readonly PriorFetch[]): boolean {
+  if (prior.length >= FETCH_RETURN_LABEL_MAX_QUEUED) return true;
+  return prior.some(p => p.status !== 'failed' || !reapedTimeout(p.result));
+}
+
 /** The cutoff before which a 'running' fetch counts as stuck. */
 export const stuckFetchCutoff = (now: Date): Date => new Date(now.getTime() - FETCH_RETURN_LABEL_MAX_RUNNING_MS);
 
@@ -32,7 +52,7 @@ export const stuckFetchWhere = (now: Date) => ({
 // Per Amazon return email: when the email carries the QR image, download and save it (no flag needed); otherwise,
 // or when that fails, queue one extension command to fetch the label from the logged-in return page (that part
 // is off unless AMAZON_RETURN_LABEL_FETCH=1). Blocked non-Darkbloom orders are skipped on both paths.
-// Safe on every poll: a return already queued or saved is skipped. One email failing never stops the rest. Logs counts only.
+// Safe on every poll: a return already queued, saved or failed on the page is skipped (blocksRequeue). One email failing never stops the rest. Logs counts only.
 export async function queueAmazonReturnLabelFetches(
   emails: readonly ParsedEmailOrder[], deps: QueueDeps,
 ): Promise<{ seen: number; queued: number; saved: number }> {

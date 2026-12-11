@@ -261,9 +261,10 @@ export async function cancelReservations(creds: BfmrCredentials, reserveIds: str
   });
 }
 
-export async function getActiveReservations(creds: BfmrCredentials): Promise<unknown[]> {
+/** null = BFMR's reply carried no list (unknown), which is not the same as an empty list. */
+export async function getActiveReservations(creds: BfmrCredentials): Promise<unknown[] | null> {
   const data = await bfmrFetch('/deal/reservations/active', creds);
-  return data.reservation_list ?? [];
+  return Array.isArray(data?.reservation_list) ? data.reservation_list : null;
 }
 
 // Shipments

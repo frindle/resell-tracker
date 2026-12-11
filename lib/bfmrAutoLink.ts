@@ -75,7 +75,7 @@ async function capOverallocatedBfmrLinks(userId: number | null): Promise<number>
  */
 async function retireSupersededReservedLinks(userId: number | null): Promise<number> {
   const orders = await prisma.order.findMany({
-    where: { userId, bfmrLinks: { some: { reservation: { status: 'reserved', bfmrOrderId: null } } } },
+    where: { userId, bfmrLinks: { some: { reservation: { status: { in: ['reserved', 'not_reserved'] }, bfmrOrderId: null } } } },
     select: {
       id: true, orderNumber: true,
       bfmrLinks: {

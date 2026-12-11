@@ -89,7 +89,7 @@ export default function SyncStatusIndicator() {
 
   useEffect(() => {
     fetch('/api/settings').then(r => r.json()).then((s: Record<string, string>) => {
-      setSidecarNeedsSetup(!s.vnc_password);
+      setSidecarNeedsSetup(s.vnc_password_set !== 'true');
     }).catch(() => {});
     fetch('/api/sidecar/info').then(r => r.json()).then(setSidecarInfo).catch(() => {});
   }, []);

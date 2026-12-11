@@ -101,6 +101,91 @@ test('sync inserts, a re-sync adds nothing, and a pending row that posts is upda
   assert.equal(bal.balanceCents, 10000);
 });
 
+test('after a sync that records a sign-in error: no credential reaches the status, the link is the bridge origin, first-seen survives later syncs', async () => {
+  const st = await svc.connectionStatus(u1);
+  const json = JSON.stringify(st);
+  for (const bad of ['fake-pass', 'fake-user', '/simplefin']) assert.ok(!json.includes(bad), `status leaked ${bad}`);
+  const e = st.connection!.errors[0];
+  assert.equal(e.code, 'con.auth');
+  assert.equal(e.help.link?.url, 'https://bridge.example.test');
+  // three syncs recorded the same error; the first one's time is kept
+  assert.equal(e.firstSeenAt, '2026-11-12T20:00:00.000Z');
+  assert.equal(e.help.since, '2026-11-12');
+  const raw = (await prisma.bankConnection.findFirstOrThrow({ where: { userId: u1 } })).lastErrors ?? '';
+  assert.ok(!raw.includes('fake-pass') && !raw.includes('fake-user'));
+});
+
+test('a null or non-object entry in the stored error list is skipped; the sync still completes and keeps valid entries', async () => {
+  const c = await prisma.bankConnection.findFirstOrThrow({ where: { userId: u1 } });
+  const kept = '2026-11-01T00:00:00.000Z';
+  await prisma.bankConnection.update({ where: { id: c.id }, data: { lastSyncAt: null, lastErrors: JSON.stringify([null, 5, 'x', { msg: 'no code' }, { code: 'con.auth', msg: 'old', connId: 'C1', firstSeenAt: kept }]) } });
+  const before = await svc.connectionStatus(u1); // must not throw either
+  assert.equal(before.connection!.errors.length, 1);
+  const now = new Date('2026-11-13T20:00:00Z');
+  await svc.syncSimpleFin(u1, { fetch: fakeFetch, now });
+  const after = await svc.connectionStatus(u1);
+  assert.equal(after.connection!.errors[0].firstSeenAt, kept);
+  assert.ok((await prisma.bankConnection.findFirstOrThrow({ where: { userId: u1 } })).lastSyncAt);
+});
+
+const errBody = (errlist: unknown[]) => ({
+  errlist,
+  connections: [{ conn_id: 'C1', name: 'Fake Bank', org_id: 'fake.example' }],
+  accounts: [{ id: 'A1', name: 'Everyday Checking', conn_id: 'C1', currency: 'USD', balance: '100.00', 'balance-date': E('2026-11-10'), transactions: [] }],
+});
+const HISTORY_KEY = 'bank.simplefin.errorHistory';
+let uH = 0;
+
+test('connectionStatus help for an act.* and a con.* error: meaning, action, link, LA-day since; the history is written', async () => {
+  uH = (await prisma.user.create({ data: { name: 'three' } })).id;
+  await svc.connectSimpleFin(uH, TOKEN, { fetch: fakeFetch });
+  accountsBody = errBody([
+    { code: 'act.missingdata', msg: 'Failed to get complete transaction set', conn_id: 'C1', account_id: 'A1' },
+    { code: 'con.auth', msg: 'Sign in again', conn_id: 'C1' },
+  ]);
+  await svc.syncSimpleFin(uH, { fetch: fakeFetch, now: new Date('2026-11-12T02:00:00Z') });
+  const errs = (await svc.connectionStatus(uH)).connection!.errors;
+  const act = errs.find(e => e.code === 'act.missingdata')!;
+  assert.match(act.help.who, /Everyday Checking/);
+  assert.match(act.help.meaning, /incomplete list/);
+  assert.match(act.help.action, /Still failing after \d+ days/); // first seen long before the real clock
+  assert.equal(act.help.since, '2026-11-11'); // 02:00 UTC is the evening before in Los Angeles
+  const con = errs.find(e => e.code === 'con.auth')!;
+  assert.match(con.help.meaning, /Fake Bank needs you to sign in again/);
+  assert.equal(con.help.action, 'Sign in again for Fake Bank at SimpleFIN Bridge.');
+  assert.equal(con.help.link?.url, 'https://bridge.example.test');
+  const hist = JSON.parse((await prisma.setting.findFirstOrThrow({ where: { userId: uH, key: HISTORY_KEY } })).value);
+  assert.deepEqual(hist.map((h: { code: string }) => h.code).sort(), ['act.missingdata', 'con.auth']);
+  assert.ok(hist.every((h: { clearedAt: unknown; firstSeenAt: string }) => h.clearedAt === null && h.firstSeenAt === '2026-11-12T02:00:00.000Z'));
+});
+
+test('recent problems: newest first, old cleared ones dropped from the history after a sync, dates are LA days', async () => {
+  const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+  const ent = (code: string, from: number, cleared: number) => ({ code, accountId: null, connId: 'C1', connName: 'Fake Bank', firstSeenAt: day(from), lastSeenAt: day(cleared), clearedAt: day(cleared) });
+  await upsertSetting(uH, HISTORY_KEY, JSON.stringify([ent('con.old', 50, 40), ent('con.b', 9, 5), ent('con.d', 3, 1), ent('con.c', 6, 3)]));
+  const order = (await svc.connectionStatus(uH)).connection!.recent.map(r => r.code);
+  assert.deepEqual(order, ['con.d', 'con.c', 'con.b']);
+  accountsBody = errBody([]);
+  await svc.syncSimpleFin(uH, { fetch: fakeFetch, now: new Date() });
+  const hist = JSON.parse((await prisma.setting.findFirstOrThrow({ where: { userId: uH, key: HISTORY_KEY } })).value);
+  assert.deepEqual(hist.map((h: { code: string }) => h.code).sort(), ['con.b', 'con.c', 'con.d']);
+  assert.ok(!hist.some((h: { code: string }) => h.code === 'con.old'));
+});
+
+test('a failing problem-history write does not stop the sync', async () => {
+  await prisma.$executeRawUnsafe(`CREATE TRIGGER no_hist_ins BEFORE INSERT ON "Setting" WHEN NEW.key = '${HISTORY_KEY}' BEGIN SELECT RAISE(ABORT, 'boom'); END`);
+  await prisma.$executeRawUnsafe(`CREATE TRIGGER no_hist_upd BEFORE UPDATE ON "Setting" WHEN NEW.key = '${HISTORY_KEY}' BEGIN SELECT RAISE(ABORT, 'boom'); END`);
+  try {
+    accountsBody = errBody([]);
+    const when = new Date(Date.now() + 3600_000);
+    await svc.syncSimpleFin(uH, { fetch: fakeFetch, now: when });
+    assert.equal((await prisma.bankConnection.findFirstOrThrow({ where: { userId: uH } })).lastSyncAt?.getTime(), when.getTime());
+  } finally {
+    await prisma.$executeRawUnsafe('DROP TRIGGER no_hist_ins');
+    await prisma.$executeRawUnsafe('DROP TRIGGER no_hist_upd');
+  }
+});
+
 test('sync respects the manual gap and the encrypted URL is decrypted only in memory', async () => {
   const c = await prisma.bankConnection.findFirstOrThrow({ where: { userId: u1 } });
   await prisma.bankConnection.update({ where: { id: c.id }, data: { lastSyncAt: new Date() } });
