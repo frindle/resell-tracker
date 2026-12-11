@@ -15,11 +15,20 @@ export type QueueDeps = {
   ordersByNumber: (orderNumber: string) => Promise<LabelOrder[]>;
   hasAttachment: (orderId: number, sourceKey: string) => Promise<boolean>;
   hasCommand: (rmaId: string) => Promise<boolean>;
+  /** When each failed FETCH_RETURN_LABEL for this rmaId last changed (its updatedAt). */
+  failedFetchTimes: (rmaId: string) => Promise<Date[]>;
   createCommand: (payload: string) => Promise<void>;
   reapStuck: () => Promise<number>;
   fetchQr: (url: string) => Promise<Buffer | null>;
   saveQr: (userId: number, body: unknown) => Promise<{ status: number; json: Record<string, unknown> }>;
 };
+
+export const FETCH_MAX_FAILURES = 2;
+export const FETCH_FAILURE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+
+/** True when the poll must not queue another fetch for a return: 2 or more failed already, or one failed in the last 6 hours. The manual Retry is not subject to this. */
+export const fetchFailureBlocks = (failedAt: readonly Date[], now: Date): boolean =>
+  failedAt.length >= FETCH_MAX_FAILURES || failedAt.some(t => now.getTime() - t.getTime() < FETCH_FAILURE_COOLDOWN_MS);
 
 /** The cutoff before which a 'running' fetch counts as stuck. */
 export const stuckFetchCutoff = (now: Date): Date => new Date(now.getTime() - FETCH_RETURN_LABEL_MAX_RUNNING_MS);
@@ -67,6 +76,7 @@ export async function queueAmazonReturnLabelFetches(
       }
       if (!scrapeOn) continue;
       if (await deps.hasCommand(r.rmaId)) continue;
+      if (fetchFailureBlocks(await deps.failedFetchTimes(r.rmaId), new Date())) continue;
       await deps.createCommand(JSON.stringify({
         orderId: order.id, orderNumber: r.orderNumber, store: 'amazon', contractId: r.contractId, rmaId: r.rmaId, labelUrl: r.labelUrl,
       }));

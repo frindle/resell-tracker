@@ -4,7 +4,7 @@ import { parseAmazonReturnEmail, qrImageUrlFromHtml, isAmazonSender } from './am
 import { fetchQrImage, QR_MAX_BYTES, QR_TIMEOUT_MS } from './amazonQrFetch.ts';
 import type { Resolver } from './safeFetch.ts';
 import {
-  queueAmazonReturnLabelFetches, stuckFetchCutoff, stuckFetchWhere, FETCH_RETURN_LABEL, type QueueDeps, type LabelOrder,
+  queueAmazonReturnLabelFetches, stuckFetchCutoff, fetchFailureBlocks, stuckFetchWhere, FETCH_RETURN_LABEL, type QueueDeps, type LabelOrder,
 } from './amazonReturnLabelQueue.ts';
 import { amazonQrSourceKey, amazonLabelSourceKey } from './amazonReturnLabel.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
@@ -153,10 +153,11 @@ function harness(order: LabelOrder, opts: { qr?: boolean; saveStatus?: number; s
     ordersByNumber: async () => [order],
     hasAttachment: async (_id, key) => keys.has(key),
     hasCommand: async rma => rows.some(r => r.rmaId === rma && ['pending', 'running', 'done'].includes(r.status)),
+    failedFetchTimes: async rma => rows.filter(r => r.rmaId === rma && r.status === 'failed').map(r => r.updatedAt),
     createCommand: async p => { rows.push({ rmaId: JSON.parse(p).rmaId, status: 'pending', updatedAt: new Date() }); },
     reapStuck: async () => {
       let n = 0;
-      for (const r of rows) if (r.status === 'running' && r.updatedAt < stuckFetchCutoff(new Date())) { r.status = 'failed'; n++; }
+      for (const r of rows) if (r.status === 'running' && r.updatedAt < stuckFetchCutoff(new Date())) { r.status = 'failed'; r.updatedAt = new Date(); n++; }
       return n;
     },
     fetchQr: async () => { counts.fetchQr++; return opts.qr ? Buffer.from([1, 2, 3]) : null; },
@@ -208,12 +209,12 @@ test('failed QR download falls back to the extension command, only when the flag
   assert.equal((await queueAmazonReturnLabelFetches([email(GOOD)], badSave.deps)).queued, 1);
 });
 
-test('a 20-minute running row is reaped and the rma can be re-queued', async () => {
+test('a 20-minute running row is reaped, and that fresh failure holds off a re-queue', async () => {
   process.env.AMAZON_RETURN_LABEL_FETCH = '1';
   const h = harness(order(null, null));
   h.rows.push({ rmaId: 'QxTestAbcRRMA', status: 'running', updatedAt: new Date(Date.now() - 20 * 60 * 1000) });
   const r = await queueAmazonReturnLabelFetches([email(null)], h.deps);
-  assert.equal(r.queued, 1);
+  assert.equal(r.queued, 0);
   assert.equal(h.rows[0].status, 'failed');
 });
 
@@ -321,4 +322,27 @@ test('only an email from an Amazon sending domain yields a QR', () => {
   assert.equal(parse(html, 'Amazon <returns@example.net>')?.qrImageUrl, null);
   assert.equal(parse(html, '')?.qrImageUrl, null);
   assert.equal(isAmazonSender(undefined), false);
+});
+
+const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000);
+
+test('fetchFailureBlocks: none, one old, one recent, two old', () => {
+  const now = new Date();
+  assert.equal(fetchFailureBlocks([], now), false);
+  assert.equal(fetchFailureBlocks([hoursAgo(7)], now), false);
+  assert.equal(fetchFailureBlocks([hoursAgo(5)], now), true);
+  assert.equal(fetchFailureBlocks([hoursAgo(30), hoursAgo(20)], now), true);
+});
+
+test('polling does not re-queue after failures, but a lone old failure may retry', async () => {
+  process.env.AMAZON_RETURN_LABEL_FETCH = '1';
+  const old = harness(order(null, null));
+  old.rows.push({ rmaId: 'QxTestAbcRRMA', status: 'failed', updatedAt: hoursAgo(7) });
+  assert.equal((await queueAmazonReturnLabelFetches([email(null)], old.deps)).queued, 1);
+  const two = harness(order(null, null));
+  two.rows.push({ rmaId: 'QxTestAbcRRMA', status: 'failed', updatedAt: hoursAgo(50) }, { rmaId: 'QxTestAbcRRMA', status: 'failed', updatedAt: hoursAgo(40) });
+  assert.equal((await queueAmazonReturnLabelFetches([email(null)], two.deps)).queued, 0);
+  const recent = harness(order(null, null));
+  recent.rows.push({ rmaId: 'QxTestAbcRRMA', status: 'failed', updatedAt: hoursAgo(1) });
+  assert.equal((await queueAmazonReturnLabelFetches([email(null)], recent.deps)).queued, 0);
 });

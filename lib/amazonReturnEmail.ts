@@ -99,7 +99,7 @@ const decodeEntities = (s: string): string => s
 const IMG_TAG = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
 // One attribute: name, then an optional double-quoted, single-quoted or bare value.
 const ATTR = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
-const QR_ALT = /\bqr[\s-]*code/i;
+const QR_ALT = /\bqr[\s-]*code|return\s+code/i;
 
 /** The attributes src and alt of an <img> tag, entity-decoded. */
 function imgAttrs(tag: string): { src: string; alt: string } {
@@ -138,9 +138,10 @@ export function isAmazonSender(from: string | null | undefined): boolean {
 }
 
 export function parseAmazonReturnEmail(
-  e: { subject: string; body: string; html?: string; receivedAt: Date; from?: string },
+  e: { subject: string; body: string; html?: string; receivedAt: Date; from?: string; originalFrom?: string },
 ): AmazonReturn | null {
   if (!/^\s*return request confirmed/i.test(e.subject)) return null;
+  const fromAmazon = isAmazonSender(e.from) || isAmazonSender(e.originalFrom);
   const ids = findIds(e.body) ?? (e.html ? findIds(e.html) : null);
   if (!ids) return null;
   const text = e.body.trim() ? e.body : htmlToPlain(e.html ?? '');
@@ -155,7 +156,7 @@ export function parseAmazonReturnEmail(
     carrier: carrierOf(text),
     reason: reason || null,
     refundSubtotal: refund ? Number(refund.replace(/,/g, '')) : null,
-    // Only an email really from Amazon may supply a QR to save: a spoofed one gets no label.
-    qrImageUrl: e.html && isAmazonSender(e.from) ? qrImageUrlFromHtml(e.html) : null,
+    // Only an email really from Amazon (directly, or via a verified forwarder: lib/forwardedSender.ts) may supply a QR: a spoofed one gets no label.
+    qrImageUrl: e.html && fromAmazon ? qrImageUrlFromHtml(e.html) : null,
   };
 }

@@ -30,6 +30,10 @@ const defaultDeps: QueueDeps = {
     where: { type: FETCH_RETURN_LABEL, status: { in: ['pending', 'running', 'done'] }, payload: { contains: `"rmaId":"${rmaId}"` } },
     select: { id: true },
   })),
+  failedFetchTimes: async rmaId => (await prisma.extensionCommand.findMany({
+    where: { type: FETCH_RETURN_LABEL, status: 'failed', payload: { contains: `"rmaId":"${rmaId}"` } },
+    select: { updatedAt: true },
+  })).map(r => r.updatedAt),
   createCommand: async payload => {
     await prisma.extensionCommand.create({ data: { type: FETCH_RETURN_LABEL, payload, targetBrowser: AMAZON_EXTENSION_TARGET } });
   },
