@@ -10,7 +10,8 @@ import { parseAmazonPayments } from './amazonPayments.ts';
 
 const raw = JSON.parse(readFileSync(new URL('../config/plans.json', import.meta.url), 'utf8'));
 const plan = raw.plans[PAYMENTS_PLAN];
-const walk = (steps: any[], out: any[] = []): any[] => { for (const s of steps) { out.push(s); walk(s.then ?? [], out); walk(Array.isArray(s.else) ? s.else : [], out); } return out; };
+type Step = { do: string; to?: string; code?: string; data?: { kind?: string; html?: string }; then?: Step[]; else?: Step[] };
+const walk = (steps: Step[], out: Step[] = []): Step[] => { for (const s of steps) { out.push(s); walk(s.then ?? [], out); walk(Array.isArray(s.else) ? s.else : [], out); } return out; };
 
 test('the amazonPayments plan validates and is served as available', () => {
   const r = validatePlanFile(raw);
@@ -32,8 +33,8 @@ test('the plan reads at most 5 pages as text, one amazon-page post each, and sto
   assert.equal(posts.length, PAYMENTS_PAGES);
   for (const p of posts) {
     assert.equal(p.to, 'amazon-page');
-    assert.equal(p.data.kind, 'payments');
-    assert.match(p.data.html, /^\{page\d\.text\}$/);
+    assert.equal(p.data?.kind, 'payments');
+    assert.match(p.data?.html ?? '', /^\{page\d\.text\}$/);
   }
   assert.equal(all.filter(s => s.do === 'click').length, PAYMENTS_PAGES - 1);
   assert.equal(all.filter(s => s.do === 'open').length, 1);
