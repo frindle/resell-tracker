@@ -108,7 +108,7 @@ export async function pushBfmrOrderNumber(p: {
         bfmrPush = { pushed: false, reason: String(e) };
         await recordPush(null, e);
         if (source === 'manual') console.warn('[bfmr/links] failed to push order number to BFMR (REST):', e);
-        else console.warn(`[bfmr/auto-push] push failed (REST) for reservation ${reservation.id}:`, String(e).slice(0, 160));
+        else console.warn('[bfmr/auto-push] push failed (REST) for reservation %s:', reservation.id, String(e).slice(0, 160));
       }
     } else if (orderNumber && myTrackerId != null) {
       try {
@@ -141,7 +141,7 @@ export async function pushBfmrOrderNumber(p: {
         bfmrPush = { pushed: false, reason: String(e) };
         await recordPush(null, e);
         if (source === 'manual') console.warn('[bfmr/links] failed to push order_id to BFMR:', e);
-        else console.warn(`[bfmr/auto-push] push failed (web) for reservation ${reservation.id}:`, String(e).slice(0, 160));
+        else console.warn('[bfmr/auto-push] push failed (web) for reservation %s:', reservation.id, String(e).slice(0, 160));
       }
     }
   }

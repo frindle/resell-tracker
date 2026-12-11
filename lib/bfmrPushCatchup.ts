@@ -45,7 +45,7 @@ export async function catchUpWith<T extends CatchupLink>(
   const picked = pickCatchupLinks(await load(new Date(nowMs - CATCHUP_DAYS * 86400000)), nowMs);
   for (const l of picked) {
     try { await push(l); } catch (e) {
-      console.warn(`[bfmr-catchup] push failed for reservation ${l.reservationId}:`, String(e).slice(0, 160));
+      console.warn('[bfmr-catchup] push failed for reservation %s:', l.reservationId, String(e).slice(0, 160));
     }
   }
   return picked.length;

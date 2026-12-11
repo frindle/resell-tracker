@@ -157,7 +157,7 @@ async function matchOrdersLocked(
         try {
           await store.afterLinked(w.c, o.id, w.quantity);
         } catch (e) {
-          console.warn(`[commitment-match] after-link step failed group=${w.c.group}:`, String(e).slice(0, 160));
+          console.warn('[commitment-match] after-link step failed group=%s:', w.c.group, String(e).slice(0, 160));
         }
       }
     }
