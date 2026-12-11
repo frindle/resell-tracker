@@ -2,15 +2,18 @@ import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma, getSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { ccApiFetch } from '@/lib/cardcenter';
+import { resolveLoginCreds } from '@/lib/bgLoginCreds';
 import { NextRequest } from 'next/server';
 
 export async function POST(req: NextRequest) {
   try {
     const userId = await getSessionUserId();
-    const body = await req.json() as { email: string; password: string };
-    // A blank password means the saved one (the settings page never holds it).
-    const email = body.email;
-    const password = body.password || (await getSetting(userId, 'cc_password'))?.value || '';
+    const body = await req.json() as { email?: string; password?: string };
+    // The saved email and password are used only as a pair (the settings page never holds the password).
+    const [e, p] = await Promise.all([getSetting(userId, 'cc_email'), getSetting(userId, 'cc_password')]);
+    const { email, password, error } = resolveLoginCreds(body, { email: e?.value, password: p?.value });
+    if (error) return new Response(error, { status: 400 });
+    if (!email || !password) return new Response('CardCenter credentials not configured', { status: 400 });
     // Any /Api/* call is enough to prove the session works — this also
     // caches it (see lib/cardcenter.ts getSession) for subsequent calls.
     const res = await ccApiFetch(userId, email, password, '/Api/Reservations');

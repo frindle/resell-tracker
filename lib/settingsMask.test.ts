@@ -96,10 +96,11 @@ test('BFMR web-login response carries no key, secret or token', () => {
   assert.equal(JSON.parse(body).ok, true);
 });
 
-test('a blank secret in a save clears the stored one', () => {
+test('an explicit clear removes the stored secrets; a blank does not', () => {
   const stored = new Map(Object.entries(SECRETS).map(([k, v]) => [k, encryptSetting(v)]));
   const keys = ['bigsky_cookie', 'bg_password', 'cc_password', 'pushover_app_token', 'vnc_password'];
-  const writes = settingsToWrite(Object.fromEntries(keys.map(k => [k, ''])), stored);
+  assert.deepEqual(settingsToWrite(Object.fromEntries(keys.map(k => [k, ''])), stored), []);
+  const writes = settingsToWrite({ clear: keys }, stored);
   assert.deepEqual(writes.map(([k]) => k).sort(), [...keys].sort());
   for (const [, v] of writes) assert.equal(v, '');
 });
@@ -118,10 +119,59 @@ test('a blank secret stored encrypted is not reported as set', () => {
   assert.equal(out.cc_password_set, undefined);
 });
 
-test('BuyingGroup test login falls back field by field', () => {
+test('BuyingGroup test login: a typed password is used, a different email without one is rejected', () => {
   const stored = { email: 'old@example.test', password: 'stored-pass' };
-  assert.deepEqual(resolveBgLoginCreds({ email: 'new@example.test', password: '' }, stored), { email: 'new@example.test', password: 'stored-pass' });
-  assert.deepEqual(resolveBgLoginCreds({ email: 'new@example.test', password: SECRET_PLACEHOLDER }, stored), { email: 'new@example.test', password: 'stored-pass' });
+  assert.ok(resolveBgLoginCreds({ email: 'new@example.test', password: '' }, stored).error);
+  assert.ok(resolveBgLoginCreds({ email: 'new@example.test', password: SECRET_PLACEHOLDER }, stored).error);
   assert.deepEqual(resolveBgLoginCreds({ email: '', password: 'typed' }, stored), { email: 'old@example.test', password: 'typed' });
   assert.deepEqual(resolveBgLoginCreds({}, stored), stored);
+});
+
+// ---- fix round 2 ----
+test('stored value that cannot be decrypted is reported set + unreadable; blank stays not set', () => {
+  const cipher = encryptSetting('test-bg-pass-1111');
+  process.env.EXTENSION_DATA_KEY = 'ef'.repeat(32); // wrong key
+  const wrong = maskSettings([{ key: 'bg_password', value: cipher }]);
+  assert.equal(wrong.bg_password_set, 'true');
+  assert.equal(wrong.bg_password_unreadable, 'true');
+  delete process.env.EXTENSION_DATA_KEY; // no key
+  const none = maskSettings([{ key: 'cc_password', value: cipher }]);
+  assert.equal(none.cc_password_set, 'true');
+  assert.equal(none.cc_password_unreadable, 'true');
+  process.env.EXTENSION_DATA_KEY = 'cd'.repeat(32);
+  const blank = maskSettings([{ key: 'bg_password', value: '' }, { key: 'cc_password', value: encryptSetting('') }]);
+  assert.deepEqual(blank, {});
+  const ok = maskSettings([{ key: 'bg_password', value: cipher }]);
+  assert.equal(ok.bg_password_unreadable, undefined);
+  assert.ok(!JSON.stringify(wrong).includes('v1:'));
+});
+
+test('saving other fields never wipes a stored secret; only an explicit clear does', () => {
+  const stored = new Map([['bg_password', 'v1:aa:bb:cc'], ['cc_password', 'v1:aa:bb:cc'], ['pushover_app_token', 'v1:aa:bb:cc']]);
+  const w = settingsToWrite({ bg_email: 'buyer@example.test', bg_password: '', cc_password: '', pushover_app_token: '', bg_sync_start_date: '2026-02-02' }, stored);
+  assert.deepEqual(w.map(([k]) => k).sort(), ['bg_email', 'bg_sync_start_date']);
+  const c = settingsToWrite({ bg_sync_start_date: '2026-02-02', clear: ['bg_password'] }, stored);
+  assert.deepEqual(c, [['bg_sync_start_date', '2026-02-02'], ['bg_password', '']]);
+  assert.deepEqual(settingsToWrite({ clear: ['bg_email', 'bg_password'] }, stored), [['bg_password', '']]); // non-secret keys cannot be cleared this way
+  assert.deepEqual(settingsToWrite({ bg_password: '' }, stored, ['cc_password']), [['cc_password', '']]);
+});
+
+test('the mask string is unchanged for every secret key', () => {
+  for (const k of Object.keys(SECRETS)) assert.deepEqual(settingsToWrite({ [k]: SECRET_PLACEHOLDER }, new Map()), []);
+});
+
+test('login creds fall back as a pair', () => {
+  const stored = { email: 'buyer@example.test', password: 'test-stored-pw' };
+  assert.deepEqual(resolveBgLoginCreds({}, stored), stored);
+  assert.deepEqual(resolveBgLoginCreds({ email: '', password: SECRET_PLACEHOLDER }, stored), stored);
+  assert.deepEqual(resolveBgLoginCreds({ email: 'Buyer@Example.test', password: '' }, stored), stored);
+  const r = resolveBgLoginCreds({ email: 'other@example.test', password: '' }, stored);
+  assert.ok(r.error); assert.equal(r.password, undefined);
+  assert.ok(resolveBgLoginCreds({ email: 'other@example.test', password: SECRET_PLACEHOLDER }, stored).error);
+  assert.deepEqual(resolveBgLoginCreds({ email: 'other@example.test', password: 'typed' }, stored), { email: 'other@example.test', password: 'typed' });
+});
+
+test('new secret key names match; status/flag keys do not', () => {
+  for (const k of ['walmart_session_cookie_jar', 'x_bearer', 'x_private_key', 'x_auth_header', 'x_jwt', 'bfmr_session_token']) assert.ok(isSecretSettingKey(k), k);
+  for (const k of ['walmart_session_status', 'bg_session_expired_at', 'bigsky_session_updated', 'walmart_session_checked_at', 'x_auth_enabled', 'bfmr_session_expires', 'bg_sync_start_date']) assert.ok(!isSecretSettingKey(k), k);
 });

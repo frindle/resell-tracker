@@ -2,11 +2,14 @@ import { upsertSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { getProfile } from '@/lib/bfmrWeb';
 import { maskedLoginResult } from '@/lib/settingsMask';
+import { unmasked } from '@/lib/secretPlaceholder';
 import { NextRequest } from 'next/server';
 
 export async function POST(req: NextRequest) {
   const userId = await getSessionUserId();
-  const { email, password } = await req.json() as { email: string; password: string };
+  const body = await req.json() as { email: string; password: string };
+  const email = body.email;
+  const password = unmasked(body.password ?? ''); // the mask is not a password
   if (!email || !password) return new Response('Missing credentials', { status: 400 });
 
   try {

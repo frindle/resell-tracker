@@ -53,6 +53,7 @@ export async function POST(req: NextRequest) {
   try {
   const uid = await resolveUserId(req);
   const body: Record<string, string> = await req.json();
+  const clear: unknown = (body as Record<string, unknown>).clear; // explicit secret removals, e.g. ['bg_password']
   // The default eGift address is validated and stored encrypted (upsertSetting
   // does that for sensitive keys); an empty value clears it. The mask is display-only.
   const { [EGIFT_DEFAULT_EMAIL_KEY]: egiftRaw, [EGIFT_DEFAULT_EMAIL_MASKED_KEY]: _mask, ...rest } = body;
@@ -72,8 +73,8 @@ export async function POST(req: NextRequest) {
   // Skip secrets the page sent back untouched (still ciphertext) so they are not encrypted twice.
   const storedRows = await prisma.setting.findMany({ where: { userId: uid, key: { in: Object.keys(rest) } } });
   const storedRaw = new Map<string, string>(storedRows.map((r: { key: string; value: string }) => [r.key, r.value]));
-  // A blank or placeholder secret means "unchanged".
-  const writes = settingsToWrite(rest, storedRaw);
+  // A blank or placeholder secret means "unchanged"; only `clear` removes one.
+  const writes = settingsToWrite(rest, storedRaw, clear);
   await Promise.all(writes.map(([key, value]) => upsertSetting(uid, key, value)));
   if (writes.some(([key]) => key === 'vnc_password')) pushVncPasswordRefresh();
   // A new Costco reward rate re-figures the reward on every Costco order the user has not typed one on.

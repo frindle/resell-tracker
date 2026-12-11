@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { SECRET_PLACEHOLDER, unmasked } from '@/lib/secretPlaceholder';
+import { SECRET_PLACEHOLDER } from '@/lib/secretPlaceholder';
 import PhoneUploads from '@/components/PhoneUploads';
 import { AMAZON_BUTTON_COMMAND } from '@/lib/amazonSync';
 import { commandTarget, commandWorker } from '@/lib/commandWorker';
@@ -20,6 +20,25 @@ type PortalRate = { id: number; merchant: string; category: string | null; porta
 
 export default function SettingsPage() {
   // BFMR
+  // Saved secrets: 'set' or 'unreadable' (stored, but this server can't decrypt it). The fields stay empty; the mask is only a placeholder.
+  const [secretState, setSecretState] = useState<Record<string, 'set' | 'unreadable'>>({});
+  const isSet = (k: string) => Boolean(secretState[k]);
+  const maskFor = (k: string, fallback: string) => (isSet(k) ? SECRET_PLACEHOLDER : fallback);
+  const typed = (k: string, v: string): Record<string, string> => (v ? { [k]: v } : {}); // blank = unchanged
+  async function clearSecret(k: string) {
+    const res = await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clear: [k] }),
+    });
+    if (res.ok) setSecretState(prev => { const n = { ...prev }; delete n[k]; return n; });
+  }
+  const secretNote = (k: string) => isSet(k) && (
+    <span className="text-xs text-gray-500 flex items-center gap-2">
+      {secretState[k] === 'unreadable' ? "Saved, but can't be read: check EXTENSION_DATA_KEY" : 'Saved. Leave blank to keep it.'}
+      <button type="button" onClick={() => clearSecret(k)} className="underline hover:text-gray-300">Clear</button>
+    </span>
+  );
   const [bfmrKey, setBfmrKey] = useState('');
   const [bfmrSecret, setBfmrSecret] = useState('');
   const [bfmrConn, setBfmrConn] = useState<ConnState>('idle');
@@ -243,29 +262,27 @@ export default function SettingsPage() {
     fetch('/api/settings')
       .then(r => r.json())
       .then((s: Record<string, string>) => {
-        if (s.bfmr_api_key_set === 'true') setBfmrKey(SECRET_PLACEHOLDER);
-        if (s.bfmr_api_secret_set === 'true') setBfmrSecret(SECRET_PLACEHOLDER);
+        const st: Record<string, 'set' | 'unreadable'> = {};
+        for (const k of ['bfmr_api_key', 'bfmr_api_secret', 'bg_password', 'bigsky_cookie', 'vnc_password', 'cc_password', 'pushover_app_token']) {
+          if (s[`${k}_set`] === 'true') st[k] = s[`${k}_unreadable`] === 'true' ? 'unreadable' : 'set';
+        }
+        setSecretState(st);
         if (s.bfmr_sync_start_date) setBfmrSyncStart(s.bfmr_sync_start_date);
         if (s.bg_email) setBgEmail(s.bg_email);
-        if (s.bg_password_set === 'true') setBgPassword(SECRET_PLACEHOLDER);
         if (s.bg_sync_start_date) setBgSyncStart(s.bg_sync_start_date);
-        if (s.bigsky_cookie_set === 'true') setBigskyCookie(SECRET_PLACEHOLDER);
         if (s.bigsky_email) setBigskyEmail(s.bigsky_email);
         if (s.bigsky_session_expires) setBigskyExpires(s.bigsky_session_expires);
         if (s.bigsky_needs_login) setBigskyNeedsLogin(s.bigsky_needs_login);
-        if (s.vnc_password_set === 'true') setVncPassword(SECRET_PLACEHOLDER);
         setCostcoRate(String(parseRewardRate(s[COSTCO_REWARD_RATE_KEY])));
         setCostcoHours(String(sanitizeHours(s[COSTCO_AUTO_HOURS_KEY])));
         setEgiftMasked(s[EGIFT_DEFAULT_EMAIL_MASKED_KEY] ?? '');
         if (s.cc_email) setCcEmail(s.cc_email);
-        if (s.cc_password_set === 'true') setCcPassword(SECRET_PLACEHOLDER);
         if (s.cc_send_images === 'true') setCcSendImages(true);
         setCancelReduce(cancelReduceOn(s[CANCEL_REDUCE_KEY]));
         setAutoRelease(autoReleaseOn(s[AUTO_RELEASE_KEY]));
         setEditWindow(String(parseWindowHours(s[EDIT_WINDOW_KEY])));
         loadBackfill();
         if (s.pushover_user_key) setPushoverUserKey(s.pushover_user_key);
-        if (s.pushover_app_token_set === 'true') setPushoverAppToken(SECRET_PLACEHOLDER);
         if (s.cross_group_threshold) setCrossThreshold(s.cross_group_threshold);
         if (s.ignored_portals) {
           try { setIgnoredPortals(JSON.parse(s.ignored_portals)); } catch {}
@@ -280,14 +297,14 @@ export default function SettingsPage() {
   async function saveBfmr() {
     const apiKey = bfmrKey.trim();
     const apiSecret = bfmrSecret.trim();
-    if (!apiKey || !apiSecret) return;
+    if ((!apiKey && !isSet('bfmr_api_key')) || (!apiSecret && !isSet('bfmr_api_secret'))) return;
     setBfmrConn('testing');
     setBfmrConnMsg('');
     try {
       const test = await fetch('/api/bfmr/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey: unmasked(apiKey), apiSecret: unmasked(apiSecret) }),
+        body: JSON.stringify({ apiKey, apiSecret }),
       });
       if (!test.ok) {
         setBfmrConn('fail');
@@ -298,13 +315,15 @@ export default function SettingsPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          bfmr_api_key: apiKey,
-          bfmr_api_secret: apiSecret,
+          ...typed('bfmr_api_key', apiKey),
+          ...typed('bfmr_api_secret', apiSecret),
           bfmr_sync_start_date: bfmrSyncStart,
           bfmr_write_transport: 'rest',
         }),
       });
       if (!saved.ok) { setBfmrConn('fail'); setBfmrConnMsg(`Couldn't save (${saved.status})`); return; }
+      setSecretState(prev => ({ ...prev, bfmr_api_key: 'set', bfmr_api_secret: 'set' }));
+      setBfmrKey(''); setBfmrSecret('');
       setBfmrConn('ok');
     } catch (e) {
       setBfmrConn('fail');
@@ -323,6 +342,8 @@ export default function SettingsPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ vnc_password: vncPassword }),
     });
+    setSecretState(prev => ({ ...prev, vnc_password: 'set' }));
+    setVncPassword('');
     setVncSaved(true);
     setTimeout(() => setVncSaved(false), 2000);
   }
@@ -379,22 +400,23 @@ export default function SettingsPage() {
     await fetch('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bg_email: bgEmail, bg_password: bgPassword, bg_sync_start_date: bgSyncStart }),
+      body: JSON.stringify({ bg_email: bgEmail, ...typed('bg_password', bgPassword), bg_sync_start_date: bgSyncStart }),
     });
+    if (bgPassword) { setSecretState(prev => ({ ...prev, bg_password: 'set' })); setBgPassword(''); }
     setBgSaved(true);
     setTimeout(() => setBgSaved(false), 2000);
     setBgConn('idle');
   }
 
   async function testBg() {
-    if (!bgEmail || !bgPassword) return;
+    if (!bgEmail || (!bgPassword && !isSet('bg_password'))) return;
     setBgConn('testing');
     setBgConnMsg('');
     try {
       const res = await fetch('/api/buyinggroup/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: bgEmail, password: unmasked(bgPassword) }),
+        body: JSON.stringify({ email: bgEmail, password: bgPassword }),
       });
       if (res.ok) {
         setBgConn('ok');
@@ -438,8 +460,9 @@ export default function SettingsPage() {
     await fetch('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bigsky_cookie: bigskyCookie }),
+      body: JSON.stringify(typed('bigsky_cookie', bigskyCookie)),
     });
+    if (bigskyCookie) { setSecretState(prev => ({ ...prev, bigsky_cookie: 'set' })); setBigskyCookie(''); }
     setBigskySaved(true);
     setTimeout(() => setBigskySaved(false), 2000);
   }
@@ -448,8 +471,9 @@ export default function SettingsPage() {
     await fetch('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cc_email: ccEmail, cc_password: ccPassword, cc_send_images: ccSendImages ? 'true' : 'false' }),
+      body: JSON.stringify({ cc_email: ccEmail, ...typed('cc_password', ccPassword), cc_send_images: ccSendImages ? 'true' : 'false' }),
     });
+    if (ccPassword) { setSecretState(prev => ({ ...prev, cc_password: 'set' })); setCcPassword(''); }
     setCcSaved(true);
     setTimeout(() => setCcSaved(false), 2000);
     setCcConn('idle');
@@ -534,14 +558,14 @@ export default function SettingsPage() {
   }
 
   async function testCc() {
-    if (!ccEmail || !ccPassword) return;
+    if (!ccEmail || (!ccPassword && !isSet('cc_password'))) return;
     setCcConn('testing');
     setCcConnMsg('');
     try {
       const res = await fetch('/api/cardcenter/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: ccEmail, password: unmasked(ccPassword) }),
+        body: JSON.stringify({ email: ccEmail, password: ccPassword }),
       });
       if (res.ok) { setCcConn('ok'); } else { setCcConn('fail'); setCcConnMsg(await res.text()); }
     } catch (e) {
@@ -597,22 +621,23 @@ export default function SettingsPage() {
     await fetch('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pushover_user_key: pushoverUserKey, pushover_app_token: pushoverAppToken }),
+      body: JSON.stringify({ pushover_user_key: pushoverUserKey, ...typed('pushover_app_token', pushoverAppToken) }),
     });
+    if (pushoverAppToken) { setSecretState(prev => ({ ...prev, pushover_app_token: 'set' })); setPushoverAppToken(''); }
     setPushoverSaved(true);
     setTimeout(() => setPushoverSaved(false), 2000);
     setPushoverConn('idle');
   }
 
   async function testPushover() {
-    if (!pushoverUserKey || !pushoverAppToken) return;
+    if (!pushoverUserKey || (!pushoverAppToken && !isSet('pushover_app_token'))) return;
     setPushoverConn('testing');
     setPushoverConnMsg('');
     try {
       const res = await fetch('/api/pushover/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userKey: pushoverUserKey, appToken: unmasked(pushoverAppToken) }),
+        body: JSON.stringify({ userKey: pushoverUserKey, appToken: pushoverAppToken }),
       });
       if (res.ok) { setPushoverConn('ok'); } else { setPushoverConn('fail'); setPushoverConnMsg(await res.text()); }
     } catch (e) {
@@ -752,11 +777,13 @@ export default function SettingsPage() {
 
         <div className="space-y-1">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input type="text" className="input" placeholder="API key" autoComplete="off" spellCheck={false}
+            <input type="text" className="input" placeholder={maskFor('bfmr_api_key', 'API key')} autoComplete="off" spellCheck={false}
               value={bfmrKey} onChange={e => { setBfmrKey(e.target.value); setBfmrConn('idle'); }} />
-            <input type="password" className="input" placeholder="API secret" autoComplete="off"
+            <input type="password" className="input" placeholder={maskFor('bfmr_api_secret', 'API secret')} autoComplete="off"
               value={bfmrSecret} onChange={e => { setBfmrSecret(e.target.value); setBfmrConn('idle'); }} />
           </div>
+          {secretNote('bfmr_api_key')}
+          {secretNote('bfmr_api_secret')}
           <p className="text-xs text-gray-500">
             Copy both from your BFMR account&apos;s{' '}
             <a href="https://www.bfmr.com/developer-tools" target="_blank" rel="noopener noreferrer" className="underline hover:text-gray-300">API keys page</a>.
@@ -771,7 +798,7 @@ export default function SettingsPage() {
         </div>
 
         <div className="flex items-center gap-3">
-          <button onClick={saveBfmr} disabled={!bfmrKey.trim() || !bfmrSecret.trim() || bfmrConn === 'testing'}
+          <button onClick={saveBfmr} disabled={(!bfmrKey.trim() && !isSet('bfmr_api_key')) || (!bfmrSecret.trim() && !isSet('bfmr_api_secret')) || bfmrConn === 'testing'}
             className="bg-blue-600 hover:bg-blue-500 text-white text-sm px-4 py-2 rounded-md transition-colors disabled:opacity-40">
             {bfmrConn === 'testing' ? 'Checking…' : 'Save'}
           </button>
@@ -892,8 +919,9 @@ export default function SettingsPage() {
         </div>
         <div>
           <label className="label">Password</label>
-          <input type="password" className="input" placeholder="Your BuyingGroup.com password"
+          <input type="password" className="input" placeholder={maskFor('bg_password', 'Your BuyingGroup.com password')} autoComplete="new-password"
             value={bgPassword} onChange={e => { setBgPassword(e.target.value); setBgConn('idle'); }} />
+          {secretNote('bg_password')}
         </div>
 
         <div className="space-y-2">
@@ -949,7 +977,7 @@ export default function SettingsPage() {
           <button onClick={saveBg} className="bg-blue-600 hover:bg-blue-500 text-white text-sm px-4 py-2 rounded-md transition-colors">
             {bgSaved ? 'Saved!' : 'Save'}
           </button>
-          <button onClick={testBg} disabled={!bgEmail || !bgPassword || bgConn === 'testing'}
+          <button onClick={testBg} disabled={!bgEmail || (!bgPassword && !isSet('bg_password')) || bgConn === 'testing'}
             className="bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-300 text-sm px-4 py-2 rounded-md transition-colors disabled:opacity-40">
             {bgConn === 'testing' ? 'Connecting…' : 'Test Connection'}
           </button>
@@ -1041,8 +1069,9 @@ export default function SettingsPage() {
               Fallback if the code sign-in ever fails (e.g. BigSky adds a captcha to the login API).
               Chrome DevTools → Application → Cookies → bigskybuyers.com.
             </p>
-            <input type="password" className="input font-mono text-xs" placeholder="Paste cookie string here"
+            <input type="password" className="input font-mono text-xs" placeholder={maskFor('bigsky_cookie', 'Paste cookie string here')}
               value={bigskyCookie} onChange={e => setBigskyCookie(e.target.value)} />
+            {secretNote('bigsky_cookie')}
             <button onClick={saveBigsky} className="bg-blue-600 hover:bg-blue-500 text-white text-sm px-4 py-2 rounded-md transition-colors">
               {bigskySaved ? 'Saved!' : 'Save Cookie'}
             </button>
@@ -1072,8 +1101,9 @@ export default function SettingsPage() {
         </div>
         <div>
           <label className="label">Password</label>
-          <input type="password" className="input" placeholder="Your CardCenter password"
+          <input type="password" className="input" placeholder={maskFor('cc_password', 'Your CardCenter password')} autoComplete="new-password"
             value={ccPassword} onChange={e => { setCcPassword(e.target.value); setCcConn('idle'); }} />
+          {secretNote('cc_password')}
         </div>
         <label className="flex items-center gap-2 text-sm text-gray-300">
           <input type="checkbox" checked={ccSendImages} disabled={ccSendImagesState === 'saving'} onChange={e => toggleCcSendImages(e.target.checked)} />
@@ -1098,7 +1128,7 @@ export default function SettingsPage() {
           <button onClick={saveCc} className="bg-blue-600 hover:bg-blue-500 text-white text-sm px-4 py-2 rounded-md transition-colors">
             {ccSaved ? 'Saved!' : 'Save'}
           </button>
-          <button onClick={testCc} disabled={!ccEmail || !ccPassword || ccConn === 'testing'}
+          <button onClick={testCc} disabled={!ccEmail || (!ccPassword && !isSet('cc_password')) || ccConn === 'testing'}
             className="bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-300 text-sm px-4 py-2 rounded-md transition-colors disabled:opacity-40">
             {ccConn === 'testing' ? 'Testing…' : 'Test Connection'}
           </button>
@@ -1212,14 +1242,15 @@ export default function SettingsPage() {
         </div>
         <div>
           <label className="label">App Token</label>
-          <input type="password" className="input font-mono text-xs" placeholder="Your Pushover app/API token"
+          <input type="password" className="input font-mono text-xs" placeholder={maskFor('pushover_app_token', 'Your Pushover app/API token')} autoComplete="new-password"
             value={pushoverAppToken} onChange={e => { setPushoverAppToken(e.target.value); setPushoverConn('idle'); }} />
+          {secretNote('pushover_app_token')}
         </div>
         <div className="flex items-center gap-3">
           <button onClick={savePushover} className="bg-blue-600 hover:bg-blue-500 text-white text-sm px-4 py-2 rounded-md transition-colors">
             {pushoverSaved ? 'Saved!' : 'Save'}
           </button>
-          <button onClick={testPushover} disabled={!pushoverUserKey || !pushoverAppToken || pushoverConn === 'testing'}
+          <button onClick={testPushover} disabled={!pushoverUserKey || (!pushoverAppToken && !isSet('pushover_app_token')) || pushoverConn === 'testing'}
             className="bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-300 text-sm px-4 py-2 rounded-md transition-colors disabled:opacity-40">
             {pushoverConn === 'testing' ? 'Sending…' : 'Send Test'}
           </button>
@@ -1426,7 +1457,7 @@ export default function SettingsPage() {
             any configured password can connect to the shared automation display.
           </p>
         </div>
-        {!vncPassword && (
+        {!vncPassword && !isSet('vnc_password') && (
           <p className="text-amber-400 text-xs bg-amber-950/30 border border-amber-900/50 rounded px-3 py-2">
             You haven&apos;t set a sidecar password yet — set one below (6+ characters),
             click Save, then use the Connect link below. It opens in your browser —
@@ -1436,7 +1467,7 @@ export default function SettingsPage() {
         <div className="flex items-center gap-2">
           <input
             type="password"
-            placeholder="VNC password"
+            placeholder={maskFor('vnc_password', 'VNC password')}
             value={vncPassword}
             onChange={e => setVncPassword(e.target.value)}
             className="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white flex-1 max-w-xs focus:outline-none focus:border-blue-500"
