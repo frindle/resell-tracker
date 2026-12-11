@@ -36,7 +36,7 @@ import { loadCancelledCharges, returnOrderIds } from './cancelRefundLoad.ts';
 import { cancelRefundKind } from './cancelRefund.ts';
 import { parseOfx, looksLikeOfx, MAX_OFX_BYTES } from './ofx.ts';
 import {
-  suggestAll, cancelRefundAutoPicks, uniqueTransferPairs, dayDiff, TRANSFER_DAYS, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName, BONUS_MAX_CENTS_PER_ORDER,
+  suggestAll, bonusCap, cancelRefundAutoPicks, uniqueTransferPairs, dayDiff, TRANSFER_DAYS, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName,
   type MatchPayout, type MatchGroupPayment, type DepositPart, type DepositOption, type MatchTxn, type MatchAccount, type MatchOrder, type MatchReturn, type MatchRecv, type CardLastFours, type CashbackOption, type MatchReceipt, type Suggestion,
 } from '../match.ts';
 import { closedOnRefusal, isPostClose, leftoverCents, leftoverMessage } from './closed.ts';
@@ -408,7 +408,7 @@ async function runMatchingInner(userId: number) {
   const depositAccountIds = new Set(accts.filter(a => a.ledgerAccountId != null && a.creditCardId == null).map(a => a.id));
   let payouts: MatchPayout[] | undefined, aliases: Map<string, number> | undefined, groupPayments: MatchGroupPayment[] | undefined, bonusBuyerIds: Set<number> | undefined;
   if (txns.some(t => t.amountCents > 0 && depositAccountIds.has(t.accountId)) && (await booksEnabled(userId))) {
-    payouts = (await loadPayoutOrders(userId)).all.map(p => ({ orderId: p.orderId, buyerId: p.buyerId, paidDay: p.paidDay, paidCents: p.paidCents, openCents: p.openCents, payOpenCents: p.payOpenCents, groupPaid: p.groupPaid, payoutDay: p.payoutDay, buyerName: p.buyerName }));
+    payouts = (await loadPayoutOrders(userId)).all.map(p => ({ orderId: p.orderId, buyerId: p.buyerId, paidDay: p.paidDay, paidCents: p.paidCents, openCents: p.openCents, payOpenCents: p.payOpenCents, groupPaid: p.groupPaid, payoutDay: p.payoutDay, buyerName: p.buyerName, trackings: p.trackings }));
     aliases = await loadAliases(userId);
     groupPayments = await loadGroupPayments(userId);
     bonusBuyerIds = new Set((await prisma.buyer.findMany({ select: { id: true, name: true } })).filter(b => isBuyingGroupName(b.name)).map(b => b.id));
@@ -904,7 +904,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
       // the bonus is never assumed: it is whatever the deposit holds above what the orders were paid, 0 to 5 cents an order
       const bonus = act.bonusCents ?? 0;
       if (bonus !== 0 && !parts) throw new HttpError(400, 'a bonus needs the parts');
-      if (parts && (!Number.isInteger(bonus) || bonus < 0 || bonus > BONUS_MAX_CENTS_PER_ORDER * parts.length)) throw new HttpError(400, `a bonus is 0 to ${BONUS_MAX_CENTS_PER_ORDER} cents an order`);
+      if (parts && (!Number.isInteger(bonus) || bonus < 0)) throw new HttpError(400, 'a bonus is 0 or more cents'); // the cap (5 cents a tracking number) is checked in writeDepositLinks
       if (parts && t.amountCents > 0 && parts.reduce((a, p) => a + p.cents, 0) + bonus !== t.amountCents) throw new HttpError(400, 'the parts and the bonus must add up to the deposit');
       await linkDeposit(userId, t, act.orderIds, 'user', parts, bonus, parts !== undefined);
     } else if (act.action === 'shortfall') {
@@ -1096,11 +1096,11 @@ async function linkDeposit(userId: number, t: { id: number; amountCents: number;
  * Payout links, one per order, adding up to the deposit; what the deposit leaves of an order's open amount goes in the link's
  * note as `short=` for the Shortfalls tab. Learns the payee when all the orders are one buyer's.
  */
-async function writeDepositLinks(userId: number, txnId: number, abs: number, description: string, picks: { orderId: number; buyerId: number | null; openCents: number }[], by: string, exact?: DepositPart[], bonusCents = 0) {
+async function writeDepositLinks(userId: number, txnId: number, abs: number, description: string, picks: { orderId: number; buyerId: number | null; openCents: number; trackings?: number }[], by: string, exact?: DepositPart[], bonusCents = 0) {
   // `bonusCents` (BuyingGroup's pre-scan bonus): the orders keep their full amounts as payout links and the bonus is its own
   // `payout_bonus` link on the first order, posted to Other income. It needs the exact parts, and at most 5 cents per order.
   if (bonusCents !== 0) {
-    if (!Number.isInteger(bonusCents) || bonusCents < 1 || !exact || bonusCents > BONUS_MAX_CENTS_PER_ORDER * exact.length || exact.reduce((a, p) => a + p.cents, 0) + bonusCents !== abs
+    if (!Number.isInteger(bonusCents) || bonusCents < 1 || !exact || bonusCents > bonusCap(exact.map(e => picks.find(p => p.orderId === e.orderId) ?? {})) || exact.reduce((a, p) => a + p.cents, 0) + bonusCents !== abs
       || !exact.every(e => (picks.find(p => p.orderId === e.orderId)?.openCents ?? -1) >= e.cents)) throw new HttpError(409, 'that bonus suggestion no longer fits this deposit');
     const sorted = [...exact].sort((a, b) => a.orderId - b.orderId);
     await writeLinks(txnId, userId, [
