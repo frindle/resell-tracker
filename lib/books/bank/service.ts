@@ -368,6 +368,7 @@ async function runMatchingInner(userId: number) {
     cost: o.cost, shippingCost: o.shippingCost, insuranceCost: o.insuranceCost, taxAmount: o.taxAmount, subtotalAmount: o.subtotalAmount, cancelled: o.cancelled,
     costIsTotal: costIsChargeTotal(o.platform, o.sourceUrl),
     linkedCents: dbCharged.get(o.id) ?? 0,
+    day: isDateOnlyOrderDate(o.orderDate) ? formatOrderDateIso(o.orderDate) : laDay(o.orderDate),
   }));
   const personalLinked = new Map(personalSums.map(g => [g.refId, g._sum.amountCents ?? 0]));
   const blockedOrders: MatchOrder[] = blockedRows.map(o => ({
@@ -375,6 +376,7 @@ async function runMatchingInner(userId: number) {
     cost: o.cost, shippingCost: o.shippingCost, insuranceCost: o.insuranceCost, taxAmount: o.taxAmount, subtotalAmount: o.subtotalAmount, cancelled: o.cancelled,
     costIsTotal: costIsChargeTotal(o.platform, o.sourceUrl),
     linkedCents: personalLinked.get(o.id) ?? 0,
+    day: isDateOnlyOrderDate(o.orderDate) ? formatOrderDateIso(o.orderDate) : laDay(o.orderDate),
   }));
   const plainLastFours: CardLastFours = new Map(cards.map(c => [c.id, new Set([...(c.last4 ? [c.last4] : []), ...c.lastFours.map(l => l.last4)])]));
   // Cards with no account of their own that the owner's confirmed links show are paid by one account (lib/books/cardTies.ts).

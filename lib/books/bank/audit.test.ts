@@ -65,6 +65,20 @@ test('an open second charge for an order already paid is a double charge', () =>
   assert.equal(of(fs, 'unexplained').length, 0);
 });
 
+test('a same-price debit is not a second charge when it names another order or fits another unpaid order', () => {
+  const o = order({ orderNumber: '200012345678901' }), t1 = matched(-10000);
+  const links = [link(t1.id, 'order_charge', o.id, 10000)];
+  const named = txn({ amountCents: -10000, postedDate: '2027-02-08', description: 'ACME STORE 200099999999999' });
+  assert.equal(of(auditLinks(base({ txns: [t1, named], orders: [o], links })), 'overcharged', 'double').length, 0);
+  const other = order(), plain = txn({ amountCents: -10000, postedDate: '2027-02-08' });
+  assert.equal(of(auditLinks(base({ txns: [t1, plain], orders: [o, other], links })), 'overcharged', 'double').length, 0);
+});
+
+test('unexplained skips a row that already has a suggestion', () => {
+  const t = txn({ amountCents: -12345, postedDate: '2027-02-07', matchStatus: 'suggested' });
+  assert.equal(of(auditLinks(base({ txns: [t], orders: [order()] })), 'unexplained').length, 0);
+});
+
 test('a charge linked to an order on another card is a check, with an action to set the order card', () => {
   const o = order({ cardId: 1 }), t = matched(-10000, { accountId: 2 });
   const fs = auditLinks(base({ txns: [t], orders: [o], links: [link(t.id, 'order_charge', o.id, 10000)] }));
