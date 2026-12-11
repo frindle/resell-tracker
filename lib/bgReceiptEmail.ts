@@ -90,7 +90,9 @@ export type ReceiptSyncSummary = { failed: number; synced: number; failedUserIds
  * keep them (or delete them) for everyone: 'partial' means every failure was a
  * single user's and at least one other user synced, which counts as done.
  */
-export function receiptSyncOutcome(s: ReceiptSyncSummary): 'ok' | 'partial' | 'failed' {
+export function receiptSyncOutcome(s: ReceiptSyncSummary): 'ok' | 'partial' | 'failed' | 'idle' {
+  // Nobody synced and nobody failed (every session expired, or none configured): nothing was read, so the emails stay.
+  if (s.failed === 0 && s.synced === 0) return 'idle';
   if (s.failed === 0) return 'ok';
   return s.synced > 0 && s.failed === s.failedUserIds.length ? 'partial' : 'failed';
 }
