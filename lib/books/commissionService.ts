@@ -55,6 +55,11 @@ export async function updateCommission(userId: number, id: number, body: { amoun
     const before = await owned(userId, id);
     const why = unpaidOnlyRefusal(await isPaid(userId, id), 'edit');
     if (why) throw new HttpError(why.status, why.error);
+    if (chk.date !== undefined && await booksEnabled(userId)) {
+      // Moving across go-live would book or reverse the expense on a different day than the one it was posted for.
+      const goLive = await getGoLive(userId);
+      if ((before.date >= goLive) !== (chk.date >= goLive)) throw new HttpError(409, `go-live is ${goLive}; a commission cannot be moved across it (from ${before.date} to ${chk.date}); delete it and add a new one with the right date`);
+    }
     const row = await prisma.orderCommission.update({ where: { id: before.id }, data: { ...(chk.amountCents !== undefined ? { amountCents: chk.amountCents } : {}), ...(chk.payee !== undefined ? { payee: chk.payee } : {}), ...(chk.date !== undefined ? { date: chk.date } : {}) } });
     await prisma.auditLog.create({ data: { userId, actor: `user:${userId}`, action: 'update', entity: 'OrderCommission', entityId: String(id), before: JSON.stringify(before), after: JSON.stringify(row) } });
     await settle(userId);

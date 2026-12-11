@@ -112,7 +112,7 @@ export async function DELETE() {
   try {
     const count = await deleteOrdersGuarded(userId ?? null, async () => (await prisma.order.findMany({ where, select: { id: true } })).map(o => o.id), async ids => {
       await poolPhotosForOrders(ids, userId ?? null);
-      return (await prisma.order.deleteMany({ where })).count;
+      return (await prisma.order.deleteMany({ where: { ...where, id: { in: ids } } })).count;
     }, true);
     return Response.json({ deleted: count });
   } catch (e) {

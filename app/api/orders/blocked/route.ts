@@ -1,5 +1,7 @@
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
+import { deleteOrdersGuarded } from '@/lib/books/commissionService';
+import { HttpError } from '@/lib/books/bank/service';
 import { NextRequest } from 'next/server';
 
 export const dynamic = 'force-dynamic';
@@ -57,8 +59,13 @@ export async function POST(req: NextRequest) {
     return Response.json({ allowed: count });
   }
 
-  const { count } = await prisma.order.deleteMany({
-    where: { id: { in: ids }, userId: uid, blockedAddressPattern: { not: null } },
-  });
-  return Response.json({ deleted: count });
+  // A paid commission on any of them refuses the whole delete (409); unpaid ones cascade and are reversed at once.
+  const where = { userId: uid, blockedAddressPattern: { not: null } };
+  try {
+    const count = await deleteOrdersGuarded(uid, async () => (await prisma.order.findMany({ where: { id: { in: ids }, ...where }, select: { id: true } })).map(o => o.id), async picked => (await prisma.order.deleteMany({ where: { id: { in: picked }, ...where } })).count, true);
+    return Response.json({ deleted: count });
+  } catch (e) {
+    if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status });
+    throw e;
+  }
 }

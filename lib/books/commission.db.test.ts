@@ -247,3 +247,48 @@ test('a retried POST of the same commission makes a second one (no idempotency k
   await svc.deleteCommission(a.u, second.id);
   assert.equal(await bal(a.u, 'commissions_payable'), -1000);
 });
+
+test('batch-delete and blocked-delete: a paid commission refuses the whole delete (409); unpaid ones cascade and reverse at once', async () => {
+  const a = await setup();
+  const o2 = await prisma.order.create({ data: { userId: a.u, platform: 'Acme', orderNumber: `MADEUP-B-${a.u}`, orderDate: new Date('2027-02-03T20:00:00Z'), cost: 5, salePrice: 7 } });
+  const c1 = await svc.createCommission(a.u, { orderId: a.order.id, amountCents: 1000, payee: 'Example Payee' });
+  await svc.createCommission(a.u, { orderId: o2.id, amountCents: 300, payee: 'Example Payee' });
+  await link(a.u, (await a.row('p', -1000)).id, c1.id);
+  // the exact shape both routes use: pick the ids, delete exactly those
+  const ids = [a.order.id, o2.id];
+  const del = () => svc.deleteOrdersGuarded(a.u, async () => ids, async picked => (await prisma.order.deleteMany({ where: { id: { in: picked }, userId: a.u } })).count, true);
+  await assert.rejects(del(), e => status(e) === 409 && /^1 paid commission /.test((e as Error).message));
+  assert.equal(await prisma.order.count({ where: { userId: a.u } }), 2, 'nothing deleted');
+  assert.equal((await svc.listCommissions(a.u, { year: 2027 })).payees[0]?.paidCents, 1000, 'the payee paid total is intact');
+  await prisma.bankMatch.deleteMany({ where: { userId: a.u } });
+  assert.equal(await del(), 2);
+  assert.equal(await prisma.orderCommission.count({ where: { userId: a.u } }), 0);
+  assert.equal(await bal(a.u, 'commissions_payable'), 0, 'unpaid postings reversed at once');
+});
+
+test('delete-all deletes only the ids it checked: an order unlocked in between keeps its paid commission', async () => {
+  const a = await setup();
+  await prisma.order.update({ where: { id: a.order.id }, data: { locked: true } });
+  const c = await svc.createCommission(a.u, { orderId: a.order.id, amountCents: 1000, payee: 'Example Payee' });
+  await link(a.u, (await a.row('p', -1000)).id, c.id);
+  const where = { userId: a.u, locked: false };
+  await svc.deleteOrdersGuarded(a.u, async () => (await prisma.order.findMany({ where, select: { id: true } })).map(o => o.id), async ids => {
+    await prisma.order.update({ where: { id: a.order.id }, data: { locked: false } }); // concurrent unlock while photos move
+    return (await prisma.order.deleteMany({ where: { ...where, id: { in: ids } } })).count; // same as app/api/orders/route.ts
+  }, true);
+  assert.equal(await prisma.orderCommission.count({ where: { userId: a.u } }), 1);
+  assert.equal(await prisma.order.count({ where: { userId: a.u } }), 1);
+});
+
+test('a commission date edit across go-live is refused (409) in both directions; same-side edits still work', async () => {
+  const a = await setup(); // go-live 2027-01-01
+  const c = await svc.createCommission(a.u, { orderId: a.order.id, amountCents: 1000, payee: 'Example Payee', date: '2027-02-02' });
+  await rejects(svc.updateCommission(a.u, c.id, { date: '2026-12-15' }), 409);
+  assert.equal((await prisma.orderCommission.findUniqueOrThrow({ where: { id: c.id } })).date, '2027-02-02');
+  await svc.updateCommission(a.u, c.id, { date: '2027-03-03' });
+  assert.equal(await bal(a.u, 'exp_commissions'), 1000);
+  const pre = await svc.createCommission(a.u, { orderId: a.order.id, amountCents: 500, payee: 'Example Payee', date: '2026-12-01' });
+  await rejects(svc.updateCommission(a.u, pre.id, { date: '2027-01-05' }), 409);
+  await svc.updateCommission(a.u, pre.id, { date: '2026-11-01' });
+  assert.equal(await bal(a.u, 'exp_commissions'), 1000, 'pre-go-live commission never posts');
+});
