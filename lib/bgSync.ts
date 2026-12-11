@@ -1,7 +1,8 @@
 import { prisma, getSetting } from '@/lib/db';
 import { getBgAccessToken, isBgConfigured } from '@/lib/bgAuth';
 import { isBgSessionExpired } from '@/lib/bgAuthTokens';
-import { getAllReceipts, getAllOrders, getPayments, getActivities } from '@/lib/buyinggroup';
+import { storeBgPaymentRaw, syncBgClaims } from '@/lib/bgClaimsRun';
+import { getAllReceipts, getAllOrders, getPayments, getActivities, getClaims } from '@/lib/buyinggroup';
 import { buildPaymentLedger, heldReceiptKeys, receiptCreditsOf, bgRefKey, bgTime, toCents, orderCentsOfReceipts, type PaymentLedger, type ReceiptCredit } from '@/lib/bgPaymentLedger';
 import { syncBgReturns } from '@/lib/bgReturnsRun';
 import { submitBgTicketLabels } from '@/lib/bgTicketLabelRun';
@@ -196,6 +197,26 @@ export async function runBgReceiptSync(force = false): Promise<{ updated: number
           }
         } catch (e) {
           console.warn(`[BG sync] user ${user.id}: storing payments failed:`, String(e).slice(0, 160));
+        }
+
+        // Claim payments: keep each payment's type and raw fields, then link claims to orders (lib/bgClaims.ts). Its own try: a claim
+        // problem never fails the sync, and nothing here touches bgPaidAmount.
+        try {
+          await storeBgPaymentRaw(user.id, payments);
+          const receiptOrderIds = new Map<string, number>();
+          const payText = payments.map(p => JSON.stringify(p)).join(' ');
+          for (const r of allReceipts as Record<string, unknown>[]) {
+            const rid = String(r.receipt_id ?? '');
+            if (rid.toUpperCase().replace(/[^A-Z0-9]/g, '').length < 8 || !payText.includes(rid)) continue; // short ids never auto-link (lib/bgClaims.ts RECEIPT_MIN)
+            const hit = [...attributeReceipts(orders, [r], { creditedOnly: new Set(), syncStartDate: null, cutoff: new Date(0) }).bgMatchedOrderIds];
+            if (hit.length === 1) receiptOrderIds.set(rid, hit[0]);
+          }
+          const unassignedIds = new Set((ledger?.unassignedPayments ?? []).map(u => u.id));
+          const c = await syncBgClaims(user.id, payments, unassignedIds, receiptOrderIds,
+            (claimId) => getClaims(token, claimId));
+          if (c.matched || c.suggested || c.unmatched) console.log(`[bg/claims] user ${user.id}: ${c.matched} matched, ${c.suggested} suggested, ${c.unmatched} unmatched`);
+        } catch (e) {
+          console.warn('[BG sync] user %s: claim matching failed: %s', user.id, String(e).slice(0, 160));
         }
 
         // Now update orders based on accumulated paid amounts

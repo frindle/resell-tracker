@@ -324,6 +324,9 @@ model Order {
   bgCredited      Boolean   @default(false)  // BG has a receipt in balance for this order
   buyerMismatch    Boolean   @default(false)  // paying group doesn't match assigned buyer
   groupReferenceId String?   // group-specific reference: BFMR order_id override, CardCenter payment ID, etc.
+  bgClaimId        String?   // BuyingGroup's claim id for a package it lost, typed by the user; a claim payment naming it links to this order
+  bgClaimPaidAmount Float?   // dollars a BG claim payment paid for this order; kept apart from bgPaidAmount (the normal payout)
+  bgClaimPaidAt    String?   // 'YYYY-MM-DD' that claim payment was made
   bfmrReceived     Boolean     @default(false)
   bfmrStatus       String?   // last known BFMR status: received, processed, paid, etc.
   bfmrRejectedItems String?  // JSON array of {name, reason} for rejected items at processing
@@ -373,6 +376,7 @@ model Order {
 
   @@index([userId, orderDate])
   @@index([userId, trackingSubmittedToBg])
+  @@index([bgClaimId])
 }
 
 // BigSky Buyers commitments (commitmentFulfillment.getUserFulfillment), synced read-only.
@@ -1338,12 +1342,40 @@ model GroupPayment {
   externalRef String
   amountCents Int
   paidDate    String              // 'YYYY-MM-DD'
+  payType     String?             // BuyingGroup's payment type as listed (claims are told apart by it); null for other groups
+  rawJson     String?             // BuyingGroup's payment row as listed, JSON, so a claim's own fields stay readable
+  claimJson   String?             // BuyingGroup's /claim/get_claim response for a claim payment, JSON, to check the real shape
   createdAt   DateTime            @default(now())
   updatedAt   DateTime            @updatedAt
   orders      GroupPaymentOrder[]
 
   @@unique([userId, group, externalRef])
   @@index([userId, amountCents])
+}
+
+// A BuyingGroup payment that looks like a claim reimbursement (a claim-typed payment, or one no receipt credit explains). matched:
+// linked to orderId (exact match, or a suggestion the user confirmed). suggested: one order fits by amount, awaiting a confirm.
+// unmatched: no order fits, or several do (candidates lists their ids; the user may pick one).
+model GroupClaim {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  paymentId   String   // BuyingGroup's payment id
+  claimId     String?  // the claim id found in the payment's fields, when it names one
+  payType     String?
+  amountCents Int
+  paidDate    String   // 'YYYY-MM-DD'
+  orderId     Int?
+  status      String   // matched | suggested | unmatched
+  via         String?  // claim-id | tracking | receipt | amount | manual
+  candidates  String?  // JSON array of order ids, set when more than one order fits
+  unlinkedOrders String? // JSON array of order ids the user unlinked this payment from; never suggested again
+  setsOrderClaimId Boolean @default(false) // the matcher (not the user) wrote this claim id onto the order
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, paymentId])
+  @@index([userId, status])
+  @@index([orderId])
 }
 
 model GroupPaymentOrder {
