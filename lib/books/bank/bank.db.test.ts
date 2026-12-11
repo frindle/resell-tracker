@@ -906,3 +906,18 @@ test('an account the bridge starts sending later gets its history back to 2026-0
   await svc.syncAllBankUsers(later, { fetch: dated }); // already tried this slot
   assert.equal((await conn()).lastSyncAt!.getTime(), last.getTime());
 });
+
+test('paidBy: a helper pays the order, so group and gift card rules step aside; unchanged when null', async () => {
+  const { orderState } = await import('../orderPostings.ts');
+  const base = { id: 1, platform: 'Amazon', orderDate: '2026-01-02', cost: 50, shippingCost: 0, salePrice: 60, buyerId: 1, cardId: 1, cashbackAmount: 0, portalCashback: null, amexOfferDollars: null, bgPaidAmount: null, bfmrStatus: null, lost: false, cancelled: false, ignoredByRule: false, giftCards: [], returns: [] };
+  const now = new Date('2026-02-01T00:00:00Z');
+  const gift = { ...base, platform: 'CardCenter', giftCards: [{ value: 50, ccSubmittedAt: null, ccPaymentStatus: null, ccPaymentDueAt: null }] };
+  assert.deepEqual(orderState({ ...gift, paidBy: 'Helper' }, now), { sold: true, paid: false, finalPay: false, lost: false });
+  assert.equal(orderState({ ...gift, paidBy: 'Helper', bgPaidAmount: 60 }, now).paid, true);
+  assert.equal(orderState({ ...gift, paidBy: null }, now).sold, false);
+  const so = { id: 1, cancelled: false, salePrice: 60, bgPaidAmount: null, bgExpectedPayout: 55, bfmrStatus: 'pending', platform: 'Amazon' };
+  assert.equal(svc.saleMarkRefusal({ ...so, paidBy: 'Helper' }, 0), null);
+  assert.equal(svc.saleMarkRefusal({ ...so, paidBy: 'Helper', platform: 'CardCenter' }, 2), null);
+  assert.match(svc.saleMarkRefusal({ ...so, paidBy: null }, 0)!, /group marks it paid/);
+  assert.match(svc.saleMarkRefusal({ ...so, bgExpectedPayout: null, bfmrStatus: null, platform: 'CardCenter' }, 2)!, /gift card/);
+});

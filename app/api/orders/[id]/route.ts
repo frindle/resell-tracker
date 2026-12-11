@@ -40,6 +40,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   }
 }
 
+/** The person who pays the user for the order: trimmed text, or null to clear. */
+const cleanPaidBy = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 80) : null);
+
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
   const userId = await getSessionUserId();
@@ -131,6 +134,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       insuranceCost: parseAmount(body.insuranceCost),
       salePrice: parseAmountNullable(body.salePrice),
       buyerId: body.buyerId ? parseInt(body.buyerId) : null,
+      paidBy: cleanPaidBy(body.paidBy),
       ...cardWrite.data,
       cashbackAmount: parseAmount(body.cashbackAmount),
       portalCashback: parseAmountNullable(body.portalCashback),
@@ -291,6 +295,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // Reassigning the group resolves a "Wrong group" flag; the next sync re-evaluates it.
     if (!('buyerMismatch' in data)) data.buyerMismatch = false;
   }
+  if ('paidBy' in data) data.paidBy = cleanPaidBy(data.paidBy);
   // Marking paid should always clear the overdue flag
   if (data.salePriceSynced === true) data.overdueAt = null;
   // Costco reward fields arrive as numbers or strings; store numbers (a bad subtotal is unknown, never a guess).

@@ -283,6 +283,7 @@ model Order {
   salePriceSynced   Boolean     @default(false)
   buyerId         Int?
   buyer           Buyer?      @relation(fields: [buyerId], references: [id], onDelete: SetNull)
+  paidBy          String?     // the person who pays the user for this order (Zelle / Apple Cash) instead of the buyer group; null = the group pays
   cardId          Int?
   card            CreditCard? @relation(fields: [cardId], references: [id], onDelete: SetNull)
   cashbackAmount  Float       @default(0)

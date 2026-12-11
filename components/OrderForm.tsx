@@ -50,6 +50,7 @@ type OrderFormProps = {
     salePrice: number | null;
     salePriceSynced: boolean;
     buyerId: number | null;
+    paidBy?: string | null;
     cardId: number | null;
     cashbackAmount: number;
     portalCashback: number | null;
@@ -138,6 +139,7 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
     insuranceCost: initialData?.insuranceCost?.toString() ?? '0',
     salePrice: initialData?.salePrice?.toString() ?? '',
     buyerId: initialData?.buyerId?.toString() ?? '',
+    paidBy: initialData?.paidBy ?? '',
     cardId: initialData?.cardId?.toString() ?? '',
     cashbackAmount: initialData?.cashbackAmount?.toString() ?? '0',
     portalCashback: initialData?.portalCashback?.toString() ?? '',
@@ -654,6 +656,12 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
             <button type="button" onClick={addBuyer} className="text-xs bg-gray-700 hover:bg-gray-600 px-2 rounded transition-colors">Add</button>
           </div>
         </div>
+        {initialData && (
+          <div>
+            <label className="label">Paid by (person)</label>
+            <input type="text" value={form.paidBy} onChange={e => set('paidBy', e.target.value)} className="input" placeholder="Someone who pays you by Zelle instead of the buyer" />
+          </div>
+        )}
       </div>
 
       {!initialData && (

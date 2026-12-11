@@ -37,7 +37,7 @@ export async function autoSubmitTrackingForOrders(
   if (orderIds.length === 0) return;
   try {
     const ordersWithBuyers = await prisma.order.findMany({
-      where: { id: { in: orderIds }, trackingSubmittedToBg: false, trackingNumbers: { not: null } },
+      where: { id: { in: orderIds }, paidBy: null, trackingSubmittedToBg: false, trackingNumbers: { not: null } },
       include: { buyer: true },
     });
     console.log(`[bg-submit/${label}] candidates after DB filter: ${ordersWithBuyers.length} of ${orderIds.length}`);

@@ -1258,12 +1258,13 @@ const refundLeft = async (userId: number, r: { id: number; refundAmount: number 
   return r.refundAmount == null ? null : cents(r.refundAmount) - (g._sum.amountCents ?? 0); // null: amount not entered yet
 };
 
-type SaleOrder = { id: number; cancelled: boolean; salePrice: number | null; bgPaidAmount: number | null; bgExpectedPayout: number | null; bfmrStatus: string | null; platform: string };
+type SaleOrder = { id: number; cancelled: boolean; salePrice: number | null; bgPaidAmount: number | null; bgExpectedPayout: number | null; bfmrStatus: string | null; platform: string; paidBy?: string | null };
 
 /** Why a credit cannot mark this unpaid sale paid, or null. A group's sync marks its own orders paid; a gift card order has its own rules. */
 export function saleMarkRefusal(o: SaleOrder, giftCards: number): string | null {
   if (o.cancelled) return 'that order is cancelled';
   if (o.salePrice == null || o.salePrice <= 0) return 'that order has no sale price; enter it on the order first';
+  if (o.paidBy) return null; // a person pays this one: their credit marks it paid
   if (o.bfmrStatus != null || o.bgExpectedPayout != null) return "that order's group marks it paid; link the deposit once it shows as paid";
   if (isGiftCardOrder({ platform: o.platform, giftCards: new Array(giftCards) })) return 'a gift card order is marked paid on the order';
   return null;
