@@ -785,26 +785,32 @@ const LINE_OTHER = '\uE001';
 const REPLY_OR_FORWARD_RE = /^\s*(?:re|fwd?|fw|aw|wg)\s*(?:\[\d{1,3}\])?\s*:/i;
 
 // A store's own stated-cancel subjects, matched against the whole subject (plainCancelText) so nothing can be added to them.
-// The order number allowed after "order": "#111-2223334-4445556", "no. 2000123456789".
-const ORDER_REF = String.raw`(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?`;
-const orderCancelledRe = (store: string): RegExp => new RegExp(String.raw`^your (?:${store} )?order${ORDER_REF}(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$`);
+// The order number allowed after "order" ("#111-2223334-4445556", "no. 2000123456789") is the (?: (?:number |no\.? )?#? ?...) part.
+// One literal per store (Semgrep refuses regexes built at run time). Shape: "your [<store> ]order[ <number>][ of|for <items>] has been|was|is cancel(l)ed[ successfully][, no action needed]."
+const AMAZON_ORDER_CANCELLED_RE = /^your (?:amazon(?:\.com)? )?order(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$/;
+const WALMART_ORDER_CANCELLED_RE = /^your (?:walmart(?:\.com)? )?order(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$/;
+const COSTCO_ORDER_CANCELLED_RE = /^your (?:costco(?:\.com)? )?order(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$/;
+const LENOVO_ORDER_CANCELLED_RE = /^your (?:lenovo )?order(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$/;
+const TARGET_ORDER_CANCELLED_RE = /^your (?:target(?:\.com)? )?order(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$/;
+const BESTBUY_ORDER_CANCELLED_RE = /^your (?:best buy )?order(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$/;
+const SAMS_ORDER_CANCELLED_RE = /^your (?:(?:sam's club|sams club|club pickup|sam's club pickup) )?order(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$/;
 const ITEMS_CANCELLED_RE = /^(?:\d{1,3} )?item(?:s|\(s\))? cancel+ed(?: successfully)?(?:: [^?]{1,200})?[.!]?$/;
 const ORDER_CANCELLED_RE = /^order cancel+ed[.!]?$/;
 const CANCELED_PREFIX_RE = /^cancel+ed: [^?]{1,290}$/;
 
 /** Per store: the sender's domain (or a subdomain of it) and the subjects that state a cancel. Unknown stores never apply one. */
 const CANCEL_TEMPLATES: readonly { domain: RegExp; subjects: readonly RegExp[] }[] = [
-  { domain: /(?:^|\.)amazon\.com$/, subjects: [orderCancelledRe(String.raw`amazon(?:\.com)?`), ITEMS_CANCELLED_RE, ORDER_CANCELLED_RE, CANCELED_PREFIX_RE] },
+  { domain: /(?:^|\.)amazon\.com$/, subjects: [AMAZON_ORDER_CANCELLED_RE, ITEMS_CANCELLED_RE, ORDER_CANCELLED_RE, CANCELED_PREFIX_RE] },
   {
     domain: /(?:^|\.)walmart\.com$/,
-    subjects: [orderCancelledRe('walmart(?:\\.com)?'), ITEMS_CANCELLED_RE, ORDER_CANCELLED_RE, CANCELED_PREFIX_RE,
+    subjects: [WALMART_ORDER_CANCELLED_RE, ITEMS_CANCELLED_RE, ORDER_CANCELLED_RE, CANCELED_PREFIX_RE,
       /^(?:an|one|some) items? in your order (?:was|were|has been|have been) cancel+ed[.!]?$/],
   },
-  { domain: /(?:^|\.)costco\.com$/, subjects: [orderCancelledRe(String.raw`costco(?:\.com)?`)] },
-  { domain: /(?:^|\.)lenovo\.com$/, subjects: [orderCancelledRe('lenovo')] },
-  { domain: /(?:^|\.)target\.com$/, subjects: [orderCancelledRe(String.raw`target(?:\.com)?`)] },
-  { domain: /(?:^|\.)bestbuy\.com$/, subjects: [orderCancelledRe('best buy')] },
-  { domain: /(?:^|\.)samsclub\.com$/, subjects: [orderCancelledRe("(?:sam's club|sams club|club pickup|sam's club pickup)")] },
+  { domain: /(?:^|\.)costco\.com$/, subjects: [COSTCO_ORDER_CANCELLED_RE] },
+  { domain: /(?:^|\.)lenovo\.com$/, subjects: [LENOVO_ORDER_CANCELLED_RE] },
+  { domain: /(?:^|\.)target\.com$/, subjects: [TARGET_ORDER_CANCELLED_RE] },
+  { domain: /(?:^|\.)bestbuy\.com$/, subjects: [BESTBUY_ORDER_CANCELLED_RE] },
+  { domain: /(?:^|\.)samsclub\.com$/, subjects: [SAMS_ORDER_CANCELLED_RE] },
 ];
 
 /**
