@@ -216,7 +216,7 @@ export async function runBgReceiptSync(force = false): Promise<{ updated: number
             (claimId) => getClaims(token, claimId));
           if (c.matched || c.suggested || c.unmatched) console.log(`[bg/claims] user ${user.id}: ${c.matched} matched, ${c.suggested} suggested, ${c.unmatched} unmatched`);
         } catch (e) {
-          console.warn(`[BG sync] user ${user.id}: claim matching failed:`, String(e).slice(0, 160));
+          console.warn('[BG sync] user %s: claim matching failed: %s', user.id, String(e).slice(0, 160));
         }
 
         // Now update orders based on accumulated paid amounts

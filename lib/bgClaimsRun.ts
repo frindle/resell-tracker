@@ -110,7 +110,7 @@ export async function syncBgClaims(
       });
       if (outcome) count[outcome]++;
     } catch (e) {
-      console.warn(`[bg/claims] user ${userId}: payment ${p.paymentId} not stored:`, String(e).slice(0, 160));
+      console.warn('[bg/claims] user %s: payment %s not stored: %s', userId, p.paymentId, String(e).slice(0, 160));
     }
   }
   return count;
