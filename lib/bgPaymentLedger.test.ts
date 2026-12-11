@@ -107,11 +107,11 @@ test('orderCentsOfReceipts: per-order cents carry the 5 cent reward and add up t
 });
 
 test('a voided payment before its PAID re-request: the PAID one takes the receipts and nothing is held; SENT is not open', () => {
-  const credits = [cr('A', 1000, '2027-01-01 10:00:00'), cr('B', 500, '2027-01-01 10:10:00')];
+  const credits = [cr('A', 1000, '2027-01-01T10:00:00'), cr('B', 500, '2027-01-01T10:10:00')];
   const pays = [
-    { payment_id: 'V', status: 'VOIDED', ...pay('V', 1500, '2027-01-01 11:00:00') },
-    { payment_id: 'P', status: 'PAID', ...pay('P', 1500, '2027-01-01 11:45:00') },
-    { payment_id: 'S', status: 'SENT', ...pay('S', 700, '2027-01-02 11:00:00') },
+    { payment_id: 'V', status: 'VOIDED', ...pay('V', 1500, '2027-01-01T11:00:00') },
+    { payment_id: 'P', status: 'PAID', ...pay('P', 1500, '2027-01-01T11:45:00') },
+    { payment_id: 'S', status: 'SENT', ...pay('S', 700, '2027-01-02T11:00:00') },
   ];
   const live = notVoided(pays);
   assert.deepEqual(live.map(p => p.id), ['P', 'S']);
