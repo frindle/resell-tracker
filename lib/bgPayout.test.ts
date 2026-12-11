@@ -36,6 +36,15 @@ test('a payment in the last 24 hours skips, whatever its type', () => {
   const older = { payment_id: 'p3', created_dt: '01-18-2026, 23:00:00', pay_to: 'Test Buyer' };
   assert.equal(skip({ payments: [older] }), 'request:123.45');
 });
+test('a recent CLAIM payment alone does not block a request; a recent payout still does', () => {
+  const claim = { payment_id: 'p7', type: 'CLAIM', status: 'PAID', created_dt: '01-20-2026, 08:00:00' };
+  assert.equal(skip({ payments: [old, claim] }), 'request:123.45');
+  assert.equal(skip({ payments: [old, { ...claim, type: 'claim' }] }), 'request:123.45');
+  const openClaim = { payment_id: 'p8', type: 'CLAIM', status: 'REQUESTED', created_dt: 'soon' };
+  assert.equal(skip({ payments: [old, openClaim] }), 'request:123.45');
+  const payout = { payment_id: 'p9', type: 'ACH', status: 'REQUESTED', created_dt: '01-20-2026, 08:00:00' };
+  assert.equal(skip({ payments: [old, claim, payout] }), 'already-today');
+});
 test('the recent check has timezone slack: 30 hours ago still skips', () => {
   const p = { payment_id: 'p4', created_dt: '01-19-2026, 06:00:00', pay_to: 'Test Buyer' };
   assert.equal(skip({ payments: [p] }), 'already-today');

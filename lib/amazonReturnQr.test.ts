@@ -4,7 +4,8 @@ import { parseAmazonReturnEmail, qrImageUrlFromHtml, isAmazonSender } from './am
 import { fetchQrImage, QR_MAX_BYTES, QR_TIMEOUT_MS } from './amazonQrFetch.ts';
 import type { Resolver } from './safeFetch.ts';
 import {
-  queueAmazonReturnLabelFetches, stuckFetchCutoff, fetchFailureBlocks, stuckFetchWhere, FETCH_RETURN_LABEL, type QueueDeps, type LabelOrder,
+  queueAmazonReturnLabelFetches, stuckFetchCutoff, stuckFetchWhere, FETCH_RETURN_LABEL, type QueueDeps, type LabelOrder,
+  blocksRequeue, FETCH_RETURN_LABEL_MAX_QUEUED,
 } from './amazonReturnLabelQueue.ts';
 import { amazonQrSourceKey, amazonLabelSourceKey } from './amazonReturnLabel.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
@@ -154,11 +155,10 @@ function harness(order: LabelOrder, opts: { qr?: boolean; saveStatus?: number; s
     ordersByNumber: async () => [order],
     hasAttachment: async (_id, key) => keys.has(key),
     hasCommand: async rma => rows.some(r => r.rmaId === rma && ['pending', 'running', 'done'].includes(r.status)),
-    failedFetchTimes: async rma => rows.filter(r => r.rmaId === rma && r.status === 'failed').map(r => r.updatedAt),
     createCommand: async p => { rows.push({ rmaId: JSON.parse(p).rmaId, status: 'pending', updatedAt: new Date() }); },
     reapStuck: async () => {
       let n = 0;
-      for (const r of rows) if (r.status === 'running' && r.updatedAt < stuckFetchCutoff(new Date())) { r.status = 'failed'; r.updatedAt = new Date(); n++; }
+      for (const r of rows) if (r.status === 'running' && r.updatedAt < stuckFetchCutoff(new Date())) { r.status = 'failed'; n++; }
       return n;
     },
     fetchQr: async () => { counts.fetchQr++; return opts.qr ? Buffer.from([1, 2, 3]) : null; },
@@ -210,12 +210,12 @@ test('failed QR download falls back to the extension command, only when the flag
   assert.equal((await queueAmazonReturnLabelFetches([email(GOOD)], badSave.deps)).queued, 1);
 });
 
-test('a 20-minute running row is reaped, and that fresh failure holds off a re-queue', async () => {
+test('a 20-minute running row is reaped and the rma can be re-queued', async () => {
   process.env.AMAZON_RETURN_LABEL_FETCH = '1';
   const h = harness(order(null, null));
   h.rows.push({ rmaId: 'QxTestAbcRRMA', status: 'running', updatedAt: new Date(Date.now() - 20 * 60 * 1000) });
   const r = await queueAmazonReturnLabelFetches([email(null)], h.deps);
-  assert.equal(r.queued, 0);
+  assert.equal(r.queued, 1);
   assert.equal(h.rows[0].status, 'failed');
 });
 
@@ -325,29 +325,6 @@ test('only an email from an Amazon sending domain yields a QR', () => {
   assert.equal(isAmazonSender(undefined), false);
 });
 
-const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000);
-
-test('fetchFailureBlocks: none, one old, one recent, two old', () => {
-  const now = new Date();
-  assert.equal(fetchFailureBlocks([], now), false);
-  assert.equal(fetchFailureBlocks([hoursAgo(7)], now), false);
-  assert.equal(fetchFailureBlocks([hoursAgo(5)], now), true);
-  assert.equal(fetchFailureBlocks([hoursAgo(30), hoursAgo(20)], now), true);
-});
-
-test('polling does not re-queue after failures, but a lone old failure may retry', async () => {
-  process.env.AMAZON_RETURN_LABEL_FETCH = '1';
-  const old = harness(order(null, null));
-  old.rows.push({ rmaId: 'QxTestAbcRRMA', status: 'failed', updatedAt: hoursAgo(7) });
-  assert.equal((await queueAmazonReturnLabelFetches([email(null)], old.deps)).queued, 1);
-  const two = harness(order(null, null));
-  two.rows.push({ rmaId: 'QxTestAbcRRMA', status: 'failed', updatedAt: hoursAgo(50) }, { rmaId: 'QxTestAbcRRMA', status: 'failed', updatedAt: hoursAgo(40) });
-  assert.equal((await queueAmazonReturnLabelFetches([email(null)], two.deps)).queued, 0);
-  const recent = harness(order(null, null));
-  recent.rows.push({ rmaId: 'QxTestAbcRRMA', status: 'failed', updatedAt: hoursAgo(1) });
-  assert.equal((await queueAmazonReturnLabelFetches([email(null)], recent.deps)).queued, 0);
-});
-
 test('QR bucket is pinned to the na/eu buckets: look-alike bucket names are rejected', () => {
   const at = (src: string) => qrImageUrlFromHtml(`<img src="${src}" alt="QR code">`);
   assert.equal(at('https://trans-qrcode-images-evil-attacker.s3.amazonaws.com/q.png'), null);
@@ -381,4 +358,25 @@ test('QR bucket region is pinned: GovCloud and unknown regions are rejected; bar
   assert.equal(at('https://trans-qrcode-images-na.s3.amazonaws.com/q.png'), 'https://trans-qrcode-images-na.s3.amazonaws.com/q.png');
   assert.equal(at('https://trans-qrcode-images-na.s3.us-east-1.amazonaws.com/q.png'), 'https://trans-qrcode-images-na.s3.us-east-1.amazonaws.com/q.png');
   assert.equal(at('https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/q.png'), 'https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/q.png');
+
+test('requeue: a fetch that failed on the page blocks the email import (allowing it looped every poll)', () => {
+  const pageFail = { status: 'failed', result: JSON.stringify({ error: 'label-image-not-found at qr' }) };
+  assert.equal(blocksRequeue([pageFail]), true);
+  assert.equal(blocksRequeue([{ status: 'failed', result: null }]), true, 'a failure with no result also blocks');
+  assert.equal(blocksRequeue([{ status: 'failed', result: 'not json' }]), true);
+});
+
+test('requeue: only a reaped timeout may be queued again, up to the cap', () => {
+  const reaped = { status: 'failed', result: JSON.stringify({ error: 'timed out' }) };
+  assert.equal(blocksRequeue([]), false, 'nothing queued yet');
+  assert.equal(blocksRequeue([reaped]), false, 'the browser died mid-run: queue again');
+  assert.equal(blocksRequeue(Array.from({ length: FETCH_RETURN_LABEL_MAX_QUEUED - 1 }, () => reaped)), false);
+  assert.equal(blocksRequeue(Array.from({ length: FETCH_RETURN_LABEL_MAX_QUEUED }, () => reaped)), true, 'cap reached');
+  assert.equal(FETCH_RETURN_LABEL_MAX_QUEUED, 3);
+});
+
+test('requeue: a waiting, running, done or cancelled command blocks', () => {
+  for (const status of ['pending', 'running', 'done', 'cancelled']) assert.equal(blocksRequeue([{ status, result: null }]), true, status);
+  const reaped = { status: 'failed', result: JSON.stringify({ error: 'timed out' }) };
+  assert.equal(blocksRequeue([reaped, { status: 'done', result: null }]), true, 'any blocking row wins');
 });

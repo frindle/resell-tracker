@@ -15,20 +15,31 @@ export type QueueDeps = {
   ordersByNumber: (orderNumber: string) => Promise<LabelOrder[]>;
   hasAttachment: (orderId: number, sourceKey: string) => Promise<boolean>;
   hasCommand: (rmaId: string) => Promise<boolean>;
-  /** When each failed FETCH_RETURN_LABEL for this rmaId last changed (its updatedAt). */
-  failedFetchTimes: (rmaId: string) => Promise<Date[]>;
   createCommand: (payload: string) => Promise<void>;
   reapStuck: () => Promise<number>;
   fetchQr: (url: string) => Promise<Buffer | null>;
   saveQr: (userId: number, body: unknown) => Promise<{ status: number; json: Record<string, unknown> }>;
 };
 
-export const FETCH_MAX_FAILURES = 2;
-export const FETCH_FAILURE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+/** The most label fetches the email import queues for one return; past it only the popup's Retry runs it again. */
+export const FETCH_RETURN_LABEL_MAX_QUEUED = 3;
 
-/** True when the poll must not queue another fetch for a return: 2 or more failed already, or one failed in the last 6 hours. The manual Retry is not subject to this. */
-export const fetchFailureBlocks = (failedAt: readonly Date[], now: Date): boolean =>
-  failedAt.length >= FETCH_MAX_FAILURES || failedAt.some(t => now.getTime() - t.getTime() < FETCH_FAILURE_COOLDOWN_MS);
+/** An earlier FETCH_RETURN_LABEL for the same return: its status and stored result (JSON text, or null). */
+export type PriorFetch = { status: string; result: string | null };
+
+const reapedTimeout = (result: string | null): boolean => {
+  try { return (JSON.parse(result ?? '') as { error?: unknown }).error === 'timed out'; } catch { return false; }
+};
+
+/**
+ * Whether earlier commands for a return stop the email import queueing another. Any command still waiting, running or done
+ * blocks, and so does one that failed on the page: the import runs every few minutes, so re-queueing a page failure retried
+ * it forever. Only a run the reaper failed ('timed out': the browser died mid-run) may be queued again, up to the cap.
+ */
+export function blocksRequeue(prior: readonly PriorFetch[]): boolean {
+  if (prior.length >= FETCH_RETURN_LABEL_MAX_QUEUED) return true;
+  return prior.some(p => p.status !== 'failed' || !reapedTimeout(p.result));
+}
 
 /** The cutoff before which a 'running' fetch counts as stuck. */
 export const stuckFetchCutoff = (now: Date): Date => new Date(now.getTime() - FETCH_RETURN_LABEL_MAX_RUNNING_MS);
@@ -41,7 +52,7 @@ export const stuckFetchWhere = (now: Date) => ({
 // Per Amazon return email: when the email carries the QR image, download and save it (no flag needed); otherwise,
 // or when that fails, queue one extension command to fetch the label from the logged-in return page (that part
 // is off unless AMAZON_RETURN_LABEL_FETCH=1). Blocked non-Darkbloom orders are skipped on both paths.
-// Safe on every poll: a return already queued or saved is skipped. One email failing never stops the rest. Logs counts only.
+// Safe on every poll: a return already queued, saved or failed on the page is skipped (blocksRequeue). One email failing never stops the rest. Logs counts only.
 export async function queueAmazonReturnLabelFetches(
   emails: readonly ParsedEmailOrder[], deps: QueueDeps,
 ): Promise<{ seen: number; queued: number; saved: number }> {
@@ -76,7 +87,6 @@ export async function queueAmazonReturnLabelFetches(
       }
       if (!scrapeOn) continue;
       if (await deps.hasCommand(r.rmaId)) continue;
-      if (fetchFailureBlocks(await deps.failedFetchTimes(r.rmaId), new Date())) continue;
       await deps.createCommand(JSON.stringify({
         orderId: order.id, orderNumber: r.orderNumber, store: 'amazon', contractId: r.contractId, rmaId: r.rmaId, labelUrl: r.labelUrl,
       }));
