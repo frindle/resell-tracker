@@ -5,7 +5,7 @@ import { withKeyedLock } from '@/lib/keyedLock';
 import {
   parseState, addVisits, pickAuto, pickClick, completeStage, needsListRead, markListRead, pauseAuto, resumeAuto,
   markRead, settleAutoRun, chargeExtraLoads, plannedLoads, LIST_READ_IDLE_CLICK_MS,
-  planAmazonVisit, type VisitState, type Visit, type Stage,
+  planAmazonVisit, pickPayments, paymentsPlanPayload, PAYMENTS_PAYLOAD_MARK, type VisitState, type Visit, type Stage,
 } from '@/lib/amazonVisitPlan';
 
 // Database side of lib/amazonVisitPlan.ts. The pending list and the limits'
@@ -93,8 +93,8 @@ async function refresh(uid: number, state: VisitState): Promise<VisitState> {
 async function visitCommandInFlight(now: Date): Promise<boolean> {
   const n = await prisma.extensionCommand.count({
     where: {
-      type: { in: [VISIT_AMAZON, 'SYNC_AMAZON_PAGES', 'TRACK_AMAZON'] },
-      OR: [{ status: 'pending' }, { status: 'running', updatedAt: { gte: new Date(now.getTime() - RUNNING_STALE_MS) } }],
+      OR: [{ type: { in: [VISIT_AMAZON, 'SYNC_AMAZON_PAGES', 'TRACK_AMAZON'] } }, { type: 'RUN_PLAN', payload: { contains: PAYMENTS_PAYLOAD_MARK } }],
+      AND: { OR: [{ status: 'pending' }, { status: 'running', updatedAt: { gte: new Date(now.getTime() - RUNNING_STALE_MS) } }] },
     },
   });
   return n > 0;
@@ -110,17 +110,24 @@ export async function materializeAutoVisits(now = new Date()): Promise<number> {
   const uid = trackingUserId();
   return locked(uid, async () => {
     const state = await load(uid);
-    if (state.pausedAt || !state.entries.some(e => e.stages.length)) return 0;
+    if (state.pausedAt) return 0;
     if (await visitCommandInFlight(now)) return 0;
     const refreshed = await refresh(uid, state);
-    const { visits, state: next } = pickAuto(refreshed, now);
+    const { visits, state: picked } = pickAuto(refreshed, now);
+    // With no order run to send, the daily Your Payments plan run goes (same budget, same one-at-a-time rule).
+    const pay = visits.length ? { due: false, state: picked } : pickPayments(picked, now);
+    const next = pay.state;
     // The command first: if it cannot be created, the orders keep their try.
     if (visits.length) {
       await prisma.extensionCommand.create({ data: { type: VISIT_AMAZON, targetBrowser: AMAZON_EXTENSION_TARGET, payload: JSON.stringify({ userId: uid, visits }) } });
     }
+    if (pay.due) {
+      await prisma.extensionCommand.create({ data: { type: 'RUN_PLAN', targetBrowser: AMAZON_EXTENSION_TARGET, payload: paymentsPlanPayload() } });
+      console.log(`[amazon-visits] queued Your Payments plan run user=${uid}`);
+    }
     if (refreshed !== state || next !== refreshed) await save(uid, next);
     if (visits.length) console.log(`[amazon-visits] queued run of ${visits.length} order(s) user=${uid}`);
-    return visits.length;
+    return visits.length + (pay.due ? 1 : 0);
   });
 }
 
