@@ -48,7 +48,7 @@ export async function sweepRecentOrders(userId: number, nowMs = Date.now()): Pro
   const since = new Date(nowMs - SWEEP_DAYS * 86400000);
   const orders = await prisma.order.findMany({
     where: {
-      userId, cancelled: false, locked: false, orderDate: { gte: since },
+      userId, cancelled: false, locked: false, paidBy: null, orderDate: { gte: since },
       bfmrLinks: { none: {} }, commitmentLinks: { none: LIVE_COMMITMENT }, bigSkyLinks: { none: {} },
     },
     select: { id: true },

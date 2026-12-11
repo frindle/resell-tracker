@@ -4,7 +4,7 @@ import { scheduleBooksReconcile } from '@/lib/books/service';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { requireOrderUnlocked } from '@/lib/orderLock';
-import { resolveOrderPatchDecision, loadAndMergeUserEditedFields, parseUserEditedFields } from '@/lib/orderFieldSync';
+import { resolveOrderPatchDecision, paidByPatchError, loadAndMergeUserEditedFields, parseUserEditedFields } from '@/lib/orderFieldSync';
 import { planTitleSave } from '@/lib/orderTitleEdit';
 import { cleanSubtotal } from '@/lib/costcoReward';
 import { syncMemberReward } from '@/lib/memberRewardSync';
@@ -39,6 +39,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     return Response.json({ error: String(e) }, { status: 500 });
   }
 }
+
+/** The person who pays the user for the order: trimmed text, or null to clear. */
+const cleanPaidBy = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 80) : null);
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -131,6 +134,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       insuranceCost: parseAmount(body.insuranceCost),
       salePrice: parseAmountNullable(body.salePrice),
       buyerId: body.buyerId ? parseInt(body.buyerId) : null,
+      paidBy: cleanPaidBy(body.paidBy),
       ...cardWrite.data,
       cashbackAmount: parseAmount(body.cashbackAmount),
       portalCashback: parseAmountNullable(body.portalCashback),
@@ -268,6 +272,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return Response.json({ error: 'No patchable fields provided' }, { status: 400 });
   }
 
+  if ('bgPaidAmount' in body || 'bgPaidAt' in body) {
+    const stored = await prisma.order.findFirst({ where: { id: parseInt(id), userId: userId ?? null }, select: { paidBy: true } });
+    const err = paidByPatchError(body, stored?.paidBy ?? null);
+    if (err) return Response.json({ error: err }, { status: 400 });
+  }
+
   // Only allow specific fields to be patched
   const data: Record<string, unknown> = {};
   for (const key of patchKeys) {
@@ -291,6 +301,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // Reassigning the group resolves a "Wrong group" flag; the next sync re-evaluates it.
     if (!('buyerMismatch' in data)) data.buyerMismatch = false;
   }
+  if ('paidBy' in data) data.paidBy = cleanPaidBy(data.paidBy);
+  if ('bgPaidAmount' in data) data.bgPaidAmount = parseAmountNullable(data.bgPaidAmount);
+  if ('bgPaidAt' in data) data.bgPaidAt = data.bgPaidAt ? new Date(data.bgPaidAt as string) : null;
   // Marking paid should always clear the overdue flag
   if (data.salePriceSynced === true) data.overdueAt = null;
   // Costco reward fields arrive as numbers or strings; store numbers (a bad subtotal is unknown, never a guess).

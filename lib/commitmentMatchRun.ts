@@ -40,7 +40,7 @@ export async function matchOrdersToCommitments(
     loadOrders: async ids => {
       const rows = await prisma.order.findMany({
         where: {
-          id: { in: [...ids] }, userId, cancelled: false, locked: false,
+          id: { in: [...ids] }, userId, cancelled: false, locked: false, paidBy: null,
           bfmrLinks: { none: {} }, commitmentLinks: { none: LIVE_COMMITMENT }, bigSkyLinks: { none: {} },
         },
         select: {

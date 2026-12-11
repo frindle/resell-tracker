@@ -11,7 +11,7 @@ export type OwedResponse = OwedByGroup & { deliveryUnread: boolean };
 export async function loadOwedByGroup(userId: number | null, now: Date = new Date()): Promise<OwedResponse> {
   const rows = await prisma.order.findMany({
     // Paid (synced), lost and cancelled orders can never be owed, so they are not even read.
-    where: { ...(userId ? { userId } : { userId: null }), ignoredByRule: false, cancelled: false, lost: false, salePriceSynced: false },
+    where: { ...(userId ? { userId } : { userId: null }), ignoredByRule: false, cancelled: false, lost: false, salePriceSynced: false, paidBy: null },
     select: {
       id: true, lost: true, cancelled: true, salePriceSynced: true, salePrice: true, bgPaidAmount: true, bgClaimPaidAmount: true, bgExpectedPayout: true,
       bgCredited: true, bgShortPaid: true, bfmrStatus: true, bfmrReceived: true, bgPaidAt: true, overdueAt: true, trackingNumbers: true, orderDate: true,

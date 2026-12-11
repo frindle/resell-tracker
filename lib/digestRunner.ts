@@ -71,7 +71,7 @@ export async function actionGroupsFor(now: Date, ownerId: number | null): Promis
   // Per order, across all its deposits, and only once 2 business days have passed since the group paid.
   const shortfalls = await loadOpenOrderShortfalls(undefined, now);
   const rows = await prisma.order.findMany({
-    where: mineAnd(ownerId, { cancelled: false, ignoredByRule: false, blockedAddressPattern: null, OR: [{ orderDate: { gte: since } }, { id: { in: [...shortfalls.keys()] } }] }),
+    where: mineAnd(ownerId, { cancelled: false, ignoredByRule: false, paidBy: null, blockedAddressPattern: null, OR: [{ orderDate: { gte: since } }, { id: { in: [...shortfalls.keys()] } }] }),
     select: {
       id: true, userId: true, orderNumber: true, platform: true, buyerId: true, orderDate: true, cost: true, salePrice: true, salePriceSynced: true,
       bgExpectedPayout: true, bgPaidAmount: true, bgClaimPaidAmount: true, bgPaidAt: true, bgCredited: true, bfmrStatus: true, buyerMismatch: true, overdueAt: true,
