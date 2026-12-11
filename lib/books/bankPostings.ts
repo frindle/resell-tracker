@@ -157,7 +157,7 @@ export function desiredBankEntries(input: {
     // the owner): Dr Owner contributions / Due to owner, Cr the account.
     if (ref != null && row.amountCents < 0) {
       for (const l of links) {
-        if (l.kind !== 'darkbloom_topup' && l.kind !== 'darkbloom_cost') continue;
+        if (l.kind !== 'darkbloom_topup' && l.kind !== 'darkbloom_cost' && l.kind !== 'utility') continue;
         out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `${MOVE_MEMO[l.kind]}, ${row.description}`, source: 'bank', lines: [ln(MOVE_ACCOUNT[l.kind], l.amountCents), ln(ref, -l.amountCents)] });
       }
     }

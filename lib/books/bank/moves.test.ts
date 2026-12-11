@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MOVE_ACTIONS, MOVE_ACCOUNT, MOVE_MEMO, isMove, moveRefusal } from './moves.ts';
 
-test('isMove accepts only the four move actions', () => {
+test('isMove accepts only the move actions', () => {
   for (const a of MOVE_ACTIONS) assert.equal(isMove(a), true);
   for (const a of ['accept', 'cost', 'personal', '', 'Darkbloom']) assert.equal(isMove(a), false);
 });
@@ -30,7 +30,7 @@ test('an account not in the books is refused with 409, after the sign check', ()
 });
 
 test('each action posts against its own fixed ledger account with a memo', () => {
-  assert.deepEqual(MOVE_ACCOUNT, { darkbloom: 'darkbloom_balance', darkbloom_topup: 'owner_contributions', darkbloom_cost: 'due_to_owner', interest: 'interest_income' });
+  assert.deepEqual(MOVE_ACCOUNT, { darkbloom: 'darkbloom_balance', darkbloom_topup: 'owner_contributions', darkbloom_cost: 'due_to_owner', interest: 'interest_income', utility: 'utilities_payable' });
   for (const a of MOVE_ACTIONS) assert.ok(MOVE_MEMO[a].length > 0);
   assert.equal(new Set(Object.values(MOVE_ACCOUNT)).size, MOVE_ACTIONS.length);
 });

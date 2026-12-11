@@ -18,6 +18,7 @@ import { bridgeOrigin, carryFirstSeen, feedErrorHelp } from './feedErrorHelp.ts'
 import { COST_CATEGORIES } from '../chart.ts';
 import { commissionLinkRefusal, COMMISSION_KIND } from '../commission.ts';
 import { interestAutoPicks, interestAccountIds, interestBusiness, INTEREST_TEXT } from './interest.ts';
+import { utilityAutoPicks, UTILITY_PAYEE_KEY } from './utility.ts';
 import { MOVE_ACTIONS, isMove, moveRefusal, type MoveAction } from './moves.ts';
 import { darkbloomAutoPick, personalOrderAutoPick } from '../../darkbloomPurchase.ts';
 import { buildBankEntry, cleanCostInput, formRefusal, type CostInput } from './darkbloomCost.ts';
@@ -739,6 +740,15 @@ async function runMatchingInner(userId: number) {
       try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'interest', refId: 0, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:interest'); ruled.add(id); } catch { /* stays open */ }
     }
   } catch (e) { console.error('[books] interest auto-link failed:', e instanceof Error ? e.message : 'error'); }
+  // A debit naming the utility payee (setting accounting.utilityPayee; unset = off) links as a utility payment (matchedBy auto:utility; Undo sticks via noRule).
+  try {
+    const payee = (await getSetting(userId, UTILITY_PAYEE_KEY))?.value;
+    for (const id of utilityAutoPicks(txns, { payee, mappedIds, skip: new Set<number>([...noRule, ...ruled, ...cardSideIds, ...sug.keys()]) })) {
+      const t = hitTxn.get(id);
+      if (!t) continue;
+      try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'utility', refId: 0, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:utility'); ruled.add(id); } catch { /* stays open */ }
+    }
+  } catch (e) { console.error('[books] utility auto-link failed:', e instanceof Error ? e.message : 'error'); }
   const ops = [];
   // Pending rows and posted copies left out above: no suggestion of their own.
   for (const t of allTxnRows) if ((t.pending || copies.has(t.id)) && (t.matchStatus !== 'unmatched' || t.suggestion != null)) ops.push(prisma.bankTransaction.update({ where: { id: t.id }, data: { matchStatus: 'unmatched', suggestion: null } }));
