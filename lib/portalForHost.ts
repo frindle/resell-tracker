@@ -1,13 +1,13 @@
 // Best current portal rate for a retailer hostname (GET /api/portal-rates/for-host).
 // Pure, unit tested. Reuses lib/portalPicker.ts, so the pick matches the /go page.
-import { goHref, latestRatesAt, merchantForHost, portalOptions, type PortalRateRow } from './portalPicker.ts';
+import { goHref, merchantForHost, portalOptions, type PortalRateRow } from './portalPicker.ts';
 
 export type ForHost = {
   merchant: string;
   best: { portal: string; rate: string; clickUrl: string | null };
   /** Relative /go link; open it on the tracker's own origin. */
   goUrl: string;
-  /** Newest ratesAt among the merchant's rate rows (ISO); a link edit does not move it. */
+  /** ratesAt of the best row itself (ISO); a link edit does not move it. */
   asOf: string | null;
 };
 
@@ -28,11 +28,10 @@ export function bestForHost(
   const options = portalOptions(rates, { merchant, ignored });
   const best = options.find(o => !o.excluded);
   if (!best) return null;
-  const at = latestRatesAt(rates, best.merchant);
   return {
     merchant: best.merchant,
     best: { portal: best.portal, rate: best.rate, clickUrl: best.clickUrl },
     goUrl: goHref({ url: `https://${host}/`, src: 'ext', merchant: best.merchant }),
-    asOf: at === null ? null : new Date(at).toISOString(),
+    asOf: best.ratesAt === null ? null : new Date(best.ratesAt).toISOString(),
   };
 }

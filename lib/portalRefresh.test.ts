@@ -42,3 +42,15 @@ test('age in whole days, stale past 7, labels', () => {
   assert.equal(ageLabel(1), '1 day ago');
   assert.equal(ageLabel(110), '110 days ago');
 });
+
+test('a running row past the in-flight window counts as failed: retry after a day, not a week', () => {
+  const dead = { status: 'running', createdAt: NOW - 2 * DAY, updatedAt: NOW - 2 * 3_600_000 };
+  assert.equal(inFlightPortalRefresh(NOW, [dead]), false);
+  assert.equal(shouldQueuePortalRefresh(NOW, ['W'], dead, false), true);
+  const day = { status: 'running', createdAt: NOW - DAY, updatedAt: NOW - DAY };
+  assert.equal(shouldQueuePortalRefresh(NOW, ['W'], day, false), true);
+  const fresh = { status: 'running', createdAt: NOW - 2 * DAY, updatedAt: NOW - 60_000 };
+  assert.equal(shouldQueuePortalRefresh(NOW, ['W'], fresh, false), false, 'a live running row still waits');
+  const recent = { status: 'running', createdAt: NOW - 3_600_000, updatedAt: NOW - 3_600_000 };
+  assert.equal(shouldQueuePortalRefresh(NOW, ['W'], recent, false), false, 'dead but under a day old: not yet');
+});
