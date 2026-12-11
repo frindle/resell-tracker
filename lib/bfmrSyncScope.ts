@@ -49,3 +49,11 @@ export function resolveBfmrSyncPlan(scope: BfmrSyncScope): { filters: BfmrTracke
   }
   return { filters: [NARROW_SCOPE_FILTER], runWebBackfill: false, runStaleLinkScan: false, runAutoLink: true };
 }
+
+/**
+ * Only a pull that returns every open line may judge a local row "missing". The narrow
+ * 'pending' pull (action_needed only) leaves most rows out, so it must never mark one.
+ */
+export function isFullPullScope(scope: BfmrSyncScope): boolean {
+  return scope === 'open' || scope === 'all';
+}

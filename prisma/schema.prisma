@@ -879,6 +879,8 @@ model GiftCard {
   photoLinks      GiftCardPhoto[]
   ccImagesFails   Int       @default(0) // failed photo sends; the hourly backfill stops retrying a card at 3 (manual send ignores it)
   ccPurchasePrice Float?    // what CardCenter actually paid for this card (set at submission time)
+  ccRate          Float?    // CC rate (fraction of face) in effect when the card was sold; see ccRateSource
+  ccRateSource    String?   // 'reservation' (read off the reservation) | 'history' (rate history at ccSubmittedAt) | 'current' (today's rate stood in; the backfill may replace it) | 'manual' (typed by hand, never overwritten); NULL with a rate = unknown, never overwritten
   ccPaymentStatus String?   // 'Waiting' | 'Sent' | 'Completed' — payment lifecycle state from CC
   ccPaymentName   String?   // e.g. 'P1056-20260709' — the reference we're tracking
   ccPaymentDueAt  DateTime? // payment's receivedOn (scheduled/actual date). CC is manual about

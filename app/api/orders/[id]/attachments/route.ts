@@ -8,6 +8,9 @@ import { randomUUID } from 'crypto';
 import { sniffUpload, uploadProblem } from '@/lib/uploadSniff';
 import { sha256Hex } from '@/lib/unassignedPhotos';
 import { enqueuePhotoOcr, photoOcrEnabled } from '@/lib/photoOcrRun';
+import { orderCardDefaults } from '@/lib/giftCardDefaults';
+import { normalizeCode } from '@/lib/giftCardOcrVerify';
+import { storedSuggestion } from '@/lib/photoReadState';
 
 const FILES_DIR = '/data/files';
 
@@ -58,9 +61,18 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
   const order = await prisma.order.findFirst({
     where: { id: orderId, ...(userId ? { userId } : { userId: null }) },
-    select: { id: true },
+    select: { id: true, itemDescription: true },
   });
   if (!order) return new Response('Not found', { status: 404 });
+
+  const cards = await prisma.giftCard.findMany({ where: { orderId }, select: { merchant: true, value: true, cardNumber: true, pin: true } });
+  const otherBrands = userId
+    ? await prisma.giftCard.findMany({ where: { orderId: { not: orderId }, order: { userId } }, select: { merchant: true }, distinct: ['merchant'] })
+    : [];
+  const knownBrands = otherBrands.map(c => c.merchant).filter((m): m is string => !!m);
+  const defaults = orderCardDefaults(order.itemDescription, cards, knownBrands);
+  const entered = new Set(cards.flatMap(c => [normalizeCode(c.cardNumber), normalizeCode(c.pin)]).filter(Boolean));
+  const parse = (j: string | null): string[] => { try { const v = JSON.parse(j ?? '[]'); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
 
   const attachments = await prisma.orderAttachment.findMany({
     where: { orderId },
@@ -68,10 +80,20 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     include: {
       cardLinks: { select: { giftCardId: true } },
       ccSends: { select: { reservationId: true, filename: true, cards: true, sentAt: true } },
-      photoOcr: { select: { status: true } },
+      photoOcr: { select: { status: true, kind: true, strength: true, error: true, texts: true, candidates: true } },
     },
   });
-  return Response.json(attachments.map(({ photoOcr, ...a }) => ({ ...a, ocrStatus: photoOcr?.status ?? null })));
+  // Everything here comes from the stored read; no OCR runs on a poll.
+  return Response.json(attachments.map(({ photoOcr, ...a }) => ({
+    ...a,
+    ocrStatus: photoOcr?.status ?? null,
+    ocrKind: photoOcr?.kind ?? null,
+    ocrStrength: photoOcr?.strength ?? null,
+    ocrError: photoOcr?.status === 'error' ? photoOcr.error : null,
+    fillSuggestion: photoOcr?.status === 'done'
+      ? storedSuggestion(a.id, { texts: parse(photoOcr.texts), candidates: parse(photoOcr.candidates) }, entered, defaults, knownBrands)
+      : null,
+  })));
 }
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
