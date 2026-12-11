@@ -84,6 +84,7 @@ jobs:
 
       # Same file list and flags as `npm test`, with Node's lcov coverage reporter added.
       - name: Unit tests with coverage
+        shell: bash
         run: |
           script=$(node -p "require('./package.json').scripts.test")
           flags="--experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test-reporter=dot --test-reporter-destination=stdout --test "
