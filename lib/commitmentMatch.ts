@@ -77,7 +77,7 @@ export type Allocation = { candidate: Candidate; quantity: number };
  * Why nothing fit: no open row at all; the order's buyer is not a group; the buyer's group has no open
  * row; none existed on the order's day; or the names differ.
  */
-export type NoneDetail = 'no-open-rows' | 'buyer-not-a-group' | 'group-has-none' | 'date' | 'name';
+export type NoneDetail = 'no-open-rows' | 'buyer-not-a-group' | 'group-has-none' | 'date' | `name: ${string}`;
 
 export type MatchOutcome =
   /** candidate and quantity are the first allocation; allocations lists every row (an order can cover several). */
@@ -338,6 +338,8 @@ export function itemMisfit(orderItem: string | null | undefined, candidateName: 
   const b = fitTerms(candidateName);
   // Pro and Max AirPods always cancel noise; only a plain model's name sets it apart.
   if ([...a.variants, ...b.variants].some(v => v === 'pro' || v === 'max')) { a.strict.delete('anc'); b.strict.delete('anc'); }
+  // Amazon titles often leave out "Slim"; a commitment that says it, with the same stated capacity, is the same console.
+  if (b.strict.has('slim') && !a.strict.has('slim') && [...a.capacity].some(x => b.capacity.has(x))) b.strict.delete('slim');
   if (!same(a.strict, b.strict)) return 'strict';
   if (!same(a.variants, b.variants)) return 'variant';
   for (const k of ['capacity', 'size', 'band', 'disc'] as const) if (!subsetEither(a[k], b[k])) return k;
@@ -470,7 +472,8 @@ export function matchOrder(order: MatchOrder, candidates: readonly Candidate[]):
   });
   const matchedBy: 'identifier' | 'name' = byId.length ? 'identifier' : 'name';
   const named = byId.length ? byId : dated.filter(c => itemFits(order.itemDescription, c.name));
-  if (named.length === 0) return { kind: 'none', detail: 'name' };
+  // Reason strings and ids only, so the next miss explains itself in the log.
+  if (named.length === 0) return { kind: 'none', detail: `name: ${dated.map(c => `${c.group}#${c.id}=${itemMisfit(order.itemDescription, c.name)}`).join(', ')}` };
 
   // Units per candidate. With a unit price the order total must be a whole
   // number of units (and agree with any real quantity or "(xN)" in the name);
