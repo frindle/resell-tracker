@@ -2,7 +2,7 @@
 // It finds the files itself so that adding a test never touches package.json: a single long list there
 // made every pair of open PRs that added a test conflict on the same line.
 //
-// A unit test is any *.test.ts or *.test.js outside node_modules and dot-folders, except:
+// A unit test is any *.test.ts, *.test.js or *.test.mjs outside node_modules and dot-folders, except:
 //   - *.db.test.ts: they need a database, and CI runs each against one in its own step (test:*-db scripts);
 //   - SEPARATE below: tests CI already runs in a step of their own.
 //
@@ -19,7 +19,7 @@ const SEPARATE = new Set(["lib/groupChecks.test.ts"]); // npm run test:group-che
 const SKIP_DIRS = new Set(["node_modules", "coverage", "dist", "build"]);
 
 export function isUnitTest(rel) {
-  return /\.test\.(ts|js)$/.test(rel) && !/\.db\.test\.ts$/.test(rel) && !SEPARATE.has(rel);
+  return /\.test\.(ts|js|mjs)$/.test(rel) && !/\.db\.test\.ts$/.test(rel) && !SEPARATE.has(rel);
 }
 
 export function findUnitTests(root = ROOT) {
