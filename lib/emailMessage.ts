@@ -6,6 +6,7 @@ import type { PayPalReceipt } from './paypalReceipt.ts';
 import { classifyNonOrder, parseBgExpiry, type NoiseClass, type BgExpiry } from './emailNoise.ts';
 import { parseBgPriceChange, type BgPriceChange } from './bgPriceChange.ts';
 import { parseWalmartReturnLabel, type WalmartReturnLabel } from './walmartReturnLabel.ts';
+import { trustedForwardFromParsed, directDmarcPassFromParsed } from './forwardedSender.ts';
 import { parseAmazonReturnEmail, type AmazonReturn } from './amazonReturnEmail.ts';
 import { parseAmazonReturnEvent, type AmazonReturnEvent } from './amazonReturnEvent.ts';
 import { pickLabelPdfs, labelPdfMeta, type LabelPdfMeta } from './walmartLabelPdf.ts';
@@ -215,7 +216,8 @@ export async function parseRawOrderEmail(
   const labelPdfs = labelParse ? labelPdfMeta(pickLabelPdfs(parsed.attachments)) : [];
   const returnLabel = labelParse && { ...labelParse, ...(labelPdfs.length ? { labelPdfs } : {}) };
   // The text part keeps the plain link; the HTML part is the fallback (parseAmazonReturnEmail reads both).
-  const amazonReturn = parseAmazonReturnEmail({ subject: p.subject, from: p.from, body: parsed.text || p.body, html, receivedAt: parsed.date ?? new Date() });
+  const originalFrom = trustedForwardFromParsed(parsed)?.originalSender;
+  const amazonReturn = parseAmazonReturnEmail({ subject: p.subject, ...(originalFrom ? { originalFrom } : {}), authenticatedFromDomain: directDmarcPassFromParsed(parsed), body: parsed.text || p.body, html, receivedAt: parsed.date ?? new Date() });
   // An undeliverable package is a cancel (p.cancel.undeliverable), never a return.
   const amazonReturnEvent = p.platform === 'Amazon' && !p.cancel?.undeliverable
     ? parseAmazonReturnEvent({ subject: p.subject, body: parsed.text || p.body, html, messageId: parsed.messageId ?? String(id), receivedAt: parsed.date ?? new Date() })
