@@ -60,6 +60,20 @@ export function isCurrentGen(captured: number, latest: number): boolean {
   return captured === latest;
 }
 
+export type PollStep = { set: boolean; decision: PollDecision };
+
+/**
+ * One poll result, decided. A stale generation changes nothing and stops.
+ * A failed load (null) leaves the list alone and counts as still pending.
+ * A list replaces the shown one, then polls or stops by pollDecision.
+ */
+export function nextPollStep(a: {
+  gen: number; currentGen: number; result: { ocrStatus?: string | null }[] | null; elapsedMs: number;
+}): PollStep {
+  if (!isCurrentGen(a.gen, a.currentGen)) return { set: false, decision: 'stop' };
+  return { set: a.result != null, decision: pollDecision(a.result, a.elapsedMs) };
+}
+
 /** Request body for the existing apply route. */
 export function fillBody(s: FillSuggestion) {
   return {

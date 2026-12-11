@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readLabel, keepPolling, pollDecision, isCurrentGen, pollDelay, POLL_CAP_MS, fillBody, storedSuggestion } from './photoReadState.ts';
+import { readLabel, keepPolling, pollDecision, nextPollStep, isCurrentGen, pollDelay, POLL_CAP_MS, fillBody, storedSuggestion } from './photoReadState.ts';
 
 test('pending, pending, then done with nothing recognised says nothing found', () => {
   const seq = [
@@ -71,4 +71,34 @@ test('pollDecision: pending under the cap polls again, a failed load too', () =>
 test('isCurrentGen: a stale generation is ignored', () => {
   assert.equal(isCurrentGen(2, 2), true);
   assert.equal(isCurrentGen(1, 2), false);
+});
+
+const PEND = [{ ocrStatus: 'pending' }];
+const DONE = [{ ocrStatus: 'done' }];
+
+test('nextPollStep: stale gen neither sets nor continues, whatever the result', () => {
+  for (const result of [null, PEND, DONE]) {
+    assert.deepEqual(nextPollStep({ gen: 1, currentGen: 2, result, elapsedMs: 0 }), { set: false, decision: 'stop' });
+  }
+});
+
+test('nextPollStep: null result (failed load) does not set and keeps polling', () => {
+  assert.deepEqual(nextPollStep({ gen: 1, currentGen: 1, result: null, elapsedMs: 1000 }), { set: false, decision: 'poll' });
+});
+
+test('nextPollStep: null result at the cap gives up without setting', () => {
+  assert.deepEqual(nextPollStep({ gen: 1, currentGen: 1, result: null, elapsedMs: POLL_CAP_MS }), { set: false, decision: 'giveup' });
+});
+
+test('nextPollStep: pending list sets and polls', () => {
+  assert.deepEqual(nextPollStep({ gen: 1, currentGen: 1, result: PEND, elapsedMs: 0 }), { set: true, decision: 'poll' });
+});
+
+test('nextPollStep: pending list at the cap sets and gives up', () => {
+  assert.deepEqual(nextPollStep({ gen: 1, currentGen: 1, result: PEND, elapsedMs: POLL_CAP_MS }), { set: true, decision: 'giveup' });
+});
+
+test('nextPollStep: finished list sets and stops; empty list sets and stops', () => {
+  assert.deepEqual(nextPollStep({ gen: 1, currentGen: 1, result: DONE, elapsedMs: 0 }), { set: true, decision: 'stop' });
+  assert.deepEqual(nextPollStep({ gen: 1, currentGen: 1, result: [], elapsedMs: 0 }), { set: true, decision: 'stop' });
 });

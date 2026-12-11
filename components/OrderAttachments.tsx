@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFileDrop } from '@/lib/useFileDrop';
-import { readLabel, pollDelay, pollDecision, isCurrentGen, fillBody, type FillSuggestion } from '@/lib/photoReadState';
+import { readLabel, pollDelay, nextPollStep, isCurrentGen, fillBody, type FillSuggestion } from '@/lib/photoReadState';
 
 type Attachment = {
   id: number; originalName: string; mimeType: string; createdAt: string; ocrStatus?: string | null;
@@ -37,15 +37,19 @@ export default function OrderAttachments({ orderId }: { orderId: number }) {
   // Sequence for loadAttachments so only the newest response sets state.
   const loadSeq = useRef(0);
 
-  const loadAttachments = useCallback(async (): Promise<Attachment[]> => {
+  const loadAttachments = useCallback(async (): Promise<Attachment[] | null> => {
     const seq = ++loadSeq.current;
     const r = await fetch(`/api/orders/${orderId}/attachments`);
-    const list: Attachment[] = r.ok ? await r.json() : [];
-    if (Array.isArray(list) && isCurrentGen(seq, loadSeq.current)) setAttachments(list);
-    return Array.isArray(list) ? list : [];
+    // A failed read is "unknown": leave the list alone and report null.
+    if (!r.ok) return null;
+    const list: unknown = await r.json();
+    if (!Array.isArray(list)) return null;
+    if (isCurrentGen(seq, loadSeq.current)) setAttachments(list);
+    return list;
   }, [orderId]);
 
   useEffect(() => {
+    setGaveUp(false);
     loadAttachments().catch(() => {});
     fetch(`/api/orders/${orderId}/gift-cards`).then(r => r.json()).then(d => { if (Array.isArray(d)) setCards(d); }).catch(() => {});
     return () => { pollGen.current++; loadSeq.current++; if (pollTimer.current) clearTimeout(pollTimer.current); };
@@ -62,8 +66,8 @@ export default function OrderAttachments({ orderId }: { orderId: number }) {
       pollTimer.current = setTimeout(async () => {
         if (!isCurrentGen(gen, pollGen.current)) return;
         const list = await loadAttachments().catch(() => null);
+        const { decision } = nextPollStep({ gen, currentGen: pollGen.current, result: list, elapsedMs: Date.now() - startedAt });
         if (!isCurrentGen(gen, pollGen.current)) return;
-        const decision = pollDecision(list, Date.now() - startedAt);
         if (decision === 'poll') step(attempt + 1);
         else if (decision === 'giveup') setGaveUp(true);
       }, pollDelay(attempt));
