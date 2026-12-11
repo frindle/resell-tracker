@@ -1,16 +1,17 @@
 import { prisma, getSetting } from '@/lib/db';
-import { getMyTracker, getMyTrackerAll, deriveBfmrStatus, type TrackerFilter } from '@/lib/bfmr';
+import { getMyTracker, getMyTrackerAll, getActiveReservations, deriveBfmrStatus, type TrackerFilter } from '@/lib/bfmr';
 import { getWebTrackerRows, WEB_BACKFILL_FETCH } from '@/lib/bfmrWeb';
 import { normalizeBfmrTimestamp, normalizeBackfillLocal, resolveTrackerBackfill, resolveStaleReservationLinkMigrations } from '@/lib/bfmrJoin';
 import { autoLinkBfmrReservations } from '@/lib/bfmrAutoLink';
 import { findStaleBfmrLinkValues } from '@/lib/bfmrSalePrice';
 import { reservationLineKey } from '@/lib/bfmrReservationLineKey';
-import { resolveBfmrSyncPlan } from '@/lib/bfmrSyncScope';
+import { resolveBfmrSyncPlan, isFullPullScope } from '@/lib/bfmrSyncScope';
 import { scopeForSyncTrigger } from '@/lib/bfmrSyncTrigger';
 import { vanishedOrderIds, itemsForOrder, vanishedLookupFilter } from '@/lib/bfmrVanished';
 import { planLineKeyAdoptions, staleReservedRowIds } from '@/lib/bfmrLineKeyAdopt';
 import { recordBfmrPaymentGroups } from '@/lib/bfmrPaymentGroups';
 import { isRestWrites, shouldRunWebBackfill } from '@/lib/bfmrTransport';
+import { ghostReservedRowIds, planGhostResolution, activeReserveIds, NOT_RESERVED_STATUS } from '@/lib/bfmrReservationHealth';
 
 function parseMoney(v: unknown): number | null {
   const n = parseFloat(String(v ?? '').replace(/,/g, ''));
@@ -134,7 +135,7 @@ export async function syncBfmrReservations(uid: number, req: Request | null, tri
   // Adopt rows whose purchase_id or shipment_id was just assigned (lineKey
   // changed) instead of inserting a twin; see lib/bfmrLineKeyAdopt.ts. The
   // purchase case needs every open line, so not on the narrow 'pending' pull.
-  const fullPull = syncScope === 'open' || syncScope === 'all';
+  const fullPull = isFullPullScope(syncScope);
   const itemKeys = new Set(allItems.keys());
   let staleTwinIds: number[] = [];
   const reserveIdsSeen = [...allItems.values()].map((i) => (i.reserve_id ? String(i.reserve_id) : '')).filter(Boolean);
@@ -410,6 +411,53 @@ export async function syncBfmrReservations(uid: number, req: Request | null, tri
   // or tracking number) and refresh sale prices on anything that got a link.
   const autoLinked = await autoLinkBfmrReservations(uid);
 
+  // A 'reserved' row BFMR no longer returns by a FULL pull is a ghost, but the pull alone
+  // proves little: the 'open' scope leaves out cancelled / set_aside rows and the per-order
+  // lookup only covers rows with an order number. So a ghost is first looked up among the
+  // terminal statuses (BFMR says cancelled / set_aside: that status, "Cancelled on BFMR"),
+  // and only marked not_reserved when it is also missing from BFMR's active reservations.
+  // Any lookup failure marks nothing. If BFMR returns the line later the next upsert restores
+  // its real status. Nothing is deleted. Runs AFTER autoLink so a row that just gained a link
+  // is judged with it.
+  let notReserved = 0;
+  if (fullPull) {
+    const reservedLocal = await prisma.bfmrReservation.findMany({
+      where: { userId: uid, status: 'reserved', purchaseId: null, shipmentId: null },
+      select: { id: true, lineKey: true, reserveId: true, status: true, purchaseId: true, shipmentId: true },
+    });
+    const ghostIds = new Set(ghostReservedRowIds(reservedLocal, itemKeys));
+    const ghosts = reservedLocal.filter((r) => ghostIds.has(r.id));
+    if (ghosts.length > 0) {
+      try {
+        const terminalByReserveId = new Map<string, string>();
+        if (syncScope === 'open') {
+          const terminal = await getMyTrackerAll(creds, { status: 'cancelled,set_aside', page_size: 200 });
+          for (const it of terminal) {
+            const rid = it.reserve_id ? String(it.reserve_id) : '';
+            if (rid) terminalByReserveId.set(rid, deriveBfmrStatus(it as Record<string, unknown>));
+          }
+        }
+        // null (list missing / unreadable) means unknown: planGhostResolution then marks nothing.
+        const activeList = await getActiveReservations(creds);
+        const active = activeList === null ? null : activeReserveIds(activeList);
+        const plan = planGhostResolution(ghosts, terminalByReserveId, active);
+        for (const t of plan.terminal) {
+          await prisma.bfmrReservation.updateMany({ where: { id: t.id, userId: uid, status: 'reserved' }, data: { status: t.status } });
+        }
+        if (plan.notReserved.length > 0) {
+          const r = await prisma.bfmrReservation.updateMany({
+            where: { id: { in: plan.notReserved }, userId: uid, status: 'reserved' },
+            data: { status: NOT_RESERVED_STATUS },
+          });
+          notReserved = r.count;
+          console.warn(`[bfmr-sync] ${r.count} reserved row(s) are no longer on BFMR; marked ${NOT_RESERVED_STATUS}`);
+        }
+      } catch (e) {
+        console.warn('[bfmr-sync] ghost check failed, nothing marked not_reserved:', String(e).slice(0, 160));
+      }
+    }
+  }
+
   // This sync is the moment reservation payouts change, so it's also the
   // moment link value snapshots go stale. OrderBfmrLink.value is captured at
   // link time and never re-synced, and recalcBfmrSalePrice sums those
@@ -506,5 +554,7 @@ export async function syncBfmrReservations(uid: number, req: Request | null, tri
     ...(staleLinkMigrations.length ? { staleLinkMigrationSamples: staleLinkMigrations.slice(0, 10) } : {}),
     // Unpurchased twin rows deleted (see lib/bfmrLineKeyAdopt.ts staleReservedRowIds).
     staleTwinsRemoved,
+    // Local 'reserved' rows BFMR no longer holds, marked not_reserved this pass.
+    notReserved,
   });
 }

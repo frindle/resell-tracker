@@ -13,6 +13,8 @@ import { cents } from '../money.ts';
 import { isGiftCardOrder } from '../orderPostings.ts';
 import { isMapped, accountRef, parseCashbackNote, cashbackNote } from '../bankPostings.ts';
 import { labeller } from './accountLabel.ts';
+import { ERROR_HISTORY_KEY, parseHistory, updateHistory, unaccountedSince, syncLogLine, HISTORY_DAYS } from './feedErrorHistory.ts';
+import { bridgeOrigin, carryFirstSeen, feedErrorHelp } from './feedErrorHelp.ts';
 import { COST_CATEGORIES } from '../chart.ts';
 import { commissionLinkRefusal, COMMISSION_KIND } from '../commission.ts';
 import { interestAutoPicks, interestAccountIds, interestBusiness, INTEREST_TEXT } from './interest.ts';
@@ -164,6 +166,10 @@ export async function disconnect(userId: number) {
   await prisma.bankConnection.deleteMany({ where: { userId, provider: 'simplefin' } }); // accounts and rows stay (connectionId -> null)
 }
 
+function parseErrors(raw: string | null): FeedError[] {
+  try { const v = raw ? JSON.parse(raw) : []; return Array.isArray(v) ? v.filter((e): e is FeedError => !!e && typeof e === 'object' && typeof (e as FeedError).code === 'string') : []; } catch { return []; }
+}
+
 export type SyncSummary = { inserted: number; updated: number; removed: number; moved: number; accounts: number; errors: FeedError[]; requests: number };
 
 export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; manual?: boolean } = {}): Promise<SyncSummary> {
@@ -196,10 +202,15 @@ export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; m
     }
     const back = await backfillHistory(userId, conn.id, accessUrl!, result.accounts.map(a => a.providerAccountId), range.startDay, [...log, ...Array(result.requests).fill(now.getTime())], now, opts);
     sum.inserted += back.inserted; sum.requests += back.requests;
+    const stamped = carryFirstSeen(parseErrors(conn.lastErrors), result.errors, now);
     await prisma.bankConnection.update({
       where: { id: conn.id },
-      data: { lastSyncAt: now, lastError: null, lastErrors: result.errors.length ? JSON.stringify(result.errors) : null },
+      data: { lastSyncAt: now, lastError: null, lastErrors: stamped.length ? JSON.stringify(stamped) : null },
     });
+    try { // the record of past problems is only for display: failing to save it must not stop matching
+      await upsertSetting(userId, ERROR_HISTORY_KEY, JSON.stringify(updateHistory(parseHistory((await getSetting(userId, ERROR_HISTORY_KEY))?.value), stamped, now)));
+    } catch { console.warn('[bank/sync] could not save the problem history'); }
+    console.log(syncLogLine(result.accounts.length, stamped));
     await runMatchingInner(userId);
     await postAfterChange(userId);
     return sum;
@@ -1627,14 +1638,42 @@ export class HttpError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
 
-/** What the UI shows about the connection. Never includes the Access URL. */
+/** What an act.* problem probably left out of one account: last clean balance, newest row held, and the estimated gap. */
+async function missingDetail(userId: number, providerAccountId: string, firstSeenAt: string | undefined) {
+  const a = await prisma.bankAccount.findFirst({ where: { userId, providerAccountId }, select: { id: true, balanceCents: true, balanceDate: true } });
+  if (!a) return null;
+  const sinceDay = firstSeenAt ? laDay(new Date(firstSeenAt)) : null;
+  const base = sinceDay ? await prisma.statementBalance.findFirst({ where: { bankAccountId: a.id, source: 'simplefin', date: { lt: sinceDay } }, orderBy: { date: 'desc' } }) : null;
+  const newest = await prisma.bankTransaction.findFirst({ where: { bankAccountId: a.id, pending: false }, orderBy: { postedDate: 'desc' }, select: { postedDate: true } });
+  const rows = base ? await prisma.bankTransaction.findMany({ where: { bankAccountId: a.id, pending: false, postedDate: { gt: base.date } }, select: { postedDate: true, amountCents: true, pending: true } }) : [];
+  const est = unaccountedSince(base ? { balanceCents: base.balanceCents, date: base.date } : null, a, rows);
+  return { lastCleanBalanceDate: base?.date ?? null, newestPostedDate: newest?.postedDate ?? null, balanceDate: a.balanceDate, unaccountedCents: est?.cents ?? null, unaccountedSince: est?.since ?? null };
+}
+
+/** What the UI shows about the connection. Never includes the Access URL: only its scheme and host, as the bridge link. */
 export async function connectionStatus(userId: number) {
-  const c = await prisma.bankConnection.findFirst({ where: { userId, provider: 'simplefin' }, select: { id: true, lastSyncAt: true, lastError: true, lastErrors: true } });
-  let errors: FeedError[] = [];
-  try { errors = c?.lastErrors ? JSON.parse(c.lastErrors) : []; } catch { errors = []; }
+  const c = await prisma.bankConnection.findFirst({ where: { userId, provider: 'simplefin' }, select: { id: true, lastSyncAt: true, lastError: true, lastErrors: true, accessUrlEnc: true } });
+  const errors = parseErrors(c?.lastErrors ?? null);
+  const history = c ? parseHistory((await getSetting(userId, ERROR_HISTORY_KEY))?.value) : [];
+  const now = new Date();
+  const cutoff = now.getTime() - HISTORY_DAYS * 86_400_000;
+  const recent = history.filter(h => h.clearedAt != null && new Date(h.clearedAt).getTime() >= cutoff);
+  let bridge = bridgeOrigin(null);
+  const accounts = c && (errors.length || recent.length) ? await prisma.bankAccount.findMany({ where: { userId, connectionId: c.id }, select: { providerAccountId: true, name: true, last4: true, orgName: true } }) : [];
+  if (c && errors.length) { try { bridge = bridgeOrigin(decryptRequired(c.accessUrlEnc)); } catch { /* no key or unreadable: public bridge */ } }
+  const withHelp = [];
+  for (const e of errors) {
+    const detail = e.code.startsWith('act.') && e.accountId ? await missingDetail(userId, e.accountId, e.firstSeenAt) : null;
+    withHelp.push({ ...e, help: feedErrorHelp(e, accounts, bridge, now), detail });
+  }
+  const dayOf = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso.slice(0, 10) : laDay(d); };
+  const recentOut = [...recent].sort((a, b) => b.clearedAt!.localeCompare(a.clearedAt!)).map(h => {
+    const help = feedErrorHelp({ code: h.code, msg: '', connId: h.connId, accountId: h.accountId, connName: h.connName, firstSeenAt: h.firstSeenAt }, accounts, bridge, now);
+    return { code: h.code, who: help.who, meaning: help.meaning, from: dayOf(h.firstSeenAt), to: dayOf(h.clearedAt!) };
+  });
   return {
     encryptionConfigured: hasEncryptionKey(),
-    connection: c ? { id: c.id, lastSyncAt: c.lastSyncAt, lastError: c.lastError, errors } : null,
+    connection: c ? { id: c.id, lastSyncAt: c.lastSyncAt, lastError: c.lastError, errors: withHelp, recent: recentOut } : null,
   };
 }
 

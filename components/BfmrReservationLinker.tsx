@@ -6,6 +6,7 @@ import { linkDisplayValue, linkValueDivergence } from '@/lib/bfmrLinkValue';
 import { linkSubmissionState, submitTrackingGate } from '@/lib/bfmrLinkSubmission';
 import { shouldAutoSyncForOrder, parseExpectedItemCount } from '@/lib/bfmrAutoSync';
 import { readApiResponse, mayHaveTakenEffect } from '@/lib/apiResponse';
+import { isDeadReservationStatus, deadReservationLabel, orderNumberPushState, ORDER_NUMBER_STATE_LABEL, NOT_RESERVED_STATUS } from '@/lib/bfmrReservationHealth';
 import { MANUAL_SYNC_INIT, syncResultMessage, bfmrPushFailureMessage, type SyncResponseData } from '@/lib/bfmrSyncFeedback';
 
 type Reservation = {
@@ -57,6 +58,7 @@ const STATUS_STYLES: Record<string, string> = {
   purchased: 'bg-yellow-900/50 text-yellow-300',
   reserved: 'bg-yellow-900/50 text-yellow-300',
   cancelled: 'bg-gray-800 text-gray-500',
+  not_reserved: 'bg-red-900/50 text-red-300',
 };
 
 // Reservation statuses that assert the goods are on their way (or already
@@ -218,7 +220,7 @@ export default function BfmrReservationLinker({ orderId, trackingNumbers, itemDe
   // narrow to reservations whose bfmrOrderId is empty — those are the
   // ones actually waiting for assignment, vs ones already tied to a
   // different order on the BFMR side.
-  const isDead = (r: Reservation) => /^(cancelled|canceled|closed)$/i.test(r.status);
+  const isDead = (r: Reservation) => isDeadReservationStatus(r.status) || r.status === NOT_RESERVED_STATUS;
   // Only "reserved" reservations are actionable — everything else (paid, set
   // aside, processed, returned…) is clutter once it's past the reserve stage.
   // Exception: if BFMR shows a tracking#/order# we don't have a link for yet,
@@ -310,6 +312,29 @@ export default function BfmrReservationLinker({ orderId, trackingNumbers, itemDe
       setError(String(e));
     } finally {
       setSaving(false);
+    }
+  }
+
+  // Re-run the link save for a link whose order number never reached BFMR: the route
+  // pushes whenever the reservation does not yet carry this order's number.
+  const [retryingLinkId, setRetryingLinkId] = useState<number | null>(null);
+  async function retryOrderNumberPush(l: Reservation['orderLinks'][number], r: Reservation) {
+    setRetryingLinkId(l.id);
+    setError('');
+    try {
+      const res = await fetch('/api/bfmr/links', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId: l.orderId, reservationId: r.id, trackingNumber: l.trackingNumber, quantity: l.quantity, value: l.value }),
+      });
+      const parsed = await readApiResponse<{ bfmrPush?: { pushed: boolean; reason?: string } }>(res);
+      if (!parsed.ok) setError(`Retry failed: ${parsed.message}`);
+      else if (parsed.data.bfmrPush && !parsed.data.bfmrPush.pushed) setError(bfmrPushFailureMessage(parsed.data.bfmrPush.reason));
+      await load();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setRetryingLinkId(null);
     }
   }
 
@@ -664,7 +689,14 @@ export default function BfmrReservationLinker({ orderId, trackingNumbers, itemDe
                         </span>
                       )}
                     </div>
-                    {submission.shipped ? (
+                    {r.status === NOT_RESERVED_STATUS ? (
+                      <div className="text-xs text-red-400">
+                        BFMR does not hold this reservation (it is not reserved). Nothing can be submitted or pushed.{' '}
+                        <a href="/bfmr/deals" className="underline hover:text-red-300">Reserve it again on BFMR</a>, then link the new one.
+                      </div>
+                    ) : isDeadReservationStatus(r.status) ? (
+                      <div className="text-xs text-gray-500">{deadReservationLabel(r.status)} — nothing to submit.</div>
+                    ) : submission.shipped ? (
                       <div className="flex items-center gap-2 text-xs">
                         <span className="text-emerald-400">Fully submitted to BFMR — {submission.submittedUnits} of {submission.totalUnits} shipped.</span>
                         <button
@@ -712,6 +744,28 @@ export default function BfmrReservationLinker({ orderId, trackingNumbers, itemDe
                         );
                       })()
                     )}
+                    {(() => {
+                      // Every OTHER reservation linked to this order counts too: a partial push
+                      // leaves the reserved row bare and puts the number on a new purchased row.
+                      const siblings = linksForThisOrder.filter(x => x.id !== l.id).map(x => x.reservation);
+                      const pushState = orderNumberPushState(l.order?.orderNumber, r, siblings);
+                      if (pushState === 'different_order_number') {
+                        return <div className="text-xs text-amber-400">{ORDER_NUMBER_STATE_LABEL.different_order_number}</div>;
+                      }
+                      if (pushState !== 'not_sent') return null;
+                      return (
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-amber-400">
+                          <span>Order number is NOT on BFMR yet — BFMR still shows this reservation with no order number and its timer running.</span>
+                          <button
+                            onClick={() => retryOrderNumberPush(l, r)}
+                            disabled={retryingLinkId === l.id}
+                            className="text-blue-400 hover:underline disabled:opacity-50"
+                          >
+                            {retryingLinkId === l.id ? 'Pushing…' : 'Retry push to BFMR'}
+                          </button>
+                        </div>
+                      );
+                    })()}
                     {divergence && (
                       // value is snapshotted at link time and never re-synced,
                       // so a BFMR revision silently moves the order's payout.
