@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFileDrop } from '@/lib/useFileDrop';
-import { readLabel, pollDelay, keepPolling, POLL_CAP_MS as POLL_CAP, fillBody, type FillSuggestion } from '@/lib/photoReadState';
+import { readLabel, pollDelay, pollDecision, isCurrentGen, fillBody, type FillSuggestion } from '@/lib/photoReadState';
 
 type Attachment = {
   id: number; originalName: string; mimeType: string; createdAt: string; ocrStatus?: string | null;
@@ -31,18 +31,24 @@ export default function OrderAttachments({ orderId }: { orderId: number }) {
   const [filling, setFilling] = useState<number | null>(null);
   const [fillNote, setFillNote] = useState<Record<number, string>>({});
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Bumped on every new watch and on cleanup; late callbacks from an older
+  // generation return without touching state or scheduling timers.
+  const pollGen = useRef(0);
+  // Sequence for loadAttachments so only the newest response sets state.
+  const loadSeq = useRef(0);
 
   const loadAttachments = useCallback(async (): Promise<Attachment[]> => {
+    const seq = ++loadSeq.current;
     const r = await fetch(`/api/orders/${orderId}/attachments`);
     const list: Attachment[] = r.ok ? await r.json() : [];
-    if (Array.isArray(list)) setAttachments(list);
+    if (Array.isArray(list) && isCurrentGen(seq, loadSeq.current)) setAttachments(list);
     return Array.isArray(list) ? list : [];
   }, [orderId]);
 
   useEffect(() => {
     loadAttachments().catch(() => {});
     fetch(`/api/orders/${orderId}/gift-cards`).then(r => r.json()).then(d => { if (Array.isArray(d)) setCards(d); }).catch(() => {});
-    return () => { if (pollTimer.current) clearTimeout(pollTimer.current); };
+    return () => { pollGen.current++; loadSeq.current++; if (pollTimer.current) clearTimeout(pollTimer.current); };
   }, [orderId, loadAttachments]);
 
   // New photos are read one at a time in the background (~35 s each). Keep
@@ -50,14 +56,16 @@ export default function OrderAttachments({ orderId }: { orderId: number }) {
   const watchReads = useCallback(() => {
     if (pollTimer.current) clearTimeout(pollTimer.current);
     setGaveUp(false);
+    const gen = ++pollGen.current;
     const startedAt = Date.now();
     const step = (attempt: number) => {
       pollTimer.current = setTimeout(async () => {
+        if (!isCurrentGen(gen, pollGen.current)) return;
         const list = await loadAttachments().catch(() => null);
-        const elapsed = Date.now() - startedAt;
-        if (list == null || keepPolling(list, elapsed)) {
-          if (elapsed < POLL_CAP) step(attempt + 1); else setGaveUp(true);
-        }
+        if (!isCurrentGen(gen, pollGen.current)) return;
+        const decision = pollDecision(list, Date.now() - startedAt);
+        if (decision === 'poll') step(attempt + 1);
+        else if (decision === 'giveup') setGaveUp(true);
       }, pollDelay(attempt));
     };
     step(0);

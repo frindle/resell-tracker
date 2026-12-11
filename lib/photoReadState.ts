@@ -42,6 +42,24 @@ export function keepPolling(list: { ocrStatus?: string | null }[], elapsedMs: nu
   return elapsedMs < POLL_CAP_MS && list.some(a => ocrStillRunning(a.ocrStatus));
 }
 
+export type PollDecision = 'poll' | 'stop' | 'giveup';
+
+/**
+ * What to do after a poll. A failed load (null) counts as still pending.
+ * Nothing pending: stop quietly. Pending under the cap: poll again.
+ * Pending at or past the cap: give up, so the label can say so.
+ */
+export function pollDecision(list: { ocrStatus?: string | null }[] | null, elapsedMs: number): PollDecision {
+  const pending = list == null || list.some(a => ocrStillRunning(a.ocrStatus));
+  if (!pending) return 'stop';
+  return elapsedMs < POLL_CAP_MS ? 'poll' : 'giveup';
+}
+
+/** True when a response or timer belongs to the newest generation. */
+export function isCurrentGen(captured: number, latest: number): boolean {
+  return captured === latest;
+}
+
 /** Request body for the existing apply route. */
 export function fillBody(s: FillSuggestion) {
   return {

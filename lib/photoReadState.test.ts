@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readLabel, keepPolling, pollDelay, POLL_CAP_MS, fillBody, storedSuggestion } from './photoReadState.ts';
+import { readLabel, keepPolling, pollDecision, isCurrentGen, pollDelay, POLL_CAP_MS, fillBody, storedSuggestion } from './photoReadState.ts';
 
 test('pending, pending, then done with nothing recognised says nothing found', () => {
   const seq = [
@@ -51,4 +51,24 @@ test('storedSuggestion skips codes the order already has and needs brand and val
   const defaults = { merchant: '', merchantFrom: null, value: 25, valueFrom: 'order' as const };
   const none = storedSuggestion(1, { texts: ['hello'], candidates: [] }, new Set(), defaults, ['Acme']);
   assert.equal(none, null);
+});
+
+test('pollDecision: pending at the cap gives up', () => {
+  assert.equal(pollDecision([{ ocrStatus: 'pending' }], POLL_CAP_MS), 'giveup');
+  assert.equal(pollDecision(null, POLL_CAP_MS + 1), 'giveup');
+});
+
+test('pollDecision: nothing pending stops quietly, even past the cap', () => {
+  assert.equal(pollDecision([{ ocrStatus: 'done' }], 1000), 'stop');
+  assert.equal(pollDecision([], POLL_CAP_MS + 1), 'stop');
+});
+
+test('pollDecision: pending under the cap polls again, a failed load too', () => {
+  assert.equal(pollDecision([{ ocrStatus: 'pending' }], POLL_CAP_MS - 1), 'poll');
+  assert.equal(pollDecision(null, 0), 'poll');
+});
+
+test('isCurrentGen: a stale generation is ignored', () => {
+  assert.equal(isCurrentGen(2, 2), true);
+  assert.equal(isCurrentGen(1, 2), false);
 });
