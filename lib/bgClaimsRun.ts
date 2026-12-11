@@ -6,7 +6,7 @@
 import type { Prisma } from '../app/generated/prisma/client';
 import { prisma } from '@/lib/db';
 import { dayOf } from './groupPaymentDay.ts';
-import { matchAll, claimIdOf, isClaimCandidate, norm, fetchClaimRows, pickClaimRow, parseClaim, UNFILTERED, type ClaimOrder, type ClaimPayment } from './bgClaims.ts';
+import { matchAll, claimIdOf, isIdShaped, isClaimCandidate, norm, fetchClaimRows, pickClaimRow, parseClaim, UNFILTERED, type ClaimOrder, type ClaimPayment } from './bgClaims.ts';
 
 export type BgPaymentRow = Record<string, unknown>;
 
@@ -78,9 +78,12 @@ export async function syncBgClaims(
     if (r.status === 'unmatched' && r.claimId == null && r.candidates.length === 0 && !existing.has(p.paymentId)) {
       if (!isClaimCandidate(p)) continue;
     }
+    // A row the user unlinked is never auto-linked again: a matcher 'matched' comes back as a suggestion the user may confirm.
+    const wasUnlinked = existing.get(p.paymentId)?.via === UNLINKED;
+    const rr = wasUnlinked && r.status === 'matched' ? { ...r, status: 'suggested' as const } : r;
     const data = {
-      claimId: r.claimId ?? p.claim?.claimId ?? claimIdOf(p), payType: p.type, amountCents: p.amountCents, paidDate: p.paidDate,
-      orderId: r.orderId, status: r.status === 'matched' ? 'unmatched' : r.status, via: r.via, candidates: r.candidates.length ? JSON.stringify(r.candidates) : null,
+      claimId: rr.claimId ?? p.claim?.claimId ?? claimIdOf(p), payType: p.type, amountCents: p.amountCents, paidDate: p.paidDate,
+      orderId: rr.orderId, status: rr.status === 'matched' ? 'unmatched' : rr.status, via: wasUnlinked ? UNLINKED : rr.via, candidates: rr.candidates.length ? JSON.stringify(rr.candidates) : null,
     };
     try {
       // One transaction per payment: re-read the row (a confirm or a concurrent sync may have matched it since the snapshot), store
@@ -89,9 +92,9 @@ export async function syncBgClaims(
         const cur = await tx.groupClaim.findUnique({ where: { userId_paymentId: { userId, paymentId: p.paymentId } } });
         if (cur?.status === 'matched') return null;
         await tx.groupClaim.upsert({ where: { userId_paymentId: { userId, paymentId: p.paymentId } }, update: data, create: { userId, paymentId: p.paymentId, ...data } });
-        if (r.status !== 'matched' || r.orderId == null) return data.status as 'suggested' | 'unmatched';
-        if (!(await linkClaimTx(tx, userId, p.paymentId, r.orderId, r.via))) return 'unmatched' as const;
-        if (data.claimId) await tx.order.updateMany({ where: { id: r.orderId, userId, bgClaimId: null }, data: { bgClaimId: data.claimId } });
+        if (rr.status !== 'matched' || rr.orderId == null) return data.status as 'suggested' | 'unmatched';
+        if (!(await linkClaimTx(tx, userId, p.paymentId, rr.orderId, rr.via))) return 'unmatched' as const;
+        if (data.claimId && isIdShaped(data.claimId)) await tx.order.updateMany({ where: { id: rr.orderId, userId, bgClaimId: null }, data: { bgClaimId: data.claimId } });
         return 'matched' as const;
       });
       if (outcome) count[outcome]++;
@@ -102,6 +105,8 @@ export async function syncBgClaims(
   return count;
 }
 
+/** `via` of a row the user unlinked: the sync keeps it a suggestion. */
+export const UNLINKED = 'unlinked';
 const EXACT_VIA = new Set(['claim-id', 'tracking', 'order-ref', 'receipt']);
 
 /** Link one claim payment to one order: the claim fields only. Returns false when it cannot link. */
@@ -124,9 +129,14 @@ export async function linkClaimTx(tx: Prisma.TransactionClient, userId: number, 
     if (other) return false;
   }
   await tx.groupClaim.update({ where: { id: claim.id }, data: { status: 'matched', orderId, via: via ?? claim.via, candidates: null } });
+  await recomputeOrderClaimTx(tx, userId, orderId);
+  return true;
+}
+
+/** Recompute an order's claim fields from its matched claim rows (cents). No matched row left: both fields are null. */
+export async function recomputeOrderClaimTx(tx: Prisma.TransactionClient, userId: number, orderId: number): Promise<void> {
   const matched = await tx.groupClaim.findMany({ where: { userId, orderId, status: 'matched' }, select: { amountCents: true, paidDate: true } });
   const cents = matched.reduce((n, c) => n + c.amountCents, 0);
   const lastPaid = matched.reduce((d, c) => (c.paidDate > d ? c.paidDate : d), '');
-  await tx.order.update({ where: { id: orderId }, data: { bgClaimPaidAmount: cents / 100, bgClaimPaidAt: lastPaid } });
-  return true;
+  await tx.order.updateMany({ where: { id: orderId, userId }, data: matched.length ? { bgClaimPaidAmount: cents / 100, bgClaimPaidAt: lastPaid } : { bgClaimPaidAmount: null, bgClaimPaidAt: null } });
 }

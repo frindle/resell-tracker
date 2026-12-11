@@ -1,7 +1,7 @@
 // Claim payment matcher: made-up data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchClaim, matchAll, claimIdOf, parseClaim, parseClaimRows, pickClaimRow, fetchClaimRows, type ClaimOrder, type ClaimPayment } from './bgClaims.ts';
+import { matchClaim, matchAll, claimIdOf, isClaimCandidate, isIdShaped, parseClaim, parseClaimRows, pickClaimRow, fetchClaimRows, type ClaimOrder, type ClaimPayment } from './bgClaims.ts';
 
 const order = (id: number, over: Partial<ClaimOrder> = {}): ClaimOrder => ({
   id, bgClaimId: null, trackingNumbers: null, expectedCents: 39800, paidCents: null, claimPaid: false,
@@ -172,4 +172,41 @@ test('list calls are cached per run (one unfiltered page for all id-less payment
   const got = await fetchClaimRows(ids, f);
   assert.equal(calls, 25);
   assert.equal(got.size, 25);
+});
+
+test('a bgClaimId never matches an amount or other token; a $15.32 claim naming order B tracking links to B', () => {
+  const o = [order(1, { bgClaimId: '1532', expectedCents: 1 }), order(2, { trackingNumbers: '1Z999AA10000000002', expectedCents: 1 })];
+  const r = matchClaim(pay('P-M', { amountCents: 1532, raw: { amount: '15.32', t: '1Z999AA10000000002' } }), o);
+  assert.deepEqual([r.status, r.orderId, r.via], ['matched', 2, 'tracking']);
+});
+
+test('claimIdOf accepts only id-shaped values under claim-id keys', () => {
+  assert.equal(claimIdOf(pay('P-1', { raw: { claim_status: 'APPROVED' } })), null);
+  assert.equal(claimIdOf(pay('P-2', { raw: { claim: { status: 'PAID' } } })), null);
+  assert.equal(claimIdOf(pay('P-3', { raw: { claim_id: '15.32' } })), null);
+  assert.equal(claimIdOf(pay('P-4', { raw: { claim_id: '02-10-2027' } })), null);
+  assert.equal(claimIdOf(pay('P-5', { raw: { claimId: '2027-02-10' } })), null);
+  assert.equal(claimIdOf(pay('P-6', { raw: { claim_id: 'CL-0000000123' } })), 'CL-0000000123');
+  assert.equal(claimIdOf(pay('P-7', { raw: { claim_number: 4400123 } })), '4400123');
+  assert.equal(claimIdOf(pay('P-8', { raw: { claim: { id: 'AB-99001' } } })), 'AB-99001');
+  assert.equal(isIdShaped('PAID'), false);
+  assert.equal(isIdShaped('12'), false);
+});
+
+test('only a positive marker makes a payment a claim', () => {
+  const ach = (raw: Record<string, unknown>) => isClaimCandidate(pay('P-C', { type: 'ACH', raw }));
+  assert.equal(ach({ is_claim: 0 }), false);
+  assert.equal(ach({ is_claim: '0' }), false);
+  assert.equal(ach({ is_claim: 'false' }), false);
+  assert.equal(ach({ is_claim: false }), false);
+  assert.equal(ach({ is_claim: null }), false);
+  assert.equal(ach({ claim: null }), false);
+  assert.equal(ach({ claim_status: 'APPROVED' }), false);
+  assert.equal(ach({ is_claim: 1 }), true);
+  assert.equal(ach({ is_claim: true }), true);
+  assert.equal(ach({ category: 'Lost claim' }), true);
+  assert.equal(ach({ claim: { id: 'CL-0000000042' } }), true);
+  assert.equal(ach({ claim_id: 'CL-0000000042' }), true);
+  const r = matchClaim(pay('P-C', { type: 'ACH', raw: { is_claim: 0, memo: 'TBA000111222' } }), [order(1, { trackingNumbers: 'TBA000111222' })]);
+  assert.equal(r.status, 'unmatched');
 });

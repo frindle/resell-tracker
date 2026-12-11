@@ -14,7 +14,7 @@ execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 
 
 const { prisma } = await import('./db.ts');
 const run = await import('./bgClaimsRun.ts');
-const { confirmClaim } = await import('./bgClaimsConfirm.ts');
+const { confirmClaim, unlinkClaim } = await import('./bgClaimsConfirm.ts');
 const { recordGroupPaymentTotal } = await import('./groupPayments.ts');
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
@@ -151,4 +151,40 @@ test('a claim id embedded in text matches the order that carries it', async () =
   const o = await mk('H1', { bgClaimId: 'CL-0000000001', bgExpectedPayout: 1 });
   assert.equal((await run.syncBgClaims(u, [row('P-H1', { memo: 'Claim#CL-0000000001' })], new Set(), new Map())).matched, 1);
   assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).bgClaimPaidAmount, 398);
+});
+
+async function linked(u: number, o: { id: number }, id: string, amount: number, date: string, memo: string, claimId?: string) {
+  const p = row(id, { amount: amount.toFixed(2), paid_dt: `${date.slice(5, 7)}-${date.slice(8)}-${date.slice(0, 4)} 10:00:00`, memo, ...(claimId ? { claim_id: claimId } : {}) });
+  await run.syncBgClaims(u, [p], new Set(), new Map());
+  assert.equal((await prisma.groupClaim.findFirstOrThrow({ where: { userId: u, paymentId: id } })).orderId, o.id);
+}
+
+test('unlink recomputes the order total; two claims, unlink one leaves the other; unlinked again is 409', async () => {
+  const { u, mk } = await setup();
+  const o = await mk('U1', { trackingNumbers: '1Z999AA10000000001, 1Z999AA10000000002' });
+  await linked(u, o, 'P-U1', 100.1, '2027-02-10', '1Z999AA10000000001', 'CL-0000000011');
+  await linked(u, o, 'P-U2', 50.2, '2027-02-20', '1Z999AA10000000002', 'CL-0000000012');
+  let cur = await prisma.order.findUniqueOrThrow({ where: { id: o.id } });
+  assert.equal(cur.bgClaimPaidAmount, 150.3);
+  assert.equal(cur.bgClaimPaidAt, '2027-02-20');
+  assert.deepEqual(await unlinkClaim(u, 'P-U2'), { ok: true });
+  cur = await prisma.order.findUniqueOrThrow({ where: { id: o.id } });
+  assert.equal(cur.bgClaimPaidAmount, 100.1);
+  assert.equal(cur.bgClaimPaidAt, '2027-02-10');
+  assert.equal(cur.bgClaimId, 'CL-0000000011');
+  const gone = await prisma.groupClaim.findFirstOrThrow({ where: { userId: u, paymentId: 'P-U2' } });
+  assert.deepEqual([gone.status, gone.orderId], ['unmatched', null]);
+  assert.deepEqual(await unlinkClaim(u, 'P-U2'), { ok: false, status: 409, error: 'claim payment is not linked' });
+  assert.deepEqual(await unlinkClaim(u, 'P-NOPE'), { ok: false, status: 404, error: 'no such claim payment' });
+  assert.deepEqual(await unlinkClaim(u + 999, 'P-U1'), { ok: false, status: 404, error: 'no such claim payment' });
+  // the last claim: fields go back to null and the claim id the sync wrote is cleared
+  assert.deepEqual(await unlinkClaim(u, 'P-U1'), { ok: true });
+  cur = await prisma.order.findUniqueOrThrow({ where: { id: o.id } });
+  assert.deepEqual([cur.bgClaimPaidAmount, cur.bgClaimPaidAt, cur.bgClaimId], [null, null, null]);
+  // a later sync suggests the unlinked payment but never auto-links it again
+  const p = row('P-U1', { amount: '100.10', memo: '1Z999AA10000000001', claim_id: 'CL-0000000011' });
+  await run.syncBgClaims(u, [p], new Set(), new Map());
+  const again = await prisma.groupClaim.findFirstOrThrow({ where: { userId: u, paymentId: 'P-U1' } });
+  assert.deepEqual([again.status, again.orderId], ['suggested', o.id]);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).bgClaimPaidAmount, null);
 });

@@ -57,37 +57,53 @@ export const norm = (s: string) => s.trim().toUpperCase().replace(/[^A-Z0-9]/g, 
 /** Every string/number leaf of a payment row with its key path, so no field name has to be known in advance. */
 function leaves(v: unknown, key = '', out: { key: string; value: string }[] = [], depth = 0): { key: string; value: string }[] {
   if (depth > 4 || v == null) return out;
-  if (typeof v === 'string' || typeof v === 'number') out.push({ key, value: String(v) });
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') out.push({ key, value: String(v) });
   else if (Array.isArray(v)) for (const x of v) leaves(x, key, out, depth + 1);
   else if (typeof v === 'object') for (const [k, x] of Object.entries(v as Record<string, unknown>)) leaves(x, key ? `${key}.${k}` : k, out, depth + 1);
   return out;
 }
 
-/** A claim payment is one BG types or words as a claim, or one no receipt credit explains. A normal payout is never a candidate. */
+/** A claim payment is one BG marks as a claim, or one no receipt credit explains. A normal payout is never a candidate. */
 export function isClaimCandidate(p: ClaimPayment): boolean {
   return isClaimNamed(p) || p.unassigned === true;
 }
 
-/** BG itself typed or worded the payment as a claim. A payment that is a candidate only because it is unassigned is not. */
+const lastKey = (key: string) => (key.split('.').pop() ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const MONEY_RE = /^\$?\s*\d+(,\d{3})*\.\d{1,2}$/;
+const DATE_RE = /^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})([ T].*)?$/;
+
+/** An id-shaped value: a string or number with a digit, 4-40 characters once normalised, and neither a money amount nor a date. */
+export function isIdShaped(v: unknown): boolean {
+  if (typeof v !== 'string' && typeof v !== 'number') return false;
+  const s = String(v).trim();
+  const n = norm(s);
+  if (n.length < 4 || n.length > 40 || !/\d/.test(n)) return false;
+  return !MONEY_RE.test(s) && !DATE_RE.test(s);
+}
+
+/** BG itself marked the payment as a claim: a truthy is_claim, a type/category/kind/reason naming a claim, or a claim id. */
 export function isClaimNamed(p: ClaimPayment): boolean {
   if (/claim/i.test(p.type ?? '')) return true;
-  return leaves(p.raw).some(l => /claim/i.test(l.key) || /\bclaim\b/i.test(l.value));
+  for (const l of leaves(p.raw)) {
+    const k = lastKey(l.key);
+    if (k === 'isclaim' && !['', '0', 'false', 'null', 'no', 'n'].includes(l.value.trim().toLowerCase())) return true;
+    if (/(type|category|kind|reason)$/.test(k) && /claim/i.test(l.value)) return true;
+  }
+  return claimIdOf(p) != null;
 }
 
 const CL_RE = /\bCL-[A-Za-z0-9-]{4,}\b/i;
+const ID_KEYS = new Set(['claimid', 'claimnumber', 'claimno']);
+const isIdKey = (key: string) => ID_KEYS.has(lastKey(key)) || /(^|\.)claim\.id$/i.test(key);
 
 /**
- * The claim id a payment names. Preference: the value of a field named like "claim" (never the type word itself), then a
- * CL-… id inside a note/memo/description value, then a CL-… id inside any other string value.
+ * The claim id a payment names, id-shaped only (isIdShaped). Preference: a claim-id-named field (claim_id, claimId, claim_number,
+ * claim_no, id inside a claim object), then a CL-... id inside a note/memo/description value, then a CL-... id inside any other value.
  */
 export function claimIdOf(p: ClaimPayment): string | null {
   const ls = leaves(p.raw);
-  for (const l of ls) {
-    if (!/claim/i.test(l.key) || l.key.toLowerCase() === 'type') continue;
-    const v = l.value.trim();
-    if (v && !/^claim$/i.test(v) && v.length >= 4) return v;
-  }
-  const inText = (l: { value: string }) => CL_RE.exec(l.value)?.[0].toUpperCase() ?? null;
+  for (const l of ls) if (isIdKey(l.key) && isIdShaped(l.value)) return l.value.trim();
+  const inText = (l: { value: string }) => { const m = CL_RE.exec(l.value)?.[0].toUpperCase() ?? null; return m && isIdShaped(m) ? m : null; };
   for (const l of ls.filter(x => /(note|memo|description)/i.test(x.key))) { const id = inText(l); if (id) return id; }
   for (const l of ls) { const id = inText(l); if (id) return id; }
   return null;
@@ -111,7 +127,7 @@ export function parseClaim(row: unknown): ClaimInfo | null {
   const order = (r.order != null && typeof r.order === 'object' ? r.order : {}) as Record<string, unknown>;
   const nums = str(order.tracking_id).split(/[,;|]+/).map(t => t.trim()).filter(t => norm(t).length >= 8);
   const orderRef = str(order.order_id) || null;
-  const claimId = str(r.claim_id) || null;
+  const claimId = isIdShaped(r.claim_id) ? str(r.claim_id) : null;
   const paymentId = str(r.payment_id) || null;
   return nums.length || orderRef || claimId || paymentId ? { claimId, paymentId, trackingNumbers: nums, orderRef } : null;
 }
@@ -175,8 +191,10 @@ export function matchClaim(p: ClaimPayment, orders: ClaimOrder[], receiptOrderId
   const values = [...leaves(p.raw).flatMap(l => l.value.split(/[\s,;|]+/)), ...(p.claim?.trackingNumbers ?? []), ...(p.claim?.claimId ? [p.claim.claimId] : []), ...(idText ? [idText] : [])].map(norm).filter(Boolean);
 
   // (a) exact. Claim ids first, then tracking numbers (8+ characters, so a short value never collides), then a receipt.
+  // Claim ids compare only against the payment's explicit claim id, never against its amount, dates or other tokens.
+  const ownIds = [p.claim?.claimId, idText].filter((x): x is string => !!x).map(norm).filter(Boolean);
   const byClaim = new Set<number>();
-  for (const o of orders) if (o.bgClaimId && norm(o.bgClaimId).length >= 4 && values.includes(norm(o.bgClaimId))) byClaim.add(o.id);
+  for (const o of orders) if (o.bgClaimId && norm(o.bgClaimId).length >= 4 && ownIds.includes(norm(o.bgClaimId))) byClaim.add(o.id);
   const byTrack = new Set<number>();
   for (const o of orders) {
     const nums = (o.trackingNumbers ?? '').split(',').map(norm).filter(n => n.length >= 8);
