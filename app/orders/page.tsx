@@ -77,6 +77,7 @@ type Order = {
   cancelled: boolean;
   bfmrRejectedItems: string | null;
   returns: { status: string; quantity: number; returnTracking?: string | null }[];
+  commissions?: { amountCents: number }[]; // owed to a person for this order; they come off profit (lib/orderPnl.ts)
   bgTasks?: { status: string; effect: string | null; damaged: boolean; discount: number | null }[]; // BG accepted/damaged tasks (orders API)
   attachments?: { sourceKey: string | null }[]; // only the return-label PDFs (orders API)
   noRushBonusPercent: number | null;

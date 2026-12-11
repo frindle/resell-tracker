@@ -1,7 +1,7 @@
 // One readable line for the Books "Reconcile now" result (the API returns
 // { orders, costs, bank } each { posted, reversed, errors }).
 type Part = { posted?: number; reversed?: number; errors?: string[]; postedKeys?: string[] };
-export type ReconcileSummaryInput = { orders?: Part; costs?: Part; bank?: Part };
+export type ReconcileSummaryInput = { orders?: Part; costs?: Part; commissions?: Part; bank?: Part };
 
 /** Distinct orders behind order:N:<event> entry keys. */
 export function distinctOrders(keys: string[]): number {
@@ -10,7 +10,9 @@ export function distinctOrders(keys: string[]): number {
 
 /** goLive/today are YYYY-MM-DD; the go-live message shows only while books have not started yet. */
 export function formatReconcileSummary(r: ReconcileSummaryInput, goLive?: string | null, today?: string): string {
-  const o = r.orders ?? {}, c = r.costs ?? {}, b = r.bank ?? {};
+  // Commission entries count with the costs: both are expenses entered by hand.
+  const o = r.orders ?? {}, k = r.commissions ?? {}, b = r.bank ?? {};
+  const c = { posted: (r.costs?.posted ?? 0) + (k.posted ?? 0), reversed: (r.costs?.reversed ?? 0) + (k.reversed ?? 0), errors: [...(r.costs?.errors ?? []), ...(k.errors ?? [])] };
   const posted = [o.posted ?? 0, c.posted ?? 0, b.posted ?? 0];
   const reversed = (o.reversed ?? 0) + (c.reversed ?? 0) + (b.reversed ?? 0);
   const errors = [...(o.errors ?? []), ...(c.errors ?? []), ...(b.errors ?? [])];

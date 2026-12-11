@@ -21,6 +21,7 @@ const SELECT = {
   salePrice: true, cost: true, shippingCost: true, insuranceCost: true, returnedCost: true, cashbackAmount: true, portalCashback: true, amexOfferDollars: true, memberReward: true, amexOfferPoints: true, orderDate: true, platform: true,
   ...STATS_MILES_SELECT,
   giftCards: { select: { value: true, ccSubmittedAt: true } },
+  commissions: { select: { amountCents: true } },
 };
 
 export default async function DashboardPage() {
@@ -29,7 +30,7 @@ export default async function DashboardPage() {
   const now = new Date();
 
   const [allOrders, allPnlOrders, monthOrders, quarterOrders, ytdOrders] = await Promise.all([
-    prisma.order.findMany({ where: { ...userFilter }, include: { buyer: true, card: { include: { merchantRates: true } }, returns: { select: { status: true, quantity: true } }, bfmrLinks: { select: { quantity: true } }, commitmentLinks: { select: { quantity: true } }, giftCards: { select: { value: true, ccSubmittedAt: true } } }, orderBy: { orderDate: 'desc' } }),
+    prisma.order.findMany({ where: { ...userFilter }, include: { buyer: true, card: { include: { merchantRates: true } }, returns: { select: { status: true, quantity: true } }, bfmrLinks: { select: { quantity: true } }, commitmentLinks: { select: { quantity: true } }, giftCards: { select: { value: true, ccSubmittedAt: true } }, commissions: { select: { amountCents: true } } }, orderBy: { orderDate: 'desc' } }),
     // Profit cards use PNL_ORDER_WHERE, the same filter as /api/analytics:
     // no cancelled or rule-ignored orders, and no Card Center orders whose
     // cards are all unsubmitted. allOrders above stays unfiltered for the

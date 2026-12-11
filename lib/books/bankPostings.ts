@@ -7,12 +7,14 @@
 //   - the pre-go-live case: a charge for an order dated before go-live (the opening card balance did not include it),
 //   - credits that clear cashback receivables (card: Dr card, Cr the receivable; portal: Dr cash, Cr 1310),
 //   - Darkbloom payouts (Dr cash, Cr Darkbloom balance 1500).
+//   - a debit linked to a commission owed (kind `commission`): Dr 2600 Commissions payable, Cr cash. The commission posted the expense, so this posts none.
 //   - deposits that clear payouts (Dr cash, Cr 1100 per order; a payout_bonus link adds Cr 4300 Other income; a classified shortfall adds Dr 6000 fee or Dr 4100 returns, Cr 1100).
 // A pre-go-live payout's deposit clears 1100 the same way: the opening carried it in undepositedCents. A row with several parts posts ONE entry (`bank:<id>`): same-key
 // entries are merged, because the reconciler keeps one entry per sourceKey.
 import { MOVE_ACCOUNT, MOVE_MEMO } from './bank/moves.ts';
 import { interestAccountKey, interestBusiness } from './bank/interest.ts';
 import type { DesiredEntry } from './desired.ts';
+import { commissionPaymentAccount, COMMISSION_KIND } from './commission.ts';
 import type { AcctRef, LineInput } from './types.ts';
 
 export type BankAcctForBooks = { id: number; creditCardId: number | null; ledgerAccountId: number | null; /** resell | darkbloom | shared; the mapped ledger account's business. Unset = shared. */ business?: string | null };
@@ -75,6 +77,8 @@ export function desiredBankEntries(input: {
   /** order id -> its order day (YYYY-MM-DD), for the pre-go-live rule */
   orderDays: Map<number, string>;
   goLive: string;
+  /** commission id -> the day it was recorded; a commission missing here is gone (its order was deleted). Optional: no commission links, no need. */
+  commissionDays?: Map<number, string>;
 }): DesiredEntry[] {
   const { goLive } = input;
   const rows = new Map(input.rows.map(r => [r.id, r]));
@@ -155,6 +159,14 @@ export function desiredBankEntries(input: {
       for (const l of links) {
         if (l.kind !== 'darkbloom_topup' && l.kind !== 'darkbloom_cost') continue;
         out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `${MOVE_MEMO[l.kind]}, ${row.description}`, source: 'bank', lines: [ln(MOVE_ACCOUNT[l.kind], l.amountCents), ln(ref, -l.amountCents)] });
+      }
+    }
+    // A commission paid by this debit: clears the payable the commission recorded. Never an expense of its own (the commission posted it).
+    if (ref != null && row.amountCents < 0) {
+      for (const l of links) {
+        if (l.kind !== COMMISSION_KIND) continue;
+        const acct = commissionPaymentAccount(input.commissionDays?.get(l.refId), goLive);
+        out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Commission paid, ${row.description}`, source: 'bank', lines: [ln(acct, l.amountCents), ln(ref, -l.amountCents)] });
       }
     }
     // Cashback credit, Darkbloom payout, interest earned: credits on a mapped account.

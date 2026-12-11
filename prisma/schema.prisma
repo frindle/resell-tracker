@@ -333,6 +333,7 @@ model Order {
   // (cost - returnedCost). Recomputed from OrderReturn rows, never hand-set.
   returnedCost     Float       @default(0)
   returns          OrderReturn[]
+  commissions      OrderCommission[]
   overdueAt        DateTime?
   deliveryDeadline DateTime?   // hard deadline the group set for delivery; badge on order card
   lost             Boolean     @default(false)
@@ -1269,7 +1270,7 @@ model BankTransaction {
 }
 
 // ---- Books P3: what a bank row is linked to. One row can have several links; their amounts add up to |amountCents|. ----
-// kind: order_charge | order_refund | payout | payout_shortfall | payout_bonus | cashback | darkbloom | transfer | reversal_pair | personal | cost | ignore
+// kind: commission (refId: OrderCommission id) | order_charge | order_refund | payout | payout_shortfall | payout_bonus | cashback | darkbloom | transfer | reversal_pair | personal | cost | ignore
 // refId: order id, return id, other transaction id (transfer / reversal_pair), cost id; 0 when the kind has no target.
 // matchedBy: user | auto:<rule> | rule:<id>
 model BankMatch {
@@ -1543,4 +1544,24 @@ model BankAuditDismissal {
   createdAt   DateTime @default(now())
 
   @@unique([userId, key])
+}
+
+// A commission owed to a person for placing an order for the business (Books). The order is tracked normally; this counts against its
+// profit at once and posts Dr 6000 Commissions and fees / Cr 2600 Commissions payable (source `commission:<id>`). It is paid when a
+// bank debit of exactly amountCents is linked to it (BankMatch kind `commission`, refId = this id): paid is derived from that link,
+// never stored, so undoing the link makes it unpaid again. Edit and delete are allowed only while unpaid. payee is free text, kept
+// only in the database. date: 'YYYY-MM-DD' (Los Angeles), the day it was recorded. lib/books/commission.ts.
+model OrderCommission {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  orderId     Int
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  amountCents Int
+  payee       String
+  date        String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId, date])
+  @@index([orderId])
 }
