@@ -5,7 +5,7 @@ import type { CommitmentRisk } from './commitmentExpiryRisk.ts';
 
 const NOW = Date.parse('2026-12-04T20:00:00Z');
 const risk = (id: number, label: string): CommitmentRisk => ({
-  group: 'buyinggroup', id, label, cause: 'not_ordered', deadlineKind: 'expiry', deadlineDay: '2026-12-06', daysLeft: 2, overdue: false, unitsNeeded: 3,
+  group: 'buyinggroup', id, label, cause: 'not_ordered', deadlineKind: 'expiry', deadlineDay: '2026-12-06', daysLeft: 2, overdue: false, unitsNeeded: 3, orderIds: [],
 });
 
 function harness(over: Partial<DeadlineDeps> = {}) {

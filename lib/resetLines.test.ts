@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildResetLines, formatResetTime, isApple, resetRanges, shortName, type ResetOrder } from './resetLines.ts';
+import { GROUP_ORDER_WHERE, buildResetLines, formatResetTime, isApple, resetRanges, shortName, type ResetOrder } from './resetLines.ts';
 import { buildDigestLines, lineLooksPrivate, MAX_LINES, type DigestCounts } from './digestLines.ts';
 
 const Z = (s: string) => new Date(s);
@@ -157,4 +157,9 @@ test('the digest keeps its count lines and adds the reset lines within the queue
   assert.ok(busy.length <= MAX_LINES);
   assert.equal(busy.at(-1)?.includes('more'), true);
   for (const l of busy) assert.equal(lineLooksPrivate(l) || Array.from(l).length > 200, false, l);
+});
+
+test('the reset query keeps only orders placed for a buying group', () => {
+  const s = JSON.stringify(GROUP_ORDER_WHERE);
+  for (const k of ['commitmentLinks', 'bfmrLinks', 'bigSkyLinks', 'bfmr', 'buyinggroup', 'bigsky']) assert.ok(s.includes(k), k);
 });

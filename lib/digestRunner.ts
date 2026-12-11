@@ -1,6 +1,6 @@
 import { prisma } from './db';
 import { buildDigestLines, daysToPost, dayWindow, postDigestLines, type DigestCounts } from './digestLines';
-import { resetRanges, type ResetItem, type ResetOrder } from './resetLines.ts';
+import { GROUP_ORDER_WHERE, resetRanges, type ResetItem, type ResetOrder } from './resetLines.ts';
 import { watchLines, parseWatchState } from './bgPayoutWatch.ts';
 import { gated } from './primaryFlag.ts';
 import { classifyActionOrders, ACTION_WINDOW_DAYS, type ActionGroups, type ActionOrder, type ActionDelivery } from './orderActions.ts';
@@ -38,6 +38,7 @@ export async function resetOrdersFor(day: string, ownerId: number | null): Promi
   const rows = await prisma.order.findMany({
     where: mineAnd(ownerId, {
       cancelled: false,
+      AND: [GROUP_ORDER_WHERE],
       OR: [
         { platform: 'Amazon', orderedAt: { gte: r.Amazon.from, lt: r.Amazon.to } },
         { platform: 'Walmart', orderedAt: { gte: r.Walmart.from, lt: r.Walmart.to } },

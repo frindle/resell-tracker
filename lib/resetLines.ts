@@ -30,6 +30,18 @@ export const RESET_LINE_BUDGET = 5;
 // Items are packed to this width, leaving room for " and N more." inside the queue's line limit.
 const PACK_CHARS = MAX_LINE_CHARS - 16;
 
+/**
+ * Orders placed for a buying group: linked to a group commitment/reservation, or bought for a group buyer (the buyer
+ * names are "BuyingGroup", "BigSkyBuyers", "BFMR"; same test as lib/carrierQueue.ts). The reset lines list only these.
+ */
+export const GROUP_ORDER_WHERE = {
+  OR: [
+    { commitmentLinks: { some: {} } }, { bfmrLinks: { some: {} } }, { bigSkyLinks: { some: {} } },
+    { buyer: { name: { contains: 'bfmr' } } }, { buyer: { name: { contains: 'buying group' } } }, { buyer: { name: { contains: 'big sky' } } },
+    { buyer: { name: { contains: 'buyinggroup' } } }, { buyer: { name: { contains: 'bigsky' } } },
+  ],
+};
+
 export type ResetItem = { title: string; quantity: number; qtyAssumed?: boolean };
 
 export type ResetOrder = {
