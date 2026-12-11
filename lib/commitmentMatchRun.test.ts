@@ -204,3 +204,44 @@ test('runs through different module copies share one lock', async () => {
   ]);
   assert.deepEqual(events, ['a-start', 'a-end', 'b-start', 'b-end']);
 });
+
+// --- BFMR order number push after an automatic link ---
+const bfmrRow = (id: number) => ({ id, itemName: 'Acme Kettle Steel', dealTitle: null, qty: 1, status: 'reserved', retailPrice: 50, dealId: 'd', itemId: 'i', linkCount: 0, linkedQty: 0, modelNumber: null });
+function pushStore(failOn?: number) {
+  const { store, links } = fakeStore(
+    [{ id: 1, itemDescription: 'Acme Kettle Steel', orderDate: D('2026-11-10') }],
+    { bfmr: [bfmrRow(7), bfmrRow(8)] as never },
+  );
+  const pushed: number[] = [];
+  const inner = store.link;
+  store.link = async (c, o, q) => { if (c.id === failOn) throw new Error('boom'); await inner(c, o, q); };
+  store.unlink = async () => {};
+  store.afterLinked = async c => { pushed.push(c.id); };
+  return { store, links, pushed };
+}
+
+test('auto link: the push runs for each BFMR link, after all allocations linked', async () => {
+  const { store, links, pushed } = pushStore();
+  const seenAtPush: number[] = [];
+  store.afterLinked = async c => { seenAtPush.push(links.length); pushed.push(c.id); };
+  const r = await matchOrdersWith(store, [1], new Map([[1, 2]]), NOW);
+  assert.equal(r.linked, 1);
+  assert.deepEqual(pushed.sort(), [7, 8]);
+  assert.deepEqual(seenAtPush, [2, 2]);
+});
+
+test('auto link: no push when a later allocation fails and the earlier ones are rolled back', async () => {
+  const { store, pushed } = pushStore(8);
+  const r = await matchOrdersWith(store, [1], new Map([[1, 2]]), NOW);
+  assert.equal(r.linked, 0);
+  assert.deepEqual(pushed, []);
+});
+
+test('auto link: a failing push leaves the link and does not fail the run', async () => {
+  const { store, links } = pushStore();
+  store.afterLinked = async () => { throw new Error('bfmr down'); };
+  const r = await matchOrdersWith(store, [1], new Map([[1, 2]]), NOW);
+  assert.equal(r.linked, 1);
+  assert.equal(links.length, 2);
+  assert.equal(r.unplaced.length, 0);
+});

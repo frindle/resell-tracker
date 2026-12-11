@@ -5,6 +5,7 @@ import { recalcBfmrSalePrice } from '@/lib/bfmrSalePrice';
 import { expectedLinkValue } from '@/lib/bfmrLinkValue';
 import { syncOrderFromLinks } from '@/lib/linkedItemsSync';
 import { matchOrdersWith, type MatchRunResult, type MatchStore } from '@/lib/commitmentMatchCore';
+import { pushBfmrOrderNumber } from '@/lib/bfmrOrderNumberPush';
 import { orderAsins, bfmrModelNumber } from '@/lib/commitmentMatchIds';
 
 // Runs lib/commitmentMatch.ts for orders the current import CREATED, or whose
@@ -105,6 +106,15 @@ export async function matchOrdersToCommitments(
       }
       // keepItem: the order's own item name stays; only a blank buyer is filled.
       await syncOrderFromLinks(orderId, { keepItem: true });
+    },
+    // Send the order number to BFMR, like a manual link does. A failure is logged and recorded inside; the link stays.
+    afterLinked: async (c, orderId, quantity) => {
+      if (c.group !== 'BFMR' || userId == null) return;
+      const [order, reservation] = await Promise.all([
+        prisma.order.findFirst({ where: { id: orderId, userId }, select: { id: true, orderNumber: true } }),
+        prisma.bfmrReservation.findFirst({ where: { id: c.id, userId } }),
+      ]);
+      if (order && reservation) await pushBfmrOrderNumber({ uid: userId, order, reservation, linkQuantity: quantity, source: 'auto' });
     },
     unlink: async (c, orderId) => {
       if (c.group === 'BG') {

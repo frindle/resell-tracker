@@ -33,6 +33,11 @@ export type MatchStore = {
   link(candidate: Candidate, orderId: number, quantity: number): Promise<void>;
   /** Undo one link written by this run (used when a later allocation of the same order fails). */
   unlink?(candidate: Candidate, orderId: number): Promise<void>;
+  /**
+   * Called once per written link, only after EVERY allocation of the order linked (never for a link that was
+   * rolled back). It must not undo the link: a throw here is logged and ignored.
+   */
+  afterLinked?(candidate: Candidate, orderId: number, quantity: number): Promise<void>;
 };
 
 // One run at a time per process: the hourly sweep and an import must not both claim the same remaining
@@ -134,6 +139,15 @@ async function matchOrdersLocked(
       }
       done.length = 0;
       for (const w of left) done.push(`${w.c.group} x${w.quantity}`);
+    }
+    if (!failed && store.afterLinked) {
+      for (const w of written) {
+        try {
+          await store.afterLinked(w.c, o.id, w.quantity);
+        } catch (e) {
+          console.warn(`[commitment-match] after-link step failed group=${w.c.group}:`, String(e).slice(0, 160));
+        }
+      }
     }
     if (failed && done.length) {
       result.unplaced.push({ orderId: o.id, reason: 'none', detail: 'partial' });
