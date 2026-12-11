@@ -1393,7 +1393,7 @@ function OrdersPageInner() {
                               {payoutMismatch(o) && (() => {
                                 const ref = (o.bgExpectedPayout != null && o.bgExpectedPayout > 0) ? o.bgExpectedPayout : o.bgPaidAmount!;
                                 return (
-                                  <span className="inline-flex items-center whitespace-nowrap max-w-full px-1.5 py-0.5 rounded text-xs font-medium bg-orange-900/50 text-orange-300" title={`Paid/expected ${fmt(ref)}`}>
+                                  <span className="inline-flex items-center whitespace-nowrap px-1.5 py-0.5 rounded text-xs font-medium bg-orange-900/50 text-orange-300" title={`Paid/expected ${fmt(ref)}`}>
                                     ≠ {fmt(ref)}
                                   </span>
                                 );
