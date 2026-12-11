@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   planAmazonVisit, addVisits, pickAuto, pickClick, completeStage, parseState, needsListRead, markListRead, pauseAuto, resumeAuto,
-  markRead, settleAutoRun, failBackoffMs, chargeExtraLoads, plannedLoads,
+  markRead, settleAutoRun, reopenOverdue, OVERDUE_REVISIT_MS, OVERDUE_WINDOW_MS, overdueSince, failBackoffMs, chargeExtraLoads, plannedLoads,
   pickPayments, paymentsPlanPayload, PAYMENTS_PAGES, PAYMENTS_EVERY_MS, PAYMENTS_PLAN, PAYMENTS_URL, PAYMENTS_PAYLOAD_MARK,
   AUTO_MAX_ORDERS_PER_RUN, AUTO_DAILY_PAGE_LOADS, EMAIL_DELAY_MIN_MS, EMAIL_DELAY_MAX_MS, RECENT_VISIT_MS, CLICK_MAX_ORDERS, emptyState,
   AUTO_MAX_RUNS, AUTO_GIVE_UP_MS, FAIL_BACKOFF_MS, FAIL_QUICK_RETRIES, FAIL_SLOW_RETRY_MS, CLICK_RECENT_READ_MS, LIST_READ_IDLE_CLICK_MS,
@@ -283,6 +283,23 @@ test('amazonOrderLink: only the email\'s own order, only a safe link', () => {
   assert.match(amazonOrderLink(body, '111-0000000-0000001'), /^https:\/\/www\.amazon\.com\/gp\/your-account\/order-details\?orderID=/);
   assert.equal(amazonOrderLink(body, '111-0000000-0000002'), '');
   assert.equal(amazonOrderLink('https://evil.example/order-details?orderID=111-0000000-0000001', '111-0000000-0000001'), '');
+});
+
+test('overdue: an order past its expected date gets its detail page again, at most once per 12h', () => {
+  const o = N(1);
+  const once = reopenOverdue(emptyState(), [o], T0, mid);
+  assert.deepEqual(once.entries[0].stages, ['detail']);
+  // Read and finished, then 13h later it is reopened; 1h later it is not.
+  const read = markRead(completeStage(once, o, ['detail']), o, T0);
+  assert.equal(reopenOverdue(read, [o], new Date(T0.getTime() + 3_600_000), mid), read);
+  const later = reopenOverdue(read, [o], new Date(T0.getTime() + OVERDUE_REVISIT_MS + 3_600_000), mid);
+  assert.deepEqual(later.entries[0].stages, ['detail']);
+});
+
+test('overdue: an order whose expected date is older than the window is outside the query bound', () => {
+  const end = (daysAgo: number) => new Date(T0.getTime() - daysAgo * 86_400_000);
+  assert.ok(end(5) >= overdueSince(T0));
+  assert.ok(end(OVERDUE_WINDOW_MS / 86_400_000 + 1) < overdueSince(T0));
 });
 
 test('payments plan run: once a day, only within the page budget, never while paused', () => {

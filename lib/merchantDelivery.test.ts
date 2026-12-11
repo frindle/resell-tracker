@@ -8,8 +8,8 @@ const d = (s: string) => new Date(s);
 
 test('only Amazon and Walmart own deliveries use the merchant source', () => {
   assert.equal(merchantSourceFor({ platform: 'Amazon', orderNumber: '111-2223334-5556667' }, 'TBA123456789012'), 'amazon');
-  assert.equal(merchantSourceFor({ platform: 'Amazon', orderNumber: '111-2223334-5556667' }, '1Z999AA10123456784'), null);
-  assert.equal(merchantSourceFor({ platform: 'Amazon', orderNumber: '111-2223334-5556667' }, '123456789012'), null);
+  assert.equal(merchantSourceFor({ platform: 'Amazon', orderNumber: '111-2223334-5556667' }, '1Z999AA10123456784'), 'amazon');
+  assert.equal(merchantSourceFor({ platform: 'Amazon', orderNumber: '111-2223334-5556667' }, '123456789012'), 'amazon'); // FedEx number: Amazon's Delivered counts too
   assert.equal(merchantSourceFor({ platform: 'Amazon', orderNumber: '111-2223334-5556667' }, 'abc'), 'amazon');
   assert.equal(merchantSourceFor({ platform: 'Walmart', orderNumber: '200000000000001' }, '200000000000001'), 'walmart');
   assert.equal(merchantSourceFor({ platform: 'Walmart', orderNumber: '200000000000001' }, '1Z999AA10123456784'), null);
@@ -17,11 +17,11 @@ test('only Amazon and Walmart own deliveries use the merchant source', () => {
   assert.equal(merchantSourceFor({ platform: 'Costco', orderNumber: '1' }, 'abc'), null);
 });
 
-test('Amazon speaks for a UPS or FedEx number only after the carrier page was tried and found nothing', () => {
+test('Amazon speaks for a UPS or FedEx number; Walmart does not; a carrier-page date still wins', () => {
   const o = { platform: 'Amazon', orderNumber: '111-2223334-5556667' };
-  assert.equal(merchantSourceFor(o, '1Z999AA10123456784', null, true), 'amazon');
-  assert.equal(merchantSourceFor(o, '1Z999AA10123456784', null, false), null);
-  assert.equal(merchantSourceFor({ platform: 'Walmart', orderNumber: '1' }, '1Z999AA10123456784', null, true), null);
+  assert.equal(merchantSourceFor(o, '1Z999AA10123456784'), 'amazon');
+  assert.equal(merchantSourceFor({ platform: 'Walmart', orderNumber: '1' }, '1Z999AA10123456784'), null);
+  assert.equal(decideMerchantDelivery({ source: 'carrier-page', deliveredAt: d('2026-11-25T00:00:00Z') }, d('2026-11-23T14:00:00Z'), NOW).action, 'skip');
 });
 
 test('a new row is created, a carrier-page row is never touched', () => {

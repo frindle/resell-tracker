@@ -48,6 +48,12 @@ export const CLICK_RECENT_READ_MS = 30 * 60_000;
 export const LIST_READ_EVERY_MS = 24 * 3_600_000;
 /** A click that has no order to visit reads the order list when the last read is older than this. */
 export const LIST_READ_IDLE_CLICK_MS = 3_600_000;
+/** An order past its expected delivery with no delivered signal is looked at again at most this often. */
+export const OVERDUE_REVISIT_MS = 12 * 3_600_000;
+/** Only orders whose expected delivery ended within this long ago are re-read: older ones would fill the batch and be re-read forever. */
+export const OVERDUE_WINDOW_MS = 21 * 86_400_000;
+/** The earliest expected-delivery end an overdue order may have. */
+export const overdueSince = (now: Date) => new Date(now.getTime() - OVERDUE_WINDOW_MS);
 /** Finished entries are forgotten after this long. */
 export const KEEP_ENTRY_MS = 60 * 86_400_000;
 export const MAX_ENTRIES = 500;
@@ -188,6 +194,22 @@ export function addVisits(
     if (a.url && !e.url) e.url = a.url;
   }
   return { ...state, entries: prune(entries, now) };
+}
+
+/**
+ * Orders past their expected delivery that nothing has marked delivered: reopen their detail page (Amazon's own status
+ * line is read there) unless the entry was queued, sent to or read within OVERDUE_REVISIT_MS.
+ */
+export function reopenOverdue(state: VisitState, orders: readonly string[], now: Date, rnd: () => number = Math.random): VisitState {
+  const adds: { order: string; stages: Stage[] }[] = [];
+  let entries = state.entries;
+  for (const order of orders) {
+    const e = entries.find(x => digits(x.order) === digits(order));
+    if (e && [e.queuedAt, e.lastVisitAt, e.lastReadAt].some(t => t && now.getTime() - ms(t) < OVERDUE_REVISIT_MS)) continue;
+    if (e) entries = entries.map(x => (x === e ? { ...x, done: x.done.filter(st => st !== 'detail') } : x));
+    adds.push({ order, stages: ['detail'] });
+  }
+  return adds.length ? addVisits({ ...state, entries }, adds, now, rnd) : state;
 }
 
 function prune(entries: VisitEntry[], now: Date): VisitEntry[] {
