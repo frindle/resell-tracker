@@ -497,7 +497,7 @@ function pairTwins(out: ChargeSuggestion[], txns: MatchTxn[], ordersOf: Map<numb
   for (const s of out) {
     if (s.candidates.length < 2) continue;
     const t = byTxn.get(s.txnId)!;
-    const key = `${t.amountCents}|${t.postedDate}|${s.candidates.map(c => c.orderId).sort((a, b) => a - b).join(',')}`;
+    const key = `${t.amountCents}|${s.candidates.map(c => c.orderId).sort((a, b) => a - b).join(',')}`;
     groups.set(key, [...(groups.get(key) ?? []), s]);
   }
   for (const sugs of groups.values()) {
@@ -515,7 +515,7 @@ function pairTwins(out: ChargeSuggestion[], txns: MatchTxn[], ordersOf: Map<numb
 }
 
 /**
- * Twin pairs safe to accept without a person: the set is CLOSED. Its N charges and N orders were paired by pairTwins
+ * Twin pairs (and a lone charge that fits exactly one order, `single`) safe to accept without a person: the set is CLOSED. Its N charges and N orders were paired by pairTwins
  * (identical orders: shop, day, card, amount left, PayPal status, ship day), every order has its full amount open and none
  * is linked or cancelled, and nothing else could be paid by these charges or could pay for these orders: no other open
  * charge of that amount on the card from that shop in the window, no other order (open or cancelled) of that shop on
@@ -523,44 +523,50 @@ function pairTwins(out: ChargeSuggestion[], txns: MatchTxn[], ordersOf: Map<numb
  */
 export function closedTwinPairs(
   txns: MatchTxn[], accounts: MatchAccount[], orders: MatchOrder[], cardLastFours: CardLastFours, takenOrderIds: Set<number> = new Set(),
-): { txnId: number; orderId: number }[] {
+): { txnId: number; orderId: number; single?: true }[] {
   const acct = new Map(accounts.map(a => [a.id, a]));
   const byId = new Map(orders.map(o => [o.id, o]));
-  const sugs = suggestCharges(txns, accounts, orders, cardLastFours, takenOrderIds).filter(s => s.twin);
+  // A twin (paired to one of N identical orders) or a charge that fits exactly one order, in the usual window or late.
+  const normal = suggestCharges(txns, accounts, orders, cardLastFours, takenOrderIds);
+  const offered = new Set(normal.flatMap(s => s.candidates.map(c => c.orderId)));
+  const late = suggestLateCharges(txns.filter(t => !normal.some(s => s.txnId === t.id)), accounts, orders, cardLastFours, new Set([...takenOrderIds, ...offered]));
+  const sugs = [...normal, ...late].filter(s => s.twin || (s.candidates.length === 1 && s.candidates[0].exact));
   const groups = new Map<string, ChargeSuggestion[]>();
   for (const s of sugs) {
     const t = txns.find(x => x.id === s.txnId)!;
-    // Card, shop and order day too: two twin sets that only share an amount and a posting day stay apart,
+    // Card, shop and order day too: two twin sets that only share an amount stay apart (posting days may differ),
     // so each is checked against the other charges and orders on its own card.
     const o = byId.get(s.candidates[0].orderId)!;
-    const key = `${t.amountCents}|${t.postedDate}|${o.cardId}|${o.platform.trim().toLowerCase()}|${o.day ?? o.orderDate}`;
+    const key = `${t.amountCents}|${o.cardId}|${o.platform.trim().toLowerCase()}|${o.day ?? o.orderDate}`;
     groups.set(key, [...(groups.get(key) ?? []), s]);
   }
-  const out: { txnId: number; orderId: number }[] = [];
+  const out: { txnId: number; orderId: number; single?: true }[] = [];
   for (const group of groups.values()) {
     const picked = group.map(s => byId.get(s.candidates[0].orderId)!);
     const ids = new Set(group.map(s => s.txnId)), oids = new Set(picked.map(o => o.id));
     const o0 = picked[0], charge = -txns.find(x => x.id === group[0].txnId)!.amountCents;
     if (oids.size !== group.length) continue;
     if (picked.some(o => o.cancelled || (o.linkedCents ?? 0) !== 0 || takenOrderIds.has(o.id))) continue;
-    const post = txns.find(x => x.id === group[0].txnId)!.postedDate;
+    const posts = group.map(s => txns.find(x => x.id === s.txnId)!.postedDate);
+    // Blocking checks look as far as a late charge can post, so a late fit is never missed.
+    const near = (o: MatchOrder, postedDate: string) => { const d = dayDiff(o.day ?? o.orderDate, postedDate); return d >= CHARGE_MIN_DAYS && d <= LATE_CHARGE_MAX_DAYS; };
     const shopSame = (o: MatchOrder) => o.platform.trim().toLowerCase() === o0.platform.trim().toLowerCase();
     const sameCardAs = (a: MatchAccount | undefined) => !!a && o0.cardId != null && sameCard(a, o0.cardId, cardLastFours);
     // another open charge this order's shop could have made
     const otherCharge = txns.some(t => {
       if (ids.has(t.id) || !open(t) || t.amountCents >= 0) return false;
       if (!sameCardAs(acct.get(t.accountId)) || !retailerHit(o0.platform, t.description)) return false;
-      return picked.some(o => inChargeWindow(o, t)) && (() => { const e = remainingChargeCents(o0); return -t.amountCents >= e.min && -t.amountCents <= e.max; })();
+      return picked.some(o => near(o, t.postedDate)) && (() => { const e = remainingChargeCents(o0); return -t.amountCents >= e.min && -t.amountCents <= e.max; })();
     });
     // another order (cancelled ones too) that this charge could belong to
     const otherOrder = orders.some(o => {
       if (oids.has(o.id) || o.cardId !== o0.cardId || !shopSame(o) || (!o.cancelled && (takenOrderIds.has(o.id) || orderCovered(o)))) return false;
-      if (!inChargeWindow(o, { postedDate: post })) return false;
+      if (!posts.some(d => near(o, d))) return false;
       const e = remainingChargeCents(o);
       return charge >= e.min && charge <= e.max;
     });
     if (otherCharge || otherOrder) continue;
-    for (const s of group) out.push({ txnId: s.txnId, orderId: s.candidates[0].orderId });
+    for (const s of group) out.push({ txnId: s.txnId, orderId: s.candidates[0].orderId, ...(group.length === 1 ? { single: true as const } : {}) });
   }
   return out;
 }
