@@ -1,12 +1,11 @@
-import { parseBgTrackingDeadline, type BgTrackingDeadline } from './bgTrackingDeadlineEmail.ts';
 import { parseCcEmail, type CcCommentEvent, type CcReservationEvent } from './ccReservationEmail.ts';
 
-// Mail the inbox triage can settle without the model: BuyingGroup tracking-deadline notices, CardCenter reservation
+// Mail the inbox triage can settle without the model: BuyingGroup tracking-deadline notices (informational), CardCenter reservation
 // mail, and two kinds of notice that carry nothing to record (Amazon Subscribe & Save cancellations, account-change and
 // sign-in-code notices with no amounts). Pure, no I/O: lib/inboxKnownMailRun.ts applies the result.
 
 export type KnownMail =
-  | { type: 'bg_tracking'; parsed: BgTrackingDeadline }
+  | { type: 'bg_tracking' }
   | { type: 'cc_status'; event: CcReservationEvent }
   | { type: 'cc_comment'; event: CcCommentEvent }
   | { type: 'ignore'; category: 'account' | 'marketing'; reason: string; ruleSubject: string | null };
@@ -16,6 +15,7 @@ export type KnownMailInput = { subject: string; body: string; receivedAt: Date |
 const MONEY = /[$€£]\s?\d|\b\d[\d,]*\.\d{2}\s?(?:usd|dollars)\b/i;
 const ORDERISH = /\b(?:order\s*(?:#|number|total|confirmation)|refund|invoice|receipt|payment|charged|tracking\s*(?:#|number))\b/i;
 
+const BG_TRACKING = /tracking upload deadline/i;
 const SNS = /subscribe\s*(?:&|&amp;|and)\s*save/i;
 const SNS_CANCEL = /subscribe\s*(?:&|&amp;|and)\s*save.{0,60}?cancel\w*/i;
 const ACCOUNT_CHANGED = /\b(?:account|profile|password|e-?mail(?: address)?|phone(?: number)?|security (?:info(?:rmation)?|settings?)|sign-?in (?:info(?:rmation)?|settings?))(?: (?:information|details|settings))? (?:was |were |has been |have been |is |are )?(?:changed|updated|modified|reset)\b/i;
@@ -37,8 +37,8 @@ export function classifyKnownMail(m: KnownMailInput): KnownMail | null {
   const body = m.body ?? '';
   const cc = /cardcenter/i.test(body) || /to cardcenter\s*$/i.test(subject);
 
-  const bg = parseBgTrackingDeadline(subject, body, m.receivedAt);
-  if (bg) return { type: 'bg_tracking', parsed: bg };
+  // The BuyingGroup API is the source of truth for the deadline; the mail only repeats it.
+  if (BG_TRACKING.test(subject)) return { type: 'bg_tracking' };
 
   if (cc) {
     const e = parseCcEmail(subject, body);
@@ -61,7 +61,7 @@ export function classifyKnownMail(m: KnownMailInput): KnownMail | null {
 /** Short row text for a handled mail: no names, only ids and amounts the mail states. */
 export function knownMailReason(k: KnownMail): string {
   switch (k.type) {
-    case 'bg_tracking': return k.parsed.dueAt ? `BuyingGroup tracking deadline for ${k.parsed.dealId} recorded` : `BuyingGroup tracking deadline notice for ${k.parsed.dealId} (no readable deadline)`;
+    case 'bg_tracking': return 'BuyingGroup tracking deadline notice, informational (the API holds the deadline)';
     case 'cc_status': return `CardCenter reservation ${k.event.status}; the tracker keeps no local reservation record`;
     case 'cc_comment': return 'CardCenter staff comment on a reservation, informational';
     case 'ignore': return k.reason;

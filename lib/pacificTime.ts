@@ -22,24 +22,3 @@ export function pacificToUtc(y: number, mo: number, d: number, h = 0, mi = 0, s 
   for (let i = 0; i < 2; i++) guess += wall - pacificWallMs(guess);
   return new Date(guess);
 }
-
-/** Fixed abbreviations an email may state. Only the zones listed here are read; anything else is not guessed. */
-const OFFSET_HOURS: Record<string, number> = { UTC: 0, GMT: 0, EST: -5, EDT: -4, CST: -6, CDT: -5, MST: -7, MDT: -6, PST: -8, PDT: -7 };
-
-/**
- * A wall-clock time in a stated zone as an instant. "PT" and "ET" follow daylight saving.
- */
-export function zonedToUtc(zone: string, y: number, mo: number, d: number, h = 0, mi = 0, s = 0): Date | null {
-  const z = zone.toUpperCase();
-  if (z === 'PT') return pacificToUtc(y, mo, d, h, mi, s);
-  if (z === 'ET') {
-    // Eastern wall time is Pacific wall time + 3 h all year (both switch on the same instant, so the gap never changes).
-    if (pacificToUtc(y, mo, d, h, mi, s) === null) return null;
-    const b = new Date(Date.UTC(y, mo - 1, d, h - 3, mi, s));
-    return pacificToUtc(b.getUTCFullYear(), b.getUTCMonth() + 1, b.getUTCDate(), b.getUTCHours(), b.getUTCMinutes(), b.getUTCSeconds());
-  }
-  const off = OFFSET_HOURS[z];
-  if (off === undefined) return null;
-  const t = Date.UTC(y, mo - 1, d, h, mi, s) - off * 3_600_000;
-  return Number.isNaN(t) ? null : new Date(t);
-}

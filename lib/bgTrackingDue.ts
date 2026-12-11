@@ -23,21 +23,6 @@ export function trackingFromRecord(rec: { tracking_linked_required?: unknown; tr
   return { dueAt, state };
 }
 
-/**
- * The columns the sync writes. The API value wins; with none, a deadline an email gave is kept (the email is only a
- * fallback and never overwrites an API value).
- */
-export function trackingDueColumns(api: { dueAt: Date | null; state: string | null }, prev: { trackingDueAt: Date | null; trackingDueSource: string | null } | null | undefined): { trackingDueAt: Date | null; trackingDueSource: string | null; trackingLinkState: string | null } {
-  if (api.dueAt) return { trackingDueAt: api.dueAt, trackingDueSource: 'api', trackingLinkState: api.state };
-  if (prev?.trackingDueAt && prev.trackingDueSource === 'email') return { trackingDueAt: prev.trackingDueAt, trackingDueSource: 'email', trackingLinkState: api.state };
-  return { trackingDueAt: null, trackingDueSource: null, trackingLinkState: api.state };
-}
-
-/** Whether a deadline from an email should be written: the row has no API deadline (an older email deadline is replaced). */
-export function shouldRecordEmailDue(row: { trackingDueSource: string | null }): boolean {
-  return row.trackingDueSource !== 'api';
-}
-
 export type TrackingDueInput = {
   dueAt: Date | string | null | undefined;
   linkState?: string | null;

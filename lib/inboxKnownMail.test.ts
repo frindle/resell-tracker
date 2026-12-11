@@ -6,11 +6,10 @@ import { classifyKnownMail, knownMailReason } from './inboxKnownMail.ts';
 const at = new Date('2026-12-10T18:00:00Z');
 const mail = (subject: string, body: string) => classifyKnownMail({ subject, body, receivedAt: at });
 
-test('BuyingGroup tracking deadline', () => {
-  const k = mail('Action Required: Tracking Upload Deadline Now Active', 'Deal: DL-900001 — Example Widget You have 12 hours remaining to upload your tracking.');
+test('BuyingGroup tracking deadline notice is informational', () => {
+  const k = mail('Action Required: Tracking Upload Deadline Now Active', 'Deal: DL-900001 — Example Widget You have 12 hours remaining.');
   assert.equal(k?.type, 'bg_tracking');
-  assert.equal(k?.type === 'bg_tracking' && k.parsed.dueAt?.toISOString(), '2026-12-11T06:00:00.000Z');
-  assert.match(knownMailReason(k!), /DL-900001 recorded/);
+  assert.match(knownMailReason(k!), /informational/);
 });
 
 test('CardCenter status and comment mail', () => {

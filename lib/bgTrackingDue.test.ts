@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBgApiDeadline, trackingFromRecord, trackingDueColumns, shouldRecordEmailDue, trackingDueInfo, orderTrackingDue } from './bgTrackingDue.ts';
+import { parseBgApiDeadline, trackingFromRecord, trackingDueInfo, orderTrackingDue } from './bgTrackingDue.ts';
 
 test('parseBgApiDeadline reads the stamp as US Pacific', () => {
   assert.equal(parseBgApiDeadline('12-20-2026, 23:59:59')?.toISOString(), '2026-12-21T07:59:59.000Z');
@@ -14,22 +14,6 @@ test('trackingFromRecord: deadline only when tracking is required', () => {
   assert.deepEqual(trackingFromRecord(rec), { dueAt: new Date('2026-12-21T07:59:59Z'), state: 'PENDING' });
   assert.deepEqual(trackingFromRecord({ ...rec, tracking_linked_required: false }), { dueAt: null, state: 'PENDING' });
   assert.deepEqual(trackingFromRecord(null), { dueAt: null, state: null });
-});
-
-test('trackingDueColumns: API wins, an email deadline is the fallback and is not cleared by a missing API value', () => {
-  const api = { dueAt: new Date('2026-12-21T07:59:59Z'), state: 'PENDING' };
-  assert.equal(trackingDueColumns(api, { trackingDueAt: new Date('2026-12-30T00:00:00Z'), trackingDueSource: 'email' }).trackingDueSource, 'api');
-  const none = { dueAt: null, state: 'PENDING' };
-  const mail = trackingDueColumns(none, { trackingDueAt: new Date('2026-12-30T00:00:00Z'), trackingDueSource: 'email' });
-  assert.equal(mail.trackingDueSource, 'email');
-  assert.equal(mail.trackingDueAt?.toISOString(), '2026-12-30T00:00:00.000Z');
-  assert.deepEqual(trackingDueColumns(none, null), { trackingDueAt: null, trackingDueSource: null, trackingLinkState: 'PENDING' });
-});
-
-test('shouldRecordEmailDue: never over an API value', () => {
-  assert.equal(shouldRecordEmailDue({ trackingDueSource: 'api' }), false);
-  assert.equal(shouldRecordEmailDue({ trackingDueSource: 'email' }), true);
-  assert.equal(shouldRecordEmailDue({ trackingDueSource: null }), true);
 });
 
 test('trackingDueInfo: urgent within 2 days or past, unless tracking is linked', () => {
