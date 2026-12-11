@@ -54,6 +54,8 @@ export const shortfallClass = (note: string | null | undefined): 'fee' | 'return
 
 const SHARED = 'shared' as const;
 const ln = (account: AcctRef, amountCents: number, memo?: string): LineInput => ({ account, amountCents, business: SHARED, memo: memo ?? null });
+/** Owner money onto a mixed-use card (a payment from a personal account, a personal refund) nets against draws: never a contribution. */
+const ownerIn = (ref: AcctRef): AcctRef => (typeof ref === 'string' && ref.startsWith('card:') ? 'owner_draws' : 'owner_contributions');
 
 /** Entry for money moving between two rows (or one row and a personal account). null when nothing should post. */
 function transferLines(row: BankRowForBooks, other: BankRowForBooks | undefined, accts: Map<number, BankAcctForBooks>, amount: number): LineInput[] | null {
@@ -67,7 +69,7 @@ function transferLines(row: BankRowForBooks, other: BankRowForBooks | undefined,
   const ref = mine ?? theirs;
   if (ref == null) return null;
   const amt = mine != null ? row.amountCents : other!.amountCents;
-  return amt < 0 ? [ln('owner_draws', amount), ln(ref, -amount)] : [ln(ref, amount), ln('owner_contributions', -amount)];
+  return amt < 0 ? [ln('owner_draws', amount), ln(ref, -amount)] : [ln(ref, amount), ln(ownerIn(ref), -amount)];
 }
 
 export function desiredBankEntries(input: {
@@ -114,11 +116,11 @@ export function desiredBankEntries(input: {
       out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Card payment, ${row.description}`, source: 'bank', lines });
     }
 
-    // Personal: on a mapped account only. A debit is a draw, a credit is a contribution.
+    // Personal: on a mapped account only. A debit is a draw, a credit is a contribution (on a card: less draws, ownerIn).
     const personal = links.find(x => x.kind === 'personal');
     if (personal && ref != null) {
       const a = personal.amountCents;
-      const lines = row.amountCents < 0 ? [ln('owner_draws', a), ln(ref, -a)] : [ln(ref, a), ln('owner_contributions', -a)];
+      const lines = row.amountCents < 0 ? [ln('owner_draws', a), ln(ref, -a)] : [ln(ref, a), ln(ownerIn(ref), -a)];
       out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Personal, ${row.description}`, source: 'bank', lines });
     }
 

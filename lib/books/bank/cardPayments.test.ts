@@ -223,9 +223,9 @@ test('card payment from a mapped account posts Dr card, Cr the account, like a t
   assert.deepEqual(d[0].lines.map(l => [l.account, l.amountCents]), [['card:7', 30000], [50, -30000]]);
 });
 
-test('card payment from an unmapped account: Dr card, Cr owner contributions', () => {
+test('card payment from an unmapped (personal) account: Dr card, Cr owner draws (mixed-use card, never a contribution)', () => {
   const d = post([row(10, 4, '2027-02-04', -30000)], 3);
-  assert.deepEqual(d[0].lines.map(l => [l.account, l.amountCents]), [['card:8', 30000], ['owner_contributions', -30000]]);
+  assert.deepEqual(d[0].lines.map(l => [l.account, l.amountCents]), [['card:8', 30000], ['owner_draws', -30000]]);
 });
 
 test('card payment: pending, before go-live, a credit, a card-account row, or a non-card target post nothing', () => {
@@ -276,4 +276,11 @@ test('a leading ACH naming one card, and EPAYMENT, are card payments; shops and 
   assert.equal(go('ACH: AMEX EPAYMENT', two).size, 0);
   assert.equal(go('BILT CARD SHOP 123').size, 0);
   assert.equal(go('AMAZON PAY').size, 0);
+});
+
+test('Personal credit: on a card it nets against owner draws (mixed-use card); on a bank account it is a contribution', () => {
+  const personal = (r: ReturnType<typeof row>) => desiredBankEntries({ rows: [r], links: [{ txnId: r.id, kind: 'personal', refId: 0, amountCents: Math.abs(r.amountCents) }], accounts: accts, orderDays: new Map(), goLive: GO });
+  assert.deepEqual(personal(row(20, 2, '2027-02-04', 90000))[0].lines.map(l => [l.account, l.amountCents]), [['card:7', 90000], ['owner_draws', -90000]]);
+  assert.deepEqual(personal(row(21, 1, '2027-02-04', 90000))[0].lines.map(l => [l.account, l.amountCents]), [[50, 90000], ['owner_contributions', -90000]]);
+  assert.deepEqual(personal(row(22, 2, '2027-02-04', -1500))[0].lines.map(l => [l.account, l.amountCents]), [['owner_draws', 1500], ['card:7', -1500]]);
 });
