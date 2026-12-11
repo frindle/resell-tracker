@@ -21,6 +21,7 @@ import { merchantUrl } from '@/lib/merchantUrl';
 import { loadPendingLookups } from '@/lib/pendingLookupsDb';
 import { loadDeliveryVsReceived } from '@/lib/deliveryVsReceivedDb';
 import { deliveryDisplay, expectedOf } from '@/lib/deliveryVsReceived';
+import BgClaimNote from '@/components/BgClaimNote';
 
 export const dynamic = 'force-dynamic';
 
@@ -113,6 +114,7 @@ export default async function EditOrderPage({ params, searchParams }: { params: 
       {isBfmr && <BfmrReservationLinker orderId={order.id} trackingNumbers={order.trackingNumbers} itemDescription={order.itemDescription} />}
       <GroupActivity orderId={order.id} />
       <PaymentInfo orderId={order.id} />
+      {isBuyingGroup && <BgClaimNote orderId={order.id} />}
       {order.userId != null && <OrderBankHistory orderId={order.id} userId={order.userId} orderTotalCents={Math.round((order.cost + order.shippingCost + order.insuranceCost) * 100)} />}
     </div>
   );

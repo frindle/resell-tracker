@@ -28,6 +28,7 @@ import DeliveryBadge from '@/components/DeliveryBadge';
 import type { DeliveryDisplay } from '@/lib/deliveryVsReceived';
 import { commandTarget, commandWorker } from '@/lib/commandWorker';
 import { summarizeBulk, type BulkItemResult } from '@/lib/bulkResult';
+import BgClaimNote from '@/components/BgClaimNote';
 
 /** The tracker's own order number (the id in /orders/<id>), typed as "1056" or "#1056". */
 function matchesTrackerId(id: number, q: string): boolean {
@@ -254,7 +255,7 @@ function StatusBadges({ o }: { o: Order }) {
     <div className="flex flex-col gap-0.5 items-center">
       {(() => {
         const ps = paymentStatus(o);
-        if (ps === 'lost') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Lost</span>;
+        if (ps === 'lost') return <><span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Lost</span><BgClaimNote orderId={o.id} /></>;
         // Fully returned: the return badge below is the status (open return or Refunded); a plain tag only when it shows nothing.
         if (ps === 'returned') return (o.returns ?? []).some(r => r.status === 'refunded' || OPEN_RETURN_STATUSES.includes(r.status))
           ? null
@@ -282,7 +283,7 @@ function StatusBadges({ o }: { o: Order }) {
         // there isn't one for an order that was never priced.
         if (ps === 'overdue') {
           if (o.salePrice == null) return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-amber-900/50 text-amber-300" title="No sale price recorded 14+ days after order">Stale</span>;
-          return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-red-900/50 text-red-300">Overdue</span>;
+          return <><span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-red-900/50 text-red-300">Overdue</span><BgClaimNote orderId={o.id} /></>;
         }
         // Every gift card submitted to CardCenter: derived "Processed" (see
         // lib/orderDisplayStatus.ts). Same badge as the other Processed

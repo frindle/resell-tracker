@@ -143,6 +143,7 @@ services:
       BG_AUTO_PAYOUT_MAX: ${BG_AUTO_PAYOUT_MAX:-}
       BG_TICKET_LABEL_SUBMIT: ${BG_TICKET_LABEL_SUBMIT:-}
       AMAZON_RETURN_LABEL_FETCH: ${AMAZON_RETURN_LABEL_FETCH:-}
+      FORWARDER_FROM_DOMAINS: ${FORWARDER_FROM_DOMAINS:-}
       # Cloudflare Access gate for /bloom and /api/bloom when reached through the domain (the LAN needs neither).
       CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
       CF_ACCESS_AUDS: ${CF_ACCESS_AUDS:-}

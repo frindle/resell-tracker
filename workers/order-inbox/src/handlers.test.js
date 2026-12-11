@@ -304,3 +304,12 @@ test('addy: mime falls back to payload fields when headers were not included', (
   assert.match(raw, /^Content-Type: text\/plain; charset=utf-8\r$/m);
   assert.doesNotMatch(raw, /multipart/);
 });
+
+test('addy: payload trace and authentication headers are not carried into the stored message', () => {
+  const names = ['Received', 'Received-SPF', 'Authentication-Results', 'ARC-Seal', 'ARC-Message-Signature', 'ARC-Authentication-Results',
+    'DKIM-Signature', 'X-AnonAddy-Original-Sender', 'X-AnonAddy-Authentication-Results', 'X-AnonAddy-Original-To'];
+  const headers = [...names.map(name => ({ name, value: 'forged' })), { name: 'X-Keep-Me', value: 'kept' }];
+  const raw = addyMime(addyPayload({ headers }), 'sam@orders.example.test', 'b');
+  for (const n of names) assert.doesNotMatch(raw, new RegExp(`^${n}:`, 'im'), n);
+  assert.match(raw, /^x-keep-me: kept/m);
+});
