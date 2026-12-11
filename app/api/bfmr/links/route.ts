@@ -3,10 +3,10 @@ import { prisma, getSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { recalcBfmrSalePrice } from '@/lib/bfmrSalePrice';
 import { pushReservationOrderNumber } from '@/lib/bfmrWeb';
-import { shouldPushOrderNumber, shouldPushOrderNumberRest } from '@/lib/bfmrPushGate';
+import { shouldPushOrderNumber, shouldPushOrderNumberRest, restLinkRowUpdate } from '@/lib/bfmrPushGate';
 import { isRestWrites } from '@/lib/bfmrTransport';
 import { makeRestFetch, pushOrderNumberRest } from '@/lib/bfmrRestFlows';
-import { guardLink } from '@/lib/bfmrLinkGuard';
+import { guardLink, linkGuardParams } from '@/lib/bfmrLinkGuard';
 import { recordGroupAction } from '@/lib/groupActionLog';
 import { groupActionOutcome, qtySummary } from '@/lib/groupActionLabels';
 import { NextRequest } from 'next/server';
@@ -154,14 +154,10 @@ export async function POST(req: NextRequest) {
     // and this reservation's linked qty must not exceed its own qty. `existing`
     // is the link POST would update in place — exclude it so re-assigning a
     // link its OWN tracking isn't rejected as a self-duplicate.
-    const guard = guardLink(orderLinks, {
-      orderId: body.orderId,
-      reservationId: body.reservationId,
-      quantity,
-      trackingNumber,
-      reservationQty: reservation.qty,
-      excludeLinkId: existing?.id,
-    });
+    const guard = guardLink(orderLinks, linkGuardParams({
+      body: { orderId: body.orderId, reservationId: body.reservationId, quantity, trackingNumber },
+      reservation, order, existingId: existing?.id,
+    }));
     if (!guard.ok) return Response.json({ error: guard.reason }, { status: 409 });
 
     let link;
@@ -253,18 +249,19 @@ export async function POST(req: NextRequest) {
           } else {
             const result = await pushOrderNumberRest(
               makeRestFetch(30_000), { apiKey: k.value, apiSecret: s.value },
-              reservation, link.quantity, orderNumber,
+              reservation, link.quantity, orderNumber, { precheck: true },
             );
-            bfmrPush = { pushed: true, split: result.split, bfmrQty: result.bfmrQty };
+            bfmrPush = { pushed: true, split: result.split, bfmrQty: result.bfmrQty, ...(result.unverified ? { unverified: true } : {}) };
             await recordPush(result.split);
             // NOTE: on the REST path `split` comes from the LOCAL reservation
             // qty (the web path used BFMR's live qty). After a split, mark the
             // reservation stale so the next sync re-reads both rows.
             await prisma.bfmrReservation.update({
               where: { id: reservation.id },
-              data: result.split
-                ? { bfmrOrderId: orderNumber, lastSyncedAt: new Date(0) }
-                : { bfmrOrderId: orderNumber },
+              // unverified: BFMR's reply and the follow-up lookup both proved nothing. Record the
+              // number (so no Retry is offered and no second push is made) but mark the row stale
+              // so the next sync corrects it.
+              data: restLinkRowUpdate(result, orderNumber),
             });
           }
         } catch (e) {

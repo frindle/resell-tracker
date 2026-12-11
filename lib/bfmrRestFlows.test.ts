@@ -14,6 +14,7 @@ import {
   planBulkShipments,
   pushTrackingRest,
 } from './bfmrRestFlows.ts';
+import type { FetchLike } from './bfmrRestSubmit.ts';
 
 function fakeFetch(responses: Array<{ ok: boolean; status: number; body: any }>) {
   const calls: Array<{ url: string; init: { method?: string; headers?: Record<string, string>; body?: string } }> = [];
@@ -272,4 +273,131 @@ test('findMissingRestId: check order', () => {
   assert.equal(findMissingRestId({ reserveId: null, purchaseId: null, bfmrOrderId: 'x' }), 'reserveId');
   assert.equal(findMissingRestId({ reserveId: 'r', purchaseId: null, bfmrOrderId: 'x' }), 'purchaseId');
   assert.equal(findMissingRestId({ reserveId: 'r', purchaseId: 'p', bfmrOrderId: 'x' }), null);
+});
+
+// Symptom 1: BFMR answering 200 with no valid and no invalid item wrote nothing; it must not count as pushed.
+test('order push: an empty BFMR reply is not a successful push', async () => {
+  const empty = fakeFetch([post([], []), { ok: true, status: 200, body: { my_tracker: [] } }]);
+  await assert.rejects(
+    pushOrderNumberRest(empty.fetchImpl, CRED, { reserveId: 'R1', purchaseId: null, qty: 3 }, 3, '111-1'),
+    /not confirm/,
+  );
+});
+
+test('A4: an empty push reply is confirmed when BFMR has the order (lookup before deciding)', async () => {
+  const f = fakeFetch([post([], []), { ok: true, status: 200, body: { my_tracker: [{ order_id: '1000001', reserve_id: 'R9001' }] } }]);
+  const out = await pushOrderNumberRest(f.fetchImpl, CRED, { reserveId: 'R9001', purchaseId: null, qty: 3 }, 3, '1000001');
+  assert.equal(out.split, false);
+  assert.equal(f.calls.length, 2);
+  assert.match(f.calls[1].url, /orders%5B%5D=1000001/);
+});
+
+test('A4: an empty push reply with the order absent from BFMR is still not confirmed', async () => {
+  const f = fakeFetch([post([], []), { ok: true, status: 200, body: { my_tracker: [{ order_id: '1000002', reserve_id: 'R9002' }] } }]);
+  await assert.rejects(
+    pushOrderNumberRest(f.fetchImpl, CRED, { reserveId: 'R9001', purchaseId: null, qty: 3 }, 3, '1000001'),
+    /not confirm/,
+  );
+});
+
+const RES9 = { reserveId: 'R9001', purchaseId: null, qty: 3 };
+
+test('C1: an empty push reply with a FAILED lookup (429/5xx/network/garbled) is unverified, not "not recorded"', async () => {
+  const bad: Array<{ ok: boolean; status: number; body: unknown } | 'throw'> = [
+    { ok: false, status: 429, body: {} },
+    { ok: false, status: 500, body: {} },
+    { ok: true, status: 200, body: { unexpected: true } },
+    'throw',
+  ];
+  for (const b of bad) {
+    const base = fakeFetch([post([], [])]);
+    let n = 0;
+    const fetchImpl: FetchLike = async (url, init) => {
+      if (n++ === 0) return base.fetchImpl(url, init);
+      if (b === 'throw') throw new Error('network down');
+      return { ok: b.ok, status: b.status, json: async () => b.body, text: async () => '{}' };
+    };
+    const out = await pushOrderNumberRest(fetchImpl, CRED, RES9, 3, '1000001');
+    assert.equal(out.unverified, true);
+  }
+});
+
+test('C1: a present or confirmed push is not flagged unverified', async () => {
+  const f = fakeFetch([post([], []), { ok: true, status: 200, body: { my_tracker: [{ order_id: '1000001', reserve_id: 'R9001' }] } }]);
+  const out = await pushOrderNumberRest(f.fetchImpl, CRED, RES9, 3, '1000001');
+  assert.equal(out.unverified, undefined);
+  const g = fakeFetch([post([{ reserve_id: 'R9001' }], [])]);
+  assert.equal((await pushOrderNumberRest(g.fetchImpl, CRED, RES9, 3, '1000001')).unverified, undefined);
+});
+
+const tracker = (rows: unknown[]) => ({ ok: true, status: 200, body: { my_tracker: rows } });
+
+test('C6: precheck refuses when BFMR already holds a different non-empty order number', async () => {
+  const f = fakeFetch([tracker([{ reserve_id: 'R9001', order_id: '1000002' }])]);
+  await assert.rejects(
+    pushOrderNumberRest(f.fetchImpl, CRED, RES9, 3, '1000001', { precheck: true }),
+    (e: Error) => /1000002/.test(e.message) && /different/i.test(e.message),
+  );
+  assert.equal(f.calls.length, 1, 'nothing was posted');
+  assert.equal(f.calls[0].init.method, 'GET');
+});
+
+test('C6: precheck lets the push through when BFMR has no number or the same number', async () => {
+  for (const row of [{ reserve_id: 'R9001', order_id: '' }, { reserve_id: 'R9001', order_id: '1000001' }, { reserve_id: 'R9005', order_id: '1000009' }]) {
+    const f = fakeFetch([tracker([row]), post([{ reserve_id: 'R9001' }], [])]);
+    const out = await pushOrderNumberRest(f.fetchImpl, CRED, RES9, 3, '1000001', { precheck: true });
+    assert.equal(out.split, false);
+    assert.equal(f.calls.length, 2);
+  }
+});
+
+test('D6: precheck that cannot read BFMR (503) does not refuse; the push goes through as unverified', async () => {
+  const f = fakeFetch([{ ok: false, status: 503, body: {} }, post([{ reserve_id: 'R9001' }], [])]);
+  const out = await pushOrderNumberRest(f.fetchImpl, CRED, RES9, 3, '1000001', { precheck: true });
+  assert.equal(out.unverified, true);
+  assert.equal(f.calls.length, 2);
+});
+
+test('D6: a 429 on the precheck lookup reports the push as unverified, not refused', async () => {
+  const f = fakeFetch([{ ok: false, status: 429, body: {} }, post([{ reserve_id: 'R9001' }], [])]);
+  const out = await pushOrderNumberRest(f.fetchImpl, CRED, RES9, 3, '1000001', { precheck: true });
+  assert.equal(out.unverified, true);
+  assert.equal(f.calls[1].init.method, 'POST');
+});
+
+test('D6: precheck stops paging once the reservation rows are found', async () => {
+  const full = Array.from({ length: 200 }, (_, i) => ({ reserve_id: 'X' + i, order_id: '' }));
+  full[5] = { reserve_id: 'R9001', order_id: '' };
+  const f = fakeFetch([tracker(full), post([{ reserve_id: 'R9001' }], [])]);
+  await pushOrderNumberRest(f.fetchImpl, CRED, RES9, 3, '1000001', { precheck: true });
+  assert.equal(f.calls.length, 2, 'one GET page + the POST');
+});
+
+const SPLIT = [
+  { reserve_id: 'R9001', purchase_id: 'P1', shipment_id: null, order_id: '1000001' },
+  { reserve_id: 'R9001', purchase_id: '', shipment_id: '', order_id: '' },
+];
+
+test('D1: a split where the bought half has 1000001 lets 1000002 link to the leftover', async () => {
+  const f = fakeFetch([tracker(SPLIT), post([{ reserve_id: 'R9001' }], [])]);
+  const out = await pushOrderNumberRest(f.fetchImpl, CRED, RES9, 3, '1000002', { precheck: true });
+  assert.equal(out.unverified, undefined);
+  assert.equal(f.calls.length, 2);
+});
+
+test('D1: a real conflict on the leftover half is still refused', async () => {
+  const rows = [SPLIT[0], { ...SPLIT[1], order_id: '1000003' }];
+  const f = fakeFetch([tracker(rows)]);
+  await assert.rejects(
+    pushOrderNumberRest(f.fetchImpl, CRED, RES9, 3, '1000002', { precheck: true }),
+    (e: Error) => /1000003/.test(e.message),
+  );
+});
+
+test('D1: a real conflict on the bought half (purchaseId known) is still refused', async () => {
+  const f = fakeFetch([tracker(SPLIT)]);
+  await assert.rejects(
+    pushOrderNumberRest(f.fetchImpl, CRED, { reserveId: 'R9001', purchaseId: 'P1', qty: 3 }, 3, '1000002', { precheck: true }),
+    (e: Error) => /1000001/.test(e.message),
+  );
 });
