@@ -34,8 +34,6 @@ const money = (s: string | undefined): number | null => {
   const n = Number(s.replace(/,/g, ''));
   return Number.isFinite(n) ? n : null;
 };
-const field = (body: string, label: string, valueRe: string): string | undefined =>
-  body.match(new RegExp(String.raw`\b${label}\s*:\s*${valueRe}`, 'i'))?.[1]?.trim();
 
 /** The reservation details in a CardCenter mail, or null when the mail is not one of these. */
 export function parseCcEmail(subject: string, body: string): CcEmail | null {
@@ -56,11 +54,11 @@ export function parseCcEmail(subject: string, body: string): CcEmail | null {
   if (!s) return null;
   const word = s[1].toLowerCase();
   const status: CcReservationStatus = word === 'approved' ? 'approved' : word === 'declined' ? 'declined' : 'cancelled';
-  const id = field(text, 'ID', String.raw`(\d{1,12})\b`);
+  const id = text.match(/\bID\s*:\s*(\d{1,12})\b/i)?.[1];
   const brand = text.match(/\bBrand\s*:\s*(.+?)\s+(?:\[link [^\]]*\]\s*)?Value\s*:/i)?.[1]?.trim() || null;
-  const value = money(field(text, 'Value', String.raw`\$\s*([\d,]+(?:\.\d{1,2})?)`));
-  const qty = field(text, 'Quantity', String.raw`(\d{1,5})\b`);
-  const pct = field(text, 'Rate', String.raw`(\d{1,3}(?:\.\d+)?)\s*%`);
+  const value = money(text.match(/\bValue\s*:\s*\$\s*([\d,]+(?:\.\d{1,2})?)/i)?.[1]);
+  const qty = text.match(/\bQuantity\s*:\s*(\d{1,5})\b/i)?.[1];
+  const pct = text.match(/\bRate\s*:\s*(\d{1,3}(?:\.\d+)?)\s*%/i)?.[1];
   return {
     kind: 'status', status, reservationId: id ?? null, brand, value,
     quantity: qty ? +qty : null, rate: pct ? Math.round(+pct * 100) / 10000 : null,

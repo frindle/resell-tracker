@@ -156,7 +156,7 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
         try {
           if (await handleKnownMail(id, base, body)) continue;
         } catch (e) {
-          console.error(`[inbox-triage] ${triageRef(id)} known mail failed:`, String(e).slice(0, 160));
+          console.error('[inbox-triage] %s known mail failed:', triageRef(id), String(e).slice(0, 160));
         }
       }
 
