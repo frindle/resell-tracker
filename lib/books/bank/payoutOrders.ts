@@ -17,6 +17,8 @@ export type PayoutOrder = MatchPayout & {
   preFeed: boolean;
   /** A gift card order paid in parts whose last part is still to come: listed for what its paid parts came to (see loadPayoutOrders). */
   partPaid?: boolean;
+  /** A paid BuyingGroup claim on the order (Order.bgClaimPaidAmount): its own open payout beside the normal one. */
+  claim?: boolean;
 };
 
 export async function loadPayoutLinks(userId: number): Promise<PayoutLink[]> {
@@ -84,9 +86,10 @@ export async function loadPayoutOrders(userId: number, now = new Date()): Promis
     const prev = partBy.get(r.orderId);
     partBy.set(r.orderId, { cents: (prev?.cents ?? 0) + r.amountCents, day: prev && prev.day < r.payment.paidDate ? prev.day : r.payment.paidDate });
   }
+  const claimIds = orders.filter(o => (o.bgClaimPaidAmount ?? 0) > 0).map(o => o.id);
   const [stamps, meta, buyers, bfmrPaid] = await Promise.all([
     new PrismaStore().eventStamps(ids, 'paid'),
-    prisma.order.findMany({ where: { userId, id: { in: [...ids, ...partBy.keys()] } }, select: { id: true, orderNumber: true, platform: true, itemDescription: true, bgPayoutDay: true, trackingNumbers: true } }),
+    prisma.order.findMany({ where: { userId, id: { in: [...ids, ...partBy.keys(), ...claimIds] } }, select: { id: true, orderNumber: true, platform: true, itemDescription: true, bgPayoutDay: true, trackingNumbers: true } }),
     prisma.buyer.findMany({ select: { id: true, name: true } }),
     loadBfmrPaid(userId, now),
   ]);
@@ -115,6 +118,19 @@ export async function loadPayoutOrders(userId: number, now = new Date()): Promis
       orderNumber: m?.orderNumber ?? null, platform: o.platform, itemDescription: m?.itemDescription ?? null,
       buyerName: o.buyerId != null ? buyerBy.get(o.buyerId) ?? null : null, orderDay: orderDay(o), saleCents: cents(o.salePrice!), finalPay: false,
       preFeed: isPreFeed(part.day, feedStart), partPaid: true,
+    });
+  }
+  // A paid claim is its own payout. Deposits on the order clear the normal payout first, the rest clears the claim (one total, no double count).
+  for (const o of orders) {
+    const C = o.bgClaimPaidAmount != null ? cents(o.bgClaimPaidAmount) : 0, day = o.bgClaimPaidAt?.slice(0, 10) ?? null;
+    if (o.cancelled || o.ignoredByRule || C <= 0 || !day) continue;
+    const normal = paid.some(p => p.id === o.id) ? (o.bgPaidAmount != null ? cents(o.bgPaidAmount) : cents(o.salePrice!)) : 0;
+    const m = metaBy.get(o.id);
+    all.push({
+      orderId: o.id, buyerId: o.buyerId, paidDay: day, paidCents: C, openCents: Math.max(0, C - Math.max(0, (cleared.get(o.id) ?? 0) - normal)), groupPaid: true,
+      orderNumber: m?.orderNumber ?? null, platform: o.platform, itemDescription: m?.itemDescription ?? null,
+      buyerName: o.buyerId != null ? buyerBy.get(o.buyerId) ?? null : null, orderDay: orderDay(o), saleCents: o.salePrice != null ? cents(o.salePrice) : C, finalPay: false,
+      preFeed: isPreFeed(day, feedStart), claim: true,
     });
   }
   return { all, links, goLive, feedStart };

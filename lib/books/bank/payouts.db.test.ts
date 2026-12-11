@@ -330,3 +330,14 @@ test('deposit: an order whose paid stamp is inferred (go-live minus a day) match
   const g = await sugg(dep.id);
   assert.deepEqual(g.s?.options[0].parts, [{ orderId: o2.id, cents: 7000 }]);
 });
+
+test('deposit: a paid BG claim is its own open payout beside the normal one, and a deposit equal to it is suggested', async () => {
+  const { row, order } = await setup();
+  const o = await order('C-1', 100);
+  await prisma.order.update({ where: { id: o.id }, data: { bgPaidAmount: 60, bgClaimPaidAmount: 30, bgClaimPaidAt: '2027-03-01' } });
+  const rows = (await pob.loadPayoutOrders(u, NOW)).all.filter(p => p.orderId === o.id);
+  assert.deepEqual(rows.map(p => [!!p.claim, p.paidCents, p.openCents]).sort(), [[false, 6000, 6000], [true, 3000, 3000]]);
+  const dep = await row('c1', 3000, '2027-03-05');
+  await svc.runMatching(u);
+  assert.equal((await sugg(dep.id)).status, 'suggested');
+});

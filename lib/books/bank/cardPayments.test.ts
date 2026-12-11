@@ -266,3 +266,14 @@ test('wallet debits (AMAZON PAY, APPLE PAY) are not card payments; real payment 
   assert.equal(go('AMAZON VISA PAYMENT').get(10)?.suggestion.accountId, 2);
   assert.equal(go('AMAZON EPAY').get(10)?.suggestion.accountId, 2);
 });
+
+test('a leading ACH naming one card, and EPAYMENT, are card payments; shops and wallets are not', () => {
+  const one: CpAccount[] = [{ id: 1, creditCardId: null, names: ['Checking'] }, { id: 2, creditCardId: 7, names: ['Bilt Card'] }, { id: 3, creditCardId: 8, names: ['Amex Gold'] }];
+  const two: CpAccount[] = [...one, { id: 4, creditCardId: 9, names: ['Amex Blue'] }];
+  const go = (d: string, accts = one) => suggestCardPayments({ rows: [pay(10, '2027-02-10', d)], accounts: accts, cardRows: [{ accountId: 2, postedDate: '2027-03-01', amountCents: -1, open: false }], learned: [] });
+  assert.equal(go('ACH: BILT CARD').get(10)?.suggestion.accountId, 2);
+  assert.equal(go('ACH: AMEX EPAYMENT').get(10)?.suggestion.accountId, 3);
+  assert.equal(go('ACH: AMEX EPAYMENT', two).size, 0);
+  assert.equal(go('BILT CARD SHOP 123').size, 0);
+  assert.equal(go('AMAZON PAY').size, 0);
+});
