@@ -43,6 +43,7 @@ export default function RowActions({ t, h, inline = false }: { t: Txn; h: RowHan
       {t.amountCents > 0 && t.mapped && <button className="text-blue-400 block" onClick={() => act(t.id, { action: 'interest' })}>Interest earned</button>}
       {t.amountCents < 0 && t.mapped && <button className="text-blue-400 block" title="Enter the top-up in bloom-ledger too: its tally books it as your contribution, this moves it onto this account." onClick={() => { if (confirm('Link this charge as a Darkbloom balance top-up? Enter it in bloom-ledger too.')) act(t.id, { action: 'darkbloom_topup' }); }}>Darkbloom top-up (link only)</button>}
       {t.amountCents < 0 && t.mapped && sg?.kind !== 'darkbloom_cost' && <button className="text-blue-400 block" title="Posts a cost entry to bloom-ledger with the receipt you attach (or links an entry it already has), and links this charge to it." onClick={() => startDarkbloom(t)}>Darkbloom cost: post to ledger</button>}
+      {t.amountCents < 0 && t.mapped && <button className="text-blue-400 block" title="Pays the electric bill: clears Utilities payable on the Bloom page." onClick={() => { if (confirm('Link this debit as a utility payment?')) act(t.id, { action: 'utility' }); }}>Utility payment</button>}
       <button className="text-blue-400 block" onClick={() => startRule(t)}>Make a rule from this</button>
       {t.amountCents < 0 && t.mapped && <button className="text-blue-400 block" onClick={() => startCost(t)}>Make a cost entry</button>}
       {t.amountCents !== 0 && <button className="text-blue-400 block" onClick={() => startSplit(t)}>Split into parts</button>}
@@ -63,7 +64,9 @@ export default function RowActions({ t, h, inline = false }: { t: Txn; h: RowHan
           onClick={() => { if (confirm('Mark this order a Darkbloom purchase? Its items and cost go to bloom-ledger.')) act(t.id, o.body); }}>{o.label}</button>
       ))}
       {isOpen && <>
-        <button className="text-amber-300" onClick={() => act(t.id, { action: 'personal' })}>Personal</button>
+        {t.onCard && t.amountCents > 0
+          ? <button className="text-amber-300" title="A payment onto this card from an account not in Books. Booked as a transfer: not a draw or a contribution." onClick={() => act(t.id, { action: 'personal' })}>Card payment</button>
+          : <button className="text-amber-300" onClick={() => act(t.id, { action: 'personal' })}>Personal</button>}
         {inline
           ? <div className="basis-full space-y-1 border-t border-gray-800 pt-2 mt-1">{menu}</div>
           : <span ref={ref} className="relative inline-block" data-more>

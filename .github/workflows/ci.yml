@@ -87,6 +87,9 @@ jobs:
       - name: BG returns DB tests
         run: npm run test:bg-returns-db
 
+      - name: Bloom payment DB tests
+        run: npm run test:bloom-payment-db
+
       - name: BG claims DB tests
         run: npm run test:bg-claims-db
 

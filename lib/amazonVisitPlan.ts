@@ -51,6 +51,13 @@ export const LIST_READ_IDLE_CLICK_MS = 3_600_000;
 /** Finished entries are forgotten after this long. */
 export const KEEP_ENTRY_MS = 60 * 86_400_000;
 export const MAX_ENTRIES = 500;
+/** The "Your Payments" plan (config/plans.json, amazonPayments): at most this many pages, about once a day, charged to the same daily budget. */
+export const PAYMENTS_PLAN = 'amazonPayments';
+export const PAYMENTS_PAGES = 5;
+export const PAYMENTS_EVERY_MS = 24 * 3_600_000;
+export const PAYMENTS_URL = 'https://www.amazon.com/cpe/yourpayments/transactions';
+/** The text that marks a payments RUN_PLAN payload (for a database `contains`). */
+export const PAYMENTS_PAYLOAD_MARK = `"plan":"${PAYMENTS_PLAN}"`;
 
 // --- what an email's order needs ---------------------------------------------
 
@@ -131,6 +138,8 @@ export type VisitState = {
   /** Set when an automatic run hit a sign-in, CAPTCHA or block page; cleared by a click on Sync. */
   pausedAt?: string;
   auto?: { day: string; pageLoads: number };
+  /** When the daily "Your Payments" plan run was last queued. */
+  paymentsAt?: string;
 };
 
 export const emptyState = (): VisitState => ({ entries: [] });
@@ -254,6 +263,22 @@ export function pickAuto(state: VisitState, now: Date, rnd: () => number = Math.
   }
   return { visits: shuffle(visits, rnd), state: visits.length ? { ...state, entries, auto: { day, pageLoads: used } } : state };
 }
+
+/**
+ * Whether the daily Your Payments plan run is due: not paused, the last one queued over a day ago, and the
+ * day's page budget still holds its pages. When due, the run's pages are charged and the time noted.
+ */
+export function pickPayments(state: VisitState, now: Date): { due: boolean; state: VisitState } {
+  if (state.pausedAt) return { due: false, state };
+  if (state.paymentsAt && now.getTime() - ms(state.paymentsAt) < PAYMENTS_EVERY_MS) return { due: false, state };
+  const day = dayOf(now);
+  const used = state.auto?.day === day ? state.auto.pageLoads : 0;
+  if (used + PAYMENTS_PAGES > AUTO_DAILY_PAGE_LOADS) return { due: false, state };
+  return { due: true, state: { ...state, paymentsAt: now.toISOString(), auto: { day, pageLoads: used + PAYMENTS_PAGES } } };
+}
+
+/** The RUN_PLAN payload for the daily run. The key order is fixed: the queue finds these commands by their text. */
+export const paymentsPlanPayload = (): string => JSON.stringify({ plan: PAYMENTS_PLAN, inputs: { pageUrl: PAYMENTS_URL } });
 
 /** How long an order waits after a run that read none of its pages. */
 export function failBackoffMs(fails: number): number {

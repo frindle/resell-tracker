@@ -1007,6 +1007,8 @@ export type MatchPayout = {
   payoutDay?: string | null;
   /** The buyer's name: a deposit whose payee is no known alias but names one buyer is searched among that buyer's orders. */
   buyerName?: string | null;
+  /** BuyingGroup only: how many tracking numbers the order has (it pays the tracking reward per tracking number). Missing counts as 1. */
+  trackings?: number;
 };
 /** The cents of an order a search should count: what the group actually paid when known, else its open amount. */
 const searchCents = (p: MatchPayout): number => p.payOpenCents != null && p.payOpenCents > 0 ? Math.min(p.payOpenCents, p.openCents) : p.openCents;
@@ -1090,6 +1092,8 @@ const optionOf = (how: DepositOption['how'], buyerId: number | null, orders: Mat
 
 /** BuyingGroup adds up to this many cents per item when tracking is submitted before the carrier's first scan. */
 export const BONUS_MAX_CENTS_PER_ORDER = 5;
+/** The most bonus a set of orders can carry: the reward is per tracking number, each order counting as at least one. */
+export const bonusCap = (ps: { trackings?: number }[]): number => ps.reduce((a, p) => a + BONUS_MAX_CENTS_PER_ORDER * Math.max(1, p.trackings ?? 1), 0);
 /** The buyer BuyingGroup deposits come from, by name. */
 export const isBuyingGroupName = (name: string | null | undefined): boolean => !!name && /buying\s*group/i.test(name);
 /** subsetSums stops looking after this many hits. */
@@ -1179,7 +1183,7 @@ function paymentOptions(t: MatchTxn, alias: number | null, groupPayments: MatchG
     // cents above the orders' open amounts. The orders keep their full amounts and the difference is the bonus (a payout_bonus link),
     // the same booking receiptOptions makes. Only when every order's own cents are at least its open amount and the extra is at most 5 each.
     const bonus = g.amountCents - negCents - cappedSum;
-    if (neg.length === 0 && bonus >= 1 && bonus <= BONUS_MAX_CENTS_PER_ORDER * pos.length && pos.every(o => o.cents >= openBy.get(o.orderId)!.openCents)) {
+    if (neg.length === 0 && bonus >= 1 && bonus <= bonusCap(pos.map(o => openBy.get(o.orderId)!)) && pos.every(o => o.cents >= openBy.get(o.orderId)!.openCents)) {
       const sorted = capped.sort((a, b) => a.orderId - b.orderId);
       opts.push({ opt: { how: 'payment', buyerId: g.buyerId, parts: sorted, totalCents: cappedSum, shortfallCents: 0, bonusCents: bonus, ...(g.ref ? { payment: g.ref } : {}) }, day: g.paidDay, id: g.id });
       continue;
@@ -1256,10 +1260,10 @@ function receiptOptions(list: MatchPayout[], postedDate: string, A: number, buye
     .sort((a, b) => (b.payoutDay ?? '').localeCompare(a.payoutDay ?? '') || b.orderId - a.orderId).slice(0, DEPOSIT_MAX_ORDERS)
     .sort((a, b) => a.orderId - b.orderId);
   if (recent.length === 0) return [];
-  const hits = subsetSums(recent.map(p => searchCents(p)), A - BONUS_MAX_CENTS_PER_ORDER * recent.length, A - 1, 1, SUBSET_HIT_CAP + 1)
+  const hits = subsetSums(recent.map(p => searchCents(p)), A - bonusCap(recent), A - 1, 1, SUBSET_HIT_CAP + 1)
     .map(h => ({ h, b: A - h.sum }))
-    .filter(x => x.b >= 1 && x.b <= BONUS_MAX_CENTS_PER_ORDER * x.h.idx.length);
-  const full = hits.filter(x => x.b === BONUS_MAX_CENTS_PER_ORDER * x.h.idx.length);
+    .filter(x => x.b >= 1 && x.b <= bonusCap(x.h.idx.map(i => recent[i])));
+  const full = hits.filter(x => x.b === bonusCap(x.h.idx.map(i => recent[i])));
   return (full.length > 0 ? full : hits)
     .sort((x, y) => x.h.idx.length - y.h.idx.length || x.b - y.b || x.h.key.localeCompare(y.h.key))
     .slice(0, DEPOSIT_MAX_OPTIONS)
@@ -1275,9 +1279,9 @@ function receiptOptions(list: MatchPayout[], postedDate: string, A: number, buye
  */
 function bonusOptions(recent: MatchPayout[], A: number, buyerId: number | null, payment?: string): DepositOption[] {
   const vals = recent.map(p => searchCents(p));
-  return subsetSums(vals, A - BONUS_MAX_CENTS_PER_ORDER * recent.length, A - 1, 1, SUBSET_HIT_CAP + 1)
+  return subsetSums(vals, A - bonusCap(recent), A - 1, 1, SUBSET_HIT_CAP + 1)
     .map(h => ({ h, b: A - h.sum }))
-    .filter(x => x.b >= 1 && x.b <= BONUS_MAX_CENTS_PER_ORDER * x.h.idx.length)
+    .filter(x => x.b >= 1 && x.b <= bonusCap(x.h.idx.map(i => recent[i])))
     .sort((x, y) => x.b - y.b || x.h.idx.length - y.h.idx.length || x.h.key.localeCompare(y.h.key))
     .slice(0, DEPOSIT_MAX_OPTIONS)
     .map(x => {
