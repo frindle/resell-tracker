@@ -13,11 +13,11 @@ export default function CommissionsPage() {
   const [d, setD] = useState<Data | null>(null);
   const [year, setYear] = useState(new Date().getFullYear());
   const [err, setErr] = useState('');
-  const load = useCallback(async () => {
-    const r = await api<Data>(`/api/books/commissions?year=${year}`);
+  // State is set in the .then callback, not synchronously in the effect (react-hooks/set-state-in-effect).
+  const load = useCallback(() => api<Data>(`/api/books/commissions?year=${year}`).then(r => {
     if (!r.ok) { setErr(r.data.error ?? 'could not load'); return; }
     setErr(''); setD(r.data);
-  }, [year]);
+  }), [year]);
   useEffect(() => { load(); }, [load]);
 
   const order = (c: Row) => <Link key="o" className="underline" href={`/orders/${c.orderId}#commissions`}>#{c.orderId}{c.order ? ` ${c.order.platform}` : ''}</Link>;
