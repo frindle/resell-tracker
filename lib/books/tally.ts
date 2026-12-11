@@ -68,7 +68,7 @@ export function desiredTallyEntry(t: TallyMonth): DesiredEntry[] {
     add('other_income', -other, mid);
     const power = n(m.power_cost_cents);
     add('exp_utilities', power, mid, 'Metered power');
-    add('due_to_owner', -power, mid);
+    add('utilities_payable', -power, mid); // owed to the utility, cleared by the bank action 'utility', not owed to the owner
     const dep = n(m.depreciation_cents);
     add('exp_depreciation', dep, mid);
     add('accum_depreciation', -dep, mid);

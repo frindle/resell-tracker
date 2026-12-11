@@ -54,6 +54,10 @@ export const shortfallClass = (note: string | null | undefined): 'fee' | 'return
 
 const SHARED = 'shared' as const;
 const ln = (account: AcctRef, amountCents: number, memo?: string): LineInput => ({ account, amountCents, business: SHARED, memo: memo ?? null });
+/** Every card payment is a transfer. One onto a mixed-use card from an account not in Books (the card row's Card payment button,
+ * stored as a personal link) posts against the card-payment transfers account: neither a draw nor a contribution.
+ * shortcut: a refund of a personal buy marked Personal on a card lands here too, not back in draws; add a refund action if that matters. */
+const ownerIn = (ref: AcctRef): AcctRef => (typeof ref === 'string' && ref.startsWith('card:') ? 'card_payment_transfers' : 'owner_contributions');
 
 /** Entry for money moving between two rows (or one row and a personal account). null when nothing should post. */
 function transferLines(row: BankRowForBooks, other: BankRowForBooks | undefined, accts: Map<number, BankAcctForBooks>, amount: number): LineInput[] | null {
@@ -67,7 +71,7 @@ function transferLines(row: BankRowForBooks, other: BankRowForBooks | undefined,
   const ref = mine ?? theirs;
   if (ref == null) return null;
   const amt = mine != null ? row.amountCents : other!.amountCents;
-  return amt < 0 ? [ln('owner_draws', amount), ln(ref, -amount)] : [ln(ref, amount), ln('owner_contributions', -amount)];
+  return amt < 0 ? [ln('owner_draws', amount), ln(ref, -amount)] : [ln(ref, amount), ln(ownerIn(ref), -amount)];
 }
 
 export function desiredBankEntries(input: {
@@ -114,11 +118,11 @@ export function desiredBankEntries(input: {
       out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Card payment, ${row.description}`, source: 'bank', lines });
     }
 
-    // Personal: on a mapped account only. A debit is a draw, a credit is a contribution.
+    // Personal: on a mapped account only. A debit is a draw, a credit is a contribution (on a card: a transfer, ownerIn).
     const personal = links.find(x => x.kind === 'personal');
     if (personal && ref != null) {
       const a = personal.amountCents;
-      const lines = row.amountCents < 0 ? [ln('owner_draws', a), ln(ref, -a)] : [ln(ref, a), ln('owner_contributions', -a)];
+      const lines = row.amountCents < 0 ? [ln('owner_draws', a), ln(ref, -a)] : [ln(ref, a), ln(ownerIn(ref), -a)];
       out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Personal, ${row.description}`, source: 'bank', lines });
     }
 
@@ -157,7 +161,7 @@ export function desiredBankEntries(input: {
     // the owner): Dr Owner contributions / Due to owner, Cr the account.
     if (ref != null && row.amountCents < 0) {
       for (const l of links) {
-        if (l.kind !== 'darkbloom_topup' && l.kind !== 'darkbloom_cost') continue;
+        if (l.kind !== 'darkbloom_topup' && l.kind !== 'darkbloom_cost' && l.kind !== 'utility') continue;
         out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `${MOVE_MEMO[l.kind]}, ${row.description}`, source: 'bank', lines: [ln(MOVE_ACCOUNT[l.kind], l.amountCents), ln(ref, -l.amountCents)] });
       }
     }

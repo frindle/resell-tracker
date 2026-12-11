@@ -382,7 +382,7 @@ export default function BankPage() {
             <input className="input w-20" placeholder="max $" value={draft.max} onChange={e => setDraft({ ...draft, max: e.target.value })} />
             <select className="input" value={draft.action} onChange={e => setDraft({ ...draft, action: e.target.value })}>
               <option value="personal">Personal</option><option value="ignore">Ignore (accounts not in your books)</option><option value="cost">Make a cost entry</option>
-              <option value="darkbloom">Darkbloom payout (link only)</option><option value="darkbloom_topup">Darkbloom top-up (link only)</option><option value="darkbloom_cost">Darkbloom cost (link only: already in bloom-ledger)</option><option value="interest">Interest earned</option><option value="cashback_portal">Portal cashback payment</option>
+              <option value="darkbloom">Darkbloom payout (link only)</option><option value="darkbloom_topup">Darkbloom top-up (link only)</option><option value="darkbloom_cost">Darkbloom cost (link only: already in bloom-ledger)</option><option value="interest">Interest earned</option><option value="utility">Utility payment</option><option value="cashback_portal">Portal cashback payment</option>
               {ov.accounts.map(a => <option key={a.id} value={`transfer_to:${a.id}`}>Transfer to {a.name}</option>)}
             </select>
             {draft.action === 'cost' && <>

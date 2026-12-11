@@ -44,7 +44,7 @@ export default function TxnStatus({ t }: { t: Txn }) {
       </div>}
       {t.bloom && <div className="text-xs text-gray-500">bloom-ledger entry #{t.bloom.entryId}{t.bloom.linked ? ' (linked; Undo leaves it)' : t.bloom.receiptDone ? ' (posted here, receipt attached)' : ' (posted here, receipt not uploaded yet)'}{t.bloom.note ? `: ${t.bloom.note}` : ''}</div>}
       {t.links.some(l => byLabel(l.matchedBy)) && <div className="text-xs text-blue-300">matched by {byLabel(t.links.find(l => byLabel(l.matchedBy))!.matchedBy)}</div>}
-      {t.links.map(l => <div key={l.id} className="text-xs text-gray-500">{l.kind === 'transfer' ? (t.amountCents < 0 ? 'transfer to' : 'transfer from') : (LINK_LABEL[l.kind] ?? l.kind)}{l.refId ? (l.kind === 'card_payment' ? ` ${cardText(t, l.refId)}` : l.kind === 'transfer' || l.kind === 'reversal_pair' ? ` ${peerText(t, l.refId)}` : ` #${l.refId}`) : ''} {money(l.amountCents)}{l.note ? ` (${l.note})` : ''}</div>)}
+      {t.links.map(l => <div key={l.id} className="text-xs text-gray-500">{l.kind === 'transfer' ? (t.amountCents < 0 ? 'transfer to' : 'transfer from') : l.kind === 'personal' && t.onCard && t.amountCents > 0 ? 'card payment from an account not in Books' : (LINK_LABEL[l.kind] ?? l.kind)}{l.refId ? (l.kind === 'card_payment' ? ` ${cardText(t, l.refId)}` : l.kind === 'transfer' || l.kind === 'reversal_pair' ? ` ${peerText(t, l.refId)}` : ` #${l.refId}`) : ''} {money(l.amountCents)}{l.note ? ` (${l.note})` : ''}</div>)}
     </div>
   );
 }

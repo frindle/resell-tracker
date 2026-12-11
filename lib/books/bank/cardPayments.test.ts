@@ -223,9 +223,9 @@ test('card payment from a mapped account posts Dr card, Cr the account, like a t
   assert.deepEqual(d[0].lines.map(l => [l.account, l.amountCents]), [['card:7', 30000], [50, -30000]]);
 });
 
-test('card payment from an unmapped account: Dr card, Cr owner contributions', () => {
+test('card payment from an unmapped (personal) account: Dr card, Cr card-payment transfers (neither a draw nor a contribution)', () => {
   const d = post([row(10, 4, '2027-02-04', -30000)], 3);
-  assert.deepEqual(d[0].lines.map(l => [l.account, l.amountCents]), [['card:8', 30000], ['owner_contributions', -30000]]);
+  assert.deepEqual(d[0].lines.map(l => [l.account, l.amountCents]), [['card:8', 30000], ['card_payment_transfers', -30000]]);
 });
 
 test('card payment: pending, before go-live, a credit, a card-account row, or a non-card target post nothing', () => {
@@ -265,4 +265,22 @@ test('wallet debits (AMAZON PAY, APPLE PAY) are not card payments; real payment 
   assert.equal(go('AMAZON ACH').size, 0);
   assert.equal(go('AMAZON VISA PAYMENT').get(10)?.suggestion.accountId, 2);
   assert.equal(go('AMAZON EPAY').get(10)?.suggestion.accountId, 2);
+});
+
+test('a leading ACH naming one card, and EPAYMENT, are card payments; shops and wallets are not', () => {
+  const one: CpAccount[] = [{ id: 1, creditCardId: null, names: ['Checking'] }, { id: 2, creditCardId: 7, names: ['Bilt Card'] }, { id: 3, creditCardId: 8, names: ['Amex Gold'] }];
+  const two: CpAccount[] = [...one, { id: 4, creditCardId: 9, names: ['Amex Blue'] }];
+  const go = (d: string, accts = one) => suggestCardPayments({ rows: [pay(10, '2027-02-10', d)], accounts: accts, cardRows: [{ accountId: 2, postedDate: '2027-03-01', amountCents: -1, open: false }], learned: [] });
+  assert.equal(go('ACH: BILT CARD').get(10)?.suggestion.accountId, 2);
+  assert.equal(go('ACH: AMEX EPAYMENT').get(10)?.suggestion.accountId, 3);
+  assert.equal(go('ACH: AMEX EPAYMENT', two).size, 0);
+  assert.equal(go('BILT CARD SHOP 123').size, 0);
+  assert.equal(go('AMAZON PAY').size, 0);
+});
+
+test('Personal credit: on a card it is a transfer from a personal account; on a bank account it is a contribution', () => {
+  const personal = (r: ReturnType<typeof row>) => desiredBankEntries({ rows: [r], links: [{ txnId: r.id, kind: 'personal', refId: 0, amountCents: Math.abs(r.amountCents) }], accounts: accts, orderDays: new Map(), goLive: GO });
+  assert.deepEqual(personal(row(20, 2, '2027-02-04', 90000))[0].lines.map(l => [l.account, l.amountCents]), [['card:7', 90000], ['card_payment_transfers', -90000]]);
+  assert.deepEqual(personal(row(21, 1, '2027-02-04', 90000))[0].lines.map(l => [l.account, l.amountCents]), [[50, 90000], ['owner_contributions', -90000]]);
+  assert.deepEqual(personal(row(22, 2, '2027-02-04', -1500))[0].lines.map(l => [l.account, l.amountCents]), [['owner_draws', 1500], ['card:7', -1500]]);
 });

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 type Pay = { month: string; status: string; payoutCents: number; allocatedCents: number; dueCents: number; sentDate: string | null };
 type Req = { requestedAt: string; cents: number; source: string; status: string; sentDate: string | null; refundedAt: string | null };
+type Power = { month: string; owedCents: number; paidCents: number; balanceCents: number };
 type Row = { month: string; grossCents: number; otherIncomeCents: number; feesCents: number; costsCents: number; netCents: number; updatedAt: string };
 
 const money = (c: number) => (c / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
@@ -14,6 +15,7 @@ const REQ_STATUS: Record<string, string> = { sent: 'Sent', pending: 'Pending', f
 export default function BloomPage() {
   const [rows, setRows] = useState<Row[]>([]);
   const [pay, setPay] = useState<Record<string, Pay>>({});
+  const [power, setPower] = useState<Power[]>([]);
   const [reqs, setReqs] = useState<Req[]>([]);
   const [configured, setConfigured] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -32,6 +34,8 @@ export default function BloomPage() {
       setPay(Object.fromEntries((v.months as Pay[]).map(m => [m.month, m])));
       setReqs(v.requests as Req[]);
     }
+    const w = await fetch('/api/bloom/power');
+    if (w.ok) setPower((await w.json()).months);
     setLoading(false);
   }, []);
   useEffect(() => { load().catch(() => setLoading(false)); }, [load]);
@@ -91,6 +95,14 @@ export default function BloomPage() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+      {power.length > 0 && (
+        <div className="space-y-1">
+          <h2 className="text-sm font-semibold text-gray-300">Electricity owed to the utility</h2>
+          {power.map(p => (
+            <div key={p.month} className="text-sm text-gray-300">{p.month}: owed {money(p.owedCents)}, paid {money(p.paidCents)}, balance {money(p.balanceCents)}</div>
+          ))}
         </div>
       )}
       {reqs.length > 0 && (
