@@ -123,7 +123,7 @@ say('## Mutation testing (changed lines, report-only)\n');
 say(`**Score: ${score}%** (${detected} killed or timed out of ${valid} mutants; ${tally.Survived} survived, ${tally.NoCoverage} not covered). ${usedLines} changed lines mutated in ${mins} min. No threshold enforced yet.\n`);
 if (survivors.length) {
   say('| File:line | Mutator | Replacement | Status |\n|---|---|---|---|');
-  for (const s of survivors) say(`| ${s.f}:${s.line} | ${s.mutator} | \`${s.repl.replace(/\|/g, '\\|').replace(/`/g, "'")}\` | ${s.status} |`);
+  for (const s of survivors) say(`| ${s.f}:${s.line} | ${s.mutator} | \`${s.repl.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/`/g, "'")}\` | ${s.status} |`);
   say();
 }
 if (skipped.length) { say('Not mutated:\n'); for (const s of skipped) say(`- ${s}`); }
