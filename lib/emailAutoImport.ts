@@ -776,6 +776,8 @@ async function handleBgReceipts(receipts: BgReceiptEmail[], allUserIds: number[]
   const failing = dueUserFailAlerts([...summary.failedUserIds, ...(summary.expiredUserIds ?? [])], userFailAlertAt, now);
   for (const uid of failing) userFailAlertAt.set(uid, now);
   if (failing.length) await notify(failing, userSyncFailText());
+  // Nothing synced and nothing failed: keep the emails for the next poll, no back-off, no give-up.
+  if (outcome === 'idle') return [];
   const alerted = await alertedIds();
   const newAlerts: string[] = [];
   let gaveUp = false;

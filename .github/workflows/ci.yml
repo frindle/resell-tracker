@@ -90,6 +90,9 @@ jobs:
       - name: BG claims DB tests
         run: npm run test:bg-claims-db
 
+      - name: Sale price DB tests
+        run: npm run test:sale-price-db
+
       - name: BigSky tracking link DB tests
         run: npm run test:bigsky-track-link-db
 

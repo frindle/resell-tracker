@@ -17,6 +17,7 @@
     "test:cancel-smoke-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/cancelSmoke.db.test.ts",
     "test:expected-delivery-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/expectedDelivery.db.test.ts",
     "test:order-returns-check": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs lib/orderReturns.check.ts",
+    "test:sale-price-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/salePriceUpdate.db.test.ts",
     "test:bg-claims-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/bgClaims.db.test.ts",
     "test:bg-returns-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/bgReturnsRun.db.test.ts",
     "test:bigsky-track-link-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/bigskyTrackingLinkRun.db.test.ts",
@@ -71,6 +72,7 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@stryker-mutator/core": "^10.1.1",
     "@tailwindcss/postcss": "^4",
     "@types/better-sqlite3": "^7.6.13",
     "@types/heic-convert": "^2.1.1",

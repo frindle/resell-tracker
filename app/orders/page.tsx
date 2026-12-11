@@ -29,6 +29,7 @@ import type { DeliveryDisplay } from '@/lib/deliveryVsReceived';
 import { commandTarget, commandWorker } from '@/lib/commandWorker';
 import { summarizeBulk, type BulkItemResult } from '@/lib/bulkResult';
 import BgClaimNote from '@/components/BgClaimNote';
+import { orderTrackingDue } from '@/lib/bgTrackingDue';
 
 /** The tracker's own order number (the id in /orders/<id>), typed as "1056" or "#1056". */
 function matchesTrackerId(id: number, q: string): boolean {
@@ -85,7 +86,7 @@ type Order = {
   delayedShipping: boolean;
   giftCards: { value: number | null; ccSubmittedAt: string | null; ccGiftCardId: string | null; cardNumber: string | null }[];
   _count?: { attachments: number };
-  commitmentLinks: { id: number; quantity: number }[];
+  commitmentLinks: { id: number; quantity: number; commitment?: { trackingDueAt: string | null; trackingLinkState: string | null; status: string } }[];
   bfmrLinks: { id: number; quantity: number; trackingNumber: string | null; reservation: { status: string | null; qty: number; trackingNumber: string | null; submittedShipments: { trackingNumber: string; qty: number }[] } | null }[];
   createdAt: string;
 };
@@ -381,6 +382,15 @@ function GroupWarningChips({ o }: { o: Order }) {
           Tracking not uploaded
         </span>
       )}
+      {!o.cancelled && !o.bgCredited && !o.salePriceSynced && /buyinggroup/i.test(o.buyer.name) && (() => {
+        const t = orderTrackingDue(o.commitmentLinks, o.trackingSubmittedToBg);
+        if (!t) return null;
+        return (
+          <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium w-fit ${t.urgent ? 'bg-red-900/50 text-red-300' : 'bg-gray-800 text-gray-300'}`} title={t.detail}>
+            {t.label}{t.linked ? ' · linked' : ''}
+          </span>
+        );
+      })()}
       {/* Once BG has processed (credited) the order its receipt is the payout
           record, so a missing commitment link no longer matters (order 952). */}
       {/* Same once BG has paid anything: the payment is the record, the unit count no longer matters. */}
