@@ -1,0 +1,69 @@
+import { parseBgTrackingDeadline, type BgTrackingDeadline } from './bgTrackingDeadlineEmail.ts';
+import { parseCcEmail, type CcCommentEvent, type CcReservationEvent } from './ccReservationEmail.ts';
+
+// Mail the inbox triage can settle without the model: BuyingGroup tracking-deadline notices, CardCenter reservation
+// mail, and two kinds of notice that carry nothing to record (Amazon Subscribe & Save cancellations, account-change and
+// sign-in-code notices with no amounts). Pure, no I/O: lib/inboxKnownMailRun.ts applies the result.
+
+export type KnownMail =
+  | { type: 'bg_tracking'; parsed: BgTrackingDeadline }
+  | { type: 'cc_status'; event: CcReservationEvent }
+  | { type: 'cc_comment'; event: CcCommentEvent }
+  | { type: 'ignore'; category: 'account' | 'marketing'; reason: string; ruleSubject: string | null };
+
+export type KnownMailInput = { subject: string; body: string; receivedAt: Date | null };
+
+const MONEY = /[$€£]\s?\d|\b\d[\d,]*\.\d{2}\s?(?:usd|dollars)\b/i;
+const ORDERISH = /\b(?:order\s*(?:#|number|total|confirmation)|refund|invoice|receipt|payment|charged|tracking\s*(?:#|number))\b/i;
+
+const SNS = /subscribe\s*(?:&|&amp;|and)\s*save/i;
+const SNS_CANCEL = /subscribe\s*(?:&|&amp;|and)\s*save.{0,60}?cancel\w*/i;
+const ACCOUNT_CHANGED = /\b(?:account|profile|password|e-?mail(?: address)?|phone(?: number)?|security (?:info(?:rmation)?|settings?)|sign-?in (?:info(?:rmation)?|settings?))(?: (?:information|details|settings))? (?:was |were |has been |have been |is |are )?(?:changed|updated|modified|reset)\b/i;
+const SIGNIN_CODE = /\b(?:sign-?in|log-?in|login|verification|security|one-time|2-step|two-step)\s+(?:code|passcode|pin)\b/i;
+const MIN_RULE_SUBJECT = 8;
+
+/** A static phrase from the subject that is safe to build a rule on: no digits (so no code or id), long enough. */
+const rulePhrase = (m: RegExpMatchArray | null): string | null => {
+  const p = m?.[0]?.replace(/\s+/g, ' ').trim() ?? '';
+  return p.length >= MIN_RULE_SUBJECT && !/\d/.test(p) ? p : null;
+};
+
+/**
+ * Which known kind this mail is, or null. A notice is only ignored when it names no amount and no order, payment,
+ * refund or tracking number, so nothing the importer or a person would want is dropped.
+ */
+export function classifyKnownMail(m: KnownMailInput): KnownMail | null {
+  const subject = m.subject ?? '';
+  const body = m.body ?? '';
+  const cc = /cardcenter/i.test(body) || /to cardcenter\s*$/i.test(subject);
+
+  const bg = parseBgTrackingDeadline(subject, body, m.receivedAt);
+  if (bg) return { type: 'bg_tracking', parsed: bg };
+
+  if (cc) {
+    const e = parseCcEmail(subject, body);
+    if (e?.kind === 'status') return { type: 'cc_status', event: e };
+    if (e?.kind === 'comment') return { type: 'cc_comment', event: e };
+  }
+
+  const clean = !MONEY.test(subject) && !MONEY.test(body);
+  if (SNS.test(subject) && /cancel/i.test(subject) && /amazon/i.test(`${subject} ${body.slice(0, 2000)}`) && clean)
+    return { type: 'ignore', category: 'marketing', reason: 'Amazon Subscribe & Save cancellation notice', ruleSubject: rulePhrase(subject.match(SNS_CANCEL)) };
+  if (clean && !ORDERISH.test(subject) && !ORDERISH.test(body)) {
+    const a = subject.match(ACCOUNT_CHANGED);
+    if (a) return { type: 'ignore', category: 'account', reason: 'Account change notice with no amounts', ruleSubject: rulePhrase(a) };
+    const s = subject.match(SIGNIN_CODE);
+    if (s) return { type: 'ignore', category: 'account', reason: 'Sign-in code notice', ruleSubject: rulePhrase(s) };
+  }
+  return null;
+}
+
+/** Short row text for a handled mail: no names, only ids and amounts the mail states. */
+export function knownMailReason(k: KnownMail): string {
+  switch (k.type) {
+    case 'bg_tracking': return k.parsed.dueAt ? `BuyingGroup tracking deadline for ${k.parsed.dealId} recorded` : `BuyingGroup tracking deadline notice for ${k.parsed.dealId} (no readable deadline)`;
+    case 'cc_status': return `CardCenter reservation ${k.event.status}; the tracker keeps no local reservation record`;
+    case 'cc_comment': return 'CardCenter staff comment on a reservation, informational';
+    case 'ignore': return k.reason;
+  }
+}

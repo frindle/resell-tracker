@@ -7,6 +7,7 @@ import { repriceCommitmentOrders, notifyPriceChange, worthTelling } from '@/lib/
 import { bgPayoutTiers, tierShortText, TIER_GRACE_MS } from '@/lib/bgPayoutTiers';
 import { underpaidByDelivery, paymentCheck, disputeText, PAYMENT_WATCH_DAYS, type PaymentCheck } from '@/lib/bgPriorityWatch';
 import { loadDeliveredAt, commitmentCarrierDelivery } from '@/lib/bgCommitmentDelivery';
+import { trackingFromRecord, trackingDueColumns } from '@/lib/bgTrackingDue';
 import { sendPushover } from '@/lib/pushover';
 
 // Sync the user's BuyingGroup commitments into our DB. Upserts by
@@ -47,7 +48,7 @@ export async function syncBgCommitments(uid: number): Promise<Response> {
   // docker logs whether BG is returning stale data or our upsert is wrong.
   const existing = await prisma.buyingGroupCommitment.findMany({
     where: { userId: uid },
-    select: { id: true, commitmentId: true, count: true, fulfilled: true, status: true, price: true, commission: true, pendingPrice: true, pendingCommission: true, fulfilledAt: true },
+    select: { id: true, commitmentId: true, count: true, fulfilled: true, status: true, price: true, commission: true, pendingPrice: true, pendingCommission: true, fulfilledAt: true, trackingDueAt: true, trackingDueSource: true },
   });
   const guard = checkSyncGuard(commitments.length, existing.length);
   if (guard) return guard;
@@ -76,6 +77,8 @@ export async function syncBgCommitments(uid: number): Promise<Response> {
     // When this sync first sees every unit in: the date a tiered payout is judged by. A commitment first
     // seen already fulfilled gets no date (when it filled is unknown).
     const fulfilledAt = commitmentFulfilledAt(prev, c, syncedAt);
+    // The tracking upload deadline: the API's value, else one an email gave (lib/bgTrackingDue.ts).
+    const trackingDue = trackingDueColumns(trackingFromRecord(c), prev);
     if (prev) {
       const countDiff = prev.count !== c.count;
       const fulDiff = prev.fulfilled !== c.fulfilled;
@@ -117,6 +120,7 @@ export async function syncBgCommitments(uid: number): Promise<Response> {
         status: c.status ?? 'UNKNOWN',
         createdDt,
         raw: JSON.stringify(c),
+        ...trackingDue,
       },
       update: {
         dealTitle: c.deal?.title ?? '',
@@ -131,6 +135,7 @@ export async function syncBgCommitments(uid: number): Promise<Response> {
         bgPointsReward: c.bg_points_reward ?? 0,
         status: c.status ?? 'UNKNOWN',
         raw: JSON.stringify(c),
+        ...trackingDue,
         fulfilledAt,
         lastSyncedAt: new Date(),
         // The price change an email said was coming is here.

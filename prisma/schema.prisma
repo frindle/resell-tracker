@@ -464,6 +464,11 @@ model BuyingGroupCommitment {
   // Unlinked units released before the edit window closes (lib/bgAutoRelease.ts): when the user was warned, and when released.
   autoReleaseWarnedAt DateTime?
   autoReleasedAt      DateTime?
+  // Tracking upload deadline (lib/bgTrackingDue.ts): from the API's tracking_link_expiry_date when the deal requires
+  // tracking linked (source 'api'), else from a "Tracking Upload Deadline" email (source 'email'). trackingLinkState is the API's tracking_link_state.
+  trackingDueAt       DateTime?
+  trackingDueSource   String?
+  trackingLinkState   String?
   status          String   // "ACTIVE", etc.
   raw             String?  // JSON of the full BG record for future fields
   createdDt       DateTime?
