@@ -10,28 +10,88 @@ export type HeaderLine = { key: string; line: string };
 const domainOf = (addr: string): string => addr.slice(addr.lastIndexOf('@') + 1).toLowerCase();
 
 const unfold = (line: string, key: string): string =>
-  line.replace(/\r?\n[ \t]+/g, ' ').replace(new RegExp(`^\\s*${key}\\s*:`, 'i'), '').replace(/\([^)]*\)/g, ' ');
+  line.replace(/\r?\n[ \t]+/g, ' ').replace(new RegExp(`^\\s*${key}\\s*:`, 'i'), '');
 
 type Result = { method: string; result: string; domains: string[]; headerFrom: string | null };
 
-/** The method results of one Authentication-Results value (comments removed). */
-function results(value: string): Result[] {
+/**
+ * Split an Authentication-Results value on ';' the RFC 8601 way: a ';' inside a quoted string or a (nested) comment
+ * does not split. Comments are dropped; quoted strings are kept but their content is masked (so nothing inside can be
+ * read as a method result or property). Null when a quote, comment, or angle bracket is unbalanced.
+ */
+function segments(value: string): string[] | null {
+  const segs: string[] = [];
+  let cur = '';
+  let depth = 0;
+  let angle = 0;
+  let quoted = false;
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i];
+    if (quoted) {
+      if (c === '\\') { if (i + 1 >= value.length) return null; i++; cur += '__'; }
+      else if (c === '"') { quoted = false; cur += c; }
+      else cur += '_';
+    } else if (depth > 0) {
+      if (c === '\\') { if (i + 1 >= value.length) return null; i++; }
+      else if (c === '(') depth++;
+      else if (c === ')') depth--;
+      if (depth === 0) cur += ' ';
+    } else if (c === '"') { quoted = true; cur += c; }
+    else if (c === '(') depth = 1;
+    else if (c === ')') return null;
+    else if (c === '<') { angle++; cur += c; }
+    else if (c === '>') { if (--angle < 0) return null; cur += c; }
+    else if (c === ';') { segs.push(cur); cur = ''; }
+    else cur += c;
+  }
+  if (quoted || depth > 0 || angle !== 0) return null;
+  segs.push(cur);
+  return segs;
+}
+
+/** The authserv-id and method results of one Authentication-Results value; null when it is malformed. */
+function parseAuth(value: string): { id: string; results: Result[] } | null {
+  const segs = segments(value);
+  if (!segs) return null;
   const out: Result[] = [];
-  for (const seg of value.split(';').slice(1)) {
+  for (const seg of segs.slice(1)) {
     const m = /^\s*([a-z0-9-]+)\s*=\s*([a-z]+)/i.exec(seg);
     if (!m) continue;
     const domains: string[] = [];
     let headerFrom: string | null = null;
-    for (const t of seg.matchAll(/header\.(d|i|from)\s*=\s*"?([^\s";]+)/gi)) {
+    for (const t of seg.matchAll(/(?:^|\s)header\.(d|i|from)\s*=\s*"?([^\s";]+)/gi)) {
       const v = t[2].toLowerCase();
       if (t[1].toLowerCase() === 'from') headerFrom = v.slice(v.lastIndexOf('@') + 1);
       else domains.push(v.slice(v.lastIndexOf('@') + 1));
     }
     // The form "dkim=pass user@domain header.s=...".
-    for (const t of seg.matchAll(/(?:^|\s)<?([^\s<>@=;]+@[^\s<>;]+)>?(?=\s|$)/g)) domains.push(domainOf(t[1]));
+    for (const t of seg.matchAll(/(?:^|\s)<?([^\s<>@=;"]+@[^\s<>;"]+)>?(?=\s|$)/g)) domains.push(domainOf(t[1]));
     out.push({ method: m[1].toLowerCase(), result: m[2].toLowerCase(), domains, headerFrom });
   }
-  return out;
+  return { id: (segs[0] ?? '').trim().toLowerCase(), results: out };
+}
+
+/** True when the method has at least one result, every result of it is "pass", and one of them satisfies `ok`. */
+function methodPasses(rs: readonly Result[], method: string, ok: (r: Result) => boolean): boolean {
+  const mine = rs.filter(r => r.method === method);
+  return mine.length > 0 && mine.every(r => r.result === 'pass') && mine.some(ok);
+}
+
+/**
+ * True when mail sent directly by `fromDomain` came through our own MX and the MX's topmost Authentication-Results
+ * shows dmarc=pass for exactly that From domain (same rules as the forwarded path).
+ */
+export function directDmarcPass(input: { headers: readonly HeaderLine[]; from: readonly string[] | undefined }): boolean {
+  const top = input.headers[0];
+  if (!top || top.key.toLowerCase() !== 'received'
+    || !/(?:^|\s)by\s+cloudflare-email\.net(?=[\s;]|$)/i.test(unfold(top.line, 'received'))) return false;
+  const first = input.headers.findIndex(h => h.key.toLowerCase() === 'authentication-results');
+  if (first < 0) return false;
+  const fromAddrs = (input.from ?? []).map(a => a.toLowerCase()).filter(a => a.includes('@'));
+  if (fromAddrs.length !== 1) return false;
+  const d = domainOf(fromAddrs[0]);
+  const mx = parseAuth(unfold(input.headers[first].line, 'authentication-results'));
+  return !!mx && mx.id === MX_ID && methodPasses(mx.results, 'dmarc', r => r.headerFrom === d);
 }
 
 export type TrustedForward = { originalSender: string; originalTo: string };
@@ -73,21 +133,30 @@ export function trustedForward(
   if (!allowed.has(d)) return null;
 
   // Only the topmost Authentication-Results, and only when the MX itself wrote it.
-  const mxValue = unfold(input.headers[first].line, 'authentication-results');
-  if (mxValue.split(';')[0].trim().toLowerCase() !== MX_ID) return null;
-  const mx = results(mxValue);
-  const dkimOk = mx.some(r => r.method === 'dkim' && r.result === 'pass' && r.domains.includes(d));
-  const dmarcOk = mx.some(r => r.method === 'dmarc' && r.result === 'pass' && r.headerFrom === d);
-  if (!dkimOk || !dmarcOk) return null;
+  const mx = parseAuth(unfold(input.headers[first].line, 'authentication-results'));
+  if (!mx || mx.id !== MX_ID) return null;
+  if (!methodPasses(mx.results, 'dkim', r => r.domains.includes(d))
+    || !methodPasses(mx.results, 'dmarc', r => r.headerFrom === d)) return null;
 
   const orig = emailAddresses(unfold(senders[0].line, 'x-anonaddy-original-sender'));
   const origTo = emailAddresses(unfold(tos[0].line, 'x-anonaddy-original-to'));
   if (orig.length !== 1 || origTo.length !== 1) return null;
   const od = domainOf(orig[0]);
-  const fwd = results(unfold(fwdAuth[0].line, 'x-anonaddy-authentication-results'));
-  const aligned = fwd.some(r => r.method === 'dkim' && r.result === 'pass'
-    && r.domains.some(x => x.includes('.') && (od === x || od.endsWith(`.${x}`))));
+  const fwd = parseAuth(unfold(fwdAuth[0].line, 'x-anonaddy-authentication-results'));
+  if (!fwd) return null;
+  const aligned = methodPasses(fwd.results, 'dkim',
+    r => r.domains.some(x => x.includes('.') && (od === x || od.endsWith(`.${x}`))));
   return aligned ? { originalSender: orig[0], originalTo: origTo[0] } : null;
+}
+
+/** directDmarcPass for a parsed message. */
+export function directDmarcPassFromParsed(
+  parsed: { headerLines?: readonly HeaderLine[]; from?: { value: readonly { address?: string }[] } },
+): boolean {
+  return directDmarcPass({
+    headers: (parsed.headerLines ?? []).map(h => ({ key: h.key, line: h.line })),
+    from: parsed.from?.value.map(v => v.address ?? ''),
+  });
 }
 
 /** The same decision for a parsed message (mailparser's headerLines and from). */

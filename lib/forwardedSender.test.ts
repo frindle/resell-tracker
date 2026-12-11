@@ -174,3 +174,55 @@ test('QR host: only Amazon\'s trans-qrcode-images bucket on amazonaws.com; amazo
   assert.equal(at('https://trans-qrcode-images-na.s3.amazonaws.com/q.png'), 'https://trans-qrcode-images-na.s3.amazonaws.com/q.png');
   assert.equal(at('https://images.amazon.com/q.png'), 'https://images.amazon.com/q.png');
 });
+
+const FWD_OF = (v: string) => h('X-AnonAddy-Authentication-Results', v);
+const mxOf = (v: string) => h('Authentication-Results', `mx.cloudflare.net; ${v}`);
+
+test('spoof: quoted local part in smtp.mailfrom cannot inject passing results (MX header)', () => {
+  const real = `dkim=fail header.d=${D}; dmarc=fail header.from=${D}; spf=pass smtp.mailfrom="a;dkim=pass header.d=${D};dmarc=pass header.from=${D};"@evil.example`;
+  assert.equal(run([RCV, mxOf(real), SENDER, FWD, ORIG_TO]), null);
+});
+
+test('spoof: quoted local part in smtp.mailfrom cannot inject a pass (forwarder header)', () => {
+  const v = 'f; dkim=none; spf=pass smtp.mailfrom="a;dkim=pass header.d=amazon.com;"@evil.example';
+  assert.equal(run([RCV, MX, SENDER, FWD_OF(v), ORIG_TO]), null);
+});
+
+test('spoof: nested comment cannot inject results', () => {
+  const v = 'f; dkim=none (x (y;dkim=pass header.d=amazon.com) z; dkim=pass header.d=amazon.com) header.s=a';
+  assert.equal(run([RCV, MX, SENDER, FWD_OF(v), ORIG_TO]), null);
+  const mx = mxOf(`dkim=fail header.d=${D} (a (b;dkim=pass header.d=${D};dmarc=pass header.from=${D}) c); dmarc=fail header.from=${D}`);
+  assert.equal(run([RCV, mx, SENDER, FWD, ORIG_TO]), null);
+});
+
+test('spoof: unbalanced quote, comment or bracket makes the header untrusted', () => {
+  assert.equal(run([RCV, MX, SENDER, FWD_OF('f; dkim=pass header.d=amazon.com; spf=pass smtp.mailfrom="a@evil.example'), ORIG_TO]), null);
+  assert.equal(run([RCV, MX, SENDER, FWD_OF('f; dkim=pass header.d=amazon.com (oops'), ORIG_TO]), null);
+  assert.equal(run([RCV, MX, SENDER, FWD_OF('f; dkim=pass header.d=amazon.com) x'), ORIG_TO]), null);
+  assert.equal(run([RCV, MX, SENDER, FWD_OF('f; dkim=pass header.d=amazon.com; spf=pass smtp.mailfrom=<a@evil.example'), ORIG_TO]), null);
+  assert.equal(run([RCV, mxOf(`dkim=pass header.d=${D}; dmarc=pass header.from=${D}; x="unterminated`), SENDER, FWD, ORIG_TO]), null);
+});
+
+test('spoof: dkim=fail next to an injected dkim=pass fails the method', () => {
+  assert.equal(run([RCV, MX, SENDER, FWD_OF('f; dkim=fail header.d=amazon.com; dkim=pass header.d=amazon.com'), ORIG_TO]), null);
+  assert.equal(run([RCV, mxOf(`dkim=pass header.d=${D}; dkim=fail header.d=x.example; dmarc=pass header.from=${D}`), SENDER, FWD, ORIG_TO]), null);
+});
+
+test('genuine message with comments and quoted values is still trusted', () => {
+  const mx = mxOf(`dkim=pass (good signature) header.d=${D} header.s=dk1; spf=pass (ok; "q") smtp.mailfrom="x"@${D}; dmarc=pass header.from=${D}`);
+  assert.equal(run([RCV, mx, SENDER, FWD, ORIG_TO]), 'return@amazon.com');
+});
+
+// Direct (not forwarded) mail from Amazon needs the MX's own dmarc=pass for the From domain.
+test('direct Amazon mail: QR only with a genuine MX dmarc=pass for the From domain', async () => {
+  const direct = (ar: string[]) => mime([...rawOf([RCV]), ...ar], img(QR), 'Amazon <return@amazon.com>');
+  const pass = 'Authentication-Results: mx.cloudflare.net; dkim=pass header.d=amazon.com; spf=pass smtp.mailfrom=bounce@amazon.com; dmarc=pass header.from=amazon.com';
+  assert.equal(await qrOf(direct([])), null);
+  assert.equal(await qrOf(direct([pass])), QR);
+  assert.equal(await qrOf(direct([pass.replace('dmarc=pass', 'dmarc=fail')])), null);
+  assert.equal(await qrOf(direct([pass.replace('header.from=amazon.com', 'header.from=evil.example')])), null);
+  assert.equal(await qrOf(direct([pass.replace('mx.cloudflare.net', 'mx.evil.example')])), null);
+  // No Cloudflare Received first: the AR cannot be believed.
+  const noRcv = mime([...rawOf([h('Received', 'by mx.evil.example with SMTP id 1')]), pass], img(QR), 'Amazon <return@amazon.com>');
+  assert.equal(await qrOf(noRcv), null);
+});

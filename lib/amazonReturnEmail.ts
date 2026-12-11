@@ -111,14 +111,6 @@ function imgAttrs(tag: string): { src: string; alt: string } {
   return out;
 }
 
-const QR_BUCKET_HOST = /^trans-qrcode-images-[a-z0-9-]+\.s3(\.[a-z0-9-]+)?\.amazonaws\.com$/;
-
-/** An amazonaws.com image counts only from Amazon's own QR bucket; an amazon.com host is accepted as before. */
-function isQrImageHost(u: URL): boolean {
-  const h = u.hostname.toLowerCase();
-  return !h.endsWith('.amazonaws.com') || QR_BUCKET_HOST.test(h);
-}
-
 // Tolerant: any attribute order, single/double/no quotes, line wraps inside the tag. The real markup is unknown.
 // Only images on an allowed Amazon host count. An alt of "QR code" beats a host/path guess; "qr" is read in the host
 // and path, never the query string (security tokens there often contain it).
@@ -128,7 +120,7 @@ export function qrImageUrlFromHtml(html: string): string | null {
     const { src, alt } = imgAttrs(tag);
     let u: URL;
     try { u = new URL(src); } catch { continue; }
-    if (!isAmazonHttpsUrl(u) || !isQrImageHost(u)) continue;
+    if (!isAmazonHttpsUrl(u)) continue;
     if (QR_ALT.test(alt)) return u.href;
     const host = u.hostname.toLowerCase();
     if (!byHost && host.endsWith('.amazonaws.com') && /qr/i.test(host + u.pathname)) byHost = u.href;
@@ -146,10 +138,10 @@ export function isAmazonSender(from: string | null | undefined): boolean {
 }
 
 export function parseAmazonReturnEmail(
-  e: { subject: string; body: string; html?: string; receivedAt: Date; from?: string; originalFrom?: string },
+  e: { subject: string; body: string; html?: string; receivedAt: Date; from?: string; originalFrom?: string; fromAuthenticated?: boolean },
 ): AmazonReturn | null {
   if (!/^\s*return request confirmed/i.test(e.subject)) return null;
-  const fromAmazon = isAmazonSender(e.from) || isAmazonSender(e.originalFrom);
+  const fromAmazon = (isAmazonSender(e.from) && e.fromAuthenticated === true) || isAmazonSender(e.originalFrom);
   const ids = findIds(e.body) ?? (e.html ? findIds(e.html) : null);
   if (!ids) return null;
   const text = e.body.trim() ? e.body : htmlToPlain(e.html ?? '');
