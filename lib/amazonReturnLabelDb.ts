@@ -9,7 +9,7 @@ import type { ParsedEmailOrder } from '@/lib/emailMessage';
 
 export { FETCH_RETURN_LABEL };
 
-/** A FETCH_RETURN_LABEL left 'running' for over 15 minutes (sidecar/extension died) becomes failed, so it stops blocking a re-queue. */
+/** A FETCH_RETURN_LABEL left 'running' for over 15 minutes (sidecar/extension died) becomes failed, so it can be re-queued after the backoff. */
 export async function reapStuckReturnLabelFetches(now: Date = new Date()): Promise<number> {
   const r = await prisma.extensionCommand.updateMany({
     where: stuckFetchWhere(now),
@@ -26,10 +26,10 @@ const defaultDeps: QueueDeps = {
     }),
   hasAttachment: async (orderId, sourceKey) => !!(await prisma.orderAttachment.findFirst({ where: { orderId, sourceKey }, select: { id: true } })),
   // The rmaId is alphanumeric (the parser checks), so matching it inside the JSON text is exact.
-  hasCommand: async rmaId => !!(await prisma.extensionCommand.findFirst({
-    where: { type: FETCH_RETURN_LABEL, status: { in: ['pending', 'running', 'done'] }, payload: { contains: `"rmaId":"${rmaId}"` } },
-    select: { id: true },
-  })),
+  fetchRows: async rmaId => prisma.extensionCommand.findMany({
+    where: { type: FETCH_RETURN_LABEL, payload: { contains: `"rmaId":"${rmaId}"` } },
+    select: { status: true, updatedAt: true },
+  }),
   createCommand: async payload => {
     await prisma.extensionCommand.create({ data: { type: FETCH_RETURN_LABEL, payload, targetBrowser: AMAZON_EXTENSION_TARGET } });
   },

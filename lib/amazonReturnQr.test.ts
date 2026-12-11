@@ -4,7 +4,7 @@ import { parseAmazonReturnEmail, qrImageUrlFromHtml, isAmazonSender } from './am
 import { fetchQrImage, QR_MAX_BYTES, QR_TIMEOUT_MS } from './amazonQrFetch.ts';
 import type { Resolver } from './safeFetch.ts';
 import {
-  queueAmazonReturnLabelFetches, stuckFetchCutoff, stuckFetchWhere, FETCH_RETURN_LABEL, type QueueDeps, type LabelOrder,
+  queueAmazonReturnLabelFetches, stuckFetchCutoff, stuckFetchWhere, fetchBlocked, FETCH_RETURN_LABEL, type QueueDeps, type LabelOrder,
 } from './amazonReturnLabelQueue.ts';
 import { amazonQrSourceKey, amazonLabelSourceKey } from './amazonReturnLabel.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
@@ -152,11 +152,12 @@ function harness(order: LabelOrder, opts: { qr?: boolean; saveStatus?: number; s
   const deps: QueueDeps = {
     ordersByNumber: async () => [order],
     hasAttachment: async (_id, key) => keys.has(key),
-    hasCommand: async rma => rows.some(r => r.rmaId === rma && ['pending', 'running', 'done'].includes(r.status)),
+    fetchRows: async rma => rows.filter(r => r.rmaId === rma).map(({ status, updatedAt }) => ({ status, updatedAt })),
     createCommand: async p => { rows.push({ rmaId: JSON.parse(p).rmaId, status: 'pending', updatedAt: new Date() }); },
     reapStuck: async () => {
       let n = 0;
-      for (const r of rows) if (r.status === 'running' && r.updatedAt < stuckFetchCutoff(new Date())) { r.status = 'failed'; n++; }
+      // updateMany sets @updatedAt, so a reaped row counts as failed just now.
+      for (const r of rows) if (r.status === 'running' && r.updatedAt < stuckFetchCutoff(new Date())) { r.status = 'failed'; r.updatedAt = new Date(); n++; }
       return n;
     },
     fetchQr: async () => { counts.fetchQr++; return opts.qr ? Buffer.from([1, 2, 3]) : null; },
@@ -208,13 +209,47 @@ test('failed QR download falls back to the extension command, only when the flag
   assert.equal((await queueAmazonReturnLabelFetches([email(GOOD)], badSave.deps)).queued, 1);
 });
 
-test('a 20-minute running row is reaped and the rma can be re-queued', async () => {
+test('a 20-minute running row is reaped, then re-queued only after the hour', async () => {
   process.env.AMAZON_RETURN_LABEL_FETCH = '1';
   const h = harness(order(null, null));
   h.rows.push({ rmaId: 'QxTestAbcRRMA', status: 'running', updatedAt: new Date(Date.now() - 20 * 60 * 1000) });
-  const r = await queueAmazonReturnLabelFetches([email(null)], h.deps);
-  assert.equal(r.queued, 1);
+  assert.equal((await queueAmazonReturnLabelFetches([email(null)], h.deps)).queued, 0);
   assert.equal(h.rows[0].status, 'failed');
+  h.rows[0].updatedAt = new Date(Date.now() - 61 * 60 * 1000);
+  assert.equal((await queueAmazonReturnLabelFetches([email(null)], h.deps)).queued, 1);
+});
+
+test('a fetch that keeps failing is not queued on every poll', async () => {
+  process.env.AMAZON_RETURN_LABEL_FETCH = '1';
+  const h = harness(order(null, null));
+  const fail = (min: number) => { for (const r of h.rows) if (r.status === 'pending') { r.status = 'failed'; r.updatedAt = new Date(Date.now() - min * 60_000); } };
+  assert.equal((await queueAmazonReturnLabelFetches([email(null)], h.deps)).queued, 1);
+  fail(5);
+  assert.equal((await queueAmazonReturnLabelFetches([email(null)], h.deps)).queued, 0); // the next poll, 5 minutes on
+  fail(0);
+  assert.equal(h.rows.length, 1);
+  for (let i = 0; i < 2; i++) {
+    h.rows[h.rows.length - 1].updatedAt = new Date(Date.now() - 2 * 60 * 60_000);
+    assert.equal((await queueAmazonReturnLabelFetches([email(null)], h.deps)).queued, 1);
+    fail(120);
+  }
+  assert.equal(h.rows.length, 3);
+  assert.equal((await queueAmazonReturnLabelFetches([email(null)], h.deps)).queued, 0); // three failures: stop
+  assert.equal(h.rows.length, 3);
+});
+
+test('fetchBlocked: open or done blocks; failures back off for an hour, stop at three', () => {
+  const now = new Date('2026-01-20T12:00:00Z');
+  const row = (status: string, min: number) => ({ status, updatedAt: new Date(now.getTime() - min * 60_000) });
+  assert.equal(fetchBlocked([], now), false);
+  for (const st of ['pending', 'running', 'done', 'cancelled']) assert.equal(fetchBlocked([row(st, 600)], now), true, st);
+  assert.equal(fetchBlocked([row('failed', 30)], now), true);
+  assert.equal(fetchBlocked([row('failed', 61)], now), false);
+  assert.equal(fetchBlocked([row('failed', 300), row('failed', 30)], now), true); // the latest failure counts
+  assert.equal(fetchBlocked([row('failed', 30), row('failed', 300)], now), true);
+  assert.equal(fetchBlocked([row('failed', 300), row('failed', 200)], now), false);
+  assert.equal(fetchBlocked([row('failed', 3000), row('failed', 2000), row('failed', 1000)], now), true);
+  assert.equal(fetchBlocked([row('failed', 120), row('done', 5000)], now), true);
 });
 
 test('a 5-minute running row is left alone', async () => {
