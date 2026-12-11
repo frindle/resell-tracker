@@ -271,7 +271,8 @@ test('a dismissal hides a finding only until its data changes; every finding off
   const [f] = of(auditLinks(base({ txns: [t], orders: [o] })), 'unexplained');
   assert.ok(f.actions.some(a => a.dismiss && a.steps[0].url === '/api/books/bank/audit/dismiss' && a.steps[0].body.key === f.key));
   assert.equal(applyDismissals([f], new Map([[f.key, f.fingerprint]])).length, 0);
-  const changed = of(auditLinks(base({ txns: [{ ...t, matchStatus: 'suggested' }], orders: [o] })), 'unexplained')[0];
+  // A suggested row is no longer unexplained (it has a candidate), so change the amount instead.
+  const changed = of(auditLinks(base({ txns: [{ ...t, amountCents: -12346 }], orders: [o] })), 'unexplained')[0];
   assert.equal(changed.key, f.key);
   assert.notEqual(changed.fingerprint, f.fingerprint);
   assert.equal(applyDismissals([changed], new Map([[f.key, f.fingerprint]])).length, 1);
