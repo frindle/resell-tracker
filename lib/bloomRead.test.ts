@@ -57,13 +57,23 @@ test('summary: nothing to read is ok; a missing entry is unavailable; worst stat
   assert.equal(summarizeReads([none, good]).state, 'ok');
 });
 
-test('a recent good figure is served while a new read runs; a failed, empty-handed or old one is not', async () => {
+test('any good figure is served while a new read runs, whatever its age; only an empty-handed entry waits', async () => {
   const { canServeWhileRefreshing, READ_SERVE_STALE_MS } = await import('./bloomRead.ts');
   const money = { month: '2027-03', grossCents: 100, otherIncomeCents: 0, feesCents: 0, costsCents: 0, netCents: 100 };
   const good: ReadEntry = { good: money, goodAt: T0, checkedAt: T0, failed: false };
-  assert.equal(canServeWhileRefreshing(good, T0 + READ_TTL_MS + 1), true);
-  assert.equal(canServeWhileRefreshing(good, T0 + READ_SERVE_STALE_MS + 1), false);
-  assert.equal(canServeWhileRefreshing({ ...good, failed: true }, T0 + READ_TTL_MS + 1), false);
-  assert.equal(canServeWhileRefreshing({ good: null, goodAt: null, checkedAt: T0, failed: false }, T0 + 1), false);
-  assert.equal(canServeWhileRefreshing(undefined, T0), false);
+  assert.equal(canServeWhileRefreshing(good), true);
+  assert.equal(canServeWhileRefreshing({ ...good, goodAt: T0 - 5 * READ_SERVE_STALE_MS }), true);
+  assert.equal(canServeWhileRefreshing({ ...good, failed: true }), true);
+  assert.equal(canServeWhileRefreshing({ good: null, goodAt: null, checkedAt: T0, failed: true }), false);
+  assert.equal(canServeWhileRefreshing({ good: null, goodAt: null, checkedAt: T0, failed: false }), false);
+  assert.equal(canServeWhileRefreshing(undefined), false);
+});
+
+test('an old good figure is shown with its as-of time; a failed read with no good figure is unavailable', async () => {
+  const { READ_SERVE_STALE_MS } = await import('./bloomRead.ts');
+  const money = { month: '2027-03', grossCents: 100, otherIncomeCents: 0, feesCents: 0, costsCents: 0, netCents: 100 };
+  const old: ReadEntry = { good: money, goodAt: T0, checkedAt: T0, failed: false };
+  assert.deepEqual(summarizeReads([old], T0 + 60_000), { state: 'ok', asOf: null });
+  assert.deepEqual(summarizeReads([old], T0 + READ_SERVE_STALE_MS + 1), { state: 'ok', asOf: new Date(T0).toISOString() });
+  assert.deepEqual(summarizeReads([{ good: null, goodAt: null, checkedAt: T0, failed: true }], T0 + 1), { state: 'unavailable', asOf: null });
 });
