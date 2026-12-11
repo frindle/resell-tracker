@@ -41,7 +41,7 @@ export default function SplitEditor({ row, cats, busy, onSubmit, onCancel }: {
     <div className="border border-gray-700 rounded-md p-3 space-y-2 text-sm">
       <div className="font-medium text-white">Split row #{row.id} ({money(total)}, {row.description})</div>
       <div className="text-xs text-gray-500">
-        Each part is an amount and where it went. An order part counts toward that order&apos;s paid amount; Personal posts as {credit ? 'an owner contribution (on a card: less owner draws)' : 'an owner draw'}.
+        Each part is an amount and where it went. An order part counts toward that order&apos;s paid amount; Personal posts as {credit ? 'an owner contribution (on a card: a transfer from a personal account)' : 'an owner draw'}.
         {!credit && ' A cost part makes a cost entry for that amount.'} The parts must add up to the row. Undo removes all of them.
       </div>
       {parts.map((p, i) => (

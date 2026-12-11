@@ -54,8 +54,9 @@ export const shortfallClass = (note: string | null | undefined): 'fee' | 'return
 
 const SHARED = 'shared' as const;
 const ln = (account: AcctRef, amountCents: number, memo?: string): LineInput => ({ account, amountCents, business: SHARED, memo: memo ?? null });
-/** Owner money onto a mixed-use card (a payment from a personal account, a personal refund) nets against draws: never a contribution. */
-const ownerIn = (ref: AcctRef): AcctRef => (typeof ref === 'string' && ref.startsWith('card:') ? 'owner_draws' : 'owner_contributions');
+/** Personal money onto a mixed-use card (a payment from an account not in Books) is a transfer: neither a draw nor a contribution.
+ * shortcut: a refund of a personal buy marked Personal on a card lands here too, not back in draws; add a refund action if that matters. */
+const ownerIn = (ref: AcctRef): AcctRef => (typeof ref === 'string' && ref.startsWith('card:') ? 'personal_transfers' : 'owner_contributions');
 
 /** Entry for money moving between two rows (or one row and a personal account). null when nothing should post. */
 function transferLines(row: BankRowForBooks, other: BankRowForBooks | undefined, accts: Map<number, BankAcctForBooks>, amount: number): LineInput[] | null {
@@ -116,7 +117,7 @@ export function desiredBankEntries(input: {
       out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Card payment, ${row.description}`, source: 'bank', lines });
     }
 
-    // Personal: on a mapped account only. A debit is a draw, a credit is a contribution (on a card: less draws, ownerIn).
+    // Personal: on a mapped account only. A debit is a draw, a credit is a contribution (on a card: a transfer, ownerIn).
     const personal = links.find(x => x.kind === 'personal');
     if (personal && ref != null) {
       const a = personal.amountCents;

@@ -32,6 +32,8 @@ export const CHART: ChartDef[] = [
   { key: 'opening_balance_equity', code: '3000', name: 'Opening balance equity', type: 'equity', business: 'shared' },
   { key: 'owner_contributions', code: '3100', name: 'Owner contributions', type: 'equity', business: 'shared' },
   { key: 'owner_draws', code: '3200', name: 'Owner draws', type: 'equity', business: 'shared' },
+  // Card payments made from personal accounts that are not in Books: a transfer, neither a draw nor a contribution.
+  { key: 'personal_transfers', code: '3300', name: 'Transfers from personal accounts', type: 'equity', business: 'shared' },
   // Income
   { key: 'sales_resell', code: '4000', name: 'Sales - resell', type: 'income', business: 'resell', line: '1' },
   { key: 'returns_allowances', code: '4100', name: 'Returns and allowances (contra)', type: 'contra_income', business: 'resell', line: '2' },
