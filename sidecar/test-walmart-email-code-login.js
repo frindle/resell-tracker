@@ -6,7 +6,6 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const http = require('http');
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-wec-'));
 process.env.TRACKER_USER_ID = '1';
@@ -33,16 +32,17 @@ const mod = require('./src/walmartEmailCodeLogin');
   // fake app endpoint: same rules as app/api/extension/walmart-code
   const mailbox = []; // { at, code, used }
   const asked = [];
-  const server = http.createServer((req, res) => {
-    const since = Number(new URL(req.url, 'http://x').searchParams.get('since'));
+  // stand-in for the app: global fetch answers the walmart-code endpoint, no listening socket
+  process.env.TRACKER_URL = 'http://tracker.invalid';
+  const realFetch = global.fetch;
+  global.fetch = async (url) => {
+    const since = Number(new URL(String(url)).searchParams.get('since'));
     asked.push(since);
     const m = mailbox.filter(x => !x.used && x.at >= since).sort((a, b) => b.at - a.at)[0];
     if (m) m.used = true;
-    res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify(m ? { code: m.code, receivedAt: new Date(m.at).toISOString() } : { code: null }));
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  process.env.TRACKER_URL = `http://127.0.0.1:${server.address().port}`;
+    const body = m ? { code: m.code, receivedAt: new Date(m.at).toISOString() } : { code: null };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
   const lib = require('./src/lib');
 
   // scripted driver: pages advance on the actions a person would take
@@ -201,6 +201,6 @@ const mod = require('./src/walmartEmailCodeLogin');
   assert.strictEqual(ran, 0);
   cd.clearCooldown('walmart');
 
-  server.close();
+  global.fetch = realFetch;
   console.log('walmart email-code login: all passed');
 })().catch(e => { console.error(e); process.exit(1); });

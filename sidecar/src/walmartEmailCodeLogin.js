@@ -27,7 +27,7 @@ const NOT_EMAIL_CODE = /\b(?:text|sms|phone|call|password)\b/i;
 /** What a Walmart sign-in page is, from its HTML: captcha | code | options | email | password-only | unknown. */
 function classifyPage(html, url) {
   const h = String(html || '');
-  const text = h.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const text = h.replace(/<script\b[\s\S]*?<\/script[^>]*>|<style\b[\s\S]*?<\/style[^>]*>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   // A challenge: never touched, only detected.
   if (/px-captcha|Press\s*(?:&amp;|&)\s*Hold|are you a (?:human|robot)|robot or human|verify you are (?:a )?human|\/blocked/i.test(h + ' ' + (url || ''))) return 'captcha';
   if (/<input[^>]*(?:autocomplete=["']one-time-code["']|(?:name|id)=["'][^"']*(?:otp|code|passcode)[^"']*["'])/i.test(h)) return 'code';
