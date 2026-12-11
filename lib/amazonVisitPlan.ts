@@ -50,6 +50,10 @@ export const LIST_READ_EVERY_MS = 24 * 3_600_000;
 export const LIST_READ_IDLE_CLICK_MS = 3_600_000;
 /** An order past its expected delivery with no delivered signal is looked at again at most this often. */
 export const OVERDUE_REVISIT_MS = 12 * 3_600_000;
+/** Only orders whose expected delivery ended within this long ago are re-read: older ones would fill the batch and be re-read forever. */
+export const OVERDUE_WINDOW_MS = 21 * 86_400_000;
+/** The earliest expected-delivery end an overdue order may have. */
+export const overdueSince = (now: Date) => new Date(now.getTime() - OVERDUE_WINDOW_MS);
 /** Finished entries are forgotten after this long. */
 export const KEEP_ENTRY_MS = 60 * 86_400_000;
 export const MAX_ENTRIES = 500;

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   planAmazonVisit, addVisits, pickAuto, pickClick, completeStage, parseState, needsListRead, markListRead, pauseAuto, resumeAuto,
-  markRead, settleAutoRun, reopenOverdue, OVERDUE_REVISIT_MS, failBackoffMs, chargeExtraLoads, plannedLoads,
+  markRead, settleAutoRun, reopenOverdue, OVERDUE_REVISIT_MS, OVERDUE_WINDOW_MS, overdueSince, failBackoffMs, chargeExtraLoads, plannedLoads,
   AUTO_MAX_ORDERS_PER_RUN, AUTO_DAILY_PAGE_LOADS, EMAIL_DELAY_MIN_MS, EMAIL_DELAY_MAX_MS, RECENT_VISIT_MS, CLICK_MAX_ORDERS, emptyState,
   AUTO_MAX_RUNS, AUTO_GIVE_UP_MS, FAIL_BACKOFF_MS, FAIL_QUICK_RETRIES, FAIL_SLOW_RETRY_MS, CLICK_RECENT_READ_MS, LIST_READ_IDLE_CLICK_MS,
   type VisitRow, type VisitState,
@@ -293,4 +293,10 @@ test('overdue: an order past its expected date gets its detail page again, at mo
   assert.equal(reopenOverdue(read, [o], new Date(T0.getTime() + 3_600_000), mid), read);
   const later = reopenOverdue(read, [o], new Date(T0.getTime() + OVERDUE_REVISIT_MS + 3_600_000), mid);
   assert.deepEqual(later.entries[0].stages, ['detail']);
+});
+
+test('overdue: an order whose expected date is older than the window is outside the query bound', () => {
+  const end = (daysAgo: number) => new Date(T0.getTime() - daysAgo * 86_400_000);
+  assert.ok(end(5) >= overdueSince(T0));
+  assert.ok(end(OVERDUE_WINDOW_MS / 86_400_000 + 1) < overdueSince(T0));
 });

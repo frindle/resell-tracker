@@ -4,7 +4,7 @@ import { AMAZON_EXTENSION_TARGET } from '@/lib/amazonSync';
 import { withKeyedLock } from '@/lib/keyedLock';
 import {
   parseState, addVisits, pickAuto, pickClick, completeStage, needsListRead, markListRead, pauseAuto, resumeAuto,
-  markRead, settleAutoRun, reopenOverdue, chargeExtraLoads, plannedLoads, LIST_READ_IDLE_CLICK_MS,
+  markRead, settleAutoRun, reopenOverdue, overdueSince, chargeExtraLoads, plannedLoads, LIST_READ_IDLE_CLICK_MS,
   planAmazonVisit, type VisitState, type Visit, type Stage,
 } from '@/lib/amazonVisitPlan';
 
@@ -103,9 +103,9 @@ async function visitCommandInFlight(now: Date): Promise<boolean> {
 /** Amazon orders past their expected delivery end that are not cancelled and have no delivered carrier row. */
 async function overdueOrders(uid: number, now: Date): Promise<string[]> {
   const rows = await prisma.order.findMany({
-    where: { userId: uid, platform: 'Amazon', cancelled: false, expectedDeliveryEnd: { lt: now }, orderNumber: { not: null } },
+    where: { userId: uid, platform: 'Amazon', cancelled: false, expectedDeliveryEnd: { lt: now, gte: overdueSince(now) }, orderNumber: { not: null } },
     select: { orderNumber: true, trackingNumbers: true },
-    orderBy: { expectedDeliveryEnd: 'asc' },
+    orderBy: { expectedDeliveryEnd: 'desc' },
     take: 50,
   });
   const nums = [...new Set(rows.flatMap(r => String(r.trackingNumbers ?? '').split(',').map(t => t.trim().replace(/\s+/g, '').toUpperCase()).filter(Boolean)))];
