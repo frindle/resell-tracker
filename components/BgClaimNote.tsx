@@ -31,9 +31,12 @@ export default function BgClaimNote({ orderId }: { orderId: number }) {
     setAsking(null); setBusy(false);
   }
   if (matched.length === 0 && offers.length === 0) return null;
-  async function confirm(paymentId: string) {
+  async function confirm(paymentId: string, split = false) {
+    // One payment for several orders: the user adds the other order ids (the number in /orders/<id>); the amount splits evenly.
+    const more = split ? (prompt('Other order ids to split this payment with, comma separated (the number in /orders/<id>)') ?? '').split(',').map(x => Number(x.trim())).filter(Boolean) : [];
+    if (split && !more.length) return;
     setBusy(true); setErr('');
-    const r = await fetch('/api/buyinggroup/claims/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paymentId, orderId }) });
+    const r = await fetch('/api/buyinggroup/claims/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paymentId, orderIds: [orderId, ...more] }) });
     if (!r.ok) { setErr((await r.json().catch(() => ({}))).error ?? 'failed'); setBusy(false); return; }
     setClaims(await reload());
     setBusy(false);
@@ -57,13 +60,14 @@ export default function BgClaimNote({ orderId }: { orderId: number }) {
           </span>
         ))}
       </>}
-      {offers.map(c => (
-        <button key={c.paymentId} disabled={busy} onClick={e => { e.stopPropagation(); void confirm(c.paymentId); }}
+      {offers.map(c => (<span key={c.paymentId} className="inline-flex gap-1">
+        <button disabled={busy} onClick={e => { e.stopPropagation(); void confirm(c.paymentId); }}
           className="px-2 py-0.5 rounded text-xs bg-blue-900/50 text-blue-300 hover:bg-blue-800/60 disabled:opacity-50 whitespace-nowrap"
           title={c.status === 'suggested' ? 'Same amount as this order, paid after it was flagged' : 'Several orders fit this payment; link it only if it is this one'}>
           Link claim payment {money(c.amountCents)} ({c.paidDate}){c.status === 'suggested' ? '' : ' ?'}
         </button>
-      ))}
+        <button disabled={busy} onClick={e => { e.stopPropagation(); void confirm(c.paymentId, true); }} className="text-xs text-blue-300 hover:underline disabled:opacity-50 whitespace-nowrap" title="One payment that covers this order and others">Split</button>
+      </span>))}
       {err && <span className="text-xs text-red-400">{err}</span>}
     </span>
   );

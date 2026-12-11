@@ -30,3 +30,9 @@ test('a plain unmatched payment is offered only on its candidates', () => {
   assert.equal(claimsForOrder([p], 5).offers.length, 1);
   assert.equal(claimsForOrder([p], 7).offers.length, 0);
 });
+
+test('a payment split across orders is matched on each, showing that order\'s share', () => {
+  const split = c('A', { status: 'matched', orderId: 1, amountCents: 1000, shares: [{ orderId: 1, amountCents: 600 }, { orderId: 2, amountCents: 400 }] });
+  assert.deepEqual(claimsForOrder([split], 2).matched.map(x => x.amountCents), [400]);
+  assert.deepEqual(claimsForOrder([split], 3).matched, []);
+});
