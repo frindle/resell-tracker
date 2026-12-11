@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFileDrop } from '@/lib/useFileDrop';
-import { ocrStillRunning } from '@/lib/fileDrop';
+import { readLabel, pollDelay, nextPollStep, isCurrentGen, fillBody, type FillSuggestion } from '@/lib/photoReadState';
 
 type Attachment = {
   id: number; originalName: string; mimeType: string; createdAt: string; ocrStatus?: string | null;
+  ocrKind?: string | null; ocrStrength?: string | null; ocrError?: string | null; fillSuggestion?: FillSuggestion | null;
   giftCardId?: number | null; receipt?: boolean | null;
   cardLinks?: { giftCardId: number }[];
   ccSends?: { reservationId: number; filename: string; cards: string; sentAt: string }[];
@@ -26,30 +27,73 @@ export default function OrderAttachments({ orderId }: { orderId: number }) {
   const [matching, setMatching] = useState(false);
   const [matchNote, setMatchNote] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [gaveUp, setGaveUp] = useState(false);
+  const [filling, setFilling] = useState<number | null>(null);
+  const [fillNote, setFillNote] = useState<Record<number, string>>({});
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Bumped on every new watch and on cleanup; late callbacks from an older
+  // generation return without touching state or scheduling timers.
+  const pollGen = useRef(0);
+  // Sequence for loadAttachments so only the newest response sets state.
+  const loadSeq = useRef(0);
 
-  const loadAttachments = useCallback(async (): Promise<Attachment[]> => {
+  const loadAttachments = useCallback(async (): Promise<Attachment[] | null> => {
+    const seq = ++loadSeq.current;
     const r = await fetch(`/api/orders/${orderId}/attachments`);
-    const list: Attachment[] = r.ok ? await r.json() : [];
-    if (Array.isArray(list)) setAttachments(list);
-    return Array.isArray(list) ? list : [];
+    // A failed read is "unknown": leave the list alone and report null.
+    if (!r.ok) return null;
+    const list: unknown = await r.json();
+    if (!Array.isArray(list)) return null;
+    if (isCurrentGen(seq, loadSeq.current)) setAttachments(list);
+    return list;
   }, [orderId]);
 
   useEffect(() => {
+    setGaveUp(false);
     loadAttachments().catch(() => {});
     fetch(`/api/orders/${orderId}/gift-cards`).then(r => r.json()).then(d => { if (Array.isArray(d)) setCards(d); }).catch(() => {});
-    return () => { if (pollTimer.current) clearTimeout(pollTimer.current); };
+    return () => { pollGen.current++; loadSeq.current++; if (pollTimer.current) clearTimeout(pollTimer.current); };
   }, [orderId, loadAttachments]);
 
-  // New photos are read in the background and linked to this order's cards when
-  // the read finishes. Refresh a few times so the card ticks show up on their own.
-  const watchReads = useCallback((tries = 8) => {
+  // New photos are read one at a time in the background (~35 s each). Keep
+  // asking while any is pending, slowing to 15 s, and give up after ~10 min.
+  const watchReads = useCallback(() => {
     if (pollTimer.current) clearTimeout(pollTimer.current);
-    pollTimer.current = setTimeout(async () => {
-      const list = await loadAttachments().catch(() => [] as Attachment[]);
-      if (tries > 1 && list.some(a => ocrStillRunning(a.ocrStatus))) watchReads(tries - 1);
-    }, 4000);
+    setGaveUp(false);
+    const gen = ++pollGen.current;
+    const startedAt = Date.now();
+    const step = (attempt: number) => {
+      pollTimer.current = setTimeout(async () => {
+        if (!isCurrentGen(gen, pollGen.current)) return;
+        const list = await loadAttachments().catch(() => null);
+        const { decision } = nextPollStep({ gen, currentGen: pollGen.current, result: list, elapsedMs: Date.now() - startedAt });
+        if (!isCurrentGen(gen, pollGen.current)) return;
+        if (decision === 'poll') step(attempt + 1);
+        else if (decision === 'giveup') setGaveUp(true);
+      }, pollDelay(attempt));
+    };
+    step(0);
   }, [loadAttachments]);
+
+  async function fillCard(s: FillSuggestion) {
+    setFilling(s.attachmentId);
+    try {
+      const res = await fetch(`/api/giftcard-ocr/orders/${orderId}/apply`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fillBody(s)),
+      });
+      const d = res.ok ? await res.json().catch(() => null) : null;
+      const note = !d ? `Could not fill the card (HTTP ${res.status})`
+        : d.created?.length ? 'Card filled' : `Not filled: ${d.skipped?.[0]?.reason ?? 'nothing created'}`;
+      setFillNote(prev => ({ ...prev, [s.attachmentId]: note }));
+      const cs = await fetch(`/api/orders/${orderId}/gift-cards`).then(r => r.json()).catch(() => null);
+      if (Array.isArray(cs)) setCards(cs);
+      await loadAttachments();
+    } catch {
+      setFillNote(prev => ({ ...prev, [s.attachmentId]: 'Could not fill the card' }));
+    } finally {
+      setFilling(null);
+    }
+  }
 
   const dragging = useFileDrop(files => { upload(files); }, !preview);
 
@@ -257,7 +301,21 @@ export default function OrderAttachments({ orderId }: { orderId: number }) {
 
                 {isImage && (
                   <div className="text-[10px] leading-tight">
-                    {ocrStillRunning(a.ocrStatus) && <div className="text-gray-400">reading…</div>}
+                    {(() => {
+                      const l = readLabel(a, gaveUp);
+                      if (!l) return null;
+                      const cls = l.tone === 'error' ? 'text-red-400' : l.tone === 'warn' ? 'text-amber-400' : l.tone === 'muted' ? 'text-gray-500' : 'text-gray-400';
+                      return <div className={cls} role={l.tone === 'error' ? 'alert' : undefined}>{l.text}</div>;
+                    })()}
+                    {a.fillSuggestion && a.ocrStatus === 'done' && (
+                      <button
+                        onClick={() => fillCard(a.fillSuggestion!)}
+                        disabled={filling === a.id}
+                        title={`Add a ${a.fillSuggestion.merchant} $${a.fillSuggestion.value} card with the code read from this photo`}
+                        className="mt-0.5 rounded border border-blue-700 px-1.5 py-0.5 text-blue-300 hover:text-blue-200 disabled:opacity-50"
+                      >{filling === a.id ? 'Filling…' : 'Fill card'}</button>
+                    )}
+                    {fillNote[a.id] && <div className="text-gray-400">{fillNote[a.id]}</div>}
                     {(a.ccSends?.length ?? 0) > 0
                       ? <div className="text-green-400" title={a.ccSends!.map(s => `${s.filename} (${s.cards})`).join('\n')}>sent to CardCenter</div>
                       : isReceipt && <div className="text-gray-500">not sent to CardCenter</div>}
