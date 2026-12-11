@@ -1550,7 +1550,8 @@ model BankAuditDismissal {
 // profit at once and posts Dr 6000 Commissions and fees / Cr 2600 Commissions payable (source `commission:<id>`). It is paid when a
 // bank debit of exactly amountCents is linked to it (BankMatch kind `commission`, refId = this id): paid is derived from that link,
 // never stored, so undoing the link makes it unpaid again. Edit and delete are allowed only while unpaid. payee is free text, kept
-// only in the database. date: 'YYYY-MM-DD' (Los Angeles), the day it was recorded. lib/books/commission.ts.
+// only in the database. date: 'YYYY-MM-DD' (Los Angeles), the day it was earned (defaults to the order's day). Deleting an order with a PAID
+// commission is refused by the routes (commissionService.deleteOrdersGuarded); unpaid ones cascade and their postings are reversed. lib/books/commission.ts.
 model OrderCommission {
   id          Int      @id @default(autoincrement())
   userId      Int

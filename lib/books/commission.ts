@@ -9,8 +9,18 @@ import type { DesiredEntry } from './desired.ts';
 export const PAYEE_MAX = 80;
 export const COMMISSION_KIND = 'commission';
 
-export type CommissionChecked = { ok: true; amountCents: number; payee: string } | { ok: false; error: string };
-export type CommissionPatchChecked = { ok: true; amountCents?: number; payee?: string } | { ok: false; error: string };
+export type CommissionChecked = { ok: true; amountCents: number; payee: string; date?: string } | { ok: false; error: string };
+export type CommissionPatchChecked = { ok: true; amountCents?: number; payee?: string; date?: string } | { ok: false; error: string };
+
+/** True for a real calendar day written YYYY-MM-DD (2026-02-30 and 2026-13-45 are not). */
+export function isRealDay(d: unknown): d is string {
+  if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
+  const [y, m, day] = d.split('-').map(Number);
+  if (y < 1900 || y > 2200) return false;
+  const t = new Date(Date.UTC(y, m - 1, day));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === day;
+}
+const DATE_ERR = 'date must be a real calendar day, YYYY-MM-DD';
 
 /** amountCents: a whole number above 0 (never dollars, never a fraction). */
 export function checkAmountCents(a: unknown): string | null {
@@ -24,17 +34,23 @@ export function checkPayee(p: unknown): { ok: true; payee: string } | { ok: fals
   return t.length >= 1 && t.length <= PAYEE_MAX ? { ok: true, payee: t } : bad;
 }
 
-export function checkCommission(i: { amountCents?: unknown; payee?: unknown }): CommissionChecked {
+/** date is optional (it defaults to the order's day, set by the service); a present one must be a real day. */
+export function checkCommission(i: { amountCents?: unknown; payee?: unknown; date?: unknown }): CommissionChecked {
   const e = checkAmountCents(i.amountCents);
   if (e) return { ok: false, error: e };
   const p = checkPayee(i.payee);
   if (!p.ok) return p;
-  return { ok: true, amountCents: i.amountCents as number, payee: p.payee };
+  if (i.date !== undefined && !isRealDay(i.date)) return { ok: false, error: DATE_ERR };
+  return { ok: true, amountCents: i.amountCents as number, payee: p.payee, ...(i.date !== undefined ? { date: i.date as string } : {}) };
 }
 
 /** An edit: each field is optional, but a present one is checked the same way; at least one must be present. */
-export function checkCommissionPatch(i: { amountCents?: unknown; payee?: unknown }): CommissionPatchChecked {
-  const out: { amountCents?: number; payee?: string } = {};
+export function checkCommissionPatch(i: { amountCents?: unknown; payee?: unknown; date?: unknown }): CommissionPatchChecked {
+  const out: { amountCents?: number; payee?: string; date?: string } = {};
+  if (i.date !== undefined) {
+    if (!isRealDay(i.date)) return { ok: false, error: DATE_ERR };
+    out.date = i.date;
+  }
   if (i.amountCents !== undefined) {
     const e = checkAmountCents(i.amountCents);
     if (e) return { ok: false, error: e };
@@ -45,7 +61,7 @@ export function checkCommissionPatch(i: { amountCents?: unknown; payee?: unknown
     if (!p.ok) return p;
     out.payee = p.payee;
   }
-  if (out.amountCents === undefined && out.payee === undefined) return { ok: false, error: 'nothing to change: send amountCents and/or payee' };
+  if (out.amountCents === undefined && out.payee === undefined && out.date === undefined) return { ok: false, error: 'nothing to change: send amountCents, payee and/or date' };
   return { ok: true, ...out };
 }
 
@@ -79,13 +95,23 @@ export type CommissionLinkCheck = { status: 400 | 404 | 409; error: string } | n
 
 /** Why a bank row cannot be linked to this commission, or null. Exact amount only. */
 export function commissionLinkRefusal(a: {
-  txnAmountCents: number; mapped: boolean; commission: { amountCents: number } | null; alreadyPaid: boolean;
+  txnAmountCents: number; mapped: boolean; commission: { amountCents: number; date?: string } | null; alreadyPaid: boolean;
+  /** The bank row's day and the books' go-live day. Both given: a row before go-live cannot pay a commission recorded on/after it. */
+  txnDay?: string; goLive?: string;
+  /** Accounting is on but bank rows are not posting: the payable the commission opened would never be cleared. */
+  bankPostingOff?: boolean;
 }): CommissionLinkCheck {
   if (!a.commission) return { status: 404, error: 'commission not found' };
   if (a.txnAmountCents >= 0) return { status: 400, error: 'a commission is paid by a debit' };
   if (!a.mapped) return { status: 409, error: 'this account is not in your books; map it first' };
   if (a.alreadyPaid) return { status: 409, error: 'that commission is already paid' };
   if (Math.abs(a.txnAmountCents) !== a.commission.amountCents) return { status: 409, error: 'the bank row must equal the commission amount exactly' };
+  const posts = a.goLive === undefined || a.commission.date === undefined || a.commission.date >= a.goLive; // the commission's own entry is in the books
+  // A row dated before go-live posts nothing, so it could never clear the payable a post-go-live commission opened (and the opening cash already holds the payment).
+  if (posts && a.txnDay !== undefined && a.goLive !== undefined && a.txnDay < a.goLive) {
+    return { status: 409, error: `this bank row is dated ${a.txnDay}, before the books started on ${a.goLive}, so it cannot pay a commission recorded on or after that day; change the commission's date to before go-live, or pick a later row` };
+  }
+  if (posts && a.bankPostingOff) return { status: 409, error: 'bank posting is off, so this payment would not clear the commission in the books; turn on bank posting first' };
   return null;
 }
 

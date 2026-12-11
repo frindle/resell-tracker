@@ -16,6 +16,7 @@ const { prisma, upsertSetting } = await import('../db.ts');
 const bank = await import('./bank/service.ts');
 const books = await import('./service.ts');
 const svc = await import('./commissionService.ts');
+const audit = await import('./bank/auditLoad.ts');
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -26,7 +27,7 @@ async function setup() {
   const la = await prisma.ledgerAccount.create({ data: { userId: u, code: '1010', name: 'Checking', type: 'asset', business: 'resell' } });
   const acct = await prisma.bankAccount.create({ data: { userId: u, provider: 'ofx', providerAccountId: `ofx:${u}`, name: 'Checking', ledgerAccountId: la.id } });
   const order = await prisma.order.create({ data: { userId: u, platform: 'Acme', orderNumber: `MADEUP-${u}`, orderDate: new Date('2027-02-01T20:00:00Z'), cost: 100, salePrice: 130 } });
-  const row = (id: string, amountCents: number) => prisma.bankTransaction.create({ data: { userId: u, bankAccountId: acct.id, providerTxnId: id, source: 'ofx', postedDate: '2027-02-10', amountCents, description: 'ZELLE PAYMENT TO EXAMPLE' } });
+  const row = (id: string, amountCents: number, postedDate = '2027-02-10') => prisma.bankTransaction.create({ data: { userId: u, bankAccountId: acct.id, providerTxnId: id, source: 'ofx', postedDate, amountCents, description: 'ZELLE PAYMENT TO EXAMPLE' } });
   return { u, la, acct, order, row };
 }
 /** Net balance of a ledger account (every line, reversals included). */
@@ -130,4 +131,119 @@ test('payee totals cover the year; deleting the order after payment leaves the p
   await books.runReconcile(a.u, NOW);
   assert.equal(await bal(a.u, 'exp_commissions'), 1000, 'one expense: the payment');
   assert.equal(await bal(a.u, 'commissions_payable'), 0);
+});
+
+// ---- review fix round 1 ----
+const cashBal = async (a: Awaited<ReturnType<typeof setup>>) => (await prisma.journalLine.aggregate({ _sum: { amountCents: true }, where: { accountId: a.la.id } }))._sum.amountCents ?? 0;
+
+test('a bank row dated before go-live cannot pay a commission recorded after it (409, nothing linked, payable stays open once)', async () => {
+  const a = await setup();
+  const c = await svc.createCommission(a.u, { orderId: a.order.id, amountCents: 1000, payee: 'Example Payee', date: '2027-02-02' });
+  const early = await a.row('early', -1000, '2026-12-20');
+  await assert.rejects(link(a.u, early.id, c.id), e => status(e) === 409 && /before the books started/.test((e as Error).message));
+  assert.equal(await prisma.bankMatch.count({ where: { userId: a.u, kind: 'commission' } }), 0);
+  assert.equal((await svc.listCommissions(a.u)).owed.length, 1);
+  assert.equal(await bal(a.u, 'commissions_payable'), -1000);
+  assert.equal((await svc.listCommissions(a.u)).goLive, '2027-01-01', 'the list carries go-live so the menu can hide such rows');
+  const later = await a.row('later', -1000, '2027-01-15'); // after go-live, before the commission date: allowed, books stay consistent
+  await link(a.u, later.id, c.id);
+  assert.equal(await bal(a.u, 'commissions_payable'), 0);
+  assert.equal(await bal(a.u, 'exp_commissions'), 1000);
+});
+
+test('a commission dated before go-live is still payable by any row, clearing opening balance equity (nothing double counted)', async () => {
+  const a = await setup();
+  const c = await svc.createCommission(a.u, { orderId: a.order.id, amountCents: 1000, payee: 'Example Payee', date: '2026-12-15' });
+  assert.equal(await bal(a.u, 'exp_commissions'), 0, 'dated before go-live: the opening carried it');
+  const r = await a.row('pre', -1000, '2027-02-10');
+  await link(a.u, r.id, c.id);
+  assert.equal(await bal(a.u, 'exp_commissions'), 0);
+  assert.equal(await bal(a.u, 'opening_balance_equity'), 1000);
+  const pre = await a.row('pre2', -700, '2026-12-20');
+  const c2 = await svc.createCommission(a.u, { orderId: a.order.id, amountCents: 700, payee: 'Example Payee', date: '2026-12-16' });
+  await link(a.u, pre.id, c2.id); // both before go-live: allowed, nothing posts at all
+  assert.equal(await bal(a.u, 'opening_balance_equity'), 1000);
+});
+
+test('bank posting off: linking is refused (409) rather than leaving the payable open behind a "paid" commission', async () => {
+  const a = await setup();
+  const c = await svc.createCommission(a.u, { orderId: a.order.id, amountCents: 1000, payee: 'Example Payee', date: '2027-02-02' });
+  await upsertSetting(a.u, 'accounting.bankPosting', 'false');
+  const r = await a.row('off', -1000);
+  await assert.rejects(link(a.u, r.id, c.id), e => status(e) === 409 && /bank posting is off/.test((e as Error).message));
+  assert.equal((await svc.listCommissions(a.u)).paid.length, 0);
+  assert.equal(await bal(a.u, 'commissions_payable'), -1000);
+  await upsertSetting(a.u, 'accounting.bankPosting', 'true');
+  await link(a.u, r.id, c.id);
+  assert.equal(await bal(a.u, 'commissions_payable'), 0);
+});
+
+test('the commission date defaults to the order day, is validated, and the books entry carries it', async () => {
+  const a = await setup(); // order day 2027-02-01
+  await rejects(svc.createCommission(a.u, { orderId: a.order.id, amountCents: 1000, payee: 'Example Payee', date: '2026-13-45' }), 400);
+  await rejects(svc.createCommission(a.u, { orderId: a.order.id, amountCents: 1000, payee: 'Example Payee', date: '2027-02-30' }), 400);
+  assert.equal(await prisma.orderCommission.count({ where: { userId: a.u } }), 0);
+  const c = await svc.createCommission(a.u, { orderId: a.order.id, amountCents: 1000, payee: 'Example Payee' });
+  assert.equal(c.date, '2027-02-01', 'earned date = the order day, not today');
+  const e = await prisma.journalEntry.findFirstOrThrow({ where: { userId: a.u, sourceKey: `commission:${c.id}` } });
+  assert.equal(e.date, '2027-02-01', 'the books expense is in the order month, like analytics');
+  const d = await svc.createCommission(a.u, { orderId: a.order.id, amountCents: 500, payee: 'Example Payee', date: '2027-03-05' });
+  assert.equal(d.date, '2027-03-05');
+  await rejects(svc.updateCommission(a.u, d.id, { date: '2027-02-30' }), 400);
+  assert.equal((await svc.updateCommission(a.u, d.id, { date: '2027-03-06' })).date, '2027-03-06');
+  assert.equal((await prisma.journalEntry.findFirstOrThrow({ where: { userId: a.u, sourceKey: `commission:${d.id}`, reversedAt: null, reversesId: null } })).date, '2027-03-06', 'reposted on the new day (the old one is reversed)');
+});
+
+test('deleting an order with a PAID commission is refused; undo the link and it goes, reversing the unpaid ones at once', async () => {
+  const a = await setup();
+  const paid = await svc.createCommission(a.u, { orderId: a.order.id, amountCents: 1000, payee: 'Example Payee' });
+  const unpaid = await svc.createCommission(a.u, { orderId: a.order.id, amountCents: 400, payee: 'Example Payee' });
+  const r = await a.row('p', -1000);
+  await link(a.u, r.id, paid.id);
+  let worked = false;
+  await assert.rejects(svc.deleteOrdersGuarded(a.u, async () => [a.order.id], async () => { worked = true; }), e => status(e) === 409 && /undo its bank link/.test((e as Error).message));
+  assert.equal(worked, false, 'nothing ran');
+  assert.equal(await prisma.order.count({ where: { id: a.order.id } }), 1);
+  assert.equal(await prisma.orderCommission.count({ where: { userId: a.u } }), 2);
+
+  await bank.applyMatchAction(a.u, r.id, { action: 'reset' });
+  await svc.deleteOrdersGuarded(a.u, async () => [a.order.id], async () => { await prisma.order.delete({ where: { id: a.order.id } }); });
+  assert.equal(await prisma.orderCommission.count({ where: { userId: a.u } }), 0, 'the unpaid ones cascaded');
+  assert.equal(await bal(a.u, 'exp_commissions'), 0, 'their expense was reversed without waiting for the timer');
+  assert.equal(await bal(a.u, 'commissions_payable'), 0);
+  void unpaid;
+});
+
+test('delete-all is refused as a whole when any order has a paid commission, naming the count', async () => {
+  const a = await setup();
+  const o2 = await prisma.order.create({ data: { userId: a.u, platform: 'Acme', orderNumber: `MADEUP-B-${a.u}`, orderDate: new Date('2027-02-03T20:00:00Z'), cost: 50, salePrice: 70 } });
+  const c1 = await svc.createCommission(a.u, { orderId: a.order.id, amountCents: 1000, payee: 'Example Payee' });
+  await svc.createCommission(a.u, { orderId: o2.id, amountCents: 300, payee: 'Example Payee' });
+  await link(a.u, (await a.row('p', -1000)).id, c1.id);
+  const all = () => svc.deleteOrdersGuarded(a.u, async () => (await prisma.order.findMany({ where: { userId: a.u }, select: { id: true } })).map(o => o.id), async ids => (await prisma.order.deleteMany({ where: { id: { in: ids } } })).count, true);
+  await assert.rejects(all(), e => status(e) === 409 && /^1 paid commission /.test((e as Error).message));
+  assert.equal(await prisma.order.count({ where: { userId: a.u } }), 2, 'neither order was deleted');
+  assert.equal(await prisma.orderCommission.count({ where: { userId: a.u } }), 2);
+  assert.equal(await bal(a.u, 'commissions_payable'), -300);
+});
+
+test('the bank audit flags a commission link whose commission no longer exists', async () => {
+  const a = await setup();
+  const c = await svc.createCommission(a.u, { orderId: a.order.id, amountCents: 1000, payee: 'Example Payee' });
+  const r = await a.row('d', -1000);
+  await link(a.u, r.id, c.id);
+  assert.equal((await audit.openFindings(a.u)).findings.filter(f => f.code === 'dangling_commission').length, 0, 'a live link is fine');
+  await prisma.orderCommission.delete({ where: { id: c.id } }); // legacy data: a paid commission wiped by an order delete
+  const f = (await audit.openFindings(a.u)).findings.filter(x => x.code === 'dangling_commission');
+  assert.deepEqual(f.map(x => [x.kind, x.severity, x.txnIds]), [['integrity', 'problem', [r.id]]]);
+});
+
+test('a retried POST of the same commission makes a second one (no idempotency key; documented); the extra can be deleted while unpaid', async () => {
+  const a = await setup();
+  const body = { orderId: a.order.id, amountCents: 1000, payee: 'Example Payee' };
+  const first = await svc.createCommission(a.u, body), second = await svc.createCommission(a.u, body);
+  assert.notEqual(first.id, second.id);
+  assert.equal(await bal(a.u, 'commissions_payable'), -2000);
+  await svc.deleteCommission(a.u, second.id);
+  assert.equal(await bal(a.u, 'commissions_payable'), -1000);
 });

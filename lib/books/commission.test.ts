@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { orderPnl } from '../orderPnl.ts';
 import { calcStats } from '../analytics.ts';
 import { desiredBankEntries, type BankAcctForBooks } from './bankPostings.ts';
-import { desiredCommissionEntries, checkCommission, checkCommissionPatch, commissionLinkRefusal, unpaidOnlyRefusal, payeeYearTotals, commissionPaymentAccount } from './commission.ts';
+import { desiredCommissionEntries, checkCommission, checkCommissionPatch, commissionLinkRefusal, unpaidOnlyRefusal, payeeYearTotals, commissionPaymentAccount, isRealDay } from './commission.ts';
 import { CHART_BY_KEY } from './chart.ts';
 import { formatReconcileSummary } from './reconcileSummary.ts';
 
@@ -111,6 +111,32 @@ test('checkCommissionPatch: present fields are checked, an empty edit is refused
   assert.equal(checkCommissionPatch({}).ok, false);
   assert.equal(checkCommissionPatch({ amountCents: 0 }).ok, false);
   assert.equal(checkCommissionPatch({ payee: '' }).ok, false);
+});
+
+test('isRealDay: only real calendar days', () => {
+  for (const d of ['2027-02-28', '2028-02-29', '2026-12-31', '2027-01-01']) assert.equal(isRealDay(d), true, d);
+  for (const d of ['2026-13-45', '2026-02-30', '2027-02-29', '2026-00-10', '2026-04-31', '2026-1-1', '', '2026-02-3x', 20260101, null, undefined]) assert.equal(isRealDay(d), false, String(d));
+});
+
+test('a date is optional but must be a real day, on create and on edit', () => {
+  assert.deepEqual(checkCommission({ amountCents: 500, payee: 'Example Payee' }), { ok: true, amountCents: 500, payee: 'Example Payee' });
+  assert.deepEqual(checkCommission({ amountCents: 500, payee: 'Example Payee', date: '2027-02-02' }), { ok: true, amountCents: 500, payee: 'Example Payee', date: '2027-02-02' });
+  assert.equal(checkCommission({ amountCents: 500, payee: 'Example Payee', date: '2026-13-45' }).ok, false);
+  assert.equal(checkCommission({ amountCents: 500, payee: 'Example Payee', date: '2026-02-30' }).ok, false);
+  assert.deepEqual(checkCommissionPatch({ date: '2027-03-04' }), { ok: true, date: '2027-03-04' });
+  assert.equal(checkCommissionPatch({ date: '2027-02-30' }).ok, false);
+});
+
+test('linking: a row before go-live cannot pay a commission on/after go-live; bank posting off refuses too', () => {
+  const ok = { txnAmountCents: -1000, mapped: true, alreadyPaid: false, goLive: GO };
+  const post = { amountCents: 1000, date: '2027-02-02' }, pre = { amountCents: 1000, date: '2026-12-15' };
+  assert.equal(commissionLinkRefusal({ ...ok, commission: post, txnDay: '2026-12-20' })?.status, 409);
+  assert.equal(commissionLinkRefusal({ ...ok, commission: post, txnDay: '2027-01-01' }), null);
+  assert.equal(commissionLinkRefusal({ ...ok, commission: post, txnDay: '2027-01-15' }), null, 'a row before the commission date, both after go-live: fine');
+  assert.equal(commissionLinkRefusal({ ...ok, commission: pre, txnDay: '2026-12-20' }), null, 'both before go-live: nothing posts either side');
+  assert.equal(commissionLinkRefusal({ ...ok, commission: pre, txnDay: '2027-02-10' }), null, 'commission before go-live, row after: clears opening balance equity');
+  assert.equal(commissionLinkRefusal({ ...ok, commission: post, txnDay: '2027-02-10', bankPostingOff: true })?.status, 409);
+  assert.equal(commissionLinkRefusal({ ...ok, commission: pre, txnDay: '2027-02-10', bankPostingOff: true }), null, 'nothing was posted for it, so nothing is left open');
 });
 
 // ---- link rules ----

@@ -16,10 +16,12 @@ export default function CommissionPick({ t, onPick }: { t: Txn; onPick: (body: R
     if (t.amountCents >= 0 || !t.mapped) return;
     let live = true;
     fetch('/api/books/commissions', { cache: 'no-store' }).then(r => r.json()).then(d => {
-      if (live) setItems(((d.owed ?? []) as Owed[]).filter(c => c.amountCents === Math.abs(t.amountCents)));
+      // Not offered: a commission recorded on/after go-live paid by a row dated before it (the row posts nothing; the server refuses it).
+      const goLive: string | undefined = d.goLive;
+      if (live) setItems(((d.owed ?? []) as Owed[]).filter(c => c.amountCents === Math.abs(t.amountCents) && !(goLive && t.postedDate < goLive && c.date >= goLive)));
     }).catch(() => undefined);
     return () => { live = false; };
-  }, [t.amountCents, t.mapped, t.id]);
+  }, [t.amountCents, t.mapped, t.id, t.postedDate]);
   if (items.length === 0) return null;
   return (
     <div className="space-y-1">

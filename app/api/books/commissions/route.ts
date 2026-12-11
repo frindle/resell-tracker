@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
   }, opts);
 }
 
-/** Body { orderId, amountCents, payee, date? }. */
+/** Body { orderId, amountCents, payee, date? }. date: the day earned (a real YYYY-MM-DD), default the order's day. No idempotency key: a retried POST makes a second commission (delete the extra while unpaid). */
 export async function POST(req: NextRequest) {
   return withBooks(async userId => {
     const body = await req.json().catch(() => ({}));

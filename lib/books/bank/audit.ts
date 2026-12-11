@@ -22,6 +22,8 @@ export type AuditReturn = { id: number; orderId: number; status: string; refundC
 
 export type AuditInput = {
   txns: AuditTxn[]; links: AuditLink[]; accounts: AuditAccount[]; orders: AuditOrder[]; returns: AuditReturn[];
+  /** Ids of the user's commissions owed. Omitted: the dangling-commission check is skipped. */
+  commissionIds?: ReadonlySet<number>;
   cardLastFours: CardLastFours;
   today: string;
   goLive: string;
@@ -169,6 +171,7 @@ export function auditLinks(inp: AuditInput): Finding[] {
       }
       if (l.kind === 'order_charge' && !orderById.has(l.refId)) add({ kind: 'integrity', code: 'dangling_order', severity: 'problem', txnIds: [t.id], reason: 'It is linked to an order that no longer exists.', actions: [{ label: 'Reset the row', steps: [resetStep(t.id)] }] });
       if (l.kind === 'personal' && l.refId > 0 && !orderById.has(l.refId)) add({ kind: 'integrity', code: 'dangling_order', severity: 'problem', txnIds: [t.id], reason: 'It is linked to an order that no longer exists.', actions: [{ label: 'Reset the row', steps: [resetStep(t.id)] }] });
+      if (l.kind === 'commission' && inp.commissionIds && !inp.commissionIds.has(l.refId)) add({ kind: 'integrity', code: 'dangling_commission', severity: 'problem', txnIds: [t.id], reason: 'It is linked to a commission that no longer exists.', actions: [{ label: 'Reset the row', steps: [resetStep(t.id)] }] });
       if (l.kind === 'order_refund' && !returnById.has(l.refId)) add({ kind: 'integrity', code: 'dangling_return', severity: 'problem', txnIds: [t.id], reason: 'It is linked to a return that no longer exists.', actions: [{ label: 'Reset the row', steps: [resetStep(t.id)] }] });
       if (l.kind === 'transfer') {
         const other = txnById.get(l.refId);

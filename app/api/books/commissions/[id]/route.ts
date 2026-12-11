@@ -16,7 +16,7 @@ async function run(params: Promise<{ id: string }>, fn: (userId: number, id: num
   }
 }
 
-/** Body { amountCents?, payee? }. Unpaid commissions only. */
+/** Body { amountCents?, payee?, date? }. Unpaid commissions only. */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   return withBooks(async userId => {
     const body = await req.json().catch(() => ({}));

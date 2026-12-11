@@ -4,7 +4,7 @@ import { prisma, getSetting, upsertSetting } from '../../db';
 import { encryptRequired, decryptRequired, hasEncryptionKey, EncryptionKeyMissingError } from '../../secrets';
 import { formatOrderDateIso, isDateOnlyOrderDate } from '../../formatOrderDate.ts';
 import { exclusive } from '../exclusive.ts';
-import { booksEnabled, reconcileInner } from '../service.ts';
+import { booksEnabled, getGoLive, reconcileInner } from '../service.ts';
 import { bankPostingEnabled } from './posting.ts';
 import { PrismaStore } from '../prismaStore.ts';
 import { postEntry } from '../ledger.ts';
@@ -871,8 +871,10 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
     } else if (act.action === 'commission') {
       if (!open(t)) throw new HttpError(409, 'this transaction is already linked; undo it first');
       const c = Number.isInteger(act.commissionId) ? await prisma.orderCommission.findFirst({ where: { id: act.commissionId, userId } }) : null;
+      const on = await booksEnabled(userId);
       const why = commissionLinkRefusal({
         txnAmountCents: t.amountCents, mapped: isMapped(t.account), commission: c,
+        txnDay: t.postedDate, goLive: await getGoLive(userId), bankPostingOff: on && !(await bankPostingEnabled(userId)),
         alreadyPaid: c != null && await prisma.bankMatch.count({ where: { userId, kind: COMMISSION_KIND, refId: c.id } }) > 0,
       });
       if (why) throw new HttpError(why.status, why.error);
