@@ -51,7 +51,11 @@ export async function refreshDeadline(orderId: number): Promise<boolean> {
     if (next === undefined) return false;
     // Guarded on the value and flag just read, so a racing hand edit wins. Refresh owns the value it writes; a clear releases it.
     return (await prisma.order.updateMany({
-      where: { id: orderId, deliveryDeadline: o.deliveryDeadline, deadlineFromLinks: o.deadlineFromLinks },
+      where: {
+        id: orderId, deliveryDeadline: o.deliveryDeadline, deadlineFromLinks: o.deadlineFromLinks,
+        // A hand edit that landed after the read wins. NOT contains alone would also drop NULL rows (SQL NULL), so allow them.
+        OR: [{ userEditedFields: null }, { NOT: { userEditedFields: { contains: 'deliveryDeadline' } } }],
+      },
       data: { deliveryDeadline: next, deadlineFromLinks: next != null },
     })).count > 0;
   } catch (e) { console.warn('[deadline-refresh] failed:', String(e).slice(0, 120)); return false; }
@@ -69,9 +73,14 @@ export async function fillDeadlineFromLinks(orderId: number): Promise<boolean> {
  */
 export async function backfillDeadlines(userId: number): Promise<number> {
   const owes = stillOwesShipmentWhere();
-  return fillDeadlines({
+  const open = {
     userId, ignoredByRule: false, ...owes,
     OR: [{ trackingNumbers: null }, { trackingNumbers: '' }],
     AND: [...owes.AND, { OR: [{ commitmentLinks: { some: {} } }, { bigSkyLinks: { some: {} } }, { bfmrLinks: { some: {} } }] }],
-  });
+  };
+  const filled = await fillDeadlines(open);
+  // A deadline a link set follows its commitment: move it when the expiry changed. refreshDeadline skips user-edited ones.
+  const fromLinks = await prisma.order.findMany({ where: { ...open, deadlineFromLinks: true, deliveryDeadline: { not: null } }, select: { id: true } });
+  for (const o of fromLinks) await refreshDeadline(o.id);
+  return filled;
 }

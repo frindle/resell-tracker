@@ -134,3 +134,12 @@ test('wiring: shippedAt and age flow through to the chip', () => {
   assert.equal(shipChipFor({ ...facts, stage: 'pending_shipment', orderDate: new Date(NOW - 11 * DAY) })?.kind, 'no_tracking');
   assert.equal(shipChipFor({ ...facts, stage: 'pending_shipment', orderDate: new Date(NOW - DAY) })?.kind, 'pending_shipment');
 });
+
+test('a delivered non-group order with no tracking and a deadline gets no chip; an undelivered one past its deadline is still Overdue', () => {
+  const nonGroup = { group: false, deliveryDeadline: '2026-12-01T00:00:00Z' };
+  assert.equal(chip({ ...nonGroup, delivered: true }), null);
+  const late = chip({ ...nonGroup, delivered: false });
+  assert.equal(late?.kind, 'ships_by');
+  assert.equal(late?.label, 'Ships By Dec 1 · Overdue');
+  assert.equal(late?.tone, 'overdue');
+});

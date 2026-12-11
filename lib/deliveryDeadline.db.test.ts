@@ -248,3 +248,29 @@ test('the backfill skips orders an ignore rule hides', async () => {
   await backfillDeadlines(uid);
   assert.equal((await get(o.id)).deliveryDeadline, null);
 });
+
+test('refreshDeadline skips a row whose deliveryDeadline is user-edited, even when the flag is set after the read (guarded write)', async () => {
+  const o = await mk({ deliveryDeadline: day('2026-08-10'), deadlineFromLinks: true, userEditedFields: JSON.stringify(['deliveryDeadline']) });
+  const c = await bgCommit(day('2026-08-20'));
+  await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: c.id, quantity: 1 } });
+  assert.equal(await refreshDeadline(o.id), false);
+  assert.deepEqual((await get(o.id)).deliveryDeadline, day('2026-08-10'));
+  // Same row with a null userEditedFields still refreshes (the guard must not exclude NULL).
+  const p = await mk({ deliveryDeadline: day('2026-08-10'), deadlineFromLinks: true });
+  await prisma.orderCommitmentLink.create({ data: { orderId: p.id, commitmentId: c.id, quantity: 1 } });
+  assert.equal(await refreshDeadline(p.id), true);
+  assert.deepEqual((await get(p.id)).deliveryDeadline, day('2026-08-20'));
+});
+
+test('backfill moves a link-set deadline when the commitment expiry changes, and never a user-edited one', async () => {
+  const c = await bgCommit(day('2026-09-10'));
+  const linked = await mk();
+  const typed = await mk({ deliveryDeadline: day('2026-09-10'), deadlineFromLinks: true, userEditedFields: JSON.stringify(['deliveryDeadline']) });
+  for (const o of [linked, typed]) await prisma.orderCommitmentLink.create({ data: { orderId: o.id, commitmentId: c.id, quantity: 1 } });
+  await backfillDeadlines(uid);
+  assert.deepEqual((await get(linked.id)).deliveryDeadline, day('2026-09-10'));
+  await prisma.buyingGroupCommitment.update({ where: { id: c.id }, data: { expiryDay: day('2026-09-25') } });
+  await backfillDeadlines(uid);
+  assert.deepEqual((await get(linked.id)).deliveryDeadline, day('2026-09-25'));
+  assert.deepEqual((await get(typed.id)).deliveryDeadline, day('2026-09-10'));
+});

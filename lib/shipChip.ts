@@ -56,6 +56,7 @@ export function shipChip(i: ShipChipInput): ShipChip | null {
   if (i.group && i.delivered) {
     return { kind: 'shipped_no_tracking', label: 'Delivered, no tracking #', tone: 'alert', title: 'This order was delivered but no tracking number has reached it; the group needs one' };
   }
+  if (i.delivered) return null; // a delivered non-group order has nothing left to ship, so no Ships By / Overdue
   if (i.group && i.shippedSignal) {
     return { kind: 'shipped_no_tracking', label: 'Shipped, no tracking #', tone: 'alert', title: 'The merchant shipped this order but no tracking number has reached it' };
   }
