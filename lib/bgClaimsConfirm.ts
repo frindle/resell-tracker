@@ -10,8 +10,8 @@ export async function confirmClaim(userId: number, paymentId: string, orderId: n
   if (claim.status === 'matched') {
     return claim.orderId === orderId ? { ok: true, already: true } : { ok: false, status: 409, error: 'claim payment is linked to another order' };
   }
-  // Any order of this user may be named (an unlink may be moving the payment to the right order); the payment row must not be linked.
-  if (!(await prisma.order.findFirst({ where: { id: orderId, userId }, select: { id: true } }))) return { ok: false, status: 400, error: 'no such order' };
+  // Any BuyingGroup order of this user may be named (an unlink may be moving the payment to the right order); the payment row must not be linked.
+  if (!(await prisma.order.findFirst({ where: { id: orderId, userId, buyer: { name: { contains: 'BuyingGroup' } } }, select: { id: true } }))) return { ok: false, status: 400, error: 'no such order' };
   return (await linkClaim(userId, paymentId, orderId, 'manual'))
     ? { ok: true, already: false }
     : { ok: false, status: 409, error: 'claim payment could not be linked to this order' };

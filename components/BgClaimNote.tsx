@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from 'react';
 
-type Claim = { paymentId: string; amountCents: number; paidDate: string; status: string; orderId: number | null; candidates: number[] };
+import { claimsForOrder, type ClaimView } from '@/lib/bgClaimOffers';
+
+type Claim = ClaimView;
 
 // One shared fetch for every row on a page; a confirm drops it so the next read is fresh.
 let cache: Promise<Claim[]> | null = null;
@@ -20,7 +22,7 @@ export default function BgClaimNote({ orderId }: { orderId: number }) {
   const [asking, setAsking] = useState<string | null>(null);
   useEffect(() => { let live = true; load().then(c => { if (live) setClaims(c); }); return () => { live = false; }; }, []);
   if (!claims) return null;
-  const matched = claims.filter(c => c.status === 'matched' && c.orderId === orderId);
+  const { matched, offers } = claimsForOrder(claims, orderId);
   async function unlink(paymentId: string) {
     setBusy(true); setErr('');
     const r = await fetch('/api/buyinggroup/claims/unlink', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paymentId }) });
@@ -28,10 +30,18 @@ export default function BgClaimNote({ orderId }: { orderId: number }) {
     else setClaims(await reload());
     setAsking(null); setBusy(false);
   }
-  if (matched.length) {
-    const total = matched.reduce((n, c) => n + c.amountCents, 0); // equals the order's stored bgClaimPaidAmount (recomputed from these rows)
-    return (
-      <span className="inline-flex flex-col gap-0.5">
+  if (matched.length === 0 && offers.length === 0) return null;
+  async function confirm(paymentId: string) {
+    setBusy(true); setErr('');
+    const r = await fetch('/api/buyinggroup/claims/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paymentId, orderId }) });
+    if (!r.ok) { setErr((await r.json().catch(() => ({}))).error ?? 'failed'); setBusy(false); return; }
+    setClaims(await reload());
+    setBusy(false);
+  }
+  const total = matched.reduce((n, c) => n + c.amountCents, 0); // equals the order's stored bgClaimPaidAmount (recomputed from these rows)
+  return (
+    <span className="inline-flex flex-col gap-0.5">
+      {matched.length > 0 && <>
         <span className="text-xs text-green-300" title="BuyingGroup paid a claim for this order">
           {matched.length === 1 ? `Claim paid ${money(total)} (${matched[0].paidDate})` : `Claims paid ${money(total)} (${matched.length})`}
         </span>
@@ -46,21 +56,7 @@ export default function BgClaimNote({ orderId }: { orderId: number }) {
             )}
           </span>
         ))}
-        {err && <span className="text-xs text-red-400">{err}</span>}
-      </span>
-    );
-  }
-  const offers = claims.filter(c => c.status !== 'matched' && (c.orderId === orderId || c.candidates.includes(orderId)));
-  if (offers.length === 0) return null;
-  async function confirm(paymentId: string) {
-    setBusy(true); setErr('');
-    const r = await fetch('/api/buyinggroup/claims/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paymentId, orderId }) });
-    if (!r.ok) { setErr((await r.json().catch(() => ({}))).error ?? 'failed'); setBusy(false); return; }
-    setClaims(await reload());
-    setBusy(false);
-  }
-  return (
-    <span className="inline-flex flex-col gap-0.5">
+      </>}
       {offers.map(c => (
         <button key={c.paymentId} disabled={busy} onClick={e => { e.stopPropagation(); void confirm(c.paymentId); }}
           className="px-2 py-0.5 rounded text-xs bg-blue-900/50 text-blue-300 hover:bg-blue-800/60 disabled:opacity-50 whitespace-nowrap"

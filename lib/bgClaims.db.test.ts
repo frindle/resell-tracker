@@ -225,6 +225,10 @@ test('an unlinked (payment, order) pair is not re-suggested; confirm moves the p
   const foreign = await f.mk('M3');
   await run.syncBgClaims(u, [row('P-M9')], new Set(), new Map());
   assert.equal((await confirmClaim(u, 'P-M9', foreign.id)).ok, false);
+  // an order of this user whose buyer is not BuyingGroup is refused too
+  const other = await prisma.buyer.create({ data: { name: `Other Buyer ${u}` } });
+  const nonBg = await mk('M4', { buyerId: other.id });
+  assert.deepEqual(await confirmClaim(u, 'P-M9', nonBg.id), { ok: false, status: 400, error: 'no such order' });
 });
 
 test('a confirm and unlink between the snapshot and the write is not overwritten by the sync', async () => {

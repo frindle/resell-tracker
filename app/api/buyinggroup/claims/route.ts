@@ -14,6 +14,7 @@ export async function GET() {
       claims: rows.map(c => ({
         paymentId: c.paymentId, amountCents: c.amountCents, paidDate: c.paidDate, status: c.status, orderId: c.orderId, via: c.via,
         candidates: JSON.parse(c.candidates ?? '[]') as number[],
+        unlinkedOrders: JSON.parse(c.unlinkedOrders ?? '[]') as number[],
       })),
     });
   } catch (e) {
