@@ -849,6 +849,24 @@ async function heldCancelEvidence(emails: readonly ParsedEmailOrder[], orders: r
   return out;
 }
 
+/** For each user's one live Walmart order a no-reason refund email names ("userId:digits"): its total and whether a return is on file. */
+async function walmartRefundFacts(emails: readonly ParsedEmailOrder[], orders: readonly (EvidenceOrder & { id: number; platform: string | null })[]): Promise<Map<string, { cost: number; hasReturn: boolean }>> {
+  const wanted = new Set(emails.filter(e => e.kind === 'refund' && e.platform === 'Walmart' && e.refund?.reason === 'unknown').map(e => digitsOf(e.orderNumber)).filter(Boolean));
+  const out = new Map<string, { cost: number; hasReturn: boolean }>();
+  if (!wanted.size) return out;
+  const byKey = new Map<string, (typeof orders)[number][]>();
+  for (const o of orders) {
+    const d = digitsOf(o.orderNumber);
+    if (o.userId == null || !wanted.has(d) || o.platform !== 'Walmart') continue;
+    byKey.set(`${o.userId}:${d}`, [...(byKey.get(`${o.userId}:${d}`) ?? []), o]);
+  }
+  const single = [...byKey].filter(([, list]) => list.length === 1 && !list[0].cancelled).map(([key, [o]]) => ({ key, o }));
+  if (!single.length) return out;
+  const withReturn = new Set((await prisma.orderReturn.findMany({ where: { orderId: { in: single.map(x => x.o.id) } }, select: { orderId: true } })).map(r => r.orderId));
+  for (const { key, o } of single) out.set(key, { cost: o.cost, hasReturn: withReturn.has(o.id) });
+  return out;
+}
+
 export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
   if (running) return null;
   running = true;
@@ -886,7 +904,7 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       getSetting(null, MERCHANTS_KEY),
     ]);
     const userIds = users.map(u => u.id);
-    const orders = await prisma.order.findMany({ where: { userId: { in: userIds }, orderNumber: { not: null } }, select: { userId: true, orderNumber: true, cancelled: true, cost: true, trackingNumbers: true } });
+    const orders = await prisma.order.findMany({ where: { userId: { in: userIds }, orderNumber: { not: null } }, select: { id: true, userId: true, orderNumber: true, platform: true, cancelled: true, cost: true, trackingNumbers: true } });
     const known = new Map<number, Set<string>>();
     const cancelledBy = cancelledOnlyNumbers(orders);
     for (const o of orders) {
@@ -913,6 +931,11 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       return new Map<string, OrderEvidence>();
     });
 
+    const refundFacts = await walmartRefundFacts(emails, orders).catch(e => {
+      console.error('[email-refund] facts read failed:', String(e).slice(0, 160));
+      return new Map<string, { cost: number; hasReturn: boolean }>();
+    });
+
     const plan = planAutoImport(emails, {
       rules: senderRules,
       onlyUserId: userIds.length === 1 ? userIds[0] : null,
@@ -922,6 +945,7 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       learnedMerchants: parseLearnedMerchants(merchants?.value),
       commitmentOwners: id => commitmentOwners.get(id) ?? [],
       orderEvidence: (uid, order) => evidence.get(`${uid}:${order}`),
+      refundFacts: (uid, order) => refundFacts.get(`${uid}:${order}`),
       now: Date.now(),
     });
 
