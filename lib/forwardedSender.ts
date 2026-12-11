@@ -9,8 +9,14 @@ export type HeaderLine = { key: string; line: string };
 
 const domainOf = (addr: string): string => addr.slice(addr.lastIndexOf('@') + 1).toLowerCase();
 
-const unfold = (line: string, key: string): string =>
-  line.replace(/\r?\n[ \t]+/g, ' ').replace(new RegExp(`^\\s*${key}\\s*:`, 'i'), '');
+// Unfold continuation lines and drop a leading "<key>:" field name (case-insensitive). The name is compared as a
+// string, not built into a RegExp.
+const FIELD_NAME = /^\s*([^\s:]+)\s*:/;
+const unfold = (line: string, key: string): string => {
+  const s = line.replace(/\r?\n[ \t]+/g, ' ');
+  const m = FIELD_NAME.exec(s);
+  return m && m[1].toLowerCase() === key.toLowerCase() ? s.slice(m[0].length) : s;
+};
 
 type Result = { method: string; result: string; domains: string[]; headerFrom: string | null };
 
