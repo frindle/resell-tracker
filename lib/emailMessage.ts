@@ -13,19 +13,14 @@ import { pickLabelPdfs, labelPdfMeta, type LabelPdfMeta } from './walmartLabelPd
 import { parseExpectedDelivery } from './expectedDelivery.ts';
 import { chooseEmailDate, emailDeliveredAt, type DateSource } from './orderedAt.ts';
 import { deliveryRecipient, extractEgiftDelivery, type EgiftDelivery } from './egiftDelivery.ts';
-import { parseOrderEmail, isOrderEmail, htmlToText, plainTextWithMarkup, emailAddresses, parseHeaderDate, orderNumberFromLinks, trackingFromLinks, carriesOrderTracking, itemFromImageAlts, type ExtraOrder, type CancelInfo, type RefundInfo, type DelayInfo, type EmailKind, type EmailPlatform, type ParsedOrderFields } from './emailParse.ts';
+import { parseOrderEmail, isOrderEmail, isGroupSender, GROUP_SENDER, type ActionInfo, htmlToText, plainTextWithMarkup, emailAddresses, parseHeaderDate, orderNumberFromLinks, trackingFromLinks, carriesOrderTracking, itemFromImageAlts, type ExtraOrder, type CancelInfo, type RefundInfo, type DelayInfo, type EmailKind, type EmailPlatform, type ParsedOrderFields } from './emailParse.ts';
 
 // Gmail messages are identified by numeric IMAP UID, Cloudflare ones by the
 // worker's string key.
 export type MessageId = number | string;
 
-// BFMR mails from buyformeretail.com as well as bfmr.com (its payment emails come from the former).
-const GROUP_SENDER = /@(?:[a-z0-9-]+\.)*(?:bigskybuyers|buyinggroup|bfmr|buyformeretail)\.com$/i;
-
-/** True when any address is a buying group's (or a subdomain's). */
-export function isGroupSender(addresses: readonly string[]): boolean {
-  return addresses.some(a => GROUP_SENDER.test(a.trim()));
-}
+// The sender test lives in emailParse (it decides which mail can be 'action-needed'); re-exported for the callers here.
+export { isGroupSender };
 
 /** Which buying group an address list belongs to ("bfmr", "bigskybuyers", ...), or null when none. */
 export function groupOf(addresses: readonly string[]): string | null {
@@ -68,6 +63,7 @@ export type ParsedEmailOrder = {
   /** The merchant's expected delivery days (YYYY-MM-DD) from an Amazon / Walmart order or shipping email, or any delay notice. Read relative to `date`. */
   expected?: { start: string; end: string };
   delay?: DelayInfo; // delay notices: the new estimate when the email gives one
+  action?: ActionInfo; // action-needed emails: the store's deadline for the answer, '' when none
   extraOrders?: ExtraOrder[]; // a shipping/delivery email covering more than one order: the others
   noise?: NoiseClass; // positively not an order (only when the caller asks): safe to delete
   bgExpiry?: BgExpiry; // a BuyingGroup deal-expired notice (only when the caller asks for them)
@@ -102,6 +98,27 @@ function found(p: ParsedOrderFields): number {
 }
 
 /**
+ * The chosen part's parse, made no less careful than the other part's about a cancel: a cancel that one part holds (a
+ * condition, a date, an ask) is never applied because the other part left it out. When the chosen part reads as a cancel
+ * and the other as the store asking, it is the store asking; when both read as a cancel, it applies only if both apply,
+ * covers the whole order only if both say so, and is partial or in doubt if either is.
+ */
+export function strictCancel(chosen: ParsedOrderFields, other: ParsedOrderFields): ParsedOrderFields {
+  if (chosen.kind !== 'cancelled' || !chosen.cancel) return chosen;
+  if (other.kind === 'action-needed') return { ...chosen, kind: 'action-needed', action: other.action, cancel: other.cancel };
+  if (other.kind !== 'cancelled' || !other.cancel) return chosen;
+  const a = chosen.cancel, b = other.cancel;
+  const confirmed = a.confirmed === false || b.confirmed === false ? false : a.confirmed;
+  const partial = a.partial || b.partial, doubt = a.doubt || b.doubt;
+  const merged: CancelInfo = {
+    ...a, whole: a.whole && b.whole,
+    ...(partial ? { partial: true as const } : {}), ...(doubt ? { doubt: true as const } : {}),
+    ...(confirmed === false && !a.undeliverable ? { confirmed: false } : {}),
+  };
+  return { ...chosen, cancel: merged };
+}
+
+/**
  * Parse one raw MIME message into an order row. `envelopeTo` (the SMTP
  * recipient, when the source knows it) is added to `recipients` ahead of the
  * header-derived ones. Returns null when `shared` and it is not order mail.
@@ -130,7 +147,8 @@ export async function parseRawOrderEmail(
     // the other part's tracking would all land on the first order.
     const splitHtml = !!fromHtml.extraOrders?.length;
     const splitPlain = !!p.extraOrders?.length;
-    if (splitHtml || splitPlain ? splitHtml && (!splitPlain || found(fromHtml) > found(p)) : found(fromHtml) > found(p)) p = fromHtml;
+    const htmlWins = splitHtml || splitPlain ? splitHtml && (!splitPlain || found(fromHtml) > found(p)) : found(fromHtml) > found(p);
+    p = htmlWins ? strictCancel(fromHtml, p) : strictCancel(p, fromHtml);
   }
   // Walmart's product titles are only in the images' alt text. A cancellation
   // subject cuts the title short, so the full one wins there.
@@ -246,6 +264,7 @@ export async function parseRawOrderEmail(
     ...(p.cancel ? { cancel: p.cancel } : {}),
     ...(p.refund ? { refund: p.refund } : {}),
     ...(p.delay ? { delay: p.delay } : {}),
+    ...(p.action ? { action: p.action } : {}),
     ...(expectedRange ? { expected: { start: expectedRange.start.toISOString().slice(0, 10), end: expectedRange.end.toISOString().slice(0, 10) } } : {}),
     ...(p.extraOrders?.length ? { extraOrders: p.extraOrders } : {}),
     ...(p.payment ? { payment: p.payment } : {}),
