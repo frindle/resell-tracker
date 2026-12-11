@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { maskSettings, settingsToWrite, isSecretSettingKey, SECRET_PLACEHOLDER, maskedLoginResult } from './settingsMask.ts';
+import { resolveBgLoginCreds } from './bgLoginCreds.ts';
 import { encryptSetting } from './secrets.ts';
 
 process.env.EXTENSION_DATA_KEY = 'cd'.repeat(32);
@@ -72,9 +73,9 @@ test('isSecretSettingKey', () => {
   for (const k of ['bg_email', 'cc_email', 'pushover_user_key', 'bigsky_session_expires', 'bg_sync_start_date']) assert.equal(isSecretSettingKey(k), false, k);
 });
 
-test('a save without the secret keeps the stored one', () => {
+test('a save with the placeholder keeps the stored secret', () => {
   const stored = new Map(Object.entries(SECRETS).map(([k, v]) => [k, encryptSetting(v)]));
-  const form = { bg_email: 'new@example.test', bg_password: '', bfmr_api_secret: SECRET_PLACEHOLDER, cc_password: SECRET_PLACEHOLDER, vnc_password: '', pushover_app_token: '' };
+  const form = { bg_email: 'new@example.test', bg_password: SECRET_PLACEHOLDER, bfmr_api_secret: SECRET_PLACEHOLDER, cc_password: SECRET_PLACEHOLDER, vnc_password: SECRET_PLACEHOLDER, pushover_app_token: SECRET_PLACEHOLDER, bigsky_cookie: SECRET_PLACEHOLDER };
   const writes = settingsToWrite(form, stored);
   assert.deepEqual(writes, [['bg_email', 'new@example.test']]);
 });
@@ -93,4 +94,34 @@ test('BFMR web-login response carries no key, secret or token', () => {
   const body = JSON.stringify(maskedLoginResult({ apiKey: SECRETS.bfmr_api_key, apiSecret: SECRETS.bfmr_api_secret, extToken: 'test-ext-tok-7878' }));
   for (const v of [SECRETS.bfmr_api_key, SECRETS.bfmr_api_secret, 'test-ext-tok-7878']) assert.ok(!body.includes(v));
   assert.equal(JSON.parse(body).ok, true);
+});
+
+test('a blank secret in a save clears the stored one', () => {
+  const stored = new Map(Object.entries(SECRETS).map(([k, v]) => [k, encryptSetting(v)]));
+  const keys = ['bigsky_cookie', 'bg_password', 'cc_password', 'pushover_app_token', 'vnc_password'];
+  const writes = settingsToWrite(Object.fromEntries(keys.map(k => [k, ''])), stored);
+  assert.deepEqual(writes.map(([k]) => k).sort(), [...keys].sort());
+  for (const [, v] of writes) assert.equal(v, '');
+});
+
+test('the BFMR session xsrf token is masked', () => {
+  assert.equal(isSecretSettingKey('bfmr_session_xsrf'), true);
+  const out = maskSettings([{ key: 'bfmr_session_xsrf', value: 'test-xsrf-value-1234567' }]);
+  assert.equal(out.bfmr_session_xsrf, undefined);
+  assert.equal(out.bfmr_session_xsrf_set, 'true');
+  assert.ok(!JSON.stringify(out).includes('test-xsrf-value'));
+});
+
+test('a blank secret stored encrypted is not reported as set', () => {
+  const out = maskSettings([{ key: 'bg_password', value: encryptSetting('') }, { key: 'cc_password', value: 'v1:aXY=:dGFn:' }]);
+  assert.equal(out.bg_password_set, undefined);
+  assert.equal(out.cc_password_set, undefined);
+});
+
+test('BuyingGroup test login falls back field by field', () => {
+  const stored = { email: 'old@example.test', password: 'stored-pass' };
+  assert.deepEqual(resolveBgLoginCreds({ email: 'new@example.test', password: '' }, stored), { email: 'new@example.test', password: 'stored-pass' });
+  assert.deepEqual(resolveBgLoginCreds({ email: 'new@example.test', password: SECRET_PLACEHOLDER }, stored), { email: 'new@example.test', password: 'stored-pass' });
+  assert.deepEqual(resolveBgLoginCreds({ email: '', password: 'typed' }, stored), { email: 'old@example.test', password: 'typed' });
+  assert.deepEqual(resolveBgLoginCreds({}, stored), stored);
 });

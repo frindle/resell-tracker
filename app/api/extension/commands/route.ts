@@ -18,6 +18,7 @@ import { TRACK_CARRIER, CARRIER_EXTENSION_TARGET } from '@/lib/carrierPlan';
 import { materializePortalRateRefresh } from '@/lib/portalRefreshQueue';
 import { materializeCarrierChecks } from '@/lib/carrierQueue';
 import { materializeWalmartDeliveryRechecks } from '@/lib/walmartDeliveryRecheckDb';
+import { reapStuckReturnLabelFetches } from '@/lib/amazonReturnLabelDb';
 import { kickSidecarPoll } from '@/lib/sidecarKick';
 import { scrapeConfigVersion } from '@/lib/scrapeConfigLoaded';
 
@@ -48,6 +49,7 @@ export async function GET(req: NextRequest) {
     // cookie-authenticated request from the web UI (proxy.ts already
     // requires the session cookie for this route otherwise), never sends
     // X-Extension-Secret, so this branch deliberately does NOT gate on it.
+    await reapStuckReturnLabelFetches().catch(() => {});
     const commands = await prisma.extensionCommand.findMany({
       orderBy: { createdAt: 'desc' },
       take: 20,
@@ -100,6 +102,7 @@ export async function GET(req: NextRequest) {
   if (browser === 'sidecar') {
     await materializeWalmartDeliveryRechecks().catch(e => console.error('[walmart-delivery] materialize failed:', String(e).slice(0, 160)));
   }
+  await reapStuckReturnLabelFetches().catch(() => {});
   const commands = await prisma.extensionCommand.findMany({
     where: {
       status: 'pending',
