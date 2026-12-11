@@ -30,10 +30,10 @@ export async function recordMerchantDelivery(
       const trackingNumber = key(n.trackingNumber);
       if (!trackingNumber || trackingNumber.length > 40 || done.has(trackingNumber)) continue;
       done.add(trackingNumber);
-      const source = merchantSourceFor(order, trackingNumber, n.carrierName);
-      if (!source) continue;
       const where = { userId_trackingNumber: { userId, trackingNumber } };
-      const existing = await prisma.carrierDelivery.findUnique({ where, select: { source: true, deliveredAt: true } });
+      const existing = await prisma.carrierDelivery.findUnique({ where, select: { source: true, deliveredAt: true, attempts: true } });
+      const source = merchantSourceFor(order, trackingNumber, n.carrierName, !!existing && existing.attempts > 0 && !existing.deliveredAt);
+      if (!source) continue;
       const decision = decideMerchantDelivery(existing, deliveredAt, now, orderDate);
       if (decision.action === 'skip') continue;
       const data = { carrier: source, status: 'delivered', source, deliveredAt: decision.deliveredAt };
