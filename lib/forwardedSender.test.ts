@@ -12,9 +12,10 @@ const SENDER = h('X-AnonAddy-Original-Sender', 'return@amazon.com');
 const ORIG_TO = h('X-AnonAddy-Original-To', `buyer@${D}`);
 const FWD = h('X-AnonAddy-Authentication-Results', 'mail.anonaddy.example; dkim=pass header.d=amazon.com header.s=sel header.b=xyz; dkim=pass header.d=amazonses.com; spf=pass (ok); dmarc=pass header.from=amazon.com');
 const FROM = [`amazon+return=x@${D}`];
-const GOOD = [RCV, MX, SENDER, FWD, ORIG_TO];
+const FROM_H = h('From', `Amazon <${FROM[0]}>`);
+const GOOD = [RCV, MX, FROM_H, SENDER, FWD, ORIG_TO];
 const run = (headers: HeaderLine[], from: string[] | undefined = FROM, env: string | undefined = D) =>
-  trustedOriginalSender({ headers, from, ...(env !== undefined ? { forwarderFromDomains: env } : {}) });
+  trustedOriginalSender({ headers: headers.some(x => x.key === 'from') ? headers : [...headers, FROM_H], from, ...(env !== undefined ? { forwarderFromDomains: env } : {}) });
 
 test('genuine forwarded mail yields the original sender and recipient', () => {
   assert.equal(run(GOOD), 'return@amazon.com');
@@ -167,13 +168,13 @@ test('forwarded mail: QR is used when originalFrom is Amazon, not otherwise', ()
   assert.equal(mail({ from, originalFrom: 'return@amazon.com.evil.example' })?.qrImageUrl, null);
 });
 
-test('QR host: only Amazon\'s trans-qrcode-images bucket on amazonaws.com; amazon.com still accepted', () => {
+test('QR host: only Amazon\'s trans-qrcode-images bucket on amazonaws.com; amazon.com refused', () => {
   const at = (src: string) => qrImageUrlFromHtml(`<img src="${src}" alt="QR code">`);
   assert.equal(at('https://attacker.s3.amazonaws.com/q.png'), null);
   assert.equal(at('https://attacker-bucket.s3.us-east-1.amazonaws.com/trans-qrcode-images-na/q.png'), null);
   assert.equal(at('https://trans-qrcode-images-na.s3.amazonaws.com.evil.example/q.png'), null);
   assert.equal(at('https://trans-qrcode-images-na.s3.amazonaws.com/q.png'), 'https://trans-qrcode-images-na.s3.amazonaws.com/q.png');
-  assert.equal(at('https://images.amazon.com/q.png'), 'https://images.amazon.com/q.png');
+  assert.equal(at('https://images.amazon.com/q.png'), null);
 });
 
 const FWD_OF = (v: string) => h('X-AnonAddy-Authentication-Results', v);
@@ -238,9 +239,9 @@ test('forwarder must show its own dmarc=pass for the original sender domain, not
 });
 
 test('spoof: a quote inside a comment makes the whole header untrusted (smuggling probe)', () => {
-  const v = 'f; spf=pass (mailfrom a"b;dkim=pass header.d=amazon.com;dmarc=pass header.from=amazon.com;x=) smtp.mailfrom="a\\"b;dkim=pass header.d=amazon.com;dmarc=pass header.from=amazon.com;x="@evil.example';
+  const v = 'f; dkim=pass header.d=amazon.com; dmarc=pass header.from=amazon.com; spf=pass (mailfrom a"b;dkim=pass header.d=amazon.com;dmarc=pass header.from=amazon.com;x=) smtp.mailfrom="a\\"b;dkim=pass header.d=amazon.com;dmarc=pass header.from=amazon.com;x="@evil.example';
   assert.equal(run([RCV, MX, SENDER, FWD_OF(v), ORIG_TO]), null);
-  assert.equal(run([RCV, MX, SENDER, FWD_OF('f; dkim=none; spf=pass (a"b) smtp.mailfrom="a"@evil.example; dkim=pass header.d=amazon.com'), ORIG_TO]), null);
+  assert.equal(run([RCV, MX, SENDER, FWD_OF('f; dkim=pass header.d=amazon.com; dmarc=pass header.from=amazon.com; spf=pass (a"b) smtp.mailfrom="a"@evil.example'), ORIG_TO]), null);
   assert.equal(run([RCV, mxOf(`dkim=pass header.d=${D} (q"); dmarc=pass header.from=${D}`), SENDER, FWD, ORIG_TO]), null);
 });
 
@@ -253,4 +254,17 @@ test('direct mail: unwrapped reverse alias or forwarded block cannot lend Amazon
   const fwdBody = ['---------- Forwarded message ---------', 'From: Amazon <return@amazon.com>', 'Subject: Return request confirmed', ''].join('\r\n');
   const raw = direct(`Mallory <x@${E}>`).replace(BODY_TXT, `${fwdBody}\r\n${BODY_TXT}`);
   assert.equal(await qrOf(raw), null); // P2
+});
+
+test('two From header lines: not trusted (parser and DMARC may judge different ones)', () => {
+  const from2 = h('From', `other@${D}`);
+  assert.equal(run([RCV, MX, from2, h('From', FROM[0]), SENDER, FWD, ORIG_TO]), null);
+  assert.equal(run([RCV, MX, h('From', FROM[0]), SENDER, FWD, ORIG_TO]), 'return@amazon.com');
+});
+
+test('two dmarc results in the MX header (one pass, one fail): not trusted', () => {
+  const mx = mxOf(`dkim=pass header.d=${D}; dmarc=pass header.from=${D}; dmarc=fail header.from=amazon.com`);
+  assert.equal(run([RCV, mx, SENDER, FWD, ORIG_TO]), null);
+  const mx2 = mxOf(`dkim=pass header.d=${D}; dmarc=pass header.from=${D}; dmarc=pass header.from=amazon.com`);
+  assert.equal(run([RCV, mx2, SENDER, FWD, ORIG_TO]), null);
 });

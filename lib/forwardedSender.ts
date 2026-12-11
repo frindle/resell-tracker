@@ -78,6 +78,12 @@ function methodPasses(rs: readonly Result[], method: string, ok: (r: Result) => 
   return mine.length > 0 && mine.every(r => r.result === 'pass') && mine.some(ok);
 }
 
+/** Exactly one From header line: mailparser keeps the last one while DMARC may have judged another. */
+const oneFrom = (hs: readonly HeaderLine[]): boolean => hs.filter(h => h.key.toLowerCase() === 'from').length === 1;
+/** Exactly one dmarc result, and it passes `ok`. */
+const soleDmarcPasses = (rs: readonly Result[], ok: (r: Result) => boolean): boolean =>
+  rs.filter(r => r.method === 'dmarc').length === 1 && methodPasses(rs, 'dmarc', ok);
+
 /**
  * The DMARC-authenticated header.from domain when the mail came through our own MX and the MX's topmost
  * Authentication-Results shows dmarc=pass for exactly the From header's domain; else null. Callers must base trust
@@ -87,13 +93,14 @@ export function directDmarcPass(input: { headers: readonly HeaderLine[]; from: r
   const top = input.headers[0];
   if (!top || top.key.toLowerCase() !== 'received'
     || !/(?:^|\s)by\s+cloudflare-email\.net(?=[\s;]|$)/i.test(unfold(top.line, 'received'))) return null;
+  if (!oneFrom(input.headers)) return null;
   const first = input.headers.findIndex(h => h.key.toLowerCase() === 'authentication-results');
   if (first < 0) return null;
   const fromAddrs = (input.from ?? []).map(a => a.toLowerCase()).filter(a => a.includes('@'));
   if (fromAddrs.length !== 1) return null;
   const d = domainOf(fromAddrs[0]);
   const mx = parseAuth(unfold(input.headers[first].line, 'authentication-results'));
-  return mx && mx.id === MX_ID && methodPasses(mx.results, 'dmarc', r => r.headerFrom === d) ? d : null;
+  return mx && mx.id === MX_ID && soleDmarcPasses(mx.results, r => r.headerFrom === d) ? d : null;
 }
 
 export type TrustedForward = { originalSender: string; originalTo: string };
@@ -125,6 +132,7 @@ export function trustedForward(
   const senders = input.headers.filter(h => keyOf(h) === 'x-anonaddy-original-sender');
   const tos = input.headers.filter(h => keyOf(h) === 'x-anonaddy-original-to');
   const fwdAuth = input.headers.filter(h => keyOf(h) === 'x-anonaddy-authentication-results');
+  if (!oneFrom(input.headers)) return null;
   if (first < 0 || senders.length !== 1 || fwdAuth.length !== 1 || tos.length !== 1) return null;
   // A forwarder header above the MX's own was not added by a hop we trust.
   if (input.headers.some((h, i) => i < first && keyOf(h).startsWith('x-anonaddy-'))) return null;
@@ -138,7 +146,7 @@ export function trustedForward(
   const mx = parseAuth(unfold(input.headers[first].line, 'authentication-results'));
   if (!mx || mx.id !== MX_ID) return null;
   if (!methodPasses(mx.results, 'dkim', r => r.domains.includes(d))
-    || !methodPasses(mx.results, 'dmarc', r => r.headerFrom === d)) return null;
+    || !soleDmarcPasses(mx.results, r => r.headerFrom === d)) return null;
 
   const orig = emailAddresses(unfold(senders[0].line, 'x-anonaddy-original-sender'));
   const origTo = emailAddresses(unfold(tos[0].line, 'x-anonaddy-original-to'));

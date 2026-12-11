@@ -359,14 +359,26 @@ test('QR bucket is pinned to the na/eu buckets: look-alike bucket names are reje
   assert.equal(at('https://trans-qrcode-images-fe.s3.amazonaws.com/q.png'), null);
 });
 
-test('fetch: a redirect from the real bucket to another bucket is refused; between allowed hosts it is followed', async () => {
+test('fetch: a redirect from the real bucket to another bucket is refused; amazon.com is refused; between bucket hosts it is followed', async () => {
   const REAL = 'https://trans-qrcode-images-na.s3.amazonaws.com/q.png';
   const seen: string[] = [];
   const bad = await qr(REAL, async u => { seen.push(u); return u === REAL ? redirect('https://attacker.s3.amazonaws.com/q.png') : img(new Uint8Array([7])); });
   assert.equal(bad, null);
   assert.deepEqual(seen, [REAL]);
-  const ok = await qr(REAL, async u => (u === REAL ? redirect('https://images.amazon.com/q.png') : img(new Uint8Array([8]))));
-  assert.deepEqual([...(ok ?? [])], [8]);
+  const amz: string[] = [];
+  const refused = await qr(REAL, async u => { amz.push(u); return u === REAL ? redirect('https://www.amazon.com/q.png') : img(new Uint8Array([8])); });
+  assert.equal(refused, null);
+  assert.deepEqual(amz, [REAL]);
+  assert.equal(await qr('https://images.amazon.com/q.png', async () => img(new Uint8Array([8]))), null);
   const ok2 = await qr(REAL, async u => (u === REAL ? redirect('https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/q.png') : img(new Uint8Array([6]))));
   assert.deepEqual([...(ok2 ?? [])], [6]);
+});
+
+test('QR bucket region is pinned: GovCloud and unknown regions are rejected; bare host and the two regions accepted', () => {
+  const at = (src: string) => qrImageUrlFromHtml(`<img src="${src}" alt="QR code">`);
+  assert.equal(at('https://trans-qrcode-images-na.s3.us-gov-west-1.amazonaws.com/q.png'), null);
+  assert.equal(at('https://trans-qrcode-images-na.s3.ap-south-1.amazonaws.com/q.png'), null);
+  assert.equal(at('https://trans-qrcode-images-na.s3.amazonaws.com/q.png'), 'https://trans-qrcode-images-na.s3.amazonaws.com/q.png');
+  assert.equal(at('https://trans-qrcode-images-na.s3.us-east-1.amazonaws.com/q.png'), 'https://trans-qrcode-images-na.s3.us-east-1.amazonaws.com/q.png');
+  assert.equal(at('https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/q.png'), 'https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/q.png');
 });
