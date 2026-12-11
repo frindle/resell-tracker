@@ -527,6 +527,16 @@ test('rule 2: a closed twin set is auto-acceptable; any extra charge, order or c
   assert.deepEqual(closed([...t2, T(8, 10, '2026-11-03', -999, { description: 'COFFEE' })], o2).length, 2);
 });
 
+test('rule 2: a lone charge that fits exactly one order links on its own; a second fitting charge blocks it', () => {
+  const desc = { description: 'ACME STORE 555-0100' };
+  const one = [T(5, 10, '2026-11-03', -25000, desc)];
+  assert.deepEqual(closedTwinPairs(one, [cardAcct], [order(1, shop)], lastFours), [{ txnId: 5, orderId: 1, single: true }]);
+  assert.deepEqual(closedTwinPairs([...one, T(6, 10, '2026-11-04', -25000, desc)], [cardAcct], [order(1, shop)], lastFours), []);
+  // identical orders, twin charges posted on different days still pair
+  const o2 = [order(1, shop), order(2, shop)];
+  assert.deepEqual(closedTwinPairs([T(5, 10, '2026-11-03', -25000, desc), T(6, 10, '2026-11-05', -25000, desc)], [cardAcct], o2, lastFours), [{ txnId: 5, orderId: 1 }, { txnId: 6, orderId: 2 }]);
+});
+
 test('rule 2: two twin sets on different cards are checked apart', () => {
   const card8: MatchAccount = { id: 12, last4: '9999', creditCardId: null };
   const desc = { description: 'ACME STORE 555-0100' };

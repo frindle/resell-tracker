@@ -369,6 +369,7 @@ async function runMatchingInner(userId: number) {
     cost: o.cost, shippingCost: o.shippingCost, insuranceCost: o.insuranceCost, taxAmount: o.taxAmount, subtotalAmount: o.subtotalAmount, cancelled: o.cancelled,
     costIsTotal: costIsChargeTotal(o.platform, o.sourceUrl),
     linkedCents: dbCharged.get(o.id) ?? 0,
+    day: isDateOnlyOrderDate(o.orderDate) ? formatOrderDateIso(o.orderDate) : laDay(o.orderDate),
   }));
   const personalLinked = new Map(personalSums.map(g => [g.refId, g._sum.amountCents ?? 0]));
   const blockedOrders: MatchOrder[] = blockedRows.map(o => ({
@@ -376,6 +377,7 @@ async function runMatchingInner(userId: number) {
     cost: o.cost, shippingCost: o.shippingCost, insuranceCost: o.insuranceCost, taxAmount: o.taxAmount, subtotalAmount: o.subtotalAmount, cancelled: o.cancelled,
     costIsTotal: costIsChargeTotal(o.platform, o.sourceUrl),
     linkedCents: personalLinked.get(o.id) ?? 0,
+    day: isDateOnlyOrderDate(o.orderDate) ? formatOrderDateIso(o.orderDate) : laDay(o.orderDate),
   }));
   const plainLastFours: CardLastFours = new Map(cards.map(c => [c.id, new Set([...(c.last4 ? [c.last4] : []), ...c.lastFours.map(l => l.last4)])]));
   // Cards with no account of their own that the owner's confirmed links show are paid by one account (lib/books/cardTies.ts).
@@ -647,7 +649,7 @@ async function runMatchingInner(userId: number) {
     for (const p of closedTwinPairs(txns, accts as MatchAccount[], orders, lastFours, taken)) {
       const sg = sug.get(p.txnId), t = hitTxn.get(p.txnId);
       if (!t || ruled.has(p.txnId) || noRule.has(p.txnId) || sg?.kind !== 'order' || sg.orderIds.length !== 1 || sg.orderIds[0] !== p.orderId) continue;
-      try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_charge', refId: p.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:twin'); sug.delete(p.txnId); ruled.add(p.txnId); } catch { /* stays suggested */ }
+      try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_charge', refId: p.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, p.single ? 'auto:single_order' : 'auto:twin'); sug.delete(p.txnId); ruled.add(p.txnId); } catch { /* stays suggested */ }
     }
   }
   // Deposits auto-accept with a known payee (or a group's own payment of that amount) and one exact answer; the orders are
