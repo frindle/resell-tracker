@@ -11,7 +11,7 @@ import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { getBgAccessToken, isBgConfigured } from '@/lib/bgAuth';
 import { bgFetch, getPayments, type BGPayment } from '@/lib/buyinggroup';
 import {
-  RECENT_MS, TZ_SLACK_MS, parseMode, parseMax, planPayout, requestFields, confirmNewPayment,
+  parseMode, parseMax, planPayout, requestFields, confirmNewPayment,
   type AchAccount, type PayoutPlan,
 } from '@/lib/bgPayout';
 import { advanceWatch, parseWatchState } from '@/lib/bgPayoutWatch';
@@ -21,7 +21,8 @@ import { groupActionOutcome } from '@/lib/groupActionLabels';
 
 export const WATCH_SETTING = 'bg_payout_watch';
 export const LAST_POST_SETTING = 'bg_payout_last_post';
-const GUARD_MS = RECENT_MS + TZ_SLACK_MS;
+// Two runs moments apart (receipt email and timer) must not both post before BG's balance drops; no longer than that.
+const GUARD_MS = 10 * 60 * 1000;
 const g = globalThis as typeof globalThis & { __bgPayoutLastPost?: Map<number, number> };
 const lastPostAt = (g.__bgPayoutLastPost ??= new Map<number, number>());
 
@@ -54,7 +55,7 @@ async function runForUser(userId: number, mode: 'shadow' | 'on'): Promise<void> 
   const token = await getBgAccessToken(userId);
   const now = Date.now();
   const inputs = await readInputs(token);
-  const plan: PayoutPlan = planPayout({ mode, ...inputs, now, maxCap });
+  const plan: PayoutPlan = planPayout({ mode, ...inputs, maxCap });
   let payments: BGPayment[] = inputs.payments;
   let outcome = plan.action === 'skip' ? `skip reason=${plan.reason}` : 'request';
 
