@@ -146,10 +146,13 @@ export async function linkClaimTx(tx: Prisma.TransactionClient, userId: number, 
   return true;
 }
 
-/** Recompute an order's claim fields from its matched claim rows (cents). No matched row left: both fields are null. */
+/** Recompute an order's claim fields from its matched claim rows (cents), a split payment counting only this order's share. No matched row left: both fields are null. */
 export async function recomputeOrderClaimTx(tx: Prisma.TransactionClient, userId: number, orderId: number): Promise<void> {
-  const matched = await tx.groupClaim.findMany({ where: { userId, orderId, status: 'matched' }, select: { amountCents: true, paidDate: true } });
-  const cents = matched.reduce((n, c) => n + c.amountCents, 0);
+  const matched = await tx.groupClaim.findMany({
+    where: { userId, status: 'matched', OR: [{ orderId }, { shares: { some: { orderId } } }] },
+    select: { amountCents: true, paidDate: true, shares: { where: { orderId }, select: { amountCents: true } } },
+  });
+  const cents = matched.reduce((n, c) => n + (c.shares[0]?.amountCents ?? c.amountCents), 0);
   const lastPaid = matched.reduce((d, c) => (c.paidDate > d ? c.paidDate : d), '');
   await tx.order.updateMany({ where: { id: orderId, userId }, data: matched.length ? { bgClaimPaidAmount: cents / 100, bgClaimPaidAt: lastPaid } : { bgClaimPaidAmount: null, bgClaimPaidAt: null } });
 }

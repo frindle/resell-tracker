@@ -1376,8 +1376,22 @@ model GroupClaim {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  shares      GroupClaimShare[]
+
   @@unique([userId, paymentId])
   @@index([userId, status])
+  @@index([orderId])
+}
+
+// One payment paid for several orders: each order's share of a matched GroupClaim (orderId is then the first of them). No rows = the whole payment is orderId's.
+model GroupClaimShare {
+  id          Int        @id @default(autoincrement())
+  claimId     Int
+  claim       GroupClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  orderId     Int
+  amountCents Int
+
+  @@unique([claimId, orderId])
   @@index([orderId])
 }
 

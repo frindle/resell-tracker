@@ -274,3 +274,20 @@ test('unlink clears a claim id only when the matcher wrote it, not one the user 
   assert.deepEqual(await unlinkClaim(u, 'P-K2'), { ok: true });
   assert.equal((await get(auto.id)).bgClaimId, null);
 });
+
+test('one payment split across two orders: even split, idempotent, 409 for another set, bad amounts 400, unlink undoes both', async () => {
+  const { u, mk } = await setup();
+  const a = await mk('M1'), b = await mk('M2'), c = await mk('M3');
+  await run.syncBgClaims(u, [row('P-M1', { amount: '758.13' })], new Set(), new Map());
+  const get = (id: number) => prisma.order.findUniqueOrThrow({ where: { id } });
+  assert.deepEqual(await confirmClaim(u, 'P-M1', [a.id, b.id], [1, 2]), { ok: false, status: 400, error: 'amountsCents must match orderIds and sum to the payment amount' });
+  assert.deepEqual(await confirmClaim(u, 'P-M1', [a.id, b.id]), { ok: true, already: false });
+  assert.deepEqual([(await get(a.id)).bgClaimPaidAmount, (await get(b.id)).bgClaimPaidAmount], [379.07, 379.06]); // the odd cent goes to the first order
+  assert.equal((await get(b.id)).bgClaimPaidAt, '2027-02-10');
+  assert.deepEqual(await confirmClaim(u, 'P-M1', [b.id, a.id]), { ok: true, already: true });
+  assert.deepEqual(await confirmClaim(u, 'P-M1', [a.id, c.id]), { ok: false, status: 409, error: 'claim payment is linked to another order' });
+  assert.deepEqual(await unlinkClaim(u, 'P-M1'), { ok: true });
+  assert.deepEqual([(await get(a.id)).bgClaimPaidAmount, (await get(b.id)).bgClaimPaidAmount], [null, null]);
+  assert.deepEqual(await confirmClaim(u, 'P-M1', [a.id, c.id], [50000, 25813]), { ok: true, already: false });
+  assert.deepEqual([(await get(a.id)).bgClaimPaidAmount, (await get(c.id)).bgClaimPaidAmount], [500, 258.13]);
+});
