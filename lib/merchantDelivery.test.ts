@@ -17,6 +17,13 @@ test('only Amazon and Walmart own deliveries use the merchant source', () => {
   assert.equal(merchantSourceFor({ platform: 'Costco', orderNumber: '1' }, 'abc'), null);
 });
 
+test('Amazon speaks for a UPS or FedEx number only after the carrier page was tried and found nothing', () => {
+  const o = { platform: 'Amazon', orderNumber: '111-2223334-5556667' };
+  assert.equal(merchantSourceFor(o, '1Z999AA10123456784', null, true), 'amazon');
+  assert.equal(merchantSourceFor(o, '1Z999AA10123456784', null, false), null);
+  assert.equal(merchantSourceFor({ platform: 'Walmart', orderNumber: '1' }, '1Z999AA10123456784', null, true), null);
+});
+
 test('a new row is created, a carrier-page row is never touched', () => {
   assert.deepEqual(decideMerchantDelivery(null, d('2026-11-23T14:00:00Z'), NOW), { action: 'create', deliveredAt: d('2026-11-23T14:00:00Z') });
   assert.equal(decideMerchantDelivery({ source: 'carrier-page', deliveredAt: d('2026-11-25T00:00:00Z') }, d('2026-11-23T14:00:00Z'), NOW).action, 'skip');

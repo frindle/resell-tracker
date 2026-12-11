@@ -12,9 +12,13 @@ export function merchantSourceFor(
   order: { platform?: string | null; orderNumber?: string | null },
   trackingNumber: string,
   carrierName?: string | null,
+  /** The carrier's own page was looked up for this number and gave no delivered date. */
+  carrierTriedNoResult = false,
 ): MerchantSource | null {
   const c = detectCarrierForOrder(trackingNumber, carrierName, order);
   if (c === 'amazon' || c === 'walmart') return c;
+  // Fallback: the carrier page was tried and read nothing, so Amazon's own delivered word is the only one there is.
+  if ((c === 'ups' || c === 'fedex') && carrierTriedNoResult && String(order.platform ?? '').trim().toLowerCase() === 'amazon') return 'amazon';
   // A number no carrier format claims (the merchant's own reference) belongs to the merchant of the order. So
   // does a USPS number: the tracker has no USPS lookup, so the merchant's own word is the only one it gets.
   if (c === 'unknown' || c === 'usps') {
