@@ -26,12 +26,13 @@ async function catchUpBfmrPushes(userId: number, nowMs: number): Promise<void> {
       where: { createdAt: { gte: since }, order: { userId }, reservation: { userId } },
       select: {
         id: true, orderId: true, reservationId: true, createdAt: true, quantity: true,
-        order: { select: { orderNumber: true, bfmrLinks: { select: { reservationId: true, reservation: { select: { status: true, bfmrOrderId: true } } } } } },
+        order: { select: { orderNumber: true, buyer: { select: { name: true } }, bfmrLinks: { select: { reservationId: true, reservation: { select: { status: true, bfmrOrderId: true, dealId: true, itemId: true } } } }, _count: { select: { commitmentLinks: true, bigSkyLinks: true } } } },
         reservation: true,
       },
     });
     return rows.map(r => ({
-      ...r, orderNumber: r.order.orderNumber,
+      ...r, orderNumber: r.order.orderNumber, buyer: r.order.buyer?.name ?? null,
+      otherGroupLinks: r.order._count.commitmentLinks + r.order._count.bigSkyLinks,
       siblings: r.order.bfmrLinks.filter(x => x.reservationId !== r.reservationId).map(x => x.reservation),
     }));
   }, async l => {

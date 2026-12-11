@@ -6,6 +6,7 @@ import { expectedLinkValue } from '@/lib/bfmrLinkValue';
 import { syncOrderFromLinks } from '@/lib/linkedItemsSync';
 import { matchOrdersWith, type MatchRunResult, type MatchStore } from '@/lib/commitmentMatchCore';
 import { pushBfmrOrderNumber } from '@/lib/bfmrOrderNumberPush';
+import { autoPushBlock } from '@/lib/bfmrAutoPushGate';
 import { orderAsins, bfmrModelNumber } from '@/lib/commitmentMatchIds';
 
 // Runs lib/commitmentMatch.ts for orders the current import CREATED, or whose
@@ -114,7 +115,10 @@ export async function matchOrdersToCommitments(
         prisma.order.findFirst({ where: { id: orderId, userId }, select: { id: true, orderNumber: true } }),
         prisma.bfmrReservation.findFirst({ where: { id: c.id, userId } }),
       ]);
-      if (order && reservation) await pushBfmrOrderNumber({ uid: userId, order, reservation, linkQuantity: quantity, source: 'auto' });
+      if (!order || !reservation) return;
+      const block = autoPushBlock(order.orderNumber, reservation.bfmrOrderId);
+      if (block) { console.log(`[commitment-match] order ${orderId}: BFMR order number not pushed, ${block}`); return; }
+      await pushBfmrOrderNumber({ uid: userId, order, reservation, linkQuantity: quantity, source: 'auto' });
     },
     unlink: async (c, orderId) => {
       if (c.group === 'BG') {

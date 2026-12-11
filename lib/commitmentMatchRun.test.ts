@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { matchOrdersWith, type MatchStore } from './commitmentMatchCore.ts';
 import type { Candidate } from './commitmentMatch.ts';
+import { pushSkipReason } from './commitmentMatchCore.ts';
 
 const NOW = Date.parse('2026-11-19T20:00:00Z');
 const D = (s: string) => new Date(s + 'T00:00:00Z');
@@ -207,9 +208,9 @@ test('runs through different module copies share one lock', async () => {
 
 // --- BFMR order number push after an automatic link ---
 const bfmrRow = (id: number) => ({ id, itemName: 'Acme Kettle Steel', dealTitle: null, qty: 1, status: 'reserved', retailPrice: 50, dealId: 'd', itemId: 'i', linkCount: 0, linkedQty: 0, modelNumber: null });
-function pushStore(failOn?: number) {
+function pushStore(failOn?: number, buyer: { name: string } | null | 'unset' = { name: 'BFMR' }) {
   const { store, links } = fakeStore(
-    [{ id: 1, itemDescription: 'Acme Kettle Steel', orderDate: D('2026-11-10') }],
+    [{ id: 1, itemDescription: 'Acme Kettle Steel', orderDate: D('2026-11-10'), ...(buyer === 'unset' ? {} : { buyer }) }],
     { bfmr: [bfmrRow(7), bfmrRow(8)] as never },
   );
   const pushed: number[] = [];
@@ -244,4 +245,23 @@ test('auto link: a failing push leaves the link and does not fail the run', asyn
   assert.equal(r.linked, 1);
   assert.equal(links.length, 2);
   assert.equal(r.unplaced.length, 0);
+});
+
+test('auto link: no push when the order has no buyer or a non-BFMR buyer', async () => {
+  for (const buyer of ['unset', null, { name: 'Someone Else' }, { name: 'Buying Group' }] as const) {
+    const { store, links, pushed } = pushStore(undefined, buyer);
+    await matchOrdersWith(store, [1], new Map([[1, 2]]), NOW);
+    assert.equal(links.length > 0 || buyer !== 'unset', true);
+    assert.deepEqual(pushed, [], JSON.stringify(buyer));
+  }
+});
+
+test('push gate: only BFMR rows of one deal item', () => {
+  const c = (group: 'BFMR' | 'BG', itemKey: string | null): Candidate => ({ group, id: 1, name: 'x', remaining: 1, itemKey });
+  const buyer = { name: 'BFMR' };
+  assert.equal(pushSkipReason(buyer, [c('BFMR', 'd|i'), c('BFMR', 'd|i')]), null);
+  assert.ok(pushSkipReason(buyer, [c('BFMR', 'd|i'), c('BFMR', 'd|other')]));
+  assert.ok(pushSkipReason(buyer, [c('BFMR', null)]));
+  assert.ok(pushSkipReason(buyer, [c('BFMR', 'd|i'), c('BG', 'd|i')]));
+  assert.ok(pushSkipReason(undefined, [c('BFMR', 'd|i')]));
 });
