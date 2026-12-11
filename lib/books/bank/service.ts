@@ -4,7 +4,7 @@ import { prisma, getSetting, upsertSetting } from '../../db';
 import { encryptRequired, decryptRequired, hasEncryptionKey, EncryptionKeyMissingError } from '../../secrets';
 import { formatOrderDateIso, isDateOnlyOrderDate } from '../../formatOrderDate.ts';
 import { exclusive } from '../exclusive.ts';
-import { booksEnabled, reconcileInner } from '../service.ts';
+import { booksEnabled, getGoLive, reconcileInner } from '../service.ts';
 import { bankPostingEnabled } from './posting.ts';
 import { PrismaStore } from '../prismaStore.ts';
 import { postEntry } from '../ledger.ts';
@@ -16,6 +16,7 @@ import { labeller } from './accountLabel.ts';
 import { ERROR_HISTORY_KEY, parseHistory, updateHistory, unaccountedSince, syncLogLine, HISTORY_DAYS } from './feedErrorHistory.ts';
 import { bridgeOrigin, carryFirstSeen, feedErrorHelp } from './feedErrorHelp.ts';
 import { COST_CATEGORIES } from '../chart.ts';
+import { commissionLinkRefusal, COMMISSION_KIND } from '../commission.ts';
 import { interestAutoPicks, interestAccountIds, interestBusiness, INTEREST_TEXT } from './interest.ts';
 import { MOVE_ACTIONS, isMove, moveRefusal, type MoveAction } from './moves.ts';
 import { darkbloomAutoPick, personalOrderAutoPick } from '../../darkbloomPurchase.ts';
@@ -767,6 +768,8 @@ export type MatchAction =
   /** Make a cost entry from this debit (paid from the row's account) and link the row as `cost`. */
   | { action: 'cost'; category: string; business?: string; vendor?: string; purpose?: string; businessPct?: number }
   | { action: 'reset' }
+  /** Link a debit to ONE unpaid commission owed (lib/books/commission.ts): marks it paid. The amounts must be equal. */
+  | { action: 'commission'; commissionId: number }
   /** Split an open row into parts (order / return, Personal, cost entry) that add up to its amount. `parts` is checked by checkSplit. */
   | { action: 'split'; parts: unknown }
   /**
@@ -876,6 +879,17 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
       const cost = await createCostFromRow(userId, t.id, act);
       await linkCost(userId, t.id, cost.id, abs, 'user');
       await reconcileInner(userId, new Date()); // the cost entry posts whether or not bank posting is on
+    } else if (act.action === 'commission') {
+      if (!open(t)) throw new HttpError(409, 'this transaction is already linked; undo it first');
+      const c = Number.isInteger(act.commissionId) ? await prisma.orderCommission.findFirst({ where: { id: act.commissionId, userId } }) : null;
+      const on = await booksEnabled(userId);
+      const why = commissionLinkRefusal({
+        txnAmountCents: t.amountCents, mapped: isMapped(t.account), commission: c,
+        txnDay: t.postedDate, goLive: await getGoLive(userId), bankPostingOff: on && !(await bankPostingEnabled(userId)),
+        alreadyPaid: c != null && await prisma.bankMatch.count({ where: { userId, kind: COMMISSION_KIND, refId: c.id } }) > 0,
+      });
+      if (why) throw new HttpError(why.status, why.error);
+      await writeLinks(t.id, userId, [{ txnId: t.id, kind: COMMISSION_KIND, refId: c!.id, amountCents: abs }], 'matched');
     } else if (act.action === 'split') {
       if (!open(t)) throw new HttpError(409, 'this transaction is already linked; undo it first');
       await splitRow(userId, t, act.parts);

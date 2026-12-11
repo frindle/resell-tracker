@@ -12,6 +12,8 @@ import { movePhotosToPool } from '@/lib/unassignedMove';
 import { putCardWrite, patchCardWrite } from '@/lib/storeCardWrite';
 import { FILES_DIR, UNASSIGNED_DIR } from '@/lib/unassignedPhotos';
 import { NextRequest } from 'next/server';
+import { deleteOrdersGuarded } from '@/lib/books/commissionService';
+import { HttpError } from '@/lib/books/bank/service';
 
 function parseAmount(v: unknown): number {
   return parseFloat(String(v ?? '').replace(/,/g, '')) || 0;
@@ -359,13 +361,22 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   if (lockErr) return lockErr;
   const order = await prisma.order.findUnique({ where: { id: parseInt(id), userId: userId ?? null }, select: { orderNumber: true, groupReferenceId: true } });
   if (!order) return new Response(null, { status: 404 });
-  // The photos rejoin the unassigned pool (onDelete SetNull), which reads its
-  // files from UNASSIGNED_DIR, so move them there first.
-  // A photo uploaded straight onto the order may have no owner; the pool lists by owner.
-  if (userId != null) await prisma.orderAttachment.updateMany({ where: { orderId: parseInt(id), userId: null }, data: { userId } });
-  const photos = await prisma.orderAttachment.findMany({ where: { orderId: parseInt(id) }, select: { filename: true } });
-  await movePhotosToPool(photos.map(p => p.filename), parseInt(id), { filesDir: FILES_DIR, unassignedDir: UNASSIGNED_DIR });
-  await prisma.order.delete({ where: { id: parseInt(id), userId: userId ?? null } });
+  // A paid commission blocks the delete (409); unpaid ones cascade and their postings are reversed (deleteOrdersGuarded).
+  const oid = parseInt(id);
+  try {
+    await deleteOrdersGuarded(userId ?? null, async () => [oid], async () => {
+      // The photos rejoin the unassigned pool (onDelete SetNull), which reads its
+      // files from UNASSIGNED_DIR, so move them there first.
+      // A photo uploaded straight onto the order may have no owner; the pool lists by owner.
+      if (userId != null) await prisma.orderAttachment.updateMany({ where: { orderId: oid, userId: null }, data: { userId } });
+      const photos = await prisma.orderAttachment.findMany({ where: { orderId: oid }, select: { filename: true } });
+      await movePhotosToPool(photos.map(p => p.filename), oid, { filesDir: FILES_DIR, unassignedDir: UNASSIGNED_DIR });
+      await prisma.order.delete({ where: { id: oid, userId: userId ?? null } });
+    });
+  } catch (e) {
+    if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status });
+    throw e;
+  }
   for (const num of [order.orderNumber, order.groupReferenceId].filter(Boolean) as string[]) {
     await prisma.bfmrSkip.upsert({ where: { orderNumber: num }, create: { orderNumber: num }, update: {} });
   }

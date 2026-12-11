@@ -12,6 +12,7 @@ import BigSkyCommitmentLinker from '@/components/BigSkyCommitmentLinker';
 import BfmrReservationLinker from '@/components/BfmrReservationLinker';
 import GroupActivity from '@/components/GroupActivity';
 import PaymentInfo from '@/components/PaymentInfo';
+import OrderCommissions from '@/components/OrderCommissions';
 import OrderBankHistory from '@/components/OrderBankHistory';
 import QuarantineBanner from '@/components/QuarantineBanner';
 import DarkbloomPurchaseBar from '@/components/DarkbloomPurchaseBar';
@@ -28,7 +29,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function EditOrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ from?: string }> }) {
   const [{ id }, { from }] = await Promise.all([params, searchParams]);
-  const order = await prisma.order.findUnique({ where: { id: parseInt(id) }, include: { buyer: { select: { name: true } }, giftCards: { select: { value: true, ccSubmittedAt: true } } } });
+  const order = await prisma.order.findUnique({ where: { id: parseInt(id) }, include: { buyer: { select: { name: true } }, giftCards: { select: { value: true, ccSubmittedAt: true } }, commissions: { select: { amountCents: true } } } });
   if (!order) notFound();
   const isCardCenter = /cardcenter/i.test(order.buyer?.name ?? '');
   const isBuyingGroup = /buying\s*group/i.test(order.buyer?.name ?? '');
@@ -103,6 +104,7 @@ export default async function EditOrderPage({ params, searchParams }: { params: 
           giftCards: order.giftCards.map(c => ({ value: c.value, ccSubmittedAt: c.ccSubmittedAt?.toISOString() ?? null })),
         }}
       />
+      <OrderCommissions orderId={order.id} />
       <div className="border-t border-gray-800 pt-6 space-y-6">
         <OrderAttachments orderId={order.id} />
         {/* Costco eGift delivery links only exist for Costco gift-card orders sold to CardCenter. */}

@@ -45,6 +45,8 @@ type OrderFormProps = {
     bgShortPaid?: number | null;
     /** Card Center cards; the P&L preview counts only the sent share. */
     giftCards?: CardForShare[];
+    /** Commissions owed on the order (cents each): they come off P&L at once, paid or not. */
+    commissions?: { amountCents: number }[];
     salePrice: number | null;
     salePriceSynced: boolean;
     buyerId: number | null;
@@ -502,11 +504,11 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
   const autoReward = costcoReward(
     { platform: form.platform, cost: parseAmt(form.cost), returnedCost, cancelled: initialData?.cancelled ?? false }, rewardRate);
   const memberReward = form.memberReward.trim() !== '' ? parseAmt(form.memberReward) : autoReward;
-  const { effCost, profit: pl, share } = orderPnl({
+  const { effCost, profit: pl, share, commission } = orderPnl({
     salePrice: parseAmt(form.salePrice), cost: parseAmt(form.cost), shippingCost: parseAmt(form.shippingCost),
     insuranceCost: parseAmt(form.insuranceCost), returnedCost, cashbackAmount: parseAmt(form.cashbackAmount),
     portalCashback: parseAmt(form.portalCashback), amexOfferDollars: parseAmt(form.amexOfferDollars),
-    memberReward, giftCards: initialData?.giftCards, bgShortPaid: initialData?.bgShortPaid,
+    memberReward, giftCards: initialData?.giftCards, bgShortPaid: initialData?.bgShortPaid, commissions: initialData?.commissions,
   });
   const fmt = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
 
@@ -960,6 +962,7 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
           <span className="text-gray-400">Eff. Cost</span>
           <span className="ml-2 font-medium">{fmt(effCost)}</span>
           {share < 1 && <span className="ml-2 text-xs text-gray-500">{Math.round(share * 100)}% of cards sent; the rest is inventory</span>}
+          {commission > 0 && <span className="ml-2 text-xs text-gray-500">includes {fmt(commission)} commission owed</span>}
         </div>
         <div>
           <span className="text-gray-400">Sale</span>

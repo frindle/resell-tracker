@@ -5,6 +5,7 @@ import { money } from '../ui';
 import { acceptOptions, darkbloomPurchaseOptions } from '@/lib/books/bank/acceptOptions';
 import { isOpenTxn, type Txn } from './txnTypes';
 import LinkPicker from './LinkPicker';
+import CommissionPick from './CommissionPick';
 
 export type RowHandlers = {
   act: (id: number, body: Record<string, unknown>) => unknown;
@@ -36,6 +37,7 @@ export default function RowActions({ t, h, inline = false }: { t: Txn; h: RowHan
   const menu = (
     <>
       {t.amountCents !== 0 && (open || inline) && <LinkPicker t={t} focus={!inline} onPick={body => { setOpen(false); act(t.id, body); }} />}
+      {t.amountCents < 0 && t.mapped && (open || inline) && <CommissionPick t={t} onPick={body => { setOpen(false); act(t.id, body); }} />}
       {t.amountCents > 0 && t.depositable && <button className="text-blue-400 block" onClick={() => startPick(t)}>Pick orders this paid</button>}
       {t.amountCents > 0 && t.mapped && <button className="text-blue-400 block" onClick={() => { if (confirm('Link this credit as a Darkbloom payout?')) act(t.id, { action: 'darkbloom' }); }}>Darkbloom payout (link only)</button>}
       {t.amountCents > 0 && t.mapped && <button className="text-blue-400 block" onClick={() => act(t.id, { action: 'interest' })}>Interest earned</button>}

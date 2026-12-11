@@ -17,6 +17,7 @@ const TABS = [
   { href: '/books', label: 'Overview' },
   { href: '/books/costs', label: 'Costs' },
   { href: '/books/bank', label: 'Bank feed' },
+  { href: '/books/commissions', label: 'Commissions' },
   { href: '/books/reconcile', label: 'Reconcile' },
   { href: '/books/opening', label: 'Opening balances' },
   { href: '/books/parity', label: 'Parity' },

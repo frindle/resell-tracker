@@ -14,7 +14,7 @@ import { applyDismissals, auditCounts, auditLinks, type AuditCounts, type AuditI
 const orderDayOf = (d: Date) => (isDateOnlyOrderDate(d) ? formatOrderDateIso(d) : laDay(d));
 
 export async function loadAuditInput(userId: number): Promise<AuditInput> {
-  const [txns, links, accounts, orders, returns, cards, goLive] = await Promise.all([
+  const [txns, links, accounts, orders, returns, cards, goLive, commissions] = await Promise.all([
     prisma.bankTransaction.findMany({ where: { userId }, select: { id: true, bankAccountId: true, postedDate: true, amountCents: true, description: true, matchStatus: true, pending: true } }),
     prisma.bankMatch.findMany({ where: { userId }, select: { txnId: true, kind: true, refId: true, amountCents: true, matchedBy: true } }),
     prisma.bankAccount.findMany({ where: { userId }, select: { id: true, name: true, last4: true, creditCardId: true, ledgerAccountId: true, hidden: true } }),
@@ -25,6 +25,7 @@ export async function loadAuditInput(userId: number): Promise<AuditInput> {
     prisma.orderReturn.findMany({ where: { order: { userId } }, select: { id: true, orderId: true, status: true, refundAmount: true, refundedAt: true } }),
     prisma.creditCard.findMany({ where: { userId }, select: { id: true, last4: true, lastFours: { select: { last4: true } } } }),
     getGoLive(userId),
+    prisma.orderCommission.findMany({ where: { userId }, select: { id: true } }),
   ]);
   const cardLastFours: CardLastFours = new Map(cards.map(c => [c.id, new Set([...(c.last4 ? [c.last4] : []), ...c.lastFours.map(l => l.last4)])]));
   const ties = await loadTies(userId);
@@ -40,7 +41,7 @@ export async function loadAuditInput(userId: number): Promise<AuditInput> {
   }
   return {
     txns: txns.map(t => ({ id: t.id, accountId: t.bankAccountId, postedDate: t.postedDate, amountCents: t.amountCents, description: t.description, matchStatus: t.matchStatus, pending: t.pending })),
-    links, accounts, cardLastFours: withTies(cardLastFours, ties), feedStart, goLive, today: todayLA(),
+    links, accounts, commissionIds: new Set(commissions.map(c => c.id)), cardLastFours: withTies(cardLastFours, ties), feedStart, goLive, today: todayLA(),
     orders: orders.map(o => ({
       id: o.id, platform: o.platform, orderNumber: o.orderNumber, orderDate: formatOrderDateIso(o.orderDate), day: orderDayOf(o.orderDate), cardId: o.cardId,
       cost: o.cost, shippingCost: o.shippingCost, insuranceCost: o.insuranceCost, taxAmount: o.taxAmount, subtotalAmount: o.subtotalAmount,

@@ -8,7 +8,11 @@
 //
 // The Costco member reward (Costco cash) is NOT a credit: like card points it
 // is a rewards balance, counted beside points and kept out of profit.
-//   profit  = sale - share × (cost - credits)
+//   profit  = sale - share × (cost - credits) - commissions
+//
+// Commissions owed to a person for placing the order (lib/books/commission.ts) are a flat expense of the order: they are NOT scaled by
+// share (a person is owed the full amount whatever part of a gift card order was sent), and they count from the moment they are
+// recorded, paid or not.
 //
 // share is the part of a gift card order sent to Card Center, by face value
 // (lib/giftCardShare.ts). salePrice only covers the sent cards; the rest is
@@ -29,6 +33,8 @@ export type OrderMoney = {
   /** Costco Executive reward (lib/costcoReward.ts). Counted like points: reported as `reward`, never in profit. */
   memberReward?: number | null;
   giftCards?: readonly CardForShare[] | null;
+  /** Commissions owed on this order, in cents each (OrderCommission rows). */
+  commissions?: readonly { amountCents: number }[] | null;
 };
 
 export type OrderPnl = {
@@ -41,7 +47,9 @@ export type OrderPnl = {
   credits: number;
   /** Costco cash (member reward) dollars, scaled to the share. Not part of credits or profit. */
   reward: number;
-  /** cost - credits: the effective cost of what was sold. */
+  /** Commissions owed on the order, dollars (not scaled by share). */
+  commission: number;
+  /** cost - credits + commission: the effective cost of what was sold. */
   effCost: number;
   profit: number;
 };
@@ -52,5 +60,6 @@ export function orderPnl(o: OrderMoney): OrderPnl {
   const cost = (o.cost + o.shippingCost + (o.insuranceCost ?? 0) - (o.returnedCost ?? 0)) * share;
   const credits = (o.cashbackAmount + (o.portalCashback ?? 0) + (o.amexOfferDollars ?? 0)) * share;
   const reward = (o.memberReward ?? 0) * share;
-  return { share, sale, cost, credits, reward, effCost: cost - credits, profit: sale - cost + credits };
+  const commission = (o.commissions ?? []).reduce((n, c) => n + c.amountCents, 0) / 100;
+  return { share, sale, cost, credits, reward, commission, effCost: cost - credits + commission, profit: sale - cost + credits - commission };
 }

@@ -7,7 +7,7 @@ export const ORDER_LINK_KINDS = ['order_charge', 'cashback', 'payout', 'payout_s
 export const LINK_LABEL: Record<string, string> = {
   order_charge: 'order', order_refund: 'refund of return', order_cancel_refund: 'refund of cancelled order', darkbloom_cost_refund: 'refund of Darkbloom cost', transfer: 'transfer with', card_payment: 'card payment to', reversal_pair: 'charge and refund with',
   personal: 'personal', ignore: 'ignored', cashback: 'cashback for order', darkbloom: 'Darkbloom payout (link only)', darkbloom_topup: 'Darkbloom top-up (link only)', darkbloom_cost: 'Darkbloom cost',
-  interest: 'interest earned', cost: 'cost entry',
+  interest: 'interest earned', cost: 'cost entry', commission: 'commission paid',
   payout: 'payout of order', payout_shortfall: 'shortfall of order', payout_bonus: 'pre-scan bonus on order',
 };
 
