@@ -56,3 +56,14 @@ test('page text the plan posts parses into charge rows', () => {
   const text = 'Your Payments\nNovember 20, 2026\nVisa ending in 4444\n-$12.34\nOrder #111-0000000-0000007\nNext page';
   assert.equal(parseAmazonPayments(text, new Date('2026-12-01T12:00:00Z')).rows.length, 1);
 });
+
+test('each page wait sees the card styles and order numbers the parser reads, not a bare page shell', () => {
+  type Wait = { id?: string; do: string; until?: { any?: { text?: string }[] } };
+  const waits = (walk(plan.steps) as Wait[]).filter(s => s.do === 'wait' && /^ready\d$/.test(s.id ?? ''));
+  assert.equal(waits.length, PAYMENTS_PAGES);
+  for (const w of waits) {
+    const re = new RegExp(w.until?.any?.[0]?.text ?? '^$', 'i');
+    for (const s of ['Visa ending in 4444', 'Prime Visa ****4444', 'Visa •••• 4444', 'Order #111-0000000-0000007', 'No transactions']) assert.match(s, re);
+    assert.doesNotMatch('Your Payments Transactions', re);
+  }
+});

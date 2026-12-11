@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -620,7 +620,7 @@
           "until": {
             "any": [
               {
-                "text": "\\bending in\\b|\\bno transactions\\b"
+                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*•·]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
               },
               {
                 "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
@@ -714,7 +714,7 @@
           "until": {
             "any": [
               {
-                "text": "\\bending in\\b|\\bno transactions\\b"
+                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*•·]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
               },
               {
                 "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
@@ -808,7 +808,7 @@
           "until": {
             "any": [
               {
-                "text": "\\bending in\\b|\\bno transactions\\b"
+                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*•·]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
               },
               {
                 "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
@@ -902,7 +902,7 @@
           "until": {
             "any": [
               {
-                "text": "\\bending in\\b|\\bno transactions\\b"
+                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*•·]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
               },
               {
                 "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
@@ -996,7 +996,7 @@
           "until": {
             "any": [
               {
-                "text": "\\bending in\\b|\\bno transactions\\b"
+                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*•·]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
               },
               {
                 "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
