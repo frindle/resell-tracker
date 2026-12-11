@@ -24,6 +24,8 @@ jobs:
         with:
           node-version: "26"
       - name: gitleaks (this PR's commits only)
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
           d="$RUNNER_TEMP/gitleaks"; mkdir -p "$d"; cd "$d"
@@ -32,7 +34,7 @@ jobs:
           grep " gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz\$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum -c -
           tar -xzf "gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" gitleaks
           cd "$GITHUB_WORKSPACE"
-          "$d/gitleaks" git --log-opts="origin/${{ github.base_ref }}..HEAD" --redact --exit-code 1 --no-banner .
+          "$d/gitleaks" git --log-opts="origin/${BASE_REF}..HEAD" --redact --exit-code 1 --no-banner .
       - name: private denylist
         env:
           LEAK_DENYLIST: ${{ secrets.LEAK_DENYLIST }}
