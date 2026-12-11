@@ -17,22 +17,22 @@ const FROM = 'Amazon <returns@amazon.com>';
 const parse = (html: string, from: string = FROM) => parseAmazonReturnEmail({ subject: SUBJECT, from, body: BODY, html, receivedAt: new Date('2026-01-20T12:00:00Z') });
 
 test('parses the QR image by alt text', () => {
-  const r = parse('<p>hi</p><img alt="QR Code Label" src="https://example-bucket.s3.amazonaws.com/qr/abc.png">');
-  assert.equal(r?.qrImageUrl, 'https://example-bucket.s3.amazonaws.com/qr/abc.png');
+  const r = parse('<p>hi</p><img alt="QR Code Label" src="https://trans-qrcode-images-test.s3.amazonaws.com/qr/abc.png">');
+  assert.equal(r?.qrImageUrl, 'https://trans-qrcode-images-test.s3.amazonaws.com/qr/abc.png');
 });
 
 test('tolerates attribute order, quotes, line wraps and entities', () => {
-  const r = parse("<IMG\n  width=100\n  src='https://example-bucket.s3.amazonaws.com/qr/abc.png?a=1&amp;b=2'\n  ALT = 'qr code'\n/>");
-  assert.equal(r?.qrImageUrl, 'https://example-bucket.s3.amazonaws.com/qr/abc.png?a=1&b=2');
+  const r = parse("<IMG\n  width=100\n  src='https://trans-qrcode-images-test.s3.amazonaws.com/qr/abc.png?a=1&amp;b=2'\n  ALT = 'qr code'\n/>");
+  assert.equal(r?.qrImageUrl, 'https://trans-qrcode-images-test.s3.amazonaws.com/qr/abc.png?a=1&b=2');
 });
 
 test('parses by amazonaws host containing qr when alt is missing', () => {
-  assert.equal(parse('<img src="https://example-qr-bucket.s3.amazonaws.com/x.png">')?.qrImageUrl, 'https://example-qr-bucket.s3.amazonaws.com/x.png');
+  assert.equal(parse('<img src="https://trans-qrcode-images-qr.s3.amazonaws.com/x.png">')?.qrImageUrl, 'https://trans-qrcode-images-qr.s3.amazonaws.com/x.png');
 });
 
 test('rejects a non-amazonaws host without a QR alt, and non-https', () => {
   assert.equal(parse('<img src="https://example.com/qr/abc.png">')?.qrImageUrl, null);
-  assert.equal(parse('<img alt="QR Code" src="http://example-bucket.s3.amazonaws.com/qr/abc.png">')?.qrImageUrl, null);
+  assert.equal(parse('<img alt="QR Code" src="http://trans-qrcode-images-test.s3.amazonaws.com/qr/abc.png">')?.qrImageUrl, null);
   assert.equal(parse('<img alt="logo" src="https://example-bucket.s3.amazonaws.com/logo.png">')?.qrImageUrl, null);
 });
 
@@ -274,10 +274,10 @@ test('reaper: only FETCH_RETURN_LABEL, only running, only past 15 minutes', () =
   assert.equal(matches(w, row(FETCH_RETURN_LABEL, 'done', 20)), false);
 });
 
-const IMG_OK = 'https://example-bucket.s3.amazonaws.com/qr/abc.png';
+const IMG_OK = 'https://trans-qrcode-images-test.s3.amazonaws.com/qr/abc.png';
 
 test('a token containing "qr" in the query does not win over the real QR (both orders)', () => {
-  const token = '<img src="https://example-bucket.s3.amazonaws.com/banner.png?X-Amz-Security-Token=abcqrdef">';
+  const token = '<img src="https://images.amazon.com/banner.png?X-Amz-Security-Token=abcqrdef">';
   const real = `<img alt="QR Code Label" src="${IMG_OK}">`;
   assert.equal(qrImageUrlFromHtml(token + real), IMG_OK);
   assert.equal(qrImageUrlFromHtml(real + token), IMG_OK);
@@ -285,10 +285,10 @@ test('a token containing "qr" in the query does not win over the real QR (both o
 });
 
 test('an alt match beats a host/path guess, and a disallowed host with a QR alt is ignored (both orders)', () => {
-  const guess = '<img src="https://example-bucket.s3.amazonaws.com/qr/other.png">';
-  const real = '<img alt="QR code" src="https://example-bucket.s3.amazonaws.com/label/1.png">';
-  assert.equal(qrImageUrlFromHtml(guess + real), 'https://example-bucket.s3.amazonaws.com/label/1.png');
-  assert.equal(qrImageUrlFromHtml(real + guess), 'https://example-bucket.s3.amazonaws.com/label/1.png');
+  const guess = '<img src="https://trans-qrcode-images-test.s3.amazonaws.com/qr/other.png">';
+  const real = '<img alt="QR code" src="https://trans-qrcode-images-test.s3.amazonaws.com/label/1.png">';
+  assert.equal(qrImageUrlFromHtml(guess + real), 'https://trans-qrcode-images-test.s3.amazonaws.com/label/1.png');
+  assert.equal(qrImageUrlFromHtml(real + guess), 'https://trans-qrcode-images-test.s3.amazonaws.com/label/1.png');
   const icon = '<img alt="QR code" src="https://cdn.example.com/icon.png">';
   const good = `<img alt="QR Code Label" src="${IMG_OK}">`;
   assert.equal(qrImageUrlFromHtml(icon + good), IMG_OK);
@@ -297,20 +297,20 @@ test('an alt match beats a host/path guess, and a disallowed host with a QR alt 
 });
 
 test('an out-of-range entity does not throw and decodes to U+FFFD', () => {
-  const html = `<img alt="QR Code" src="https://example-bucket.s3.amazonaws.com/qr/a&#99999999;b&#xD800;c.png">`;
+  const html = `<img alt="QR Code" src="https://trans-qrcode-images-test.s3.amazonaws.com/qr/a&#99999999;b&#xD800;c.png">`;
   assert.doesNotThrow(() => parse(html));
-  assert.equal(parse(html)?.qrImageUrl, new URL('https://example-bucket.s3.amazonaws.com/qr/a\ufffdb\ufffdc.png').href);
+  assert.equal(parse(html)?.qrImageUrl, new URL('https://trans-qrcode-images-test.s3.amazonaws.com/qr/a\ufffdb\ufffdc.png').href);
 });
 
 test('the alt match tolerates line breaks, &nbsp; and hyphens', () => {
   for (const alt of ['QR\n Code', 'QR&nbsp;code', 'QR-Code']) {
-    assert.equal(qrImageUrlFromHtml(`<img alt="${alt}" src="https://example-bucket.s3.amazonaws.com/x/1.png">`), 'https://example-bucket.s3.amazonaws.com/x/1.png', alt);
+    assert.equal(qrImageUrlFromHtml(`<img alt="${alt}" src="https://trans-qrcode-images-test.s3.amazonaws.com/x/1.png">`), 'https://trans-qrcode-images-test.s3.amazonaws.com/x/1.png', alt);
   }
 });
 
 test('a ">" inside a quoted attribute does not end the tag', () => {
   assert.equal(qrImageUrlFromHtml(`<img title="a > b" alt="QR Code" src="${IMG_OK}">`), IMG_OK);
-  assert.equal(qrImageUrlFromHtml(`<img alt='x>y' src='https://example-bucket.s3.amazonaws.com/x/1.png' data-k="QR Code">`), null);
+  assert.equal(qrImageUrlFromHtml(`<img alt='x>y' src='https://images.amazon.com/x/1.png' data-k="QR Code">`), null);
 });
 
 test('only an email from an Amazon sending domain yields a QR', () => {

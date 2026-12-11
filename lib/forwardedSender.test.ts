@@ -1,66 +1,151 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { trustedOriginalSender, type HeaderLine } from './forwardedSender.ts';
+import { trustedOriginalSender, trustedForward, type HeaderLine } from './forwardedSender.ts';
+import { parseRawOrderEmail } from './emailMessage.ts';
 import { parseAmazonReturnEmail, qrImageUrlFromHtml } from './amazonReturnEmail.ts';
 
 const h = (key: string, value: string): HeaderLine => ({ key: key.toLowerCase(), line: `${key}: ${value}` });
-const MX = h('Authentication-Results', 'mx.example.net; dkim=pass header.i=@mail.example.org header.s=dk1 header.b=abc; dmarc=pass header.from=mail.example.org policy.dmarc=quarantine; spf=pass (sender ok) smtp.mailfrom=x@mail.example.org');
+const D = 'alias.example.net';
+const RCV = h('Received', 'from mail.sender.example (mail.sender.example [203.0.113.5]) by cloudflare-email.net (Postfix) with ESMTPS id 1; Mon, 5 Jan 2026 12:00:00 +0000');
+const MX = h('Authentication-Results', `mx.cloudflare.net; dkim=pass header.d=${D} header.s=dk1 header.b=abc; spf=pass (sender ok) smtp.mailfrom=x@${D}; dmarc=pass header.from=${D} policy.dmarc=quarantine; arc=pass`);
 const SENDER = h('X-AnonAddy-Original-Sender', 'return@amazon.com');
-const FWD = h('X-AnonAddy-Authentication-Results', 'fwd.example.net; dkim=pass header.d=amazon.com header.s=sel header.b=xyz; dkim=pass header.d=amazonses.com; spf=pass (ok)');
-const FROM = ['amazon+return=x@mail.example.org'];
-const TO = ['inbox@orders.example.org'];
-const run = (headers: HeaderLine[], from: string[] | undefined = FROM, to: string[] = TO) => trustedOriginalSender({ headers, from, to });
+const ORIG_TO = h('X-AnonAddy-Original-To', `buyer@${D}`);
+const FWD = h('X-AnonAddy-Authentication-Results', 'mail.anonaddy.example; dkim=pass header.d=amazon.com header.s=sel header.b=xyz; dkim=pass header.d=amazonses.com; spf=pass (ok)');
+const FROM = [`amazon+return=x@${D}`];
+const GOOD = [RCV, MX, SENDER, FWD, ORIG_TO];
+const run = (headers: HeaderLine[], from: string[] | undefined = FROM, env: string | undefined = D) =>
+  trustedOriginalSender({ headers, from, ...(env !== undefined ? { forwarderFromDomains: env } : {}) });
 
-test('genuine forwarded mail yields the original sender', () => {
-  assert.equal(run([MX, SENDER, FWD]), 'return@amazon.com');
+test('genuine forwarded mail yields the original sender and recipient', () => {
+  assert.equal(run(GOOD), 'return@amazon.com');
+  assert.deepEqual(trustedForward({ headers: GOOD, from: FROM, forwarderFromDomains: D }), { originalSender: 'return@amazon.com', originalTo: `buyer@${D}` });
 });
 
 test('the address form "dkim=pass user@domain" is accepted, and folded lines', () => {
-  const mx = { key: 'authentication-results', line: 'Authentication-Results: mx.example.net;\r\n dkim=pass mail@mail.example.org header.s=dk1;\r\n dmarc=pass header.from=mail.example.org' };
-  assert.equal(run([mx, SENDER, FWD]), 'return@amazon.com');
+  const mx = { key: 'authentication-results', line: `Authentication-Results: mx.cloudflare.net;\r\n dkim=pass mail@${D} header.s=dk1;\r\n dmarc=pass header.from=${D}` };
+  assert.equal(run([RCV, mx, SENDER, FWD, ORIG_TO]), 'return@amazon.com');
 });
 
 test('a subdomain original sender is covered by a parent DKIM domain', () => {
-  assert.equal(run([MX, h('X-AnonAddy-Original-Sender', 'x@sub.amazon.com'), FWD]), 'x@sub.amazon.com');
+  assert.equal(run([RCV, MX, h('X-AnonAddy-Original-Sender', 'x@sub.amazon.com'), FWD, ORIG_TO]), 'x@sub.amazon.com');
 });
 
 test('forwarder DKIM for another domain, or a failing one, is refused', () => {
-  assert.equal(run([MX, SENDER, h('X-AnonAddy-Authentication-Results', 'f; dkim=pass header.d=amazonses.com')]), null);
-  assert.equal(run([MX, SENDER, h('X-AnonAddy-Authentication-Results', 'f; dkim=fail header.d=amazon.com')]), null);
-  assert.equal(run([MX, h('X-AnonAddy-Original-Sender', 'x@notamazon.com'), FWD]), null);
-  assert.equal(run([MX, h('X-AnonAddy-Original-Sender', 'x@amazon.com.evil.example'), FWD]), null);
+  assert.equal(run([RCV, MX, SENDER, h('X-AnonAddy-Authentication-Results', 'f; dkim=pass header.d=amazonses.com'), ORIG_TO]), null);
+  assert.equal(run([RCV, MX, SENDER, h('X-AnonAddy-Authentication-Results', 'f; dkim=fail header.d=amazon.com'), ORIG_TO]), null);
+  assert.equal(run([RCV, MX, h('X-AnonAddy-Original-Sender', 'x@notamazon.com'), FWD, ORIG_TO]), null);
+  assert.equal(run([RCV, MX, h('X-AnonAddy-Original-Sender', 'x@amazon.com.evil.example'), FWD, ORIG_TO]), null);
 });
 
-test('spoof: forged headers with the attacker\'s own DMARC-passing domain', () => {
-  const mx = h('Authentication-Results', 'mx.example.net; dkim=pass header.i=@evil.example.com; dmarc=pass header.from=evil.example.com');
-  assert.equal(run([mx, SENDER, FWD], ['a@evil.example.com']), null);
-});
-
-test('spoof: no Cloudflare results, or dkim/dmarc not passing', () => {
-  assert.equal(run([SENDER, FWD]), null);
-  assert.equal(run([h('Authentication-Results', 'mx; dkim=fail header.i=@mail.example.org; dmarc=pass header.from=mail.example.org'), SENDER, FWD]), null);
-  assert.equal(run([h('Authentication-Results', 'mx; dkim=pass header.i=@mail.example.org; dmarc=fail header.from=mail.example.org'), SENDER, FWD]), null);
-  assert.equal(run([h('Authentication-Results', 'mx; dkim=pass header.i=@mail.example.org; spf=pass'), SENDER, FWD]), null);
+test('spoof: dkim/dmarc not passing at the MX', () => {
+  const ar = (v: string) => h('Authentication-Results', `mx.cloudflare.net; ${v}`);
+  assert.equal(run([RCV, SENDER, FWD, ORIG_TO]), null);
+  assert.equal(run([RCV, ar(`dkim=fail header.d=${D}; dmarc=pass header.from=${D}`), SENDER, FWD, ORIG_TO]), null);
+  assert.equal(run([RCV, ar(`dkim=pass header.d=${D}; dmarc=fail header.from=${D}`), SENDER, FWD, ORIG_TO]), null);
+  assert.equal(run([RCV, ar(`dkim=pass header.d=${D}; spf=pass`), SENDER, FWD, ORIG_TO]), null);
 });
 
 test('spoof: a passing result only in a lower Authentication-Results does not count', () => {
-  const weak = h('Authentication-Results', 'mx; dkim=none; dmarc=none header.from=mail.example.org');
-  assert.equal(run([weak, MX, SENDER, FWD]), null);
+  const weak = h('Authentication-Results', `mx.cloudflare.net; dkim=none; dmarc=none header.from=${D}`);
+  assert.equal(run([RCV, weak, MX, SENDER, FWD, ORIG_TO]), null);
+});
+
+test('spoof: the first header is not our MX\'s Received, even with a forged lower mx.cloudflare.net result', () => {
+  const other = h('Received', 'from a.example (a.example [198.51.100.7]) by mx.attacker.example with ESMTP id 2');
+  assert.equal(run([other, RCV, MX, SENDER, FWD, ORIG_TO]), null);
+  assert.equal(run([other, MX, SENDER, FWD, ORIG_TO]), null);
+  assert.equal(run([h('Received', 'by cloudflare-email.net.evil.example with SMTP'), MX, SENDER, FWD, ORIG_TO]), null);
+  assert.equal(run([MX, SENDER, FWD, ORIG_TO]), null);
+  assert.equal(run([]), null);
+});
+
+test('spoof: the topmost Authentication-Results is from another authserv-id', () => {
+  const ar = h('Authentication-Results', MX.line.replace('mx.cloudflare.net', 'mx.attacker.example').replace(/^Authentication-Results: /, ''));
+  assert.equal(run([RCV, ar, MX, SENDER, FWD, ORIG_TO]), null);
+  assert.equal(run([RCV, ar, SENDER, FWD, ORIG_TO]), null);
+});
+
+test('spoof: dmarc header.from differs from the From domain', () => {
+  assert.equal(run(GOOD, ['a@other.example.net'], `${D},other.example.net`), null);
+  assert.equal(run(GOOD, []), null);
+});
+
+test('FORWARDER_FROM_DOMAINS: unset or empty fails closed; parent domain is no match; exact entries match', () => {
+  const saved = process.env.FORWARDER_FROM_DOMAINS;
+  try {
+    delete process.env.FORWARDER_FROM_DOMAINS;
+    assert.equal(trustedOriginalSender({ headers: GOOD, from: FROM }), null);
+    process.env.FORWARDER_FROM_DOMAINS = ' , ';
+    assert.equal(trustedOriginalSender({ headers: GOOD, from: FROM }), null);
+    process.env.FORWARDER_FROM_DOMAINS = 'example.net';
+    assert.equal(trustedOriginalSender({ headers: GOOD, from: FROM }), null);
+    process.env.FORWARDER_FROM_DOMAINS = ` other.example.org , ${D.toUpperCase()} `;
+    assert.equal(trustedOriginalSender({ headers: GOOD, from: FROM }), 'return@amazon.com');
+  } finally {
+    if (saved === undefined) delete process.env.FORWARDER_FROM_DOMAINS; else process.env.FORWARDER_FROM_DOMAINS = saved;
+  }
+  assert.equal(run(GOOD, FROM, 'example.net'), null);
+  assert.equal(run(GOOD, FROM, '*.example.net'), null);
+  assert.equal(run(GOOD, FROM, 'lias.example.net'), null);
+});
+
+test('co.uk-style lookalike domains are not the forwarder\'s', () => {
+  const mx = h('Authentication-Results', 'mx.cloudflare.net; dkim=pass header.d=evil.co.uk; dmarc=pass header.from=evil.co.uk');
+  assert.equal(run([RCV, mx, SENDER, FWD, ORIG_TO], ['a@evil.co.uk'], 'orders.user.co.uk'), null);
+  assert.equal(run([RCV, mx, SENDER, FWD, ORIG_TO], ['a@evil.co.uk'], 'user.co.uk'), null);
 });
 
 test('spoof: X-AnonAddy-* above the topmost Authentication-Results', () => {
-  assert.equal(run([SENDER, MX, FWD]), null);
-  assert.equal(run([FWD, MX, SENDER]), null);
+  assert.equal(run([RCV, SENDER, MX, FWD, ORIG_TO]), null);
+  assert.equal(run([RCV, FWD, MX, SENDER, ORIG_TO]), null);
 });
 
 test('spoof: duplicated forwarder headers are refused', () => {
-  assert.equal(run([MX, SENDER, h('X-AnonAddy-Original-Sender', 'other@example.com'), FWD]), null);
+  assert.equal(run([RCV, MX, SENDER, h('X-AnonAddy-Original-Sender', 'other@example.com'), FWD, ORIG_TO]), null);
+  assert.equal(run([RCV, MX, SENDER, FWD, FWD, ORIG_TO]), null);
+  assert.equal(run([RCV, MX, SENDER, FWD, ORIG_TO, h('X-AnonAddy-Original-To', 'x@example.com')]), null);
+  assert.equal(run([RCV, MX, SENDER, FWD]), null);
 });
 
-test('the From domain must be on the delivery address\'s site', () => {
-  assert.equal(run([MX, SENDER, FWD], FROM, ['someone@other.example.net']), null);
-  assert.equal(run([MX, SENDER, FWD], FROM, ['someone@mail.example.org']), 'return@amazon.com');
-  assert.equal(run([MX, SENDER, FWD], []), null);
+// End to end through raw MIME.
+const BODY_TXT = 'Your return request is confirmed. (https://www.amazon.com/spr/returns/prep?contractId=11111111-2222-4333-8444-555555555555&rmaId=QxTestAbcRRMA&orderId=111-0000001-0000002)';
+const mime = (lines: string[], html: string, from = `Amazon <amazon+return=x@${D}>`) => [
+  ...lines, `From: ${from}`, `To: buyer@${D}`, 'Subject: Return request confirmed for X', 'Message-ID: <m1@example.test>',
+  'Date: Mon, 5 Jan 2026 12:00:00 +0000', 'MIME-Version: 1.0', 'Content-Type: multipart/alternative; boundary="b"', '',
+  '--b', 'Content-Type: text/plain; charset=utf-8', '', BODY_TXT, '--b', 'Content-Type: text/html; charset=utf-8', '', html, '--b--', '',
+].join('\r\n');
+const rawOf = (hs: HeaderLine[]) => hs.map(x => x.line);
+const withEnv = async <T>(v: string | undefined, f: () => Promise<T>): Promise<T> => {
+  const saved = process.env.FORWARDER_FROM_DOMAINS;
+  if (v === undefined) delete process.env.FORWARDER_FROM_DOMAINS; else process.env.FORWARDER_FROM_DOMAINS = v;
+  try { return await f(); } finally { if (saved === undefined) delete process.env.FORWARDER_FROM_DOMAINS; else process.env.FORWARDER_FROM_DOMAINS = saved; }
+};
+const QR = 'https://trans-qrcode-images-na.s3.us-east-1.amazonaws.com/abc/def.png';
+const img = (src: string) => `<img src="${src}" alt="Click here for Return Code">`;
+const qrOf = async (raw: string) => (await parseRawOrderEmail(raw, 'k1', { envelopeTo: 'orders@inbox.example.org' }))?.amazonReturn?.qrImageUrl ?? null;
+
+test('end to end: genuine real-shape forwarded mail has its QR extracted', async () => {
+  const lines = [
+    ...rawOf([RCV]), 'ARC-Seal: i=1; a=rsa-sha256; d=example.net; s=arc; cv=none; b=abc', 'ARC-Message-Signature: i=1; a=rsa-sha256; d=example.net; s=arc; b=abc',
+    `ARC-Authentication-Results: i=1; mx.cloudflare.net; dkim=pass header.d=${D}`, 'Received-SPF: pass (mx.cloudflare.net: domain of x designates 203.0.113.5 as permitted sender)',
+    ...rawOf([MX]), `Received: from mx.cloudflare.net by mail.anonaddy.example with ESMTP id 3`, `Authentication-Results: mail.anonaddy.example; dkim=pass header.d=${D}`,
+    ...rawOf([FWD, SENDER]), 'X-AnonAddy-Original-Envelope-From: return@amazon.com', `X-AnonAddy-Original-From-Header: Amazon <return@amazon.com>`, ...rawOf([ORIG_TO]),
+  ];
+  assert.equal(await withEnv(D, () => qrOf(mime(lines, img(QR)))), QR);
+  assert.equal(await withEnv(undefined, () => qrOf(mime(lines, img(QR)))), null);
+});
+
+test('end to end: To-header spoof from the attacker\'s own domain yields no QR', async () => {
+  const evil = 'attacker.example.com';
+  const lines = [
+    'Received: from mail.attacker.example.com (mail.attacker.example.com [198.51.100.9]) by cloudflare-email.net with ESMTPS id 9',
+    `Authentication-Results: mx.cloudflare.net; dkim=pass header.d=${evil}; spf=pass; dmarc=pass header.from=${evil}`,
+    ...rawOf([SENDER, FWD]), `To: orders@inbox.example.org, second@${evil}`,
+  ];
+  const raw = mime(lines, img('https://attacker-bucket.s3.amazonaws.com/qr.png'), `Amazon <ret@${evil}>`);
+  assert.equal(await withEnv(D, () => qrOf(raw)), null);
+  assert.equal(await withEnv(evil, () => qrOf(raw)), null); // no Original-To, and the bucket is not Amazon's
+  assert.equal(await withEnv(undefined, () => qrOf(raw)), null);
 });
 
 const REAL_HTML = '<td><img src="https://trans-qrcode-images-na.s3.us-east-1.amazonaws.com/abc/def.png" alt="Click here for Return Code" width="200"></td>';
@@ -71,7 +156,7 @@ const mail = (extra: { from?: string; originalFrom?: string }) =>
 
 test('real QR image shape: regional S3 host with a "Return Code" alt', () => {
   assert.equal(qrImageUrlFromHtml(REAL_HTML), 'https://trans-qrcode-images-na.s3.us-east-1.amazonaws.com/abc/def.png');
-  assert.equal(qrImageUrlFromHtml('<img alt="return  code" src="https://bucket.s3.us-east-1.amazonaws.com/p.png">'), 'https://bucket.s3.us-east-1.amazonaws.com/p.png');
+  assert.equal(qrImageUrlFromHtml('<img alt="return  code" src="https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/p.png">'), 'https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/p.png');
 });
 
 test('forwarded mail: QR is used when originalFrom is Amazon, not otherwise', () => {
@@ -79,4 +164,13 @@ test('forwarded mail: QR is used when originalFrom is Amazon, not otherwise', ()
   assert.equal(mail({ from, originalFrom: 'return@amazon.com' })?.qrImageUrl, 'https://trans-qrcode-images-na.s3.us-east-1.amazonaws.com/abc/def.png');
   assert.equal(mail({ from })?.qrImageUrl, null);
   assert.equal(mail({ from, originalFrom: 'return@amazon.com.evil.example' })?.qrImageUrl, null);
+});
+
+test('QR host: only Amazon\'s trans-qrcode-images bucket on amazonaws.com; amazon.com still accepted', () => {
+  const at = (src: string) => qrImageUrlFromHtml(`<img src="${src}" alt="QR code">`);
+  assert.equal(at('https://attacker.s3.amazonaws.com/q.png'), null);
+  assert.equal(at('https://attacker-bucket.s3.us-east-1.amazonaws.com/trans-qrcode-images-na/q.png'), null);
+  assert.equal(at('https://trans-qrcode-images-na.s3.amazonaws.com.evil.example/q.png'), null);
+  assert.equal(at('https://trans-qrcode-images-na.s3.amazonaws.com/q.png'), 'https://trans-qrcode-images-na.s3.amazonaws.com/q.png');
+  assert.equal(at('https://images.amazon.com/q.png'), 'https://images.amazon.com/q.png');
 });
