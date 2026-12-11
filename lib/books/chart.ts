@@ -27,6 +27,7 @@ export const CHART: ChartDef[] = [
   // Liabilities (card payable per CreditCard and Loans per Loan are created on demand)
   { key: 'card_unassigned', code: '2000', name: 'Unassigned card payable', type: 'liability', business: 'resell' },
   { key: 'due_to_owner', code: '2500', name: 'Due to owner (costs paid personally)', type: 'liability', business: 'shared' },
+  { key: 'utilities_payable', code: '2700', name: 'Utilities payable (owed to the electric utility)', type: 'liability', business: 'darkbloom' },
   { key: 'commissions_payable', code: '2600', name: 'Commissions payable (owed to people)', type: 'liability', business: 'resell' },
   // Equity
   { key: 'opening_balance_equity', code: '3000', name: 'Opening balance equity', type: 'equity', business: 'shared' },
