@@ -50,6 +50,11 @@ jobs:
         env:
           DATABASE_URL: file:./ci.db
 
+      - name: Analytics routes DB tests
+        run: npm run test:analytics-db
+        env:
+          DATABASE_URL: file:./ci.db
+
       - name: Cancel commitment reduction DB tests
         run: npm run test:cancel-reduce-db
         env:
@@ -92,10 +97,12 @@ jobs:
       - name: Order returns check
         run: npm run test:order-returns-check
 
-      # A test file that no npm script names never runs, so a failure in it goes unseen.
+      # A test file that nothing runs never fails CI. `npm test` finds unit tests itself (run-unit-tests.mjs --list);
+      # the rest (*.db.test.ts, *.check.ts, separate suites) must be named by a package.json script.
       - name: Every test file is run by a script
         run: |
-          missing=$(git ls-files '*.test.ts' '*.test.js' '*.test.mjs' '*.check.ts' | grep -v '^sidecar/' | while read -r f; do grep -qF "$f" package.json || echo "$f"; done)
+          listed=$(node scripts/run-unit-tests.mjs --list)
+          missing=$(git ls-files '*.test.ts' '*.test.js' '*.test.mjs' '*.check.ts' | grep -v '^sidecar/' | while read -r f; do printf '%s\n' "$listed" | grep -qxF "$f" || grep -qF "$f" package.json || echo "$f"; done)
           if [ -n "$missing" ]; then echo "Test files that no npm script runs:"; echo "$missing"; exit 1; fi
 
       - name: Sidecar tests
