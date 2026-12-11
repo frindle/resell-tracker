@@ -710,3 +710,22 @@ test('old cb stamps with a fifth (mr) field still parse and the reward is ignore
   assert.equal(e.some(x => x.lines.some(l => l.account === 'member_reward_recv')), false);
   assert.equal(e.filter(x => x.sourceKey.includes(':cashback:')).length, 1); // seq 1 is all-zero, so no entry
 });
+
+test('a paid BG claim posts claim income once, beside a partial normal payout, and a re-run adds nothing', async () => {
+  const s = new MemoryStore();
+  const claim = { bgClaimPaidAmount: 40, bgClaimPaidAt: '2027-02-15' };
+  await rec(s, [mk({ id: 30, salePrice: 100, buyerId: 4, bgPaidAmount: 25, ...claim })], T2);
+  const c = live(s).filter(e => e.sourceKey === 'order:30:claim');
+  assert.equal(c.length, 1);
+  assert.equal(c[0].date, '2027-02-15');
+  assert.equal(s.balance(U, 'other_income'), -4000);
+  assert.equal(s.balance(U, 'undeposited_payouts'), 2500 + 4000); // normal 25 + claim 40
+  const n = s.entries.length;
+  await rec(s, [mk({ id: 30, salePrice: 100, buyerId: 4, bgPaidAmount: 25, ...claim })], T2);
+  assert.equal(s.entries.length, n);
+  // claim only, no sale price: still just the claim line
+  const s2 = new MemoryStore();
+  await rec(s2, [mk({ id: 31, ...claim })], T2);
+  assert.equal(s2.balance(U, 'other_income'), -4000);
+  assert.equal(s2.balance(U, 'undeposited_payouts'), 4000);
+});
