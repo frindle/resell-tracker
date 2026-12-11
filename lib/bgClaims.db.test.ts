@@ -107,3 +107,48 @@ test('claims list: rows found by payment_id match by tracking, store the claim i
   const fd = await run.syncBgClaims(f.u, [fr], new Set(), new Map(), async () => { throw new Error('down'); });
   assert.equal(fd.suggested, 1);
 });
+
+test('a user confirm made between the snapshot and the write is not overwritten', async () => {
+  const { u, mk } = await setup();
+  await mk('E1');
+  const b = await mk('E2');
+  const p = row('P-E1');
+  await run.syncBgClaims(u, [p], new Set(), new Map(), async () => {
+    // the claims list call is the window between the snapshot and the write
+    await prisma.groupClaim.create({ data: { userId: u, paymentId: 'P-E1', amountCents: 39800, paidDate: '2027-02-10', status: 'unmatched', candidates: JSON.stringify([b.id]) } });
+    assert.deepEqual(await confirmClaim(u, 'P-E1', b.id), { ok: true, already: false });
+    return {};
+  });
+  const c = await prisma.groupClaim.findFirstOrThrow({ where: { userId: u, paymentId: 'P-E1' } });
+  assert.deepEqual([c.status, c.orderId], ['matched', b.id]);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: b.id } })).bgClaimPaidAmount, 398);
+});
+
+test('a link that fails leaves the row not matched', async () => {
+  const { u, mk } = await setup();
+  const o = await mk('F1', { trackingNumbers: 'TBA000333444' });
+  const p = row('P-F1', { memo: 'TBA000333444' });
+  const c = await run.syncBgClaims(u, [p], new Set(), new Map(), async () => { await prisma.order.delete({ where: { id: o.id } }); return {}; });
+  assert.equal(c.matched, 0);
+  const claim = await prisma.groupClaim.findFirstOrThrow({ where: { userId: u, paymentId: 'P-F1' } });
+  assert.notEqual(claim.status, 'matched');
+});
+
+test('two claims naming two packages of one order both link; the amount is the sum and a re-run keeps it', async () => {
+  const { u, mk } = await setup();
+  const o = await mk('G1', { trackingNumbers: '1Z999AA10000000001, 1Z999AA10000000002' });
+  const ps = [row('P-G1', { amount: '100.10', memo: '1Z999AA10000000001' }), row('P-G2', { amount: '50.20', memo: '1Z999AA10000000002' })];
+  assert.equal((await run.syncBgClaims(u, ps, new Set(), new Map())).matched, 2);
+  const get = () => prisma.order.findUniqueOrThrow({ where: { id: o.id } });
+  assert.equal((await get()).bgClaimPaidAmount, 150.3);
+  await run.syncBgClaims(u, ps, new Set(), new Map());
+  assert.equal((await get()).bgClaimPaidAmount, 150.3);
+  assert.equal(await prisma.groupClaim.count({ where: { userId: u, orderId: o.id, status: 'matched' } }), 2);
+});
+
+test('a claim id embedded in text matches the order that carries it', async () => {
+  const { u, mk } = await setup();
+  const o = await mk('H1', { bgClaimId: 'CL-0000000001', bgExpectedPayout: 1 });
+  assert.equal((await run.syncBgClaims(u, [row('P-H1', { memo: 'Claim#CL-0000000001' })], new Set(), new Map())).matched, 1);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).bgClaimPaidAmount, 398);
+});

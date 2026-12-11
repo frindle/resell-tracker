@@ -61,10 +61,37 @@ test('a payment no receipt explains is a candidate even when not typed as a clai
   assert.equal(r.status, 'suggested');
 });
 
-test('two payments never take one order by exact match', () => {
-  const o = [order(1, { trackingNumbers: 'TBA000111222' })];
-  const all = matchAll([pay('P-A', { raw: { t: 'TBA000111222' } }), pay('P-B', { raw: { t: 'TBA000111222' } })], o);
-  assert.equal([...all.values()].filter(r => r.status === 'matched').length, 1);
+test('two payments naming different packages of one order both match it exactly', () => {
+  const o = [order(1, { trackingNumbers: '1Z999AA10000000001, 1Z999AA10000000002', claimPaid: true })];
+  const all = matchAll([pay('P-A', { raw: { t: '1Z999AA10000000001' } }), pay('P-B', { raw: { t: '1Z999AA10000000002' } })], o);
+  assert.deepEqual([all.get('P-A')?.orderId, all.get('P-A')?.via, all.get('P-B')?.orderId, all.get('P-B')?.via], [1, 'tracking', 1, 'tracking']);
+});
+
+test('amount-only suggestions still skip an order that holds a claim, including one taken earlier in the pass', () => {
+  assert.equal(matchClaim(pay('P-1'), [order(1, { claimPaid: true })]).status, 'unmatched');
+  const all = matchAll([pay('P-A', { raw: { t: '1Z999AA10000000001' } }), pay('P-B')], [order(1, { trackingNumbers: '1Z999AA10000000001' })]);
+  assert.equal(all.get('P-A')?.status, 'matched');
+  assert.equal(all.get('P-B')?.status, 'unmatched');
+});
+
+test('an unassigned-only payment never auto-links, even when it carries a tracking number or a receipt id', () => {
+  const o = [order(1, { trackingNumbers: '1Z999AA10000000001' })];
+  const r = matchClaim(pay('P-U', { type: 'ACH', unassigned: true, raw: { memo: '1Z999AA10000000001' } }), o);
+  assert.deepEqual([r.status, r.via], ['suggested', 'amount']);
+  const rr = matchClaim(pay('P-U', { type: 'ACH', unassigned: true, raw: { memo: 'RCPT-77001' } }), [order(1)], new Map([['RCPT-77001', 1]]));
+  assert.deepEqual([rr.status, rr.via], ['suggested', 'amount']);
+});
+
+test('the receipt tier needs an 8+ character normalised token', () => {
+  const short = matchClaim(pay('P-R', { raw: { reference: 'R-77' } }), [order(5, { expectedCents: 1 })], new Map([['R-77', 5]]));
+  assert.equal(short.status, 'unmatched');
+  const ok = matchClaim(pay('P-R', { raw: { reference: 'RCPT-7700' } }), [order(5, { expectedCents: 1 })], new Map([['RCPT-7700', 5]]));
+  assert.deepEqual([ok.status, ok.via], ['matched', 'receipt']);
+});
+
+test('a known claim id embedded in text ("Claim#CL-0000000001") matches', () => {
+  const r = matchClaim(pay('P-E', { raw: { note: 'Claim#CL-0000000001' } }), [order(1, { bgClaimId: 'CL-0000000001', expectedCents: 1 }), order(2)]);
+  assert.deepEqual([r.status, r.orderId, r.via], ['matched', 1, 'claim-id']);
 });
 
 test('claim id is read from a note value; a normal payment note is ignored', () => {

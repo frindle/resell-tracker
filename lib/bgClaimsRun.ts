@@ -1,9 +1,12 @@
 // Stores BuyingGroup's payment rows (type + raw fields) and links claim payments to orders. See lib/bgClaims.ts for the rules.
 // Money code, kept explicit: an exact match sets only the claim fields (bgClaimPaidAmount / bgClaimPaidAt), never bgPaidAmount;
 // a suggestion writes nothing to the order; a matched claim is never changed by a later sync.
+// Only linkClaim sets 'matched', in the same transaction as the order write; the sync stores a matcher 'matched' as 'unmatched'
+// (orderId kept as the suggestion) until the link succeeds.
+import type { Prisma } from '../app/generated/prisma/client';
 import { prisma } from '@/lib/db';
 import { dayOf } from './groupPaymentDay.ts';
-import { matchAll, claimIdOf, isClaimCandidate, fetchClaimRows, pickClaimRow, parseClaim, UNFILTERED, type ClaimOrder, type ClaimPayment } from './bgClaims.ts';
+import { matchAll, claimIdOf, isClaimCandidate, norm, fetchClaimRows, pickClaimRow, parseClaim, UNFILTERED, type ClaimOrder, type ClaimPayment } from './bgClaims.ts';
 
 export type BgPaymentRow = Record<string, unknown>;
 
@@ -39,23 +42,23 @@ export async function syncBgClaims(
     where: { userId, buyer: { name: { contains: 'BuyingGroup' } } },
     select: { id: true, bgClaimId: true, trackingNumbers: true, groupReferenceId: true, bgExpectedPayout: true, salePrice: true, bgPaidAmount: true, bgClaimPaidAmount: true, lost: true, overdueAt: true, orderDate: true },
   });
+  const existing = new Map((await prisma.groupClaim.findMany({ where: { userId } })).map(c => [c.paymentId, c]));
+  // Orders a confirmed claim already holds are not offered again as amount-only suggestions (exact matches may still add to them).
+  const held = new Set([...existing.values()].filter(c => c.status === 'matched' && c.orderId != null).map(c => c.orderId!));
   const orders: ClaimOrder[] = rows.map(o => {
     const exp = o.bgExpectedPayout ?? o.salePrice;
     return {
       id: o.id, bgClaimId: o.bgClaimId, trackingNumbers: o.trackingNumbers, groupRef: o.groupReferenceId,
       expectedCents: exp == null ? null : Math.round(exp * 100), paidCents: o.bgPaidAmount == null ? null : Math.round(o.bgPaidAmount * 100),
-      claimPaid: o.bgClaimPaidAmount != null, lost: o.lost, overdueAt: toDay(o.overdueAt), orderDate: toDay(o.orderDate) ?? '',
+      claimPaid: o.bgClaimPaidAmount != null || held.has(o.id), lost: o.lost, overdueAt: toDay(o.overdueAt), orderDate: toDay(o.orderDate) ?? '',
     };
   });
-  const existing = new Map((await prisma.groupClaim.findMany({ where: { userId } })).map(c => [c.paymentId, c]));
-  // Orders a confirmed claim already holds are not offered again.
-  const held = new Set([...existing.values()].filter(c => c.status === 'matched' && c.orderId != null).map(c => c.orderId!));
   // Read the claims list for each unlinked claim payment (one call per claim id, or one unfiltered page when it names none; cached,
   // capped), pick the row whose payment_id is the payment's, and let its tracking number / order id pick the order.
-  const known = new Set(orders.map(o => (o.bgClaimId ?? '').trim().toUpperCase()).filter(Boolean));
+  const known = new Set(orders.map(o => norm(o.bgClaimId ?? '')).filter(Boolean));
   const idOf = (c: ClaimPayment) => claimIdOf(c);
   // A payment naming a claim id an order already carries matches on that id and needs no list call.
-  const todo = cands.filter(c => existing.get(c.paymentId)?.status !== 'matched' && isClaimCandidate(c) && !known.has((idOf(c) ?? '').toUpperCase()));
+  const todo = cands.filter(c => existing.get(c.paymentId)?.status !== 'matched' && isClaimCandidate(c) && !known.has(norm(idOf(c) ?? '')));
   let failed = 0;
   const lists = fetchList ? await fetchClaimRows(todo.map(idOf), fetchList, () => { failed++; }) : new Map();
   if (failed) console.warn(`[bg/claims] user ${userId}: ${failed} claims list call(s) failed, skipped`);
@@ -66,7 +69,7 @@ export async function syncBgClaims(
     c.claim = parseClaim(row);
     await prisma.groupPayment.updateMany({ where: { userId, group: 'bg', externalRef: c.paymentId }, data: { claimJson: JSON.stringify(row) } });
   }
-  const results = matchAll(cands.filter(c => existing.get(c.paymentId)?.status !== 'matched'), orders.filter(o => !held.has(o.id)), receiptOrderIds);
+  const results = matchAll(cands.filter(c => existing.get(c.paymentId)?.status !== 'matched'), orders, receiptOrderIds);
   const count = { matched: 0, suggested: 0, unmatched: 0 };
   for (const p of cands) {
     const r = results.get(p.paymentId);
@@ -77,29 +80,53 @@ export async function syncBgClaims(
     }
     const data = {
       claimId: r.claimId ?? p.claim?.claimId ?? claimIdOf(p), payType: p.type, amountCents: p.amountCents, paidDate: p.paidDate,
-      orderId: r.orderId, status: r.status, via: r.via, candidates: r.candidates.length ? JSON.stringify(r.candidates) : null,
+      orderId: r.orderId, status: r.status === 'matched' ? 'unmatched' : r.status, via: r.via, candidates: r.candidates.length ? JSON.stringify(r.candidates) : null,
     };
-    await prisma.groupClaim.upsert({ where: { userId_paymentId: { userId, paymentId: p.paymentId } }, update: data, create: { userId, paymentId: p.paymentId, ...data } });
-    count[r.status]++;
-    if (r.status === 'matched' && r.orderId != null) {
-      if (await linkClaim(userId, p.paymentId, r.orderId, r.via) && data.claimId) {
-        await prisma.order.updateMany({ where: { id: r.orderId, userId, bgClaimId: null }, data: { bgClaimId: data.claimId } });
-      }
+    try {
+      // One transaction per payment: re-read the row (a confirm or a concurrent sync may have matched it since the snapshot), store
+      // the result, and link. A failed link rolls the link back and leaves the stored row not matched.
+      const outcome = await prisma.$transaction(async tx => {
+        const cur = await tx.groupClaim.findUnique({ where: { userId_paymentId: { userId, paymentId: p.paymentId } } });
+        if (cur?.status === 'matched') return null;
+        await tx.groupClaim.upsert({ where: { userId_paymentId: { userId, paymentId: p.paymentId } }, update: data, create: { userId, paymentId: p.paymentId, ...data } });
+        if (r.status !== 'matched' || r.orderId == null) return data.status as 'suggested' | 'unmatched';
+        if (!(await linkClaimTx(tx, userId, p.paymentId, r.orderId, r.via))) return 'unmatched' as const;
+        if (data.claimId) await tx.order.updateMany({ where: { id: r.orderId, userId, bgClaimId: null }, data: { bgClaimId: data.claimId } });
+        return 'matched' as const;
+      });
+      if (outcome) count[outcome]++;
+    } catch (e) {
+      console.warn(`[bg/claims] user ${userId}: payment ${p.paymentId} not stored:`, String(e).slice(0, 160));
     }
   }
   return count;
 }
 
-/** Link one claim payment to one order: the claim fields only, once. Returns false when the order already holds another claim payment. */
+const EXACT_VIA = new Set(['claim-id', 'tracking', 'order-ref', 'receipt']);
+
+/** Link one claim payment to one order: the claim fields only. Returns false when it cannot link. */
 export async function linkClaim(userId: number, paymentId: string, orderId: number, via: string | null): Promise<boolean> {
-  return prisma.$transaction(async tx => {
-    const claim = await tx.groupClaim.findUnique({ where: { userId_paymentId: { userId, paymentId } } });
-    const order = await tx.order.findFirst({ where: { id: orderId, userId }, select: { bgClaimPaidAmount: true } });
-    if (!claim || !order) return false;
+  return prisma.$transaction(tx => linkClaimTx(tx, userId, paymentId, orderId, via));
+}
+
+/**
+ * The same, inside the caller's transaction. An exact match (claim id, tracking, order ref, receipt) may add to an order that already
+ * holds claim payments (one order, several lost packages); an amount-only or manual link refuses an order that already holds one.
+ * The order's bgClaimPaidAmount is recomputed from its matched claim rows (in cents), never incremented, so a re-run changes nothing.
+ */
+export async function linkClaimTx(tx: Prisma.TransactionClient, userId: number, paymentId: string, orderId: number, via: string | null): Promise<boolean> {
+  const claim = await tx.groupClaim.findUnique({ where: { userId_paymentId: { userId, paymentId } } });
+  const order = await tx.order.findFirst({ where: { id: orderId, userId }, select: { id: true } });
+  if (!claim || !order) return false;
+  if (claim.status === 'matched' && claim.orderId !== orderId) return false;
+  if (!(via != null && EXACT_VIA.has(via))) {
     const other = await tx.groupClaim.findFirst({ where: { userId, orderId, status: 'matched', NOT: { paymentId } } });
     if (other) return false;
-    await tx.groupClaim.update({ where: { id: claim.id }, data: { status: 'matched', orderId, via: via ?? claim.via, candidates: null } });
-    await tx.order.update({ where: { id: orderId }, data: { bgClaimPaidAmount: claim.amountCents / 100, bgClaimPaidAt: claim.paidDate } });
-    return true;
-  });
+  }
+  await tx.groupClaim.update({ where: { id: claim.id }, data: { status: 'matched', orderId, via: via ?? claim.via, candidates: null } });
+  const matched = await tx.groupClaim.findMany({ where: { userId, orderId, status: 'matched' }, select: { amountCents: true, paidDate: true } });
+  const cents = matched.reduce((n, c) => n + c.amountCents, 0);
+  const lastPaid = matched.reduce((d, c) => (c.paidDate > d ? c.paidDate : d), '');
+  await tx.order.update({ where: { id: orderId }, data: { bgClaimPaidAmount: cents / 100, bgClaimPaidAt: lastPaid } });
+  return true;
 }

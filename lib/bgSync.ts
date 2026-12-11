@@ -207,7 +207,7 @@ export async function runBgReceiptSync(force = false): Promise<{ updated: number
           const payText = payments.map(p => JSON.stringify(p)).join(' ');
           for (const r of allReceipts as Record<string, unknown>[]) {
             const rid = String(r.receipt_id ?? '');
-            if (!rid || !payText.includes(rid)) continue;
+            if (rid.toUpperCase().replace(/[^A-Z0-9]/g, '').length < 8 || !payText.includes(rid)) continue; // short ids never auto-link (lib/bgClaims.ts RECEIPT_MIN)
             const hit = [...attributeReceipts(orders, [r], { creditedOnly: new Set(), syncStartDate: null, cutoff: new Date(0) }).bgMatchedOrderIds];
             if (hit.length === 1) receiptOrderIds.set(rid, hit[0]);
           }

@@ -47,10 +47,12 @@ export type ClaimResult = {
   candidates: number[];
 };
 
+/** Shortest normalised receipt token the receipt tier accepts. */
+export const RECEIPT_MIN = 8;
 export const SUGGEST_WINDOW_DAYS = 30;
 const DAY_MS = 86_400_000;
 
-const norm = (s: string) => s.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+export const norm = (s: string) => s.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 /** Every string/number leaf of a payment row with its key path, so no field name has to be known in advance. */
 function leaves(v: unknown, key = '', out: { key: string; value: string }[] = [], depth = 0): { key: string; value: string }[] {
@@ -63,9 +65,13 @@ function leaves(v: unknown, key = '', out: { key: string; value: string }[] = []
 
 /** A claim payment is one BG types or words as a claim, or one no receipt credit explains. A normal payout is never a candidate. */
 export function isClaimCandidate(p: ClaimPayment): boolean {
+  return isClaimNamed(p) || p.unassigned === true;
+}
+
+/** BG itself typed or worded the payment as a claim. A payment that is a candidate only because it is unassigned is not. */
+export function isClaimNamed(p: ClaimPayment): boolean {
   if (/claim/i.test(p.type ?? '')) return true;
-  if (leaves(p.raw).some(l => /claim/i.test(l.key) || /\bclaim\b/i.test(l.value))) return true;
-  return p.unassigned === true;
+  return leaves(p.raw).some(l => /claim/i.test(l.key) || /\bclaim\b/i.test(l.value));
 }
 
 const CL_RE = /\bCL-[A-Za-z0-9-]{4,}\b/i;
@@ -163,23 +169,27 @@ export function matchClaim(p: ClaimPayment, orders: ClaimOrder[], receiptOrderId
   const none: ClaimResult = { status: 'unmatched', orderId: null, via: null, claimId: null, candidates: [] };
   if (!isClaimCandidate(p)) return none;
   const claimId = p.claim?.claimId ?? claimIdOf(p);
+  // Amount-only suggestions skip orders that already hold a claim payment; the exact tiers do not (one order can have several lost packages).
   const open = orders.filter(o => !o.claimPaid);
-  const values = [...leaves(p.raw).flatMap(l => l.value.split(/[\s,;|]+/)), ...(p.claim?.trackingNumbers ?? []), ...(p.claim?.claimId ? [p.claim.claimId] : [])].map(norm).filter(Boolean);
+  const idText = claimIdOf(p);
+  const values = [...leaves(p.raw).flatMap(l => l.value.split(/[\s,;|]+/)), ...(p.claim?.trackingNumbers ?? []), ...(p.claim?.claimId ? [p.claim.claimId] : []), ...(idText ? [idText] : [])].map(norm).filter(Boolean);
 
   // (a) exact. Claim ids first, then tracking numbers (8+ characters, so a short value never collides), then a receipt.
   const byClaim = new Set<number>();
-  for (const o of open) if (o.bgClaimId && norm(o.bgClaimId).length >= 4 && values.includes(norm(o.bgClaimId))) byClaim.add(o.id);
+  for (const o of orders) if (o.bgClaimId && norm(o.bgClaimId).length >= 4 && values.includes(norm(o.bgClaimId))) byClaim.add(o.id);
   const byTrack = new Set<number>();
-  for (const o of open) {
+  for (const o of orders) {
     const nums = (o.trackingNumbers ?? '').split(',').map(norm).filter(n => n.length >= 8);
     if (nums.some(n => values.includes(n))) byTrack.add(o.id);
   }
   const ref = norm(p.claim?.orderRef ?? '');
   const byRef = new Set<number>();
-  if (ref.length >= 4) for (const o of open) if (o.groupRef && norm(o.groupRef) === ref) byRef.add(o.id);
+  if (ref.length >= 4) for (const o of orders) if (o.groupRef && norm(o.groupRef) === ref) byRef.add(o.id);
   const byReceipt = new Set<number>();
-  for (const [rid, oid] of receiptOrderIds) if (values.includes(norm(rid)) && open.some(o => o.id === oid)) byReceipt.add(oid);
-  for (const [via, ids] of [['claim-id', byClaim], ['tracking', byTrack], ['order-ref', byRef], ['receipt', byReceipt]] as const) {
+  for (const [rid, oid] of receiptOrderIds) if (norm(rid).length >= RECEIPT_MIN && values.includes(norm(rid)) && orders.some(o => o.id === oid)) byReceipt.add(oid);
+  // A payment that is a candidate only because the ledger could not explain it gets the amount-only suggestion, never an auto-link.
+  const exactTiers = isClaimNamed(p) ? ([['claim-id', byClaim], ['tracking', byTrack], ['order-ref', byRef], ['receipt', byReceipt]] as const) : [];
+  for (const [via, ids] of exactTiers) {
     if (ids.size === 1) return { status: 'matched', orderId: [...ids][0], via, claimId, candidates: [] };
     if (ids.size > 1) return { ...none, claimId, candidates: [...ids].sort((a, b) => a - b) };
   }
@@ -198,15 +208,16 @@ export function matchClaim(p: ClaimPayment, orders: ClaimOrder[], receiptOrderId
 }
 
 /**
- * Match every claim payment against the orders. An order already taken by an earlier match in this pass is dropped from the
- * later ones, so two payments never claim one order; and an amount tie between payments stays ambiguous (each sees both orders).
+ * Match every claim payment against the orders. An order an earlier exact match took in this pass is dropped from the later
+ * amount-only suggestions (it now holds a claim), but later exact matches may still add to it (several lost packages on one order);
+ * and an amount tie between payments stays ambiguous (each sees both orders).
  */
 export function matchAll(payments: ClaimPayment[], orders: ClaimOrder[], receiptOrderIds: Map<string, number> = new Map()): Map<string, ClaimResult> {
   const out = new Map<string, ClaimResult>();
   const taken = new Set<number>();
   const sorted = [...payments].sort((a, b) => a.paymentId.localeCompare(b.paymentId));
   for (const p of sorted) {
-    const r = matchClaim(p, orders.filter(o => !taken.has(o.id)), receiptOrderIds);
+    const r = matchClaim(p, orders.map(o => (taken.has(o.id) && !o.claimPaid ? { ...o, claimPaid: true } : o)), receiptOrderIds);
     if (r.status === 'matched' && r.orderId != null) taken.add(r.orderId);
     out.set(p.paymentId, r);
   }
