@@ -54,6 +54,9 @@ export function paymentStatus(
   if (o.cancelled) return 'none';
   if (o.lost) return 'lost';
   if (o.salePriceSynced) return 'paid';
+  // A BuyingGroup claim payment is the group's final word on the order: settled, even when it paid under the expected payout.
+  // shortcut: a claim settles the whole order; a claim for only some units of a multi-unit order would hide the rest, split by unit if that happens.
+  if ((o.bgClaimPaidAmount ?? 0) > 0) return 'paid';
   const paid = (o.bgPaidAmount ?? 0) + (o.bgClaimPaidAmount ?? 0);
   if (paid > 0) {
     const expected = o.bgExpectedPayout ?? o.salePrice;

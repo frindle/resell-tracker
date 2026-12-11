@@ -118,7 +118,7 @@ function expectedPayout(o: ActionOrder): number | null {
 /** How far under the expected payout the group paid, in dollars (0 when it paid in full or nothing yet). Not for a synced sale price, as on /orders. */
 export function paidShortBy(o: Pick<ActionOrder, 'bgPaidAmount' | 'bgClaimPaidAmount' | 'bgExpectedPayout' | 'salePrice' | 'salePriceSynced'>): number {
   const paid = (o.bgPaidAmount ?? 0) + (o.bgClaimPaidAmount ?? 0);
-  if (o.salePriceSynced || paid <= 0) return 0;
+  if (o.salePriceSynced || paid <= 0 || (o.bgClaimPaidAmount ?? 0) > 0) return 0; // a claim settles the order (lib/paymentStatus.ts)
   const expected = o.bgExpectedPayout ?? o.salePrice;
   if (expected == null) return 0;
   const short = expected - paid;

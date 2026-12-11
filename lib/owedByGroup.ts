@@ -38,6 +38,7 @@ const positive = (n: number | null | undefined) => (n != null && n > 0 ? n : nul
 export function owedAmount(o: Pick<OrderForPaymentStatus, 'bgExpectedPayout' | 'salePrice' | 'bgPaidAmount' | 'bgClaimPaidAmount'>): number | null {
   const expected = positive(o.bgExpectedPayout) ?? positive(o.salePrice);
   if (expected == null) return null;
+  if ((o.bgClaimPaidAmount ?? 0) > 0) return 0; // a claim settles the order (lib/paymentStatus.ts)
   return cents(Math.max(0, expected - (o.bgPaidAmount ?? 0) - (o.bgClaimPaidAmount ?? 0)));
 }
 

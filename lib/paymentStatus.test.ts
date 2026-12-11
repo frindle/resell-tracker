@@ -12,6 +12,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { paymentStatus, fullyReturned, type OrderForPaymentStatus } from './paymentStatus.ts';
+import { owedAmount } from './owedByGroup.ts';
+import { paidShortBy } from './orderActions.ts';
 
 function order(overrides: Partial<OrderForPaymentStatus> = {}): OrderForPaymentStatus {
   return {
@@ -89,9 +91,11 @@ test('a fully returned order reads "returned", not "paid", until the group reall
   assert.equal(paymentStatus(order({ ...linked, bgPaidAmount: 300, returns: [{ status: 'requested', quantity: 1 }] })), 'paid');
 });
 
-test('claim money counts as paid: a claim covering the expected amount is paid, a smaller one is partial', () => {
+test('a claim payment settles the order, even under the expected payout', () => {
   const o = order({ bgExpectedPayout: 100, bgClaimPaidAmount: 100, buyer: { name: 'Acme Group' } });
   assert.equal(paymentStatus(o), 'paid');
-  assert.equal(paymentStatus({ ...o, bgClaimPaidAmount: 40 }), 'partial');
+  assert.equal(paymentStatus({ ...o, bgClaimPaidAmount: 40 }), 'paid');
+  assert.equal(owedAmount({ ...o, bgClaimPaidAmount: 40 }), 0);
+  assert.equal(paidShortBy({ ...o, bgClaimPaidAmount: 40 }), 0);
   assert.equal(paymentStatus({ ...o, bgPaidAmount: 60, bgClaimPaidAmount: 40 }), 'paid');
 });
