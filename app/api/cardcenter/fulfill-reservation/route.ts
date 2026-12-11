@@ -9,6 +9,7 @@ import { autoSendImages } from '@/lib/cardcenterImages';
 import { offerFor, offerReservationId } from '@/lib/ccOffer';
 import { NextRequest } from 'next/server';
 import { matchBySuffix } from '@/lib/ccCodeMatch';
+import { salePriceUpdate } from '@/lib/salePriceUpdate';
 
 // POST /api/cardcenter/fulfill-reservation
 // Body: { reservationId: number, cardIds: number[] }
@@ -182,12 +183,7 @@ export async function POST(req: NextRequest) {
           id: { notIn: cardsToSubmit.map(c => c.id) },
         },
       });
-      if (priorSubmittedCount > 0) {
-        const o = await prisma.order.findUnique({ where: { id: orderId }, select: { salePrice: true } });
-        orderUpdate.salePrice = (o?.salePrice ?? 0) + totalSalePrice;
-      } else {
-        orderUpdate.salePrice = totalSalePrice;
-      }
+      orderUpdate.salePrice = await salePriceUpdate(orderId, priorSubmittedCount > 0, totalSalePrice); // atomic add: overlapping requests must not lose one
     }
     if (Object.keys(orderUpdate).length) {
       await prisma.order.updateMany({ where: { id: orderId, locked: false }, data: orderUpdate });

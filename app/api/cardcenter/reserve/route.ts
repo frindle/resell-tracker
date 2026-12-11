@@ -11,6 +11,7 @@ import { NextRequest } from 'next/server';
 import { matchBySuffix } from '@/lib/ccCodeMatch';
 import { reservationRateWhere } from '@/lib/ccRateBackfill';
 import { claimCards, CLAIM_MARKER } from '@/lib/ccClaim';
+import { salePriceUpdate } from '@/lib/salePriceUpdate';
 
 // POST /api/cardcenter/reserve
 // Body: { buyOrderId: number, quantity: number, cardIds: number[] }
@@ -276,12 +277,7 @@ export async function POST(req: NextRequest) {
           id: { notIn: cardsToSubmit.map(c => c.id) },
         },
       });
-      if (priorSubmittedCount > 0) {
-        const o = await prisma.order.findUnique({ where: { id: orderId }, select: { salePrice: true } });
-        orderUpdate.salePrice = (o?.salePrice ?? 0) + totalSalePrice;
-      } else {
-        orderUpdate.salePrice = totalSalePrice;
-      }
+      orderUpdate.salePrice = await salePriceUpdate(orderId, priorSubmittedCount > 0, totalSalePrice); // atomic add: overlapping requests must not lose one
     }
     if (Object.keys(orderUpdate).length) {
       // Locked orders are an explicit signal that the user has finalized

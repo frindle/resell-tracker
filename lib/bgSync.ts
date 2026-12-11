@@ -16,12 +16,17 @@ import { bgReceiptExpectedPayout } from '@/lib/groupPayoutOwnership';
 import { parseUserEditedFields } from '@/lib/orderFieldSync';
 import { recordGroupPayment, recordGroupPaymentTotal, commonBuyerId, dayOf } from '@/lib/groupPayments';
 import { allTrackingsKnown } from '@/lib/bigskyTrackingFlag';
+import { createSharedFlight } from '@/lib/singleFlight';
 
 function normalize(n: string | null | undefined): string {
   return (n ?? '').replace(/\D/g, '');
 }
 
-export async function runBgReceiptSync(force = false): Promise<{ updated: number; reset: number; failed: number; synced: number; failedUserIds: number[]; expiredUserIds: number[] }> {
+// One run at a time (6 h timer, receipt-email trigger, manual route): a caller arriving mid-run shares that run's result.
+const sharedRun = createSharedFlight<'bg'>();
+export const runBgReceiptSync = (force = false) => sharedRun('bg', () => runBgReceiptSyncBody(force));
+
+async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; reset: number; failed: number; synced: number; failedUserIds: number[]; expiredUserIds: number[] }> {
   let totalUpdated = 0;
   // Users whose sync finished, and the ones whose threw (so a caller can tell one broken login from a broken run).
   let synced = 0;
