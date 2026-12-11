@@ -26,12 +26,13 @@ export default function OrderCommissions({ orderId }: { orderId: number }) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    const r = await fetch(`/api/books/commissions?orderId=${orderId}`, { cache: 'no-store' });
-    const d = await r.json().catch(() => ({}));
-    if (r.ok) setRows([...(d.owed ?? []), ...(d.paid ?? [])]);
-    else setErr(d.error ?? `could not load (${r.status})`);
-  }, [orderId]);
+  // State is set in .then callbacks, not synchronously in the effect (react-hooks/set-state-in-effect).
+  const load = useCallback(() => fetch(`/api/books/commissions?orderId=${orderId}`, { cache: 'no-store' })
+    .then(async r => {
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) setRows([...(d.owed ?? []), ...(d.paid ?? [])]);
+      else setErr(d.error ?? `could not load (${r.status})`);
+    }), [orderId]);
   useEffect(() => { load(); }, [load]);
 
   async function send(url: string, method: string, body?: unknown) {
