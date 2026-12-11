@@ -8,6 +8,7 @@ import { promptJobsEnv, submitPromptJob, getPromptJob, answeredBy } from '@/lib/
 import { TRIAGE_SYSTEM, cutChars, findIgnoreRule, guardRefund, parseTriageResult, recognizedIds, redactForTriage, safeIngestKind, senderDomain, submitStep, triageCandidates, triageGroup, triageMatched, triageRef, reviewReportCutoff } from '@/lib/inboxTriage';
 import { escalationEnv, reportTriageNeedsParser, TRIAGE_REVIEW_SIGNAL, TRIAGE_SIGNAL, type TriageMail } from '@/lib/escalation';
 import { groupOf } from '@/lib/emailMessage';
+import { handleKnownMail } from '@/lib/inboxKnownMailRun';
 
 // Judges each message once, redacted, with the home lab's local model (lib/promptJobs.ts): mail the app did not
 // recognize, mail it matched but reads nothing from (dataUnused, which includes refunds the import only holds), cancel
@@ -28,7 +29,7 @@ const GIVE_UP_MS = 48 * 60 * 60 * 1000;
 type Opts = { maxSubmit: number; maxPoll: number; budgetMs: number };
 
 type PromptReq = Parameters<typeof submitPromptJob>[1];
-export type Prepared = { base: { fromDomain: string; subject: string; receivedAt: Date | null }; domain: string; subject: string; req: PromptReq };
+export type Prepared = { base: { fromDomain: string; subject: string; receivedAt: Date | null }; domain: string; subject: string; /** The unredacted text: for local handling only, it never leaves. */ body: string; req: PromptReq };
 
 // The account's own names and saved address rules: removed from every message before it leaves. Throws when they cannot be read.
 export async function redactTerms(): Promise<string[]> {
@@ -51,7 +52,7 @@ export async function prepare(raw: Buffer, id: string, terms: readonly string[],
   const html = typeof parsed.html === 'string' ? parsed.html : '';
   const text = plainTextWithMarkup(parsed.text ?? '') || (html ? htmlToText(html) : '');
   return {
-    base: { fromDomain: domain, subject: cutChars(subject, 200), receivedAt }, domain, subject,
+    base: { fromDomain: domain, subject: cutChars(subject, 200), receivedAt }, domain, subject, body: text,
     req: { app: 'resell', ref: triageRef(id), system: TRIAGE_SYSTEM, text: redactForTriage({ fromDomain: domain, subject, text, matchedPlatform: matched?.platform, matchedKind: matched?.kind }, terms), json: true, max_tokens: 600,
       // Local model first; the queue calls the paid model only when the local answer failed, lacks a key, or says "review".
       fallback: 'paid', required: ['category', 'recommend', 'reason'], escalate_if: { key: 'recommend', in: ['review'] } },
@@ -148,7 +149,16 @@ export async function runInboxTriage(cf: CloudflareCreds, cache: ParsedCache, op
         await recordFailed(id, 'unreadable');
         continue;
       }
-      const { base, domain, subject, req } = prepared;
+      const { base, domain, subject, req, body } = prepared;
+
+      // Mail with a known shape (tracking deadlines, CardCenter reservations, plain notices) is settled here, not sent to the model.
+      if (auto) {
+        try {
+          if (await handleKnownMail(id, base, body)) continue;
+        } catch (e) {
+          console.error('[inbox-triage] %s known mail failed:', triageRef(id), String(e).slice(0, 160));
+        }
+      }
 
       try {
         const rule = findIgnoreRule(rules, domain, subject);

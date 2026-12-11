@@ -21,6 +21,7 @@ import { loadPendingLookups } from '@/lib/pendingLookupsDb';
 import { loadDeliveryVsReceived } from '@/lib/deliveryVsReceivedDb';
 import { deliveryDisplay, expectedOf } from '@/lib/deliveryVsReceived';
 import BgClaimNote from '@/components/BgClaimNote';
+import { orderTrackingDue } from '@/lib/bgTrackingDue';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,6 +39,9 @@ export default async function EditOrderPage({ params, searchParams }: { params: 
   const pendingLookup = (await loadPendingLookups(order.userId, [order])).get(order.id) ?? null;
   const delivery = deliveryDisplay((await loadDeliveryVsReceived(order.userId, [order]).catch(() => new Map())).get(order.id), expectedOf(order));
   const url = merchantUrl(order.platform, order.orderNumber, order.sourceUrl);
+  const trackingDue = isBuyingGroup && !order.cancelled
+    ? orderTrackingDue((await prisma.orderCommitmentLink.findMany({ where: { orderId: order.id }, select: { commitment: { select: { trackingDueAt: true, trackingLinkState: true, status: true } } } })), order.trackingSubmittedToBg)
+    : null;
 
   return (
     <div className="space-y-6">
@@ -46,6 +50,11 @@ export default async function EditOrderPage({ params, searchParams }: { params: 
       )}
       {order.belowCostAlert && !order.cancelled && (
         <BelowCostBanner orderId={order.id} text={order.belowCostAlert} />
+      )}
+      {trackingDue && (
+        <div className={`rounded-lg px-4 py-3 border ${trackingDue.urgent ? 'bg-red-950/40 border-red-800' : 'bg-gray-900 border-gray-700'}`}>
+          <p className={`text-sm ${trackingDue.urgent ? 'text-red-300' : 'text-gray-300'}`}>{trackingDue.detail}{trackingDue.passed && !trackingDue.linked ? ' (deadline passed)' : ''}</p>
+        </div>
       )}
       {order.cancelled && (
         <div className="bg-gray-900 border border-gray-700 rounded-lg px-4 py-3">
