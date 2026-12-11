@@ -1366,6 +1366,8 @@ model GroupClaim {
   status      String   // matched | suggested | unmatched
   via         String?  // claim-id | tracking | receipt | amount | manual
   candidates  String?  // JSON array of order ids, set when more than one order fits
+  unlinkedOrders String? // JSON array of order ids the user unlinked this payment from; never suggested again
+  setsOrderClaimId Boolean @default(false) // the matcher (not the user) wrote this claim id onto the order
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

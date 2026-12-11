@@ -51,7 +51,7 @@ test('a suggestion writes nothing to the order until confirmed; confirm is idemp
   const p = row('P-S1');
   assert.equal((await run.syncBgClaims(u, [p], new Set(), new Map())).suggested, 1);
   assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).bgClaimPaidAmount, null);
-  assert.deepEqual(await confirmClaim(u, 'P-S1', o.id + 999), { ok: false, status: 400, error: 'order is not a candidate for this claim payment' });
+  assert.deepEqual(await confirmClaim(u, 'P-S1', o.id + 999), { ok: false, status: 400, error: 'no such order' });
   assert.deepEqual(await confirmClaim(u, 'P-S1', o.id), { ok: true, already: false });
   assert.deepEqual(await confirmClaim(u, 'P-S1', o.id), { ok: true, already: true });
   const after = await prisma.order.findUniqueOrThrow({ where: { id: o.id } });
@@ -181,10 +181,92 @@ test('unlink recomputes the order total; two claims, unlink one leaves the other
   assert.deepEqual(await unlinkClaim(u, 'P-U1'), { ok: true });
   cur = await prisma.order.findUniqueOrThrow({ where: { id: o.id } });
   assert.deepEqual([cur.bgClaimPaidAmount, cur.bgClaimPaidAt, cur.bgClaimId], [null, null, null]);
-  // a later sync suggests the unlinked payment but never auto-links it again
+  // a later sync neither links nor re-suggests the unlinked pair
   const p = row('P-U1', { amount: '100.10', memo: '1Z999AA10000000001', claim_id: 'CL-0000000011' });
   await run.syncBgClaims(u, [p], new Set(), new Map());
   const again = await prisma.groupClaim.findFirstOrThrow({ where: { userId: u, paymentId: 'P-U1' } });
-  assert.deepEqual([again.status, again.orderId], ['suggested', o.id]);
+  assert.deepEqual([again.status, again.orderId], ['unmatched', null]);
   assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).bgClaimPaidAmount, null);
+});
+
+const get = (id: number) => prisma.order.findUniqueOrThrow({ where: { id } });
+
+test('two claims on one order: unlink one, re-confirm it, the total is the sum again', async () => {
+  const { u, mk } = await setup();
+  const o = await mk('R1', { trackingNumbers: '1Z999AA10000000001, 1Z999AA10000000002' });
+  await linked(u, o, 'P-R1', 100.1, '2027-02-10', '1Z999AA10000000001');
+  await linked(u, o, 'P-R2', 50.2, '2027-02-20', '1Z999AA10000000002');
+  assert.deepEqual(await unlinkClaim(u, 'P-R2'), { ok: true });
+  assert.equal((await get(o.id)).bgClaimPaidAmount, 100.1);
+  assert.deepEqual(await confirmClaim(u, 'P-R2', o.id), { ok: true, already: false });
+  assert.equal((await get(o.id)).bgClaimPaidAmount, 150.3);
+  assert.equal((await get(o.id)).bgClaimPaidAt, '2027-02-20');
+  // a payment linked to one order cannot be confirmed onto another
+  const other = await mk('R2');
+  assert.equal((await confirmClaim(u, 'P-R2', other.id)).ok, false);
+  assert.equal((await get(other.id)).bgClaimPaidAmount, null);
+});
+
+test('an unlinked (payment, order) pair is not re-suggested; confirm moves the payment to the right order of the same user', async () => {
+  const { u, mk } = await setup();
+  const wrong = await mk('M1', { trackingNumbers: '1Z999AA10000000001' });
+  const right = await mk('M2', { bgExpectedPayout: 5 });
+  await linked(u, wrong, 'P-M1', 398, '2027-02-10', '1Z999AA10000000001');
+  assert.deepEqual(await unlinkClaim(u, 'P-M1'), { ok: true });
+  const p = row('P-M1', { memo: '1Z999AA10000000001' });
+  await run.syncBgClaims(u, [p], new Set(), new Map());
+  const c = await prisma.groupClaim.findFirstOrThrow({ where: { userId: u, paymentId: 'P-M1' } });
+  assert.deepEqual([c.status, c.orderId, c.candidates], ['unmatched', null, null]);
+  assert.deepEqual(await confirmClaim(u, 'P-M1', right.id), { ok: true, already: false });
+  assert.equal((await get(right.id)).bgClaimPaidAmount, 398);
+  assert.equal((await get(wrong.id)).bgClaimPaidAmount, null);
+  // another user's order is refused
+  const f = await setup();
+  const foreign = await f.mk('M3');
+  await run.syncBgClaims(u, [row('P-M9')], new Set(), new Map());
+  assert.equal((await confirmClaim(u, 'P-M9', foreign.id)).ok, false);
+});
+
+test('a confirm and unlink between the snapshot and the write is not overwritten by the sync', async () => {
+  const { u, mk } = await setup();
+  const o = await mk('W1', { trackingNumbers: '1Z999AA10000000009' });
+  const p = row('P-W1', { memo: '1Z999AA10000000009' });
+  await run.syncBgClaims(u, [row('P-W1', { memo: 'nothing' })], new Set(), new Map()); // row exists, snapshot will see it
+  await prisma.groupClaim.update({ where: { userId_paymentId: { userId: u, paymentId: 'P-W1' } }, data: { status: 'suggested', orderId: o.id } });
+  await run.syncBgClaims(u, [p], new Set(), new Map(), async () => {
+    assert.deepEqual(await confirmClaim(u, 'P-W1', o.id), { ok: true, already: false });
+    assert.deepEqual(await unlinkClaim(u, 'P-W1'), { ok: true });
+    return {};
+  });
+  const c = await prisma.groupClaim.findFirstOrThrow({ where: { userId: u, paymentId: 'P-W1' } });
+  assert.deepEqual([c.status, c.orderId, c.via], ['unmatched', null, 'unlinked']);
+  assert.equal((await get(o.id)).bgClaimPaidAmount, null);
+});
+
+test('an amount written with a thousands comma is read in full', async () => {
+  const { u, mk } = await setup();
+  const o = await mk('T9', { trackingNumbers: '1Z999AA10000000008' });
+  await run.syncBgClaims(u, [row('P-T9', { amount: '1,234.56', memo: '1Z999AA10000000008' })], new Set(), new Map());
+  assert.equal((await get(o.id)).bgClaimPaidAmount, 1234.56);
+});
+
+test('a memo "not a claim" with a tracking number is not linked', async () => {
+  const { u, mk } = await setup();
+  const o = await mk('N9', { trackingNumbers: '1Z999AA10000000007' });
+  await run.syncBgClaims(u, [row('P-N9', { type: 'ACH', memo: 'not a claim 1Z999AA10000000007', reason: 'no claim' })], new Set(), new Map());
+  assert.equal(await prisma.groupClaim.count({ where: { userId: u } }), 0);
+  assert.equal((await get(o.id)).bgClaimPaidAmount, null);
+});
+
+test('unlink clears a claim id only when the matcher wrote it, not one the user typed', async () => {
+  const { u, mk } = await setup();
+  const typed = await mk('K1', { trackingNumbers: '1Z999AA10000000006', bgClaimId: 'CL-0000000077' });
+  await linked(u, typed, 'P-K1', 398, '2027-02-10', '1Z999AA10000000006', 'CL-0000000077');
+  assert.deepEqual(await unlinkClaim(u, 'P-K1'), { ok: true });
+  assert.equal((await get(typed.id)).bgClaimId, 'CL-0000000077');
+  const auto = await mk('K2', { trackingNumbers: '1Z999AA10000000005' });
+  await linked(u, auto, 'P-K2', 398, '2027-02-10', '1Z999AA10000000005', 'CL-0000000078');
+  assert.equal((await get(auto.id)).bgClaimId, 'CL-0000000078');
+  assert.deepEqual(await unlinkClaim(u, 'P-K2'), { ok: true });
+  assert.equal((await get(auto.id)).bgClaimId, null);
 });

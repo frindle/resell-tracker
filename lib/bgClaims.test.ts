@@ -210,3 +210,30 @@ test('only a positive marker makes a payment a claim', () => {
   const r = matchClaim(pay('P-C', { type: 'ACH', raw: { is_claim: 0, memo: 'TBA000111222' } }), [order(1, { trackingNumbers: 'TBA000111222' })]);
   assert.equal(r.status, 'unmatched');
 });
+
+test('claim wording: negations, "unclaimed" and non-true is_claim values are not claims', () => {
+  const ach = (raw: Record<string, unknown>) => isClaimCandidate(pay('P-W', { type: 'ACH', raw }));
+  for (const v of ['N/A', 'off', 'f', 'no', 'n', '', '0', 'false', 'null']) assert.equal(ach({ is_claim: v }), false, `is_claim ${v}`);
+  for (const v of ['true', 'TRUE', 'Yes', 1, '1', true]) assert.equal(ach({ is_claim: v }), true, `is_claim ${v}`);
+  for (const v of ['no claim', 'No claim filed', 'not a claim', 'non-claim', 'un-claim', 'Unclaimed funds', 'never a claim']) {
+    assert.equal(ach({ reason: v }), false, v);
+    assert.equal(ach({ category: v }), false, v);
+  }
+  for (const v of ['claim', 'Lost package claim', 'Claim payment', 'Lost, claim paid', 'Refund. Claim']) assert.equal(ach({ reason: v }), true, v);
+  assert.equal(isClaimCandidate(pay('P-W', { type: 'Unclaimed funds' })), false);
+  assert.equal(isClaimCandidate(pay('P-W', { type: 'no claim' })), false);
+  assert.equal(isClaimCandidate(pay('P-W', { type: 'CLAIM' })), true);
+});
+
+test('a memo "not a claim" with a tracking number is not matched', () => {
+  const o = [order(1, { trackingNumbers: 'TBA000111222' })];
+  assert.equal(matchClaim(pay('P-V', { type: 'ACH', raw: { memo: 'not a claim TBA000111222' } }), o).status, 'unmatched');
+  assert.equal(matchClaim(pay('P-V', { type: 'ACH', raw: { memo: 'claim TBA000111222' } }), o).status, 'unmatched'); // free text never marks a claim
+  assert.equal(matchClaim(pay('P-V', { type: 'ACH', raw: { reason: 'no claim', memo: 'TBA000111222' } }), o).status, 'unmatched');
+});
+
+test('isIdShaped rejects phone numbers, ZIP+4, years, times and dates', () => {
+  for (const v of ['555-123-4567', '(555) 123-4567', '+1 555 123 4567', '+1-555-123-4567', '12345-6789', '2027', '1999', '10:45', '10:45:30', '10:45 PM', '10:45:30Z', '2027-02-10', '02/10/2027', 'Feb 10, 2027', '10 Feb 2027', '2027-02-10T10:00:00Z'])
+    assert.equal(isIdShaped(v), false, v);
+  for (const v of ['CL-0000000001', '0000000001', '1Z999AA10123456784', 'CLM48213', '48213', '123456789012']) assert.equal(isIdShaped(v), true, v);
+});

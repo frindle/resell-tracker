@@ -72,22 +72,45 @@ const lastKey = (key: string) => (key.split('.').pop() ?? '').toLowerCase().repl
 const MONEY_RE = /^\$?\s*\d+(,\d{3})*\.\d{1,2}$/;
 const DATE_RE = /^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})([ T].*)?$/;
 
+const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?';
+/** Shapes that carry digits but are not ids: ZIP+4, a year, a time, a phone number written with separators, a written-out date. */
+const NOT_ID_RE = [
+  /^\d{5}-\d{4}$/,
+  /^(19|20)\d{2}$/,
+  /^\d{1,2}:\d{2}(:\d{2})?(\.\d+)?\s*([ap]\.?m\.?)?(\s*(z|utc|[+-]\d{2}:?\d{2}))?$/i,
+  /^\+?1?[\s.-]?\(\d{3}\)[\s.-]?\d{3}[\s.-]?\d{4}$/,
+  /^\+?1?[\s.-]?\d{3}[\s.-]\d{3}[\s.-]\d{4}$/,
+  /^\+\d{1,3}[\s.-]?\d{3}[\s.-]?\d{3}[\s.-]?\d{4}$/,
+  new RegExp(`^${MONTH}\\s+\\d{1,2}(st|nd|rd|th)?,?\\s+\\d{4}$`, 'i'),
+  new RegExp(`^\\d{1,2}(st|nd|rd|th)?\\s+${MONTH},?\\s+\\d{4}$`, 'i'),
+];
+
 /** An id-shaped value: a string or number with a digit, 4-40 characters once normalised, and neither a money amount nor a date. */
 export function isIdShaped(v: unknown): boolean {
   if (typeof v !== 'string' && typeof v !== 'number') return false;
   const s = String(v).trim();
   const n = norm(s);
   if (n.length < 4 || n.length > 40 || !/\d/.test(n)) return false;
-  return !MONEY_RE.test(s) && !DATE_RE.test(s);
+  return !MONEY_RE.test(s) && !DATE_RE.test(s) && !NOT_ID_RE.some(re => re.test(s));
+}
+
+/** Text that names a claim: the word "claim" (not "unclaimed"), not negated by no / not / non- / un- earlier in the same short phrase. */
+export function namesClaim(text: string): boolean {
+  const re = /\bclaims?\b/gi;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const phrase = text.slice(Math.max(0, m.index - 30), m.index).split(/[.;,:()\n]/).pop() ?? '';
+    if (!/(\b(no|not|never|without)\b|\b(non|un)-?)(\W+\w+){0,2}\W*$/i.test(phrase)) return true;
+  }
+  return false;
 }
 
 /** BG itself marked the payment as a claim: a truthy is_claim, a type/category/kind/reason naming a claim, or a claim id. */
 export function isClaimNamed(p: ClaimPayment): boolean {
-  if (/claim/i.test(p.type ?? '')) return true;
+  if (namesClaim(p.type ?? '')) return true;
   for (const l of leaves(p.raw)) {
     const k = lastKey(l.key);
-    if (k === 'isclaim' && !['', '0', 'false', 'null', 'no', 'n'].includes(l.value.trim().toLowerCase())) return true;
-    if (/(type|category|kind|reason)$/.test(k) && /claim/i.test(l.value)) return true;
+    if (k === 'isclaim' && ['true', '1', 'yes'].includes(l.value.trim().toLowerCase())) return true;
+    if (/(type|category|kind|reason)$/.test(k) && namesClaim(l.value)) return true;
   }
   return claimIdOf(p) != null;
 }

@@ -6,6 +6,7 @@
 import type { Prisma } from '../app/generated/prisma/client';
 import { prisma } from '@/lib/db';
 import { dayOf } from './groupPaymentDay.ts';
+import { toCents } from './bgPaymentLedger.ts';
 import { matchAll, claimIdOf, isIdShaped, isClaimCandidate, norm, fetchClaimRows, pickClaimRow, parseClaim, UNFILTERED, type ClaimOrder, type ClaimPayment } from './bgClaims.ts';
 
 export type BgPaymentRow = Record<string, unknown>;
@@ -34,7 +35,7 @@ export async function syncBgClaims(
     if (String(p.status ?? '').toUpperCase() !== 'PAID') continue;
     const paymentId = String(p.payment_id ?? p.key ?? '');
     const day = dayOf(String(p.paid_dt ?? '')) ?? dayOf(String(p.processed_dt ?? ''));
-    const amountCents = Math.round(parseFloat(String(p.amount ?? '0')) * 100);
+    const amountCents = toCents(p.amount ?? '0') ?? 0;
     if (!paymentId || !day || !(amountCents > 0)) continue;
     cands.push({ paymentId, type: p.type == null ? null : String(p.type), amountCents, paidDate: day, raw: p, unassigned: unassignedIds.has(paymentId) });
   }
@@ -79,8 +80,13 @@ export async function syncBgClaims(
       if (!isClaimCandidate(p)) continue;
     }
     // A row the user unlinked is never auto-linked again: a matcher 'matched' comes back as a suggestion the user may confirm.
-    const wasUnlinked = existing.get(p.paymentId)?.via === UNLINKED;
-    const rr = wasUnlinked && r.status === 'matched' ? { ...r, status: 'suggested' as const } : r;
+    const snap = existing.get(p.paymentId);
+    const wasUnlinked = snap?.via === UNLINKED;
+    const gone = new Set(parseIds(snap?.unlinkedOrders));
+    let rr = wasUnlinked && r.status === 'matched' ? { ...r, status: 'suggested' as const } : r;
+    // An (payment, order) pair the user unlinked is never offered again; the user may still confirm any order.
+    if (rr.orderId != null && gone.has(rr.orderId)) rr = { ...rr, status: 'unmatched' as const, orderId: null, via: null };
+    rr = { ...rr, candidates: rr.candidates.filter(id => !gone.has(id)) };
     const data = {
       claimId: rr.claimId ?? p.claim?.claimId ?? claimIdOf(p), payType: p.type, amountCents: p.amountCents, paidDate: p.paidDate,
       orderId: rr.orderId, status: rr.status === 'matched' ? 'unmatched' : rr.status, via: wasUnlinked ? UNLINKED : rr.via, candidates: rr.candidates.length ? JSON.stringify(rr.candidates) : null,
@@ -91,10 +97,15 @@ export async function syncBgClaims(
       const outcome = await prisma.$transaction(async tx => {
         const cur = await tx.groupClaim.findUnique({ where: { userId_paymentId: { userId, paymentId: p.paymentId } } });
         if (cur?.status === 'matched') return null;
+        // The row changed since the snapshot (a confirm, an unlink, another sync): leave it to its newer state.
+        if ((cur?.status ?? null) !== (snap?.status ?? null) || (cur?.via ?? null) !== (snap?.via ?? null) || (cur?.unlinkedOrders ?? null) !== (snap?.unlinkedOrders ?? null)) return null;
         await tx.groupClaim.upsert({ where: { userId_paymentId: { userId, paymentId: p.paymentId } }, update: data, create: { userId, paymentId: p.paymentId, ...data } });
         if (rr.status !== 'matched' || rr.orderId == null) return data.status as 'suggested' | 'unmatched';
         if (!(await linkClaimTx(tx, userId, p.paymentId, rr.orderId, rr.via))) return 'unmatched' as const;
-        if (data.claimId && isIdShaped(data.claimId)) await tx.order.updateMany({ where: { id: rr.orderId, userId, bgClaimId: null }, data: { bgClaimId: data.claimId } });
+        if (data.claimId && isIdShaped(data.claimId)) {
+          const set = await tx.order.updateMany({ where: { id: rr.orderId, userId, bgClaimId: null }, data: { bgClaimId: data.claimId } });
+          if (set.count) await tx.groupClaim.updateMany({ where: { userId, paymentId: p.paymentId }, data: { setsOrderClaimId: true } });
+        }
         return 'matched' as const;
       });
       if (outcome) count[outcome]++;
@@ -105,9 +116,11 @@ export async function syncBgClaims(
   return count;
 }
 
+export const parseIds = (j: string | null | undefined): number[] => { try { const a = JSON.parse(j ?? '[]'); return Array.isArray(a) ? a.filter((x): x is number => Number.isInteger(x)) : []; } catch { return []; } };
+
 /** `via` of a row the user unlinked: the sync keeps it a suggestion. */
 export const UNLINKED = 'unlinked';
-const EXACT_VIA = new Set(['claim-id', 'tracking', 'order-ref', 'receipt']);
+const EXACT_VIA = new Set(['claim-id', 'tracking', 'order-ref', 'receipt', 'manual']);
 
 /** Link one claim payment to one order: the claim fields only. Returns false when it cannot link. */
 export async function linkClaim(userId: number, paymentId: string, orderId: number, via: string | null): Promise<boolean> {
@@ -115,8 +128,8 @@ export async function linkClaim(userId: number, paymentId: string, orderId: numb
 }
 
 /**
- * The same, inside the caller's transaction. An exact match (claim id, tracking, order ref, receipt) may add to an order that already
- * holds claim payments (one order, several lost packages); an amount-only or manual link refuses an order that already holds one.
+ * The same, inside the caller's transaction. An exact match (claim id, tracking, order ref, receipt) or a user's confirm ('manual') may add to an order that already
+ * holds claim payments (one order, several lost packages); an amount-only link refuses an order that already holds one.
  * The order's bgClaimPaidAmount is recomputed from its matched claim rows (in cents), never incremented, so a re-run changes nothing.
  */
 export async function linkClaimTx(tx: Prisma.TransactionClient, userId: number, paymentId: string, orderId: number, via: string | null): Promise<boolean> {
