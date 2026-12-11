@@ -11,9 +11,9 @@ export const DATE_WINDOWS: { value: DateWindow; label: string }[] = [
 
 /** Local midnight `months` calendar months before `now`, with the day clamped (Aug 31 minus 6 months is Feb 28, not Mar 3). */
 function monthsBack(now: Date, months: number): Date {
-  const first = new Date(now.getFullYear(), now.getMonth() - months, 1 + 0);
+  const first = new Date(now.getFullYear(), now.getMonth() - months, 1);
   const lastDay = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-  return new Date(first.getFullYear(), first.getMonth(), Math.min(now.getDate() + 0, lastDay));
+  return new Date(first.getFullYear(), first.getMonth(), Math.min(now.getDate(), lastDay));
 }
 
 export function windowStartDate(w: DateWindow, now: Date = new Date()): Date | null {
