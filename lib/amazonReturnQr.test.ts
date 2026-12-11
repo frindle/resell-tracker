@@ -5,6 +5,7 @@ import { fetchQrImage, QR_MAX_BYTES, QR_TIMEOUT_MS } from './amazonQrFetch.ts';
 import type { Resolver } from './safeFetch.ts';
 import {
   queueAmazonReturnLabelFetches, stuckFetchCutoff, stuckFetchWhere, FETCH_RETURN_LABEL, type QueueDeps, type LabelOrder,
+  blocksRequeue, FETCH_RETURN_LABEL_MAX_QUEUED,
 } from './amazonReturnLabelQueue.ts';
 import { amazonQrSourceKey, amazonLabelSourceKey } from './amazonReturnLabel.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
@@ -321,4 +322,26 @@ test('only an email from an Amazon sending domain yields a QR', () => {
   assert.equal(parse(html, 'Amazon <returns@example.net>')?.qrImageUrl, null);
   assert.equal(parse(html, '')?.qrImageUrl, null);
   assert.equal(isAmazonSender(undefined), false);
+});
+
+test('requeue: a fetch that failed on the page blocks the email import (allowing it looped every poll)', () => {
+  const pageFail = { status: 'failed', result: JSON.stringify({ error: 'label-image-not-found at qr' }) };
+  assert.equal(blocksRequeue([pageFail]), true);
+  assert.equal(blocksRequeue([{ status: 'failed', result: null }]), true, 'a failure with no result also blocks');
+  assert.equal(blocksRequeue([{ status: 'failed', result: 'not json' }]), true);
+});
+
+test('requeue: only a reaped timeout may be queued again, up to the cap', () => {
+  const reaped = { status: 'failed', result: JSON.stringify({ error: 'timed out' }) };
+  assert.equal(blocksRequeue([]), false, 'nothing queued yet');
+  assert.equal(blocksRequeue([reaped]), false, 'the browser died mid-run: queue again');
+  assert.equal(blocksRequeue(Array.from({ length: FETCH_RETURN_LABEL_MAX_QUEUED - 1 }, () => reaped)), false);
+  assert.equal(blocksRequeue(Array.from({ length: FETCH_RETURN_LABEL_MAX_QUEUED }, () => reaped)), true, 'cap reached');
+  assert.equal(FETCH_RETURN_LABEL_MAX_QUEUED, 3);
+});
+
+test('requeue: a waiting, running, done or cancelled command blocks', () => {
+  for (const status of ['pending', 'running', 'done', 'cancelled']) assert.equal(blocksRequeue([{ status, result: null }]), true, status);
+  const reaped = { status: 'failed', result: JSON.stringify({ error: 'timed out' }) };
+  assert.equal(blocksRequeue([reaped, { status: 'done', result: null }]), true, 'any blocking row wins');
 });
