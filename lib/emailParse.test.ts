@@ -531,12 +531,14 @@ test('cancelDetails: released amount and whole-order wording', async () => {
   const { parseOrderEmail } = await import('./emailParse.ts');
   const wm = parseOrderEmail({ subject: 'Canceled: Laptop +1 item from delivery', from: 'help@walmart.com', text: 'Order number: 2000000-00000001\nSome items were canceled\n2 items canceled\nLaptop\nQty: 2\nTemporary hold released\nVISA ending in 0000\n$898.00\n' });
   assert.equal(wm.kind, 'cancelled');
+  // "Some items were canceled": not a whole-order cancel by its words, and not a hard partial either, so cancelAction can
+  // still cancel the whole order when the amount covers it (r8: was partial: true, which blocked that, as main does not).
   assert.deepEqual(wm.cancel, { amount: 898, whole: false });
   const amz = parseOrderEmail({ subject: '2 items cancelled successfully: Consoles', from: 'auto-confirm@amazon.com', text: 'Your items were cancelled\nYour order was cancelled. You have not been charged for this order.\nOrder #\n111-2223334-4445556\n' });
   assert.deepEqual(amz.cancel, { amount: 0, whole: true });
   assert.deepEqual(amz.trackingNumbers, []);
   const part = parseOrderEmail({ subject: 'Item canceled', from: 'auto-confirm@amazon.com', text: 'Your order has been cancelled for some items. The remaining items will still ship.\nRefund total: $25.00' });
-  assert.deepEqual(part.cancel, { amount: 25, whole: false });
+  assert.deepEqual(part.cancel, { amount: 25, whole: false, partial: true });
 });
 
 // FedEx numbers are bare digits, so they need proof: a FedEx link, or a
@@ -802,4 +804,95 @@ test('Amazon undeliverable: the Undeliverable email and the carrier-return refun
   assert.equal(normal.cancel, undefined);
   const other = parseOrderEmail({ subject: 'Undeliverable: "Example Widget"', from: 'postmaster@mail.example.test', text: 'Delivery has failed' });
   assert.notEqual(other.kind, 'cancelled');
+});
+
+// --- a store asking the owner a question is never a cancel ---
+
+// Shaped like an Amazon "keep or cancel" notice: one dollar figure (the order's cost) and "we will cancel" wording.
+const KEEP_OR_CANCEL_BODY = [
+  'Your Amazon.com order is delayed',
+  'Order #', AMZ_ORDER, '',
+  'Acme Desk Lamp',
+  'Order total: $40.00', '',
+  'Do you still want this item? Please reply by December 6, 2026.',
+  "If we don't hear from you, we will cancel your order.",
+].join('\n');
+
+test('action-needed: a question from the store is its own kind, before the cancel rule', () => {
+  for (const s of [
+    'Action needed: keep or cancel your Amazon order',
+    'Action required: your order is delayed',
+    'Do you still want your order?',
+    'Please confirm you still want your order',
+    'Reply by December 6 to keep your order',
+    'Respond by Dec 6 about your order',
+    'Let us know if you still want your order',
+    'Fwd: Action needed: keep or cancel your order',
+  ]) assert.equal(emailKind(s), 'action-needed', s);
+  // Quoted item titles and status prefixes name the item, not the event.
+  assert.equal(emailKind('Shipped: "Action Required Gaming Mouse"'), 'shipped');
+  assert.equal(emailKind('Ordered: "Do You Still Want It Board Game"'), 'ordered');
+  // Buying-group mail has its own path.
+  assert.equal(emailKind('Action required: keep or cancel', false), 'cancelled');
+  assert.equal(emailKind('Action required: tracking needed', false), 'other');
+});
+
+test('action-needed: the keep-or-cancel fixture changes no order data and carries the deadline', () => {
+  const p = parseOrderEmail({ subject: 'Action needed: keep or cancel your Amazon order', from: 'auto-confirm@amazon.com', text: KEEP_OR_CANCEL_BODY });
+  assert.equal(p.kind, 'action-needed');
+  assert.equal(p.cancel, undefined);
+  assert.deepEqual(p.trackingNumbers, []);
+  assert.deepEqual(p.action, { deadline: 'by Dec 6' });
+});
+
+test('action-needed: a cancel-looking subject whose body only asks a question is the store asking', () => {
+  const p = parseOrderEmail({ subject: 'Your Amazon order: cancel it?', from: 'auto-confirm@amazon.com', text: KEEP_OR_CANCEL_BODY });
+  assert.equal(p.kind, 'action-needed');
+  assert.equal(p.cancel, undefined);
+  // The same subject with a stated cancellation is a cancel email, but a question next to a cancel word is never applied
+  // (round 6): later mail or inbox triage settles it.
+  const c = parseOrderEmail({ subject: 'Your Amazon order: cancel it?', from: 'auto-confirm@amazon.com', text: `Your order has been cancelled. Do you still want to reorder?\nOrder #\n${AMZ_ORDER}\n` });
+  assert.equal(c.kind, 'cancelled');
+  assert.equal(c.cancel?.confirmed, false);
+});
+
+test('action-needed: buying-group mail never takes the kind', () => {
+  const g = parseOrderEmail({ subject: 'Action required: keep or cancel your commitment', from: 'help@buyinggroup.com', text: 'Please reply by December 6. We will cancel it otherwise.' });
+  assert.equal(g.kind, 'cancelled');
+  const b = parseOrderEmail({ subject: 'Action required: tracking needed', from: 'noreply@bfmr.com', text: 'Please upload tracking by Dec 6.' });
+  assert.notEqual(b.kind, 'action-needed');
+});
+
+test('actionDetails: "by <date>" and "within N days", or none', async () => {
+  const { actionDetails } = await import('./emailParse.ts');
+  assert.deepEqual(actionDetails('', 'Please respond by Friday, December 6, 2026 at 11:59 PM'), { deadline: 'by Dec 6' });
+  assert.deepEqual(actionDetails('', 'Reply by 12/6/2026'), { deadline: 'by 12/6' });
+  assert.deepEqual(actionDetails('', 'We need an answer within 2 days.'), { deadline: 'within 2 days' });
+  assert.deepEqual(actionDetails('Action needed', 'Keep or cancel your order.'), { deadline: '' });
+});
+
+test('cancelStated: wording that reports a cancellation counts; talk of cancelling does not', async () => {
+  const { cancelStated } = await import('./emailParse.ts');
+  for (const [s, b] of [
+    ['Your order has been cancelled', ''], ['Item canceled successfully', ''], ['Canceled: delivery of Acme Laptop... +1 item', ''],
+    ['2 items cancelled successfully: Consoles', ''], ['Update', 'We’ve cancelled your order.'], ['Update', 'We have cancelled the item.'],
+    ['Update', 'Cancellation confirmed for order 123.'], ['Update', 'Some items were canceled'], ['Update', 'Your order was cancelled.'],
+    ['Item(s) canceled', ''], ['Order canceled', ''], ['Fwd: Order cancelled', 'Details inside.'],
+  ] as const) assert.equal(cancelStated(s, b), true, `${s} / ${b}`);
+  for (const [s, b] of [
+    ['Cancel your order', 'Use this link to cancel your order.'], ['Update', 'We will cancel your order if we do not hear from you.'],
+    ['Update', 'You can cancel the item until it ships.'], ['Update', 'Your request to cancel was received.'],
+    ['Your cancellation request for order 123', 'We are looking into it.'], ['Update', 'Noise Cancelling Headphones'],
+    ['Sale: free cancellation on every order', 'Shop deals; order canceled never again.'], ['Summer sale', 'Order cancel anytime, items(s) ship fast.'],
+    ['Cancel or keep?', 'Your order canceled? No: item(s) to cancel are listed below.'],
+  ] as const) assert.equal(cancelStated(s, b), false, `${s} / ${b}`);
+});
+
+test('an unconfirmed cancel is marked on the parse; stated ones and undeliverable ones are not', () => {
+  const u = parseOrderEmail({ subject: 'Need to cancel your Amazon order?', from: 'auto-confirm@amazon.com', text: `To cancel your order, use the link below.\nOrder #\n${AMZ_ORDER}\n$40.00\n` });
+  assert.equal(u.kind, 'cancelled');
+  assert.equal(u.cancel?.confirmed, false);
+  const s = parseOrderEmail({ subject: 'Your Amazon order has been cancelled', from: 'auto-confirm@amazon.com', text: `Order #\n${AMZ_ORDER}\n` });
+  assert.equal(s.kind, 'cancelled');
+  assert.equal(s.cancel?.confirmed, undefined);
 });
