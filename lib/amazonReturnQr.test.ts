@@ -358,6 +358,7 @@ test('QR bucket region is pinned: GovCloud and unknown regions are rejected; bar
   assert.equal(at('https://trans-qrcode-images-na.s3.amazonaws.com/q.png'), 'https://trans-qrcode-images-na.s3.amazonaws.com/q.png');
   assert.equal(at('https://trans-qrcode-images-na.s3.us-east-1.amazonaws.com/q.png'), 'https://trans-qrcode-images-na.s3.us-east-1.amazonaws.com/q.png');
   assert.equal(at('https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/q.png'), 'https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/q.png');
+});
 
 test('requeue: a fetch that failed on the page blocks the email import (allowing it looped every poll)', () => {
   const pageFail = { status: 'failed', result: JSON.stringify({ error: 'label-image-not-found at qr' }) };
