@@ -283,6 +283,13 @@ test('bonus: 39805 for one 39800 order, and 79610 for two 39800 orders, from a B
   assert.deepEqual([three!.options[0].bonusCents, three!.options[0].parts.length], [4, 3]);
 });
 
+test('bonus: 5 cents a tracking number: 2 + 1 trackings take 15 cents, 1 + 1 do not', () => {
+  const two = (a: number, b: number) => [{ ...po(101, 1, '2027-03-01', 39800), trackings: a }, { ...po(102, 1, '2027-03-01', 39800), trackings: b }];
+  const ok = bgRun(dep(79615, '2027-03-03'), two(2, 1));
+  assert.deepEqual([ok!.options[0].how, ok!.options[0].bonusCents], ['bonus', 15]);
+  assert.notEqual(bgRun(dep(79615, '2027-03-03'), two(1, 1))?.options[0]?.how, 'bonus');
+});
+
 test('bonus: at most 5 cents an order, at least 1, never a non-BuyingGroup payee, exact searches first, near misses after', () => {
   const o = [po(101, 1, '2027-03-01', 39800)];
   assert.notEqual(bgRun(dep(39806, '2027-03-03'), o)?.options[0]?.how, 'bonus'); // 6 cents on one order
