@@ -1402,12 +1402,12 @@ function OrdersPageInner() {
                       {o.cancelled
                         ? <span className="text-gray-600 text-xs">Cancelled</span>
                         : o.salePrice != null
-                          ? <div className="flex flex-col items-center gap-0.5">
+                          ? <div className="flex flex-col items-center gap-1">
                               <span>{fmt(o.salePrice)}</span>
                               {payoutMismatch(o) && (() => {
                                 const ref = (o.bgExpectedPayout != null && o.bgExpectedPayout > 0) ? o.bgExpectedPayout : o.bgPaidAmount!;
                                 return (
-                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-orange-900/50 text-orange-300" title={`Paid/expected ${fmt(ref)}`}>
+                                  <span className="inline-flex items-center whitespace-nowrap max-w-full px-1.5 py-0.5 rounded text-xs font-medium bg-orange-900/50 text-orange-300" title={`Paid/expected ${fmt(ref)}`}>
                                     ≠ {fmt(ref)}
                                   </span>
                                 );
