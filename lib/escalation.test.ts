@@ -269,3 +269,18 @@ test('an undecided review report uses its own signal, a different fingerprint, a
   assert.notEqual(r.fingerprint, fingerprint([TRIAGE_SIGNAL, 'amazon', SHAPE]));
   for (const leak of ['Sam', 'CM-', 'Widget', 'Portland', 'abcDEF123', 'm7']) assert.ok(!bodies[0].includes(leak), `report leaked ${leak}`);
 });
+
+test('an unconfirmed-cancel report has its own signal and fixture name, and carries shapes only', async () => {
+  const { UNCONFIRMED_CANCEL_SIGNAL } = await import('./escalation.ts');
+  const t = new UnparsedTally(50, UNCONFIRMED_CANCEL_SIGNAL);
+  t.add({ id: 'm1', group: 'amazon', subject: 'Need to cancel your Acme Desk Lamp order 111-2223334-4445556?', body: 'Use this link to cancel your order. Total $40.00 for Acme Desk Lamp', day: '2026-12-04' });
+  t.add({ id: 'm2', group: 'amazon', subject: 'Need to cancel your Acme Desk Lamp order 111-2223334-4445556?', body: 'Use this link to cancel your order.', day: '2026-12-04' });
+  const [r] = t.due('owner/repo', 'order-email');
+  assert.equal(r.signal, 'unconfirmed-cancel');
+  assert.equal(r.component, 'order-email');
+  assert.equal(r.error_class, 'parse');
+  assert.equal(r.count, 2);
+  assert.match(r.fixture!.name, /^unconfirmed-cancel-amazon-[0-9a-f]{8}\.txt$/);
+  const text = JSON.stringify(r);
+  for (const leak of ['Acme', 'Lamp', '111-', '4445556', '40.00']) assert.ok(!text.includes(leak), `report leaked ${leak}`);
+});

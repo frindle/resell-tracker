@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { ParsedEmailOrder } from '@/lib/emailSync';
 import { emailOrderedAt } from '@/lib/orderedAt';
-import { mergeEmailImportRows, appendExtraOrderRows, type EmailKind, type EmailRowInput } from '@/lib/emailParse';
+import { mergeEmailImportRows, cancelNotConfirmed, appendExtraOrderRows, type EmailKind, type EmailRowInput } from '@/lib/emailParse';
 import type { ResolvedMerchant } from '@/lib/merchants';
 import { COSTCO_REWARD_DEFAULT_RATE, COSTCO_REWARD_RATE_KEY, costcoReward, parseRewardRate } from '@/lib/costcoReward';
 
@@ -40,6 +40,7 @@ const KIND_BADGE: Record<EmailKind, string> = {
   refund: 'bg-orange-900/40 text-orange-300',
   payment: 'bg-indigo-900/40 text-indigo-300',
   delayed: 'bg-amber-900/40 text-amber-300',
+  'action-needed': 'bg-yellow-900/40 text-yellow-300',
   other: 'bg-gray-800 text-gray-400',
 };
 
@@ -299,6 +300,7 @@ export default function EmailImport({
         shippingAddress: r.shippingAddress || '',
         trackingNumbers: r.trackingNumbers,
         ...(r.merchandiseSubtotal != null ? { merchandiseSubtotal: r.merchandiseSubtotal } : {}),
+        ...(cancelNotConfirmed(r) ? { cancelUnconfirmed: true } : {}),
       }));
       // The other orders in a multi-order shipping or delivery email get their
       // own rows, as in the automatic import (see planAutoImport).
@@ -506,6 +508,9 @@ export default function EmailImport({
                           <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-xs ${KIND_BADGE[r.kind] ?? KIND_BADGE.other}`}>
                             {r.kind}
                           </span>
+                          {cancelNotConfirmed(r) && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs bg-amber-900/40 text-amber-300" title="Not the store's own plain cancel email (or it has a condition, date or question), so it will not cancel the order. Later mail about the order or inbox triage settles it.">cancel not applied</span>
+                          )}
                           {r.forwarded && (
                             <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs bg-gray-800 text-gray-400" title="Forwarded to the order inbox">Fwd</span>
                           )}
