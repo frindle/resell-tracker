@@ -4,7 +4,7 @@ import { scheduleBooksReconcile } from '@/lib/books/service';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { requireOrderUnlocked } from '@/lib/orderLock';
-import { resolveOrderPatchDecision, loadAndMergeUserEditedFields, parseUserEditedFields } from '@/lib/orderFieldSync';
+import { resolveOrderPatchDecision, paidByPatchError, loadAndMergeUserEditedFields, parseUserEditedFields } from '@/lib/orderFieldSync';
 import { planTitleSave } from '@/lib/orderTitleEdit';
 import { cleanSubtotal } from '@/lib/costcoReward';
 import { syncMemberReward } from '@/lib/memberRewardSync';
@@ -272,6 +272,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return Response.json({ error: 'No patchable fields provided' }, { status: 400 });
   }
 
+  if ('bgPaidAmount' in body || 'bgPaidAt' in body) {
+    const stored = await prisma.order.findFirst({ where: { id: parseInt(id), userId: userId ?? null }, select: { paidBy: true } });
+    const err = paidByPatchError(body, stored?.paidBy ?? null);
+    if (err) return Response.json({ error: err }, { status: 400 });
+  }
+
   // Only allow specific fields to be patched
   const data: Record<string, unknown> = {};
   for (const key of patchKeys) {
@@ -296,6 +302,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!('buyerMismatch' in data)) data.buyerMismatch = false;
   }
   if ('paidBy' in data) data.paidBy = cleanPaidBy(data.paidBy);
+  if ('bgPaidAmount' in data) data.bgPaidAmount = parseAmountNullable(data.bgPaidAmount);
+  if ('bgPaidAt' in data) data.bgPaidAt = data.bgPaidAt ? new Date(data.bgPaidAt as string) : null;
   // Marking paid should always clear the overdue flag
   if (data.salePriceSynced === true) data.overdueAt = null;
   // Costco reward fields arrive as numbers or strings; store numbers (a bad subtotal is unknown, never a guess).

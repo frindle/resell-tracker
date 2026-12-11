@@ -18,6 +18,7 @@ import {
   mergeUserEditedFields,
   parseUserEditedFields,
   ORDER_PATCHABLE_FIELDS,
+  paidByPatchError,
 } from './orderFieldSync.ts';
 
 // --- 1. the 400-rejection decision -----------------------------------------
@@ -84,4 +85,13 @@ test('the patchable-field set is the single source shared with the route', () =>
   assert.ok(ORDER_PATCHABLE_FIELDS.has('cardId'));
   assert.ok(ORDER_PATCHABLE_FIELDS.has('cashbackAmount'));
   assert.ok(!ORDER_PATCHABLE_FIELDS.has('userEditedFields'));
+});
+
+test('payment received (bgPaidAmount / bgPaidAt) patches only with paidBy set', () => {
+  assert.equal(resolveOrderPatchDecision({ bgPaidAmount: 5 }).reject, false);
+  assert.equal(paidByPatchError({ bgPaidAmount: 5 }, 'Helper'), null);
+  assert.equal(paidByPatchError({ bgPaidAmount: 5, bgPaidAt: '2026-01-02T12:00:00Z', paidBy: 'Helper' }, null), null);
+  assert.match(paidByPatchError({ bgPaidAmount: 5 }, null)!, /paid by/);
+  assert.match(paidByPatchError({ bgPaidAt: null, paidBy: ' ' }, 'Helper')!, /paid by/);
+  assert.equal(paidByPatchError({ notes: 'x' }, null), null);
 });

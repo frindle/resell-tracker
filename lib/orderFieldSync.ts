@@ -148,8 +148,19 @@ export const ORDER_PATCHABLE_FIELDS = new Set<string>([
   'trackingValues', 'notes', 'bgExpectedPayout', 'lost', 'salePrice',
   'bfmrStatus', 'cost', 'shippingCost', 'insuranceCost', 'cashbackAmount',
   'portalCashback', 'itemDescription', 'shippingAddress', 'cardId', 'buyerId',
-  'paidBy', 'memberReward', 'merchandiseSubtotal',
+  'paidBy', 'bgPaidAmount', 'bgPaidAt', 'memberReward', 'merchandiseSubtotal',
 ]);
+
+/**
+ * The payment received from a paidBy person is entered by hand (Apple Cash never shows in the bank feed), so bgPaidAmount /
+ * bgPaidAt are patchable only on an order that has paidBy (after this patch). Group-paid orders keep their sync-owned values.
+ * shortcut: one amount and one date per order; if paid in parts, enter the running total.
+ */
+export function paidByPatchError(body: Record<string, unknown>, storedPaidBy: string | null): string | null {
+  if (!('bgPaidAmount' in body) && !('bgPaidAt' in body)) return null;
+  const paidBy = 'paidBy' in body ? (typeof body.paidBy === 'string' ? body.paidBy.trim() : '') : (storedPaidBy ?? '');
+  return paidBy ? null : 'payment received can only be entered on an order with "paid by" set';
+}
 
 export interface OrderPatchDecision {
   // true iff the body carries no patchable field at all — the route MUST
