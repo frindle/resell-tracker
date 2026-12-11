@@ -868,10 +868,11 @@ function OrdersPageInner() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: [...selected] }),
       });
-      const data = res.ok ? await res.json().catch(() => null) : null;
-      results = Array.isArray(data?.results)
+      const data = await res.json().catch(() => null);
+      const reason = typeof data?.error === 'string' && data.error ? data.error : `HTTP ${res.status}`;
+      results = res.ok && Array.isArray(data?.results)
         ? data.results
-        : [...selected].map(id => ({ id, ok: false, reason: `HTTP ${res.status}` }));
+        : [...selected].map(id => ({ id, ok: false, reason }));
     } catch (e) {
       results = [...selected].map(id => ({ id, ok: false, reason: String(e) }));
     }
