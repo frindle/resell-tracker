@@ -48,8 +48,9 @@ const rootTests = (() => {
 const sidecarTests = readdirSync('sidecar').filter((f) => /^test(-.*)?\.js$/.test(f));
 const stem = (f) => basename(f).replace(/\.(ts|js)$/, '');
 const mentions = (testPath, f) => {
-  const re = new RegExp(`[/'"]${stem(f).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\.(ts|js))?['"]`);
-  return re.test(readFileSync(testPath, 'utf8'));
+  const src = readFileSync(testPath, 'utf8');
+  const name = stem(f);
+  return ['/', "'", '"'].some((q) => ['', '.ts', '.js'].some((ext) => ["'", '"'].some((e) => src.includes(`${q}${name}${ext}${e}`))));
 };
 function commandFor(f) {
   if (f.startsWith('sidecar/')) {
