@@ -13,7 +13,7 @@ export async function loadOwedByGroup(userId: number | null, now: Date = new Dat
     // Paid (synced), lost and cancelled orders can never be owed, so they are not even read.
     where: { ...(userId ? { userId } : { userId: null }), ignoredByRule: false, cancelled: false, lost: false, salePriceSynced: false },
     select: {
-      id: true, lost: true, cancelled: true, salePriceSynced: true, salePrice: true, bgPaidAmount: true, bgExpectedPayout: true,
+      id: true, lost: true, cancelled: true, salePriceSynced: true, salePrice: true, bgPaidAmount: true, bgClaimPaidAmount: true, bgExpectedPayout: true,
       bgCredited: true, bgShortPaid: true, bfmrStatus: true, bfmrReceived: true, bgPaidAt: true, overdueAt: true, trackingNumbers: true, orderDate: true,
       blockedAddressPattern: true,
       buyer: { select: { name: true } },

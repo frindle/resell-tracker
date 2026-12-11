@@ -62,6 +62,7 @@ type Order = {
   trackingSubmittedToBg: boolean;
   bgExpectedPayout: number | null;
   bgPaidAmount: number | null;
+  bgClaimPaidAmount?: number | null;
   bgShortPaid?: number | null;
   /** Commitment links add up to more units than their commitments hold (lib/commitmentUnits.ts). */
   commitOverLink?: { linked: number; committed: number } | null;
@@ -263,7 +264,7 @@ function StatusBadges({ o }: { o: Order }) {
           : <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Returned</span>;
         if (ps === 'paid') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-green-900/50 text-green-300">Paid</span>;
         if (ps === 'short') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-amber-900/50 text-amber-300" title="BG paid in full but under the expected payout">Paid · short {fmt(o.bgShortPaid ?? 0)}</span>;
-        if (ps === 'partial') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-blue-900/50 text-blue-300">Partial {o.bgPaidAmount != null ? fmt(o.bgPaidAmount) : ''}</span>;
+        if (ps === 'partial') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-blue-900/50 text-blue-300">Partial {(o.bgPaidAmount ?? 0) + (o.bgClaimPaidAmount ?? 0) > 0 ? fmt((o.bgPaidAmount ?? 0) + (o.bgClaimPaidAmount ?? 0)) : ''}</span>;
         // Reservation-derived processed state: when an order's BFMR
         // items are mixed, show "Partial N/M" instead of prematurely
         // reading Processed. Only when we have linked reservations.

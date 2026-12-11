@@ -73,7 +73,7 @@ export async function actionGroupsFor(now: Date, ownerId: number | null): Promis
     where: mineAnd(ownerId, { cancelled: false, ignoredByRule: false, blockedAddressPattern: null, OR: [{ orderDate: { gte: since } }, { id: { in: [...shortfalls.keys()] } }] }),
     select: {
       id: true, userId: true, orderNumber: true, platform: true, buyerId: true, orderDate: true, cost: true, salePrice: true, salePriceSynced: true,
-      bgExpectedPayout: true, bgPaidAmount: true, bgPaidAt: true, bgCredited: true, bfmrStatus: true, buyerMismatch: true, overdueAt: true,
+      bgExpectedPayout: true, bgPaidAmount: true, bgClaimPaidAmount: true, bgPaidAt: true, bgCredited: true, bfmrStatus: true, buyerMismatch: true, overdueAt: true,
       lost: true, locked: true, cancelled: true, trackingNumbers: true, trackingSubmittedToBg: true, blockedAddressPattern: true,
       belowCostAlert: true, bfmrRejectedItems: true, bfmrReceived: true,
       buyer: { select: { name: true } },
@@ -99,7 +99,7 @@ export async function actionGroupsFor(now: Date, ownerId: number | null): Promis
   }
   const orders: ActionOrder[] = rows.map(o => ({
     id: o.id, orderNumber: o.orderNumber, platform: o.platform, buyerId: o.buyerId, buyerName: o.buyer?.name ?? null, orderDate: o.orderDate,
-    cost: o.cost, salePrice: o.salePrice, salePriceSynced: o.salePriceSynced, bgExpectedPayout: o.bgExpectedPayout, bgPaidAmount: o.bgPaidAmount,
+    cost: o.cost, salePrice: o.salePrice, salePriceSynced: o.salePriceSynced, bgExpectedPayout: o.bgExpectedPayout, bgPaidAmount: o.bgPaidAmount, bgClaimPaidAmount: o.bgClaimPaidAmount,
     bgPaidAt: o.bgPaidAt, bgCredited: o.bgCredited, bfmrStatus: o.bfmrStatus, buyerMismatch: o.buyerMismatch, overdueAt: o.overdueAt,
     lost: o.lost, locked: o.locked, cancelled: o.cancelled, trackingNumbers: o.trackingNumbers, trackingSubmittedToBg: o.trackingSubmittedToBg,
     blockedAddressPattern: o.blockedAddressPattern, belowCostAlert: o.belowCostAlert, bfmrRejectedItems: o.bfmrRejectedItems,

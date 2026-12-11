@@ -21,6 +21,8 @@ export type OrderForPaymentStatus = {
   salePriceSynced: boolean;
   salePrice: number | null;
   bgPaidAmount: number | null;
+  /** Dollars a BuyingGroup claim paid on this order; kept apart from bgPaidAmount in the database but counts as money paid. */
+  bgClaimPaidAmount?: number | null;
   bgExpectedPayout: number | null;
   bgCredited: boolean;
   /** Dollars BG paid under the expected payout on a finished order (Order.bgShortPaid). */
@@ -52,9 +54,10 @@ export function paymentStatus(
   if (o.cancelled) return 'none';
   if (o.lost) return 'lost';
   if (o.salePriceSynced) return 'paid';
-  if (o.bgPaidAmount != null && o.bgPaidAmount > 0) {
+  const paid = (o.bgPaidAmount ?? 0) + (o.bgClaimPaidAmount ?? 0);
+  if (paid > 0) {
     const expected = o.bgExpectedPayout ?? o.salePrice;
-    if (expected == null || o.bgPaidAmount < expected - 0.01) return o.bgShortPaid != null && o.bgShortPaid > 0.01 ? 'short' : 'partial';
+    if (expected == null || paid < expected - 0.01) return o.bgShortPaid != null && o.bgShortPaid > 0.01 ? 'short' : 'partial';
     return 'paid';
   }
   // Every unit is going (or went) back: nothing is owed, but nothing was paid either. Kept out of the

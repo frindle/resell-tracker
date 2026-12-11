@@ -88,3 +88,10 @@ test('a fully returned order reads "returned", not "paid", until the group reall
   // money that actually arrived still wins
   assert.equal(paymentStatus(order({ ...linked, bgPaidAmount: 300, returns: [{ status: 'requested', quantity: 1 }] })), 'paid');
 });
+
+test('claim money counts as paid: a claim covering the expected amount is paid, a smaller one is partial', () => {
+  const o = order({ bgExpectedPayout: 100, bgClaimPaidAmount: 100, buyer: { name: 'Acme Group' } });
+  assert.equal(paymentStatus(o), 'paid');
+  assert.equal(paymentStatus({ ...o, bgClaimPaidAmount: 40 }), 'partial');
+  assert.equal(paymentStatus({ ...o, bgPaidAmount: 60, bgClaimPaidAmount: 40 }), 'paid');
+});

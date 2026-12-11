@@ -35,10 +35,10 @@ function add(cell: OwedCell, owed: number | null) {
 const positive = (n: number | null | undefined) => (n != null && n > 0 ? n : null);
 
 /** Dollars still owed on an order, or null when it has no expected amount. */
-export function owedAmount(o: Pick<OrderForPaymentStatus, 'bgExpectedPayout' | 'salePrice' | 'bgPaidAmount'>): number | null {
+export function owedAmount(o: Pick<OrderForPaymentStatus, 'bgExpectedPayout' | 'salePrice' | 'bgPaidAmount' | 'bgClaimPaidAmount'>): number | null {
   const expected = positive(o.bgExpectedPayout) ?? positive(o.salePrice);
   if (expected == null) return null;
-  return cents(Math.max(0, expected - (o.bgPaidAmount ?? 0)));
+  return cents(Math.max(0, expected - (o.bgPaidAmount ?? 0) - (o.bgClaimPaidAmount ?? 0)));
 }
 
 export const NO_GROUP = 'No group';
@@ -58,7 +58,7 @@ export function owedByGroup(orders: OwedOrder[]): OwedByGroup {
     let status = paymentStatus(o);
     // Home's basis is the sale price. paymentStatus reads an expected payout of 0 as "nothing expected, so paid"; when the
     // sale price shows a remainder after a partial payment (and it is not a finished short pay), it is still owed.
-    if (status === 'paid' && !o.salePriceSynced && positive(o.bgExpectedPayout) == null && (o.bgPaidAmount ?? 0) > 0
+    if (status === 'paid' && !o.salePriceSynced && positive(o.bgExpectedPayout) == null && ((o.bgPaidAmount ?? 0) + (o.bgClaimPaidAmount ?? 0)) > 0
       && !((o.bgShortPaid ?? 0) > 0.01) && (owedAmount(o) ?? 0) > 0.01) status = 'partial';
     if (status === 'short') { short.count++; short.amount = cents(short.amount + (o.bgShortPaid ?? 0)); continue; }
     if (status !== 'pending' && status !== 'overdue' && status !== 'partial') continue;
