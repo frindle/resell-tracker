@@ -38,6 +38,11 @@ export function classifyNonOrder(senders: readonly string[], rawSubject: string)
     if (/^(?:\w+\s+)?deals?\b|\bin stock\b|reservations added|black friday|same-day pay\b/.test(subject) && !PAYMENT_WORDS.test(subject)) return note('promo');
     return null;
   }
+  if (onDomain(senders, 'buyinggroup.com')) {
+    // Newsletter / deal-digest subjects ("... thank you ...", "... return per ...", "... update is live"); a payout, payment or receipt notice never is.
+    if (/\bthank you\b|\breturn per\b|\bupdate is \w+$/.test(subject) && !PAYMENT_WORDS.test(subject) && !/receipt/.test(subject)) return note('promo');
+    return null;
+  }
   if (onDomain(senders, 'walmart.com') || onDomain(senders, 'medallia.com')) {
     if (/\bsurvey\b|your recent feedback/.test(subject) && !/\border\b/.test(subject)) return note('survey');
     return null;
@@ -80,8 +85,8 @@ export type BgUploadDeadline = { commitmentId: string | null };
 
 /** A "Tracking Upload Deadline" reminder: the id is the first CM id in the body, null when it has none. */
 export function parseBgUploadDeadline(subject: string, body: string): BgUploadDeadline | null {
-  // Also the other BuyingGroup notices that only need a person (claim needs more info, claim notification, request approved/rejected,
-  // a message from the support team): same held alert, nothing written. Subject shapes only, no sample bodies were available.
+  // Also the other BuyingGroup notices that only need a person (claim needs more info, claim notification, change request approved/rejected,
+  // a request from the support team): same held alert, nothing written.
   if (!/tracking\s+upload\s+deadline|\bclaim\s+\S+\s+needs\s+more\b|^\s*notification of claim\b|\brequest\s+(?:approved|rejected)\s*$|\brequest from our \w+ team\b/i.test(subject)) return null;
   return { commitmentId: String(body ?? '').match(CM_ID)?.[1] ?? null };
 }

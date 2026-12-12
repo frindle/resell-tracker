@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { shapeOfLine, shapeOfText, fingerprint, UnparsedTally, postEscalation, reportUnparsed, reportTriageNeedsParser, TRIAGE_SIGNAL, TRIAGE_REVIEW_SIGNAL, FIXTURE_LEGEND, type EscalationReport, type TriageMail } from './escalation.ts';
+import { classifyNonOrder } from './emailNoise.ts';
 import { parseRawOrderEmail, groupOf, type UnparsedGroupMail } from './emailMessage.ts';
 
 // Synthetic people, addresses, ids and amounts throughout.
@@ -299,11 +300,23 @@ test('a BuyingGroup tracking-upload-deadline notice is recognized, with or witho
   assert.equal(await parseRawOrderEmail(groupMail(UNKNOWN_SUBJECT, UNKNOWN_BODY), 'k-other', opts), null);
 });
 
-test('other BuyingGroup notices that need a person are recognized as held alerts, money mail is untouched', async () => {
+const fixtureOf = (name: string) => readFileSync(new URL(`./fixtures/escalations/${name}.txt`, import.meta.url), 'utf8').split('\n').slice(2);
+const subjectOf = (name: string) => fixtureOf(name)[0].replace(/^Subject:\s*/, '').replace('<w>+', 'Alpha beta').replace(/<w>/g, 'Alpha').replace('<n>', '1234');
+
+test('BuyingGroup notices that need a person are recognized as held alerts', async () => {
   const opts = { shared: true, bgReceipts: true };
-  for (const [i, subject] of ['Claim 1234 needs more information', 'Notification of Claim Update Claim 1234', 'Return Request Approved', 'Cancel Request Rejected', 'A new request from our Support team'].entries()) {
-    const r = await parseRawOrderEmail(groupMail(subject, 'Commitment: CM-1000000001\nPlease review.'), `k-notice${i}`, opts);
-    assert.deepEqual(r?.bgUploadDeadline, { commitmentId: 'CM-1000000001' }, subject);
+  for (const name of ['173009ad2b84-unparsed-buyinggroup-173009ad', 'f35acd646e4c-unparsed-buyinggroup-f35acd64', 'ff4f7cb2b49a-unparsed-buyinggroup-ff4f7cb2', '48c24a8c5665-unparsed-buyinggroup-48c24a8c', 'd47b699d63a8-unparsed-buyinggroup-d47b699d']) {
+    const r = await parseRawOrderEmail(groupMail(subjectOf(name), 'Commitment: CM-1000000001\nPlease review.'), `k-${name}`, opts);
+    assert.deepEqual(r?.bgUploadDeadline, { commitmentId: 'CM-1000000001' }, name);
   }
   assert.equal(await parseRawOrderEmail(groupMail(UNKNOWN_SUBJECT, UNKNOWN_BODY), 'k-other2', opts), null);
+});
+
+test('BuyingGroup newsletter and deal-digest samples are noise; money mail from the same sender is not', () => {
+  for (const name of ['105cefb1a4dc-unparsed-buyinggroup-105cefb1', '830c9abfb445-unparsed-buyinggroup-830c9abf', 'eddce3a24f04-unparsed-buyinggroup-eddce3a2']) {
+    assert.equal(classifyNonOrder(['x@buyinggroup.com'], subjectOf(name))?.reason, 'promo', name);
+  }
+  for (const s of ['Thank you, your payout was sent', 'Thank you for your payment', 'Payment received: thank you', 'Thank you - your receipt', 'Commitment price change scheduled', 'Your Commitment Has Been Affected - Deal Expired']) {
+    assert.equal(classifyNonOrder(['x@buyinggroup.com'], s), null, s);
+  }
 });
