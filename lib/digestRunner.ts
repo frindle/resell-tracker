@@ -73,7 +73,7 @@ export async function actionGroupsFor(now: Date, ownerId: number | null): Promis
     where: mineAnd(ownerId, { cancelled: false, ignoredByRule: false, paidBy: null, blockedAddressPattern: null, OR: [{ orderDate: { gte: since } }, { id: { in: [...shortfalls.keys()] } }] }),
     select: {
       id: true, userId: true, orderNumber: true, platform: true, buyerId: true, orderDate: true, cost: true, salePrice: true, salePriceSynced: true,
-      bgExpectedPayout: true, bgPaidAmount: true, bgClaimPaidAmount: true, bgPaidAt: true, bgCredited: true, bfmrStatus: true, buyerMismatch: true, overdueAt: true,
+      bgExpectedPayout: true, bgPaidAmount: true, bgClaimPaidAmount: true, bgShortPaid: true, bgPaidAt: true, bgCredited: true, bfmrStatus: true, buyerMismatch: true, overdueAt: true,
       lost: true, locked: true, cancelled: true, trackingNumbers: true, trackingSubmittedToBg: true, blockedAddressPattern: true,
       belowCostAlert: true, bfmrRejectedItems: true, bfmrReceived: true,
       buyer: { select: { name: true } },
