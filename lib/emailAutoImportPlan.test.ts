@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planAutoImport, parseMissLine, heldSummary, needsAttention, trackingNudgeText, cancelAction, cancelNoteText, cancelWritesTotal, delayAction, WAIT_FOR_ORDER_MS, type PlanContext } from './emailAutoImportPlan.ts';
+import { planAutoImport, parseMissLine, heldSummary, needsAttention, trackingNudgeText, cancelAction, cancelNoteText, cancelWritesTotal, delayAction, addressUpdateBuyer, WAIT_FOR_ORDER_MS, type PlanContext } from './emailAutoImportPlan.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 
 const NOW = Date.parse('2026-11-15T20:00:00Z');
@@ -484,4 +484,14 @@ test('a BuyingGroup upload-deadline notice is held once as an alert and writes n
   assert.ok(plan.held.every(h => needsAttention(h.reason)));
   assert.equal(plan.users.size, 0);
   assert.equal(plan.priceChanges.length + plan.expiries.length + plan.receipts.length, 0);
+});
+
+test('addressUpdateBuyer: a new ship-to moves the order to the group whose address it is', () => {
+  const rules = [{ pattern: '1 Depot Way, Springfield, IL 62701', buyerId: 2 }, { pattern: '9 Dock Rd, Shelbyville, IL 62565', buyerId: 1 }];
+  const order = { buyerId: 1, userEditedFields: null };
+  assert.equal(addressUpdateBuyer(order, 'Sam - Springfield, IL', rules), 2);
+  // no rule for the new address: the buyer stays
+  assert.equal(addressUpdateBuyer(order, 'Sam - Ogdenville, IL', rules), 1);
+  // a hand-set buyer stays
+  assert.equal(addressUpdateBuyer({ buyerId: 1, userEditedFields: '["buyerId"]' }, 'Sam - Springfield, IL', rules), 1);
 });
