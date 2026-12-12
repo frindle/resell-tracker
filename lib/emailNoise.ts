@@ -40,7 +40,7 @@ export function classifyNonOrder(senders: readonly string[], rawSubject: string)
   }
   if (onDomain(senders, 'buyinggroup.com')) {
     // Newsletter / deal-digest subjects ("... thank you ...", "... return per ...", "... update is live"); a payout, payment or receipt notice never is.
-    if (/\bthank you\b|\breturn per\b|\bupdate is \w+$/.test(subject) && !PAYMENT_WORDS.test(subject) && !/receipt/.test(subject)) return note('promo');
+    if (/^\S*\d\S*\s+\w+\s+thank you\b|\breturn per\b|\bupdate is \w+$/.test(subject) && !PAYMENT_WORDS.test(subject) && !/receipt/.test(subject)) return note('promo');
     return null;
   }
   if (onDomain(senders, 'walmart.com') || onDomain(senders, 'medallia.com')) {
@@ -87,7 +87,10 @@ export type BgUploadDeadline = { commitmentId: string | null };
 export function parseBgUploadDeadline(subject: string, body: string): BgUploadDeadline | null {
   // Also the other BuyingGroup notices that only need a person (claim needs more info, claim notification, change request approved/rejected,
   // a request from the support team): same held alert, nothing written.
-  if (!/tracking\s+upload\s+deadline|\bclaim\s+\S+\s+needs\s+more\b|^\s*notification of claim\b|\brequest\s+(?:approved|rejected)\s*$|\brequest from our \w+ team\b/i.test(subject)) return null;
+  // A payment or payout subject is left to the remittance parser, which runs after this one.
+  const lower = String(subject ?? '').toLowerCase();
+  if (!/tracking\s+upload\s+deadline/.test(lower)
+    && (PAYMENT_WORDS.test(lower) || !/\bclaim\s+\S+\s+needs\s+more\b|^\s*notification of claim\b|\brequest\s+(?:approved|rejected)\s*$|\brequest from our \w+ team\b/.test(lower))) return null;
   return { commitmentId: String(body ?? '').match(CM_ID)?.[1] ?? null };
 }
 

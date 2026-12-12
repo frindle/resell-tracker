@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { shapeOfLine, shapeOfText, fingerprint, UnparsedTally, postEscalation, reportUnparsed, reportTriageNeedsParser, TRIAGE_SIGNAL, TRIAGE_REVIEW_SIGNAL, FIXTURE_LEGEND, type EscalationReport, type TriageMail } from './escalation.ts';
-import { classifyNonOrder } from './emailNoise.ts';
+import { classifyNonOrder, parseBgUploadDeadline } from './emailNoise.ts';
 import { parseRawOrderEmail, groupOf, type UnparsedGroupMail } from './emailMessage.ts';
 
 // Synthetic people, addresses, ids and amounts throughout.
@@ -319,4 +319,11 @@ test('BuyingGroup newsletter and deal-digest samples are noise; money mail from 
   for (const s of ['Thank you, your payout was sent', 'Thank you for your payment', 'Payment received: thank you', 'Thank you - your receipt', 'Commitment price change scheduled', 'Your Commitment Has Been Affected - Deal Expired']) {
     assert.equal(classifyNonOrder(['x@buyinggroup.com'], s), null, s);
   }
+});
+
+test('BuyingGroup payment/payout request subjects are not held notices, and a bare thank-you is not noise', () => {
+  assert.equal(parseBgUploadDeadline('Payment request approved', ''), null);
+  assert.equal(parseBgUploadDeadline('Payout request rejected', ''), null);
+  assert.deepEqual(parseBgUploadDeadline('Return Request Approved', ''), { commitmentId: null });
+  assert.equal(classifyNonOrder(['x@buyinggroup.com'], 'Thank you for submitting your tracking'), null);
 });
