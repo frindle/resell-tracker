@@ -90,6 +90,6 @@ function validateQrParts(orderId: number, rmaId: string, returnTracking: string 
       page = bytes;
     }
   }
-  if (!qr) return fail('a qr part is required');
+  if (!qr && !page) return fail('a qr or page part is required');
   return { ok: true, value: { orderId, rmaId, returnTracking, parts: [], kind: 'qr', qr, page } };
 }
