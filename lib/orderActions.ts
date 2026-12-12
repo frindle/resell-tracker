@@ -26,6 +26,8 @@ export const SHORT_TOLERANCE = 0.05;
 export const DELIVERED_NOT_CREDITED_DAYS = 7;
 /** A tracking number the sweep still has not uploaded this long after the order date has been stuck, not just slow. */
 export const TRACKING_STUCK_DAYS = 3;
+/** A final short pay (the group credited and paid all it will) is listed this long after the payment, then dropped: nothing more will come. */
+export const FINAL_SHORT_SHOWN_DAYS = 7;
 /** Orders older than this are history, not a to-do. */
 export const ACTION_WINDOW_DAYS = 120;
 
@@ -49,6 +51,8 @@ export type ActionOrder = {
   bgPaidAmount: number | null;
   /** BuyingGroup claim money; counts as paid (see lib/paymentStatus.ts). */
   bgClaimPaidAmount?: number | null;
+  /** Set by bgSync once the group credited and paid all it will, short of the expected payout (final short pay). */
+  bgShortPaid?: number | null;
   bgPaidAt: Date | null;
   bgCredited: boolean;
   bfmrStatus: string | null;
@@ -150,8 +154,9 @@ export function classifyActionOrders(orders: readonly ActionOrder[], shortfalls:
     // Dispute with the group.
     const shortCents = shortfalls.get(o.id) ?? 0;
     if (o.buyerMismatch && !o.lost) add({ group: 'dispute', code: 'buyer_mismatch', amount: owed, since: o.bgPaidAt ?? o.orderDate, reason: 'paid by a different group than assigned', action: 'confirm which group owes this order' });
-    // The group says it paid in full and credited it: a bank-side gap (split or misattributed deposit) is a books matter, not a dispute with the group.
-    const groupSettled = credited && (o.bgPaidAmount ?? 0) + (o.bgClaimPaidAmount ?? 0) > 0 && short === 0;
+    // The group says it paid in full and credited it, or settled it with a claim: a bank-side gap (split or misattributed
+    // deposit) is a books matter, not a dispute with the group.
+    const groupSettled = (o.bgClaimPaidAmount ?? 0) > 0 || (credited && (o.bgPaidAmount ?? 0) > 0 && short === 0);
     if (shortCents > 0 && !groupSettled) add({ group: 'dispute', code: 'deposit_short', amount: round2(shortCents / 100), since: o.bgPaidAt ?? o.orderDate, reason: 'deposit came in short of the payout', action: 'ask the group where the rest is' });
     if (!o.lost && !paidInFull && !credited && o.overdueAt && pastDue(o.overdueAt, now) && (o.buyerId != null || o.buyerName)) {
       // A partly paid order owes only the unpaid remainder.
@@ -175,7 +180,8 @@ export function classifyActionOrders(orders: readonly ActionOrder[], shortfalls:
     // expected payout is overstated when a commitment is linked for more units than it holds, so this is not yet a dispute.
     // A partial payment is normal while the rest is not yet due (an order with a due date): once it is past due the
     // overdue rule above takes it. With no due date there is nothing to wait for, so a short payment is flagged.
-    if (short > 0 && !o.overdueAt) add({ group: 'review', code: 'paid_below_expected', amount: short, since: o.bgPaidAt ?? o.orderDate, reason: 'paid below the expected payout', action: 'check the payout against the group' });
+    const finalShortDone = o.bgShortPaid != null && o.bgPaidAt != null && ageOf(o.bgPaidAt, now) > FINAL_SHORT_SHOWN_DAYS;
+    if (short > 0 && !o.overdueAt && !finalShortDone) add({ group: 'review', code: 'paid_below_expected', amount: short, since: o.bgPaidAt ?? o.orderDate, reason: 'paid below the expected payout', action: 'check the payout against the group' });
     if (o.belowCostAlert) add({ group: 'review', code: 'below_cost', amount: o.cost, since: o.orderDate, reason: 'sale price fell below cost', action: 'check the new price' });
     if (hasRejectedItems(o.bfmrRejectedItems)) add({ group: 'review', code: 'rejected_items', amount: owed || o.cost, since: o.orderDate, reason: 'the group rejected items', action: 'check the rejection' });
     if (o.staleOpenReturn) add({ group: 'review', code: 'stale_return', amount: o.cost, since: o.orderDate, reason: 'a return is open with no refund', action: 'chase the refund' });

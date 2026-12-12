@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyActionOrders, paidShortBy, type ActionOrder } from './orderActions.ts';
+import { classifyActionOrders, paidShortBy, FINAL_SHORT_SHOWN_DAYS, type ActionOrder } from './orderActions.ts';
 import { buildActionLines, ACTION_ITEMS_PER_GROUP } from './orderActionLines.ts';
 import { buildDigestLines, MAX_LINES, lineLooksPrivate, type DigestCounts } from './digestLines.ts';
 
@@ -45,6 +45,19 @@ test('a deposit gap on an order the group paid in full and credited is not a dis
   const paid = { bgPaidAmount: 80, bgExpectedPayout: 80, bgCredited: true };
   const g = classifyActionOrders([o(1, paid), o(2, { ...paid, bgPaidAmount: 50 }), o(3, { bgCredited: true })], new Map([[1, 4000], [2, 3000], [3, 3000]]), NOW);
   assert.deepEqual(g.dispute.map(i => [i.orderId, i.code]).sort(), [[2, 'deposit_short'], [3, 'deposit_short']]);
+});
+
+test('a claim payout settles the order: a deposit gap on it is not a dispute', () => {
+  const claim = { bgExpectedPayout: 80, bgClaimPaidAmount: 75, bgPaidAt: daysAgo(5) };
+  const g = classifyActionOrders([o(1, claim), o(2, { bgExpectedPayout: 80, bgPaidAmount: 50 })], new Map([[1, 500], [2, 3000]]), NOW);
+  assert.deepEqual(g.dispute.map(i => [i.orderId, i.code]), [[2, 'deposit_short']]);
+  assert.ok(!g.review.some(i => i.orderId === 1));
+});
+
+test('a final short pay is a review item for FINAL_SHORT_SHOWN_DAYS after the payment, then dropped', () => {
+  const short = { bgPaidAmount: 60, bgExpectedPayout: 80, bgCredited: true, bgShortPaid: 20 };
+  const g = classifyActionOrders([o(1, { ...short, bgPaidAt: daysAgo(FINAL_SHORT_SHOWN_DAYS - 2) }), o(2, { ...short, bgPaidAt: daysAgo(FINAL_SHORT_SHOWN_DAYS + 2) }), o(3, { bgPaidAmount: 60, bgExpectedPayout: 80, bgPaidAt: daysAgo(30) })], none, NOW);
+  assert.deepEqual(g.review.map(i => i.orderId).sort(), [1, 3]);
 });
 
 test('delivered and not credited after the wait is a dispute; a fresh delivery is not', () => {
