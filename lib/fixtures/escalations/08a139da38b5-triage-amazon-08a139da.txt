@@ -1,0 +1,25 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: amazon
+Subject: <w> order of <w>+ <n>
+
+hello <w>
+thank you for <w> with us you can <w>+ this <w> or <w> your <w> <url> to see all <w>+ and <w>+ that <w>
+<w>
+order details
+order <n> <url> <w> on <w>+ <n>+
+<w>+ <n>
+<w>+ <n>
+<w> by <w>+
+item <w> <money>
+<w> <money>
+total before <w> <money>
+<w>+ <money>
+<w> total <money>
+the <w> total price <w>+ not <w> the <w>+ of <w>+ and <w>+ if <w> to this order <w> your order details for more
+<w> order details <n>
+<w> more about <w> in help <url> in <w>+ is <w> on your <w>+ before <w>+ are <w> we <w> to see you <w>
+<w>
+<n> <w>+ or <w>+ and all <w>+ are <w> of <w>+ or <w>+ <n> <w>+ <n>
+you can <w> your receipt or invoice by <w> the order details <url> <w> this email was sent from a <w> address that cannot
+<w> notice <url>
+<w>
