@@ -138,6 +138,12 @@ test('every BFMR line cancelled on an order not marked cancelled is a check', ()
 test('one live line left on the order means it is not cancelled', () => {
   assert.deepEqual(statusFindings(input({ bfmr: [bfmr(10, { status: 'cancelled' }), bfmr(11, { status: 'shipped' })] })), []);
 });
+test('a returned reservation on an order the group paid in full is not flagged', () => {
+  const b = [bfmr(12, { status: 'returned', qty: 2, links: [{ orderId: 1, quantity: 2 }] }), bfmr(8, { status: 'paid', qty: 1, links: [{ orderId: 1, quantity: 1 }] })];
+  assert.deepEqual(statusFindings(input({ orders: [order(1, { bgPaidAmount: 573, bgExpectedPayout: 573 })], bfmr: b })), []);
+  assert.equal(statusFindings(input({ orders: [order(1, { bgPaidAmount: 300, bgExpectedPayout: 573 })], bfmr: b }))[0].code, 'bfmr_returned');
+});
+
 test('returned or set aside without a return on the order is flagged; with one it is not', () => {
   const [f] = statusFindings(input({ bfmr: [bfmr(10, { status: 'set_aside' })] }));
   assert.equal(f.code, 'bfmr_returned');
