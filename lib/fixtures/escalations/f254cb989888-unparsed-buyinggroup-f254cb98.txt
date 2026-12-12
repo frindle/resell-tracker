@@ -1,0 +1,38 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: buyinggroup
+Subject: <w>+
+
+<n> <w> email
+<n> <w>+
+<n>
+<w>+
+<w>+
+<url>
+today we <w>+ to <w> thank you
+<w> box you shipped <w>+ you <w>+ that is
+<w>+ this <w> you <w>+ we <w> you <w> paid and <w>
+we <w>+
+<w> your <w> is today at <w> or <w>+ the <w> we <w>
+<w>+ of <w>+ and the <w>+
+from our <w> to your <w> to you and your <w> thank you
+<w>+ from all of us at <w>+
+<url>
+<w>
+<url>
+<w>
+<url>
+<w>
+<url>
+<w>
+<url>
+<w>+
+<url>
+<w>+ store
+<url>
+<w>+
+<w> email
+<email> <w> <n>
+<n> <w>+
+<n> <w>+ all <w>+
+<w>
+<n>

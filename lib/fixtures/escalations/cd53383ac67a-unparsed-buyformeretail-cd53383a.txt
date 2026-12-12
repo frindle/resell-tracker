@@ -1,0 +1,44 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: buyformeretail
+Subject: <w>+
+
+<n> <w> email
+<n> <w>+
+<n>
+<n>
+<url>
+<w>
+<w> from <w> on <w>
+<w>+ is <w> us and <w> a response <w>+ a <w>+
+<w>+ it <w>+ we track and <w> about
+is <w> the <w> this is and will be our <w>+ by
+<w>+ no <w>+ the <w>+ and <w> not <w>
+<w>+ you <w>+ before you <w>
+on be <w>+
+<w>+ a <w> to be here <w>+ for <w>
+<w> that we have and <w> for the <w> we <w>+ and <w>+
+<w> for <w> and for <w> the <w> that we are here in this <w> in
+<w> is a <w> there are <w> in this <w> that <w>+ more <w>
+to have the <w> we do we <w>+ or <w>+ for
+<w> we must <w> be <w>
+thank you to this <w>+ of <w> our <w> and the <w> of
+<w>+ after all of these <w> you <w> are <w> and
+<w>+ this <w> and <w> about it <w>+
+<w> for you <w> and <w> out there we <w>+
+thank you to <w> at <w>+ this <w>+ this team <w>+
+<w>+ and <w>+
+<w>+ all the <w> has to <w> to <w>+ are <w>+ be
+<w>+ the <w> thank you for
+<w> thank you for <w>+ the <w> and <w>+ not an <w>
+<w> to <w>+ you <w> it <w>+ for the <w>
+thank you to our <w> we <w> in <w>+ and <w>+
+<w> with us you <w>+ support back <w>+
+<w>+
+<w>+ their support <w>+ thank you
+<w>+ for our <w>+ to the <w>+ of <w>+
+the <w>+ our <w> from day <w>+
+<w> or <w> of this <w> it <w> a <w> of help to <w> it <w> and
+we <w> be here <w> you we <w>+ you <w>
+<w>+ for this <w> and all the <w> that <w> it <w>+
+<w> for the <w> on our <w> the <w>+ our <w> the <w> we have
+to <w> to and from <w>+ for the <w> on our <w> the <w> we see

@@ -1,0 +1,23 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: bigskybuyers
+Subject: your <w>+ receipt
+
+thank you for <w>+ with your <w>+ needs we have sent payment to the account on your <w> please <w> <n> to <n> <w>
+receipt
+item <w>
+tracking number
+quantity
+<w> total
+<w> <n>+ <w>+ <n>+ <w> <n> <w>+
+<n>
+<n>
+<money>
+<w> <n>+ <w>+ <n>+ <w> <n> <w>+
+<n>
+<n>
+<money>
+payment sent on <w> <n>+
+total
+<money>
+please <w> that the <w>+ are still in <w> and should <w>+ is on your dashboard <w>+ are the <w>+ payment and this <w>
+we <w>+ your <w> please <w>+ to <w> out <w> our support <w> at any <w>
