@@ -1,0 +1,44 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: buyformeretail
+Subject: payout <w>+ <n>+
+
+<n> <w> email
+<n> <w>+
+<n>
+<n>
+<url>
+payout <w>
+<w>+
+we <w> our payout for the following deal
+<w>+ <n>+
+this <w> for <money> we are <w> <money> that is <money> below <w>
+<w>
+<w>
+<w>+
+<w>
+<w>
+<w>
+thank you
+dashboard <w>
+deals <w>
+<w>+
+support <w>+
+<w>+ <email>
+<url>
+<w>+ <email>
+<url> <w>
+<email>
+<url>
+<w>+ <email>
+<url> <w>
+<email>
+<url> <w>
+<email>
+<url> <w>
+<email>
+<url> <w>
+<email>
+<url> <w>
+<email>
+<url>
+<email>+

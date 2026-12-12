@@ -17,8 +17,12 @@ const onDomain = (senders: readonly string[], d: string) => domains(senders).som
 
 const PAYMENT_WORDS = /\b(?:payouts?|payments?|paid|refund(?:ed)?|received)\b/;
 
+const BFMR_DEAL_BLAST = /\bour payout (?:for|on) the following deals?\b|\badded a new deal\b/i;
+// The payment table's "Total 3 $1,234.50" row counts too: a real payment can carry a new-deal footer.
+const BFMR_PAID_BODY = /\bpayment sent\b|\btotal paid\b|\byou(?:'ve| have) been paid\b|^\s*total\s+(?:\d+\s*)?\$\s*[\d,]/im;
+
 /** Why a message is not an order, or null when it is not positively known. */
-export function classifyNonOrder(senders: readonly string[], rawSubject: string): NoiseClass | null {
+export function classifyNonOrder(senders: readonly string[], rawSubject: string, body = ''): NoiseClass | null {
   const subject = String(rawSubject ?? '').replace(/^\s*(?:(?:fwd?|fw)\s*:\s*)+/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
   if (!subject) return null;
   const note = (reason: NoiseReason, purge = false): NoiseClass => ({ reason, purge });
@@ -34,8 +38,13 @@ export function classifyNonOrder(senders: readonly string[], rawSubject: string)
   }
   if (onDomain(senders, 'buyformeretail.com') || onDomain(senders, 'bfmr.com')) {
     if (/^(?:cards|reservations|tracking) submitted$/.test(subject)) return note('group-status');
-    // Deal blasts start with "deal(s)"; a payout or payment notice must stay a real email.
-    if (/^(?:\w+\s+)?deals?\b|\bin stock\b|reservations added|black friday|same-day pay\b/.test(subject) && !PAYMENT_WORDS.test(subject)) return note('promo');
+    // Deal blasts start with "deal(s)" or announce a new deal; a payout or payment notice must stay a real email.
+    if (/^(?:\w+\s+)?deals?\b|\bnew deals?\b|^deal update\b|^available now\b|\bin stock\b|reservations added|black friday|same-day pay\b/.test(subject) && !PAYMENT_WORDS.test(subject)) return note('promo');
+    // A deal's payout going up or down is an ad ("our payout for the following deal ... that is $X above retail"), not money moving.
+    // Only that wording in the body exempts a payout subject, and never next to a sent-payment table.
+    if (BFMR_DEAL_BLAST.test(body) && !BFMR_PAID_BODY.test(body)) return note('promo');
+    // Holiday and closure notices.
+    if (/\bnotice for this\b/.test(subject) && !PAYMENT_WORDS.test(subject)) return note('policy');
     return null;
   }
   if (onDomain(senders, 'buyinggroup.com')) {
@@ -101,4 +110,14 @@ export function parseBgExpiry(subject: string, body: string): BgExpiry | null {
   const whole = text.match(new RegExp(`commitment:\\s*${CM_ID.source}`, 'i'));
   if (!whole) return null;
   return { originalId: null, originalQuantity: null, expiredId: whole[1], expiredQuantity: null };
+}
+
+/**
+ * A BFMR notice that asks the owner to look (deadline digests, payment details changed, support replies) but that no
+ * consumer reads: held once as an alert, nothing is written. A real payment is parsed before this is asked.
+ */
+export function parseBfmrNotice(senders: readonly string[], rawSubject: string, body: string): boolean {
+  if (!onDomain(senders, 'buyformeretail.com') && !onDomain(senders, 'bfmr.com')) return false;
+  const subject = String(rawSubject ?? '').replace(/^\s*(?:(?:fwd?|fw)\s*:\s*)+/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return /^payment \w+ changed$|\bfollowing \w+ on \w+/.test(subject) || /\brejected items\b/i.test(body);
 }

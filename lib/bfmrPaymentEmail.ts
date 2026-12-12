@@ -6,7 +6,7 @@ import { dayIn, moneyCents, pairTrackingAmounts, type RemittanceParser } from '.
 const PAYMENT_SUBJECT = /\b(?:payments?|payouts?|paid)\b/i;
 const NOT_PAYMENT = /\b(?:deals?|in stock|reservations? added|black friday)\b/i;
 // A deal blast about higher payouts, or an account notice: never a payment, whatever words it has.
-const NEVER_PAYMENT = /\bpayout increase\b|\bpayment (?:information|details|method)\b/i;
+const NEVER_PAYMENT = /\bpayout increase\b|\bdeal update\b|\bpayment (?:information|details|method)\b/i;
 // The "Payment Sent" table's last row: "Total", the item count, then the amount ("Total 3 $1,234.50"), alone on its line.
 const TOTAL_ROW = /^\s*total\s+(?:\d+\s*)?\$\s*([\d,]+(?:\.\d{1,2})?)\s*$/im;
 const REF = /\b(?:payment|payout|transaction|batch|reference)\s*(?:id|#|no\.?|number|ref(?:erence)?)\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-9_-]{3,39})/i;

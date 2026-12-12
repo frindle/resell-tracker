@@ -1,0 +1,44 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: buyformeretail
+Subject: <w> notice for this <w>
+
+<n> <w> email
+<n> <w>+
+<n>
+<n>
+<url>
+<date>+
+<w>+ are closed <w>+ sent today
+<w>+ is open and <w> in <n> <w>
+<w>+
+<w>+ for <w>+ of you and for <w> this
+<w>+
+our <w> are and will <w> to be <w> your package is processed <w>
+please <w>+ are closed <w>+ <n> <w>+
+sent <w>+ not <w> your <w> account for <w> days <w> is open
+<n> and <w>+ your <w>+ <n> <w> after your package is
+processed
+<n>
+not <w>+ for <w> verify your <w> and <w> your <w> in payment
+details <w>+ your <w> in the
+<w>+ check your <w> payment
+<w> to be <w> you will <w> paid out <w>+ you <w>
+<w> your <w>+ paid <w>+ with <w>
+<w>+
+<w>
+<w> link <money> <w>+
+<w> our <w>+
+thank you
+dashboard <w>
+deals <w>
+<w>+
+support <w>+
+<w>+ <email>
+<url>
+<w>+ <email>
+<url> <w>
+<email>
+<url>
+<w>+ <email>
+<url> <w>
+<email>
