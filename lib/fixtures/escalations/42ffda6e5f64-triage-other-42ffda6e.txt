@@ -1,0 +1,31 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: other
+Subject: claim <n> needs more <w>
+
+<w>+
+<w>+
+<w>
+<w> <n>
+<w>+
+<w>
+<w>
+<w>+
+<n> <w>+ <n>
+<w>
+<w>+ <n>
+your claim <n> requires more <w>
+a <w> <n> has been <w>
+please check the <w> and reply with the <w> details at your <w>+
+<w>
+<w>
+<w>
+<w>
+<w>
+<w>+
+<w> a <w>+
+<w>+
+email <email>
+<w>
+<w>
+<w>
+<w>

@@ -127,5 +127,5 @@ export function parseBgExpiry(subject: string, body: string): BgExpiry | null {
 export function parseBfmrNotice(senders: readonly string[], rawSubject: string, body: string): boolean {
   if (!onDomain(senders, 'buyformeretail.com') && !onDomain(senders, 'bfmr.com')) return false;
   const subject = String(rawSubject ?? '').replace(/^\s*(?:(?:fwd?|fw)\s*:\s*)+/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
-  return /^payment \w+ changed$|\bfollowing \w+ on \w+/.test(subject) || /\brejected items\b/i.test(body);
+  return /^payment \w+ changed$|^payout account updated$|\bfollowing \w+ on \w+/.test(subject) || /\brejected items\b/i.test(body);
 }
