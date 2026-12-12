@@ -19,13 +19,15 @@ const parse = (s: string | null): Record<string, unknown> | null => {
 export type PaidScope = 'all' | 'bfmr' | 'none';
 
 export async function loadGroupChecksInput(userId: number, now = new Date(), paidScope: PaidScope = 'all', trackerOrderIds?: ReadonlySet<number>): Promise<GroupChecksInput> {
+  // A deal is judged as one pool, so every commitment of a deal that has a linked one is loaded, linked or not.
+  const dealIds = [...new Set((await prisma.buyingGroupCommitment.findMany({ where: { userId, orderLinks: { some: {} } }, select: { dealId: true } })).map(c => c.dealId))];
   const [bfmr, commitments] = await Promise.all([
     prisma.bfmrReservation.findMany({
       where: { userId, orderLinks: { some: {} } },
       select: { id: true, status: true, qty: true, raw: true, dealId: true, retailPrice: true, totalPayout: true, submittedShipments: { select: { qty: true } }, orderLinks: { select: { id: true, orderId: true, quantity: true } } },
     }),
     prisma.buyingGroupCommitment.findMany({
-      where: { userId, orderLinks: { some: {} } },
+      where: { userId, dealId: { in: dealIds } },
       select: { id: true, commitmentId: true, dealId: true, dealTitle: true, count: true, fulfilled: true, status: true, expiryDay: true, raw: true, orderLinks: { select: { orderId: true, quantity: true } } },
     }),
   ]);

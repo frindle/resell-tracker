@@ -350,3 +350,10 @@ test('commitment_short: a linked order paid in full by the group resolves it', (
   assert.deepEqual(commitmentFindings(input({ orders: [o], commitments: [cm(1, { fulfilled: 0, status: 'EXPIRED' })] })), []);
   assert.equal(commitmentFindings(input({ orders: [order(1, { bgPaidAmount: 20, bgExpectedPayout: 80 })], commitments: [cm(1, { fulfilled: 0, status: 'EXPIRED' })] })).length, 1);
 });
+
+test('commitment_short: units paid in full come off fulfilled as well as shipped, so BG credit for them cannot hide a real loss', () => {
+  const orders = [order(1, { bgPaidAmount: 80, bgExpectedPayout: 80 }), order(2)];
+  // 4 units paid in full (BG counted them), 2 more shipped on order 2 and never counted
+  const c = cm(1, { count: 6, fulfilled: 4, status: 'EXPIRED', links: [{ orderId: 1, quantity: 4 }, { orderId: 2, quantity: 2 }] });
+  assert.equal(commitmentFindings(input({ orders, commitments: [c] })).length, 1);
+});

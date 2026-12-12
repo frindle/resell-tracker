@@ -189,10 +189,10 @@ export function auditLinks(inp: AuditInput): Finding[] {
     if (charged <= 0) continue;
     const holders = inp.links.filter(l => l.kind === 'order_charge' && l.refId === o.id).map(l => l.txnId);
     if (o.cancelled) {
-      const refunded = (returnsOf.get(o.id) ?? []).some(r => (refundedBy.get(r.id) ?? 0) > 0);
-      // A cancel refund links to the order itself (refId = order id), not to a return.
-      const cancelRefunded = inp.links.some(l => l.kind === 'order_cancel_refund' && l.refId === o.id && l.amountCents > 0);
-      if (!refunded && !cancelRefunded) add({ kind: 'cancelled_charged', code: 'cancelled_charged', severity: 'problem', txnIds: holders, orderIds: [o.id], reason: `${tag(o)} is cancelled but still charged, with no refund linked.` });
+      // Refunds linked to a return, plus a cancel refund (it links to the order itself, refId = order id). A partial one does not clear it.
+      const refundedCents = (returnsOf.get(o.id) ?? []).reduce((n, r) => n + Math.max(0, refundedBy.get(r.id) ?? 0), 0)
+        + inp.links.filter(l => l.kind === 'order_cancel_refund' && l.refId === o.id && l.amountCents > 0).reduce((n, l) => n + l.amountCents, 0);
+      if (refundedCents < charged - OVER_TOL) add({ kind: 'cancelled_charged', code: 'cancelled_charged', severity: 'problem', txnIds: holders, orderIds: [o.id], reason: `${tag(o)} is cancelled but still charged, with no refund linked.` });
       continue;
     }
     const e = expectedChargeCents(o);

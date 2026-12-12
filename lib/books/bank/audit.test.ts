@@ -381,3 +381,9 @@ test('card ties: a charge on a bank account tied to the order card is no cross_c
   assert.equal(of(auditLinks(base({ cardLastFours: tied, txns: [open], orders: [o2] })), 'cross_card_fit').length, 0);
   assert.equal(of(auditLinks(base({ txns: [t], orders: [o], links: l })), 'cross_card').length, 1);
 });
+
+test('a partial cancel refund does not clear cancelled_charged', () => {
+  const o = order({ cancelled: true }), t = matched(-10000), cr = matched(3000);
+  const fs = auditLinks(base({ txns: [t, cr], orders: [o], links: [link(t.id, 'order_charge', o.id, 10000), link(cr.id, 'order_cancel_refund', o.id, 3000)] }));
+  assert.equal(of(fs, 'cancelled_charged').length, 1);
+});

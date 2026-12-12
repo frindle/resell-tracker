@@ -4,6 +4,7 @@
 // has written the figures, with no page open and no extra call to a group. Report only: nothing here changes an order.
 import { fingerprintHolds, type Finding, type AuditAction, type Severity } from './books/bank/audit.ts';
 import type { PaidMismatch } from './books/bank/paidCheck.ts';
+import { creditOnTracked } from './bgPoolCredit.ts';
 
 /** The kind every finding here carries (the bank audit's own kinds are a closed union; the UI and counts only read `severity`). */
 export const GROUP_KIND = 'group_check' as unknown as Finding['kind'];
@@ -168,7 +169,10 @@ export function commitmentFindings(input: GroupChecksInput): Finding[] {
     // Units on an order whose group payment is recorded in full are settled: they cannot be short.
     const shippedOf = (c: CheckCommitment) => Math.min(count(c), liveOf(c).filter(l => { const o = order.get(l.orderId)!; return (o.hasTracking || o.trackingSubmittedToBg) && !paidInFull(o); }).reduce((n, l) => n + l.quantity, 0));
     const shipped = g.reduce((n, c) => n + shippedOf(c), 0);
-    const fulfilled = g.reduce((n, c) => n + c.fulfilled, 0);
+    // Units on paid-in-full orders are off the shipped side; BG's credit for them comes off the fulfilled side too, or it hides a real loss.
+    const settled = g.reduce((n, c) => n + liveOf(c).filter(l => { const o = order.get(l.orderId)!; return (o.hasTracking || o.trackingSubmittedToBg) && paidInFull(o); }).reduce((m, l) => m + l.quantity, 0), 0);
+    const trackedUnits = live.filter(l => { const o = order.get(l.orderId)!; return o.hasTracking || o.trackingSubmittedToBg; }).reduce((n, l) => n + l.quantity, 0);
+    const fulfilled = Math.max(0, creditOnTracked(g.reduce((n, c) => n + c.fulfilled, 0), trackedUnits) - settled);
     const total = g.reduce((n, c) => n + c.count, 0);
     const unpaid = live.filter(l => { const o = order.get(l.orderId)!; return !o.paid && !paidInFull(o); });
     const unpaidUnits = unpaid.reduce((n, l) => n + l.quantity, 0);
