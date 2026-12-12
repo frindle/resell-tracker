@@ -316,3 +316,44 @@ test('trackingHeld: an open commitment that needs tracking stays armed even when
   assert.equal(held({ raw: trk({ tracking_link_state: 'LINKED' }) }), 0);
   assert.equal(held({ raw: { tracking_linked_required: false } }), 0);
 });
+
+// audit false positives
+test('a BFMR fee or bonus line (no deal, no price, no payout) is not a shipped unit', () => {
+  const fee = bfmr(10, { raw: { qty_received: 0 }, dealId: null, retailPrice: 0, totalPayout: 0 });
+  assert.deepEqual(receivedFindings(input({ bfmr: [fee] })), []);
+  assert.equal(receivedFindings(input({ bfmr: [{ ...fee, dealId: 'D1', retailPrice: 50 }] })).length, 1);
+});
+test('units recorded as returned are not counted as short at BFMR', () => {
+  assert.deepEqual(receivedFindings(input({ bfmr: [bfmr(10, { raw: { qty_received: 2 }, returnedQty: 1 })] })), []);
+  assert.equal(receivedFindings(input({ bfmr: [bfmr(10, { raw: { qty_received: 1 }, returnedQty: 1 })] })).length, 1);
+});
+test('tracking EXPIRED is quiet when our linked units are fulfilled or paid', () => {
+  const raw = trk({ tracking_link_state: 'EXPIRED', tracking_link_expiry_date: '12-01-2026, 23:59:59' });
+  const links = [{ orderId: 1, quantity: 1 }];
+  assert.deepEqual(trackingFindings(input({ commitments: [cm(1, { status: 'ACTIVE', count: 4, fulfilled: 1, raw, links })] })), []);
+  assert.deepEqual(trackingFindings(input({ orders: [order(1, { paid: true })], commitments: [cm(1, { status: 'ACTIVE', count: 4, fulfilled: 0, raw, links })] })), []);
+  assert.equal(trackingFindings(input({ commitments: [cm(1, { status: 'ACTIVE', count: 4, fulfilled: 0, raw, links })] })).length, 1);
+  assert.equal(trackingHeld(input({ orders: [order(1, { paid: true })], commitments: [cm(1, { status: 'ACTIVE', count: 4, fulfilled: 0, raw, links })] })).size, 0);
+});
+test('commitment_short is judged per deal: credit landing on a sibling commitment is not a shortfall', () => {
+  const orders = [order(1), order(2)];
+  const a = cm(1, { dealId: 'D', count: 2, fulfilled: 2, status: 'FULFILLED', links: [{ orderId: 2, quantity: 2 }] });
+  const b = cm(2, { dealId: 'D', count: 2, fulfilled: 0, status: 'EXPIRED', links: [{ orderId: 1, quantity: 2 }] });
+  const c = cm(3, { dealId: 'D', count: 2, fulfilled: 2, status: 'EXPIRED', links: [] });
+  // 4 shipped, 4 counted across the deal (our link points at the wrong sibling): quiet
+  assert.deepEqual(commitmentFindings(input({ orders, commitments: [a, { ...b, fulfilled: 2 }, { ...c, fulfilled: 0 }] })), []);
+  // a real deal-level shortfall (4 shipped, 2 counted) is one finding
+  assert.equal(commitmentFindings(input({ orders, commitments: [a, b] })).length, 1);
+});
+test('commitment_short: a linked order paid in full by the group resolves it', () => {
+  const o = order(1, { bgPaidAmount: 80, bgExpectedPayout: 80 });
+  assert.deepEqual(commitmentFindings(input({ orders: [o], commitments: [cm(1, { fulfilled: 0, status: 'EXPIRED' })] })), []);
+  assert.equal(commitmentFindings(input({ orders: [order(1, { bgPaidAmount: 20, bgExpectedPayout: 80 })], commitments: [cm(1, { fulfilled: 0, status: 'EXPIRED' })] })).length, 1);
+});
+
+test('commitment_short: units paid in full come off fulfilled as well as shipped, so BG credit for them cannot hide a real loss', () => {
+  const orders = [order(1, { bgPaidAmount: 80, bgExpectedPayout: 80 }), order(2)];
+  // 4 units paid in full (BG counted them), 2 more shipped on order 2 and never counted
+  const c = cm(1, { count: 6, fulfilled: 4, status: 'EXPIRED', links: [{ orderId: 1, quantity: 4 }, { orderId: 2, quantity: 2 }] });
+  assert.equal(commitmentFindings(input({ orders, commitments: [c] })).length, 1);
+});
