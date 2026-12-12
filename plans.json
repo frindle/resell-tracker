@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -248,7 +248,7 @@
               }
             ]
           },
-          "timeoutMs": 30000,
+          "timeoutMs": 60000,
           "else": "label-image-not-found"
         },
         {
@@ -359,6 +359,12 @@
           ],
           "else": [
             {
+              "id": "page",
+              "do": "pdf",
+              "optional": true,
+              "into": "pagePdf"
+            },
+            {
               "id": "qr",
               "do": "image",
               "altRx": "^\\s*qr\\s+code\\s+label\\s*$",
@@ -372,13 +378,30 @@
               ],
               "maxBytes": 5242880,
               "into": "qrImg",
-              "else": "label-image-not-found"
+              "optional": true
             },
             {
-              "id": "page",
-              "do": "pdf",
-              "optional": true,
-              "into": "pagePdf"
+              "id": "qrOrPage",
+              "do": "if",
+              "when": {
+                "not": {
+                  "any": [
+                    {
+                      "var": "qrImg"
+                    },
+                    {
+                      "var": "pagePdf"
+                    }
+                  ]
+                }
+              },
+              "then": [
+                {
+                  "id": "qrOrPageFail",
+                  "do": "fail",
+                  "code": "label-image-not-found"
+                }
+              ]
             },
             {
               "id": "readTrackingQr",
