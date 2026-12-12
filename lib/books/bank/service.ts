@@ -1104,6 +1104,12 @@ async function linkDeposit(userId: number, t: { id: number; amountCents: number;
   await writeDepositLinks(userId, t.id, t.amountCents, t.description, picks as MatchPayout[], by, exact, bonusCents);
 }
 
+/** The bonus BuyingGroup's own feed credited in a payment of exactly this many cents (0 when none is stored). */
+async function bgBonusOf(userId: number, cents: number): Promise<number> {
+  const r = await prisma.groupPayment.aggregate({ where: { userId, group: 'bg', amountCents: cents, bonusCents: { not: null } }, _max: { bonusCents: true } });
+  return r._max.bonusCents ?? 0;
+}
+
 /**
  * Payout links, one per order, adding up to the deposit; what the deposit leaves of an order's open amount goes in the link's
  * note as `short=` for the Shortfalls tab. Learns the payee when all the orders are one buyer's.
@@ -1112,7 +1118,7 @@ async function writeDepositLinks(userId: number, txnId: number, abs: number, des
   // `bonusCents` (BuyingGroup's pre-scan bonus): the orders keep their full amounts as payout links and the bonus is its own
   // `payout_bonus` link on the first order, posted to Other income. It needs the exact parts, and at most 5 cents per order.
   if (bonusCents !== 0) {
-    if (!Number.isInteger(bonusCents) || bonusCents < 1 || !exact || bonusCents > bonusCap(exact.map(e => picks.find(p => p.orderId === e.orderId) ?? {})) || exact.reduce((a, p) => a + p.cents, 0) + bonusCents !== abs
+    if (!Number.isInteger(bonusCents) || bonusCents < 1 || !exact || bonusCents > bonusCap(exact.map(e => picks.find(p => p.orderId === e.orderId) ?? {}), await bgBonusOf(userId, abs)) || exact.reduce((a, p) => a + p.cents, 0) + bonusCents !== abs
       || !exact.every(e => (picks.find(p => p.orderId === e.orderId)?.openCents ?? -1) >= e.cents)) throw new HttpError(409, 'that bonus suggestion no longer fits this deposit');
     const sorted = [...exact].sort((a, b) => a.orderId - b.orderId);
     await writeLinks(txnId, userId, [

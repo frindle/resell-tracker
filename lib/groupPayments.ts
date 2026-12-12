@@ -10,7 +10,7 @@ export { paymentDay, cardNetPrice, commonBuyerId, dayOf } from './groupPaymentDa
  * payment CC re-prices stays current. Nothing is saved without a total, a day and at least one order.
  */
 export async function recordGroupPayment(
-  userId: number, group: string, ref: string, totalDollars: number, day: string | null, amountByOrder: Map<number, number>,
+  userId: number, group: string, ref: string, totalDollars: number, day: string | null, amountByOrder: Map<number, number>, bonusCents: number | null = null,
 ): Promise<void> {
   const amountCents = Math.round(totalDollars * 100);
   if (!day || !(amountCents > 0) || amountByOrder.size === 0) return;
@@ -20,8 +20,8 @@ export async function recordGroupPayment(
   await prisma.$transaction(async tx => {
     const pay = await tx.groupPayment.upsert({
       where: { userId_group_externalRef: { userId, group, externalRef: ref } },
-      update: { buyerId, amountCents, paidDate: day },
-      create: { userId, group, externalRef: ref, buyerId, amountCents, paidDate: day },
+      update: { buyerId, amountCents, paidDate: day, bonusCents },
+      create: { userId, group, externalRef: ref, buyerId, amountCents, paidDate: day, bonusCents },
     });
     await tx.groupPaymentOrder.deleteMany({ where: { paymentId: pay.id } });
     await tx.groupPaymentOrder.createMany({ data: rows.map(r => ({ paymentId: pay.id, ...r })) });
@@ -32,12 +32,12 @@ export async function recordGroupPayment(
  * Save (or refresh) a payment a group reports only as a total and a day (BuyingGroup's payment list names no orders). The
  * matcher uses it to label a deposit and to search only the orders that group has paid. No order rows.
  */
-export async function recordGroupPaymentTotal(userId: number, group: string, ref: string, totalDollars: number, day: string | null, buyerId: number | null): Promise<void> {
+export async function recordGroupPaymentTotal(userId: number, group: string, ref: string, totalDollars: number, day: string | null, buyerId: number | null, bonusCents: number | null = null): Promise<void> {
   const amountCents = Math.round(totalDollars * 100);
   if (!ref || !day || !(amountCents > 0)) return;
   await prisma.groupPayment.upsert({
     where: { userId_group_externalRef: { userId, group, externalRef: ref } },
-    update: { buyerId, amountCents, paidDate: day },
-    create: { userId, group, externalRef: ref, buyerId, amountCents, paidDate: day },
+    update: { buyerId, amountCents, paidDate: day, bonusCents },
+    create: { userId, group, externalRef: ref, buyerId, amountCents, paidDate: day, bonusCents },
   });
 }

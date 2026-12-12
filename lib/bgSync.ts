@@ -3,7 +3,7 @@ import { getBgAccessToken, isBgConfigured } from '@/lib/bgAuth';
 import { isBgSessionExpired } from '@/lib/bgAuthTokens';
 import { storeBgPaymentRaw, syncBgClaims } from '@/lib/bgClaimsRun';
 import { getAllReceipts, getAllOrders, getPayments, getActivities, getClaims } from '@/lib/buyinggroup';
-import { buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, receiptCreditsOf, bgRefKey, bgTime, toCents, orderCentsOfReceipts, type PaymentLedger, type ReceiptCredit } from '@/lib/bgPaymentLedger';
+import { buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, receiptCreditsOf, bgRefKey, bgTime, toCents, orderCentsOfReceipts, paymentBonusCents, type PaymentLedger, type ReceiptCredit } from '@/lib/bgPaymentLedger';
 import { syncBgReturns } from '@/lib/bgReturnsRun';
 import { submitBgTicketLabels } from '@/lib/bgTicketLabelRun';
 import { logApiError } from '@/lib/apiErrorLog';
@@ -192,14 +192,15 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
             const day = dayOf(p.paid_dt) ?? dayOf(p.processed_dt);
             const amount = parseFloat(p.amount || '0');
             const rids = ledger?.byPayment.get(ref);
+            const bonus = rids ? paymentBonusCents(rids, receiptByKey, creditCents) || null : null;
             const byOrder = rids ? orderCentsOfReceipts(rids, receiptByKey, creditCents, orders) : null;
             if (byOrder && day) {
-              await recordGroupPayment(user.id, 'bg', ref, amount, day, new Map([...byOrder].map(([id, c]) => [id, c / 100])));
+              await recordGroupPayment(user.id, 'bg', ref, amount, day, new Map([...byOrder].map(([id, c]) => [id, c / 100])), bonus);
               for (const id of byOrder.keys()) { const prev = ledgerPayoutDay.get(id); if (!prev || day < prev) ledgerPayoutDay.set(id, day); }
             } else {
               const unmapped = rids ? rids.filter(r => !orderCentsOfReceipts([r], receiptByKey, creditCents, orders)) : [];
               if (rids) console.log(`[bg/payment-ledger] user ${user.id}: payment ${ref} kept as a total: some of its receipts map to no tracker order (unmapped receipts: ${JSON.stringify(unmapped)})`);
-              await recordGroupPaymentTotal(user.id, 'bg', ref, amount, day, payBuyer);
+              await recordGroupPaymentTotal(user.id, 'bg', ref, amount, day, payBuyer, bonus);
             }
           }
         } catch (e) {
