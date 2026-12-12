@@ -38,6 +38,11 @@ export function classifyNonOrder(senders: readonly string[], rawSubject: string)
     if (/^(?:\w+\s+)?deals?\b|\bin stock\b|reservations added|black friday|same-day pay\b/.test(subject) && !PAYMENT_WORDS.test(subject)) return note('promo');
     return null;
   }
+  if (onDomain(senders, 'buyinggroup.com')) {
+    // "New ... deal(s) ..." announcement blasts; receipts, expiry and price-change notices never start with "new".
+    if (/^new\b.*\bdeals?\b/.test(subject) && !PAYMENT_WORDS.test(subject)) return note('promo');
+    return null;
+  }
   if (onDomain(senders, 'walmart.com') || onDomain(senders, 'medallia.com')) {
     if (/\bsurvey\b|your recent feedback/.test(subject) && !/\border\b/.test(subject)) return note('survey');
     return null;
@@ -45,6 +50,8 @@ export function classifyNonOrder(senders: readonly string[], rawSubject: string)
   if (onDomain(senders, 'amazon.com') || onDomain(senders, 'wholefoodsmarket.com')) {
     if (/^your recent amazon purchase includes an? apple [a-z+ ]+ trial$/.test(subject)) return note('apple-trial', true);
     if (/^updates to our conditions of use/.test(subject) || /^your new subscription$/.test(subject)) return note('policy');
+    // "Review your <item> delivery": a post-delivery feedback request, never an order.
+    if (/^review your\b.*\bdelivery$/.test(subject)) return note('survey');
     return null;
   }
   if (onDomain(senders, 'lenovo.com')) {
