@@ -230,6 +230,8 @@ test('payout and payment notices are never classified as promo noise', () => {
   assert.equal(classifyNonOrder(['x@buyinggroup.com'], 'New hot deal today')?.reason, 'promo');
   assert.equal(classifyNonOrder(['x@buyinggroup.com'], 'New payment for your deal'), null);
   assert.equal(classifyNonOrder(['x@buyinggroup.com'], 'Your Commitment Has Been Affected - Deal Expired'), null);
+  assert.equal(classifyNonOrder(['x@amazon.com'], 'Review your Widget delivery')?.reason, 'survey');
+  assert.equal(classifyNonOrder(['x@amazon.com'], 'Your Widget delivery is delayed'), null);
   assert.equal(classifyNonOrder(['x@bfmr.com'], 'Black Friday reservations added')?.reason, 'promo');
   assert.equal(classifyNonOrder(['x@cardcenter.cc'], 'Store: $10 off a $100 gift card')?.reason, 'promo');
   assert.equal(classifyNonOrder(['x@cardcenter.cc'], 'Store: 15% off today')?.reason, 'promo');
