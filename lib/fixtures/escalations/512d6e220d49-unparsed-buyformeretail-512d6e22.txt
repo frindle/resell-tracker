@@ -1,0 +1,44 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: buyformeretail
+Subject: <w> following <w> on <w>
+
+<w>+
+thank you for <w>+ the following <w> has been received and our team will <w> back to you <w>
+<w> <n> <w> following <w> on <w>
+<w>+ be <w> due to <w>+ will <w>+ your <w>+ by <w>+ to the <w> of the <w>
+for <w> support <w>+ our <w> and <w>+
+to <w>+ please reply to this email
+here are <w>+ that <w> help
+do any of these <w>+ your <w>
+<w> is the deal <w>+ <n> <w> quantity <w> you <w> an item <w>+ a hold on that quantity until you <w> the <w>
+<n> <w> close <w> request <w> close <w> request <w>+
+<w> if there is a deadline on items <w> was <w> on <w>+ should be <w> for a <w> before the deadline <w> a
+<n> <w> close <w> request <w> close <w> request <w>+
+<w> for shipping to <w> the below <w>+ shipping your packages to us <w> to do <w>+ your package to be rejected <w> more
+<n> <w> close <w> request <w> close <w> request <w>+
+<w> is the deal <w> process
+<w> <n> <w> quantity
+<w> you <w> an item <w>+ a hold on that quantity until you <w> the <w> here are the <w>
+<w> to the deals <w>
+review our deal <w> and <w> you <w> a deal <w>+ in click <w> for <w>+ to the <w>+
+click on the <w>+ you <w> to the <w>+
+<w> your quantity the quantity you <w> here <w> us <w>+ of that item you are <w> to <w>
+<w>+ a hold on your items <w> no <w>+ can <w> that quantity from you <w> you <w> on <w>+ submit your quantity by
+<w> more deals or <w> to <w>+ for the <w>+ is <w> your order number
+<w>+ is your <w> for <w> track of all of the items you ship to us
+<w> <n> submit order number
+<w> you <w> an item it will <w> to <w>+ for you once you <w> your <w>+ need to submit your order number to
+after <w> an item <w> to <w>+ and <w> the item you <w> in the <w> your order number must be submitted <w> the
+<w> the order no <w>+ the <w> and <w> your order number <w>+
+<w> update to <w> your <w>
+you can <w> the quantity in <w>+ if you <w> to <w> more <w>+ to the deals <w> to <w> more quantity or click
+once you <w> your <w> the status will change from <w> to <w>
+<w> you can <w> submit <w> order <w>
+<w> <n> submit tracking
+after you <w> your order the <w> will ship your items and provide a tracking you must submit this to our <w>+ that once
+<w> to <w>+ and <w> the item that shipped <w> it to <w> order number that you <w>+
+<w> the tracking <w>+ the <w> and <w> your tracking number <w>+
+<w> update to <w> your <w>
+once you <w> your <w> the status will change from <w> to shipped
+<w> you can <w> submit <w>+
+does this <w>+ your <w>

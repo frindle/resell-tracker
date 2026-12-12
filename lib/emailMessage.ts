@@ -3,7 +3,7 @@ import { parseBgReceipt, type BgReceipt } from './bgReceiptEmail.ts';
 import { parseRemittanceEmail, type RemittanceParse } from './remittanceParse.ts';
 import { REMITTANCE_PARSERS } from './remittanceParsers.ts';
 import type { PayPalReceipt } from './paypalReceipt.ts';
-import { classifyNonOrder, parseBgExpiry, parseBgUploadDeadline, type NoiseClass, type BgExpiry, type BgUploadDeadline } from './emailNoise.ts';
+import { classifyNonOrder, parseBgExpiry, parseBgUploadDeadline, parseBfmrNotice, type NoiseClass, type BgExpiry, type BgUploadDeadline } from './emailNoise.ts';
 import { parseBgPriceChange, type BgPriceChange } from './bgPriceChange.ts';
 import { parseWalmartReturnLabel, type WalmartReturnLabel } from './walmartReturnLabel.ts';
 import { trustedForwardFromParsed, directDmarcPassFromParsed } from './forwardedSender.ts';
@@ -68,6 +68,7 @@ export type ParsedEmailOrder = {
   noise?: NoiseClass; // positively not an order (only when the caller asks): safe to delete
   bgExpiry?: BgExpiry; // a BuyingGroup deal-expired notice (only when the caller asks for them)
   bgUploadDeadline?: BgUploadDeadline; // a BuyingGroup "Tracking Upload Deadline" reminder: held once as an alert, nothing written
+  bfmrNotice?: true; // a BFMR notice no consumer reads (deadline digest, payment details changed, support reply): held once as an alert, nothing written
   bgPriceChange?: BgPriceChange; // a BuyingGroup "Commitment Price Change Scheduled" notice (same)
   bgReceipt?: BgReceipt; // a BuyingGroup.com receipt email (only when the caller asks for them)
   remittance?: RemittanceParse; // a buying group's payment email: amount, payment id, tracking numbers with values (same flag)
@@ -178,7 +179,7 @@ export async function parseRawOrderEmail(
   });
   // Mail the parser positively knows is not an order. Nothing of its body is kept.
   if (opts.shared && opts.noise) {
-    const noise = classifyNonOrder(p.senders, p.subject);
+    const noise = classifyNonOrder(p.senders, p.subject, p.body);
     if (noise) return { ...bare(p.platform), noise };
   }
   if (opts.shared && isGroupSender(p.senders)) {
@@ -198,6 +199,7 @@ export async function parseRawOrderEmail(
     const remittanceBody = html ? htmlToText(html.replace(/\s+/g, ' ')) : p.body;
     const remittance = opts.bgReceipts && date0 ? parseRemittanceEmail(REMITTANCE_PARSERS, { senders: p.senders, subject: p.subject, body: remittanceBody, day: laDay(date0) }) : null;
     if (remittance) return { ...bare(p.platform), remittance };
+    if (opts.bgReceipts && parseBfmrNotice(p.senders, p.subject, p.body)) return { ...bare('BuyingGroup'), bfmrNotice: true };
     // A known group sent something none of the parsers above reads. It still stays in the inbox and is not imported;
     // the caller is only told, so a kind of mail that keeps arriving can be reported instead of dropped unseen.
     if (opts.bgReceipts && !ACCOUNT_MAIL.test(`${p.subject}\n${p.body.slice(0, 600)}`)) opts.onUnparsed?.({ group: groupOf(p.senders) ?? 'other', subject: p.subject, body: p.body, date: date0 });

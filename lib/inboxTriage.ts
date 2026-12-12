@@ -16,6 +16,7 @@ import type { ParsedEmailOrder } from './emailMessage.ts';
  *   bgExpiry         -> plan.expiries: applyBgExpiries
  *   bgPriceChange    -> plan.priceChanges: applyBgPriceChanges
  *   bgUploadDeadline -> plan.held (needs-review): one held alert, nothing else written
+ *   bfmrNotice       -> plan.held (needs-review): the same
  *   remittance       -> plan.remittances: recordRemittanceEmails
  *   egiftDelivery    -> ingestEgiftEmails (non-enumerable, read by name)
  *   returnLabel      -> applyWalmartReturnLabels
@@ -29,7 +30,7 @@ import type { ParsedEmailOrder } from './emailMessage.ts';
  */
 export function dataUnused(row: ParsedEmailOrder): boolean {
   if (row.kind !== 'other' && row.kind !== 'refund') return false;
-  return !(row.noise || row.bgReceipt || row.bgExpiry || row.bgPriceChange || row.bgUploadDeadline || row.remittance
+  return !(row.noise || row.bgReceipt || row.bgExpiry || row.bgPriceChange || row.bgUploadDeadline || row.bfmrNotice || row.remittance
     || row.egiftDelivery || row.returnLabel || row.amazonReturn || row.amazonReturnEvent);
 }
 

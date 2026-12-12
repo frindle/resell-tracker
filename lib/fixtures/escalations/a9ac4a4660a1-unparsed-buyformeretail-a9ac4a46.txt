@@ -1,0 +1,10 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: buyformeretail
+Subject: <w>+ following <w> on <w>
+
+<w> <n> has been updated <w>+ to this email will <w> your <w> to the <w> of the <w>
+<w>+
+<w>+
+thank you for the update were you <w> to submit tracking <w> before the deadline or were these canceled
+this email is a <w> from <w>
+<n>
