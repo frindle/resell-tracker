@@ -154,6 +154,7 @@ export function parseCarrierPage(text: string, now: Date = new Date(), orderDate
   const deliveredAt = deliveredAtFrom(lines, now, orderDate) ?? fedexDeliveredAt(lines, now, orderDate);
   if (deliveredAt) return { status: 'delivered', deliveredAt };
   const all = lines.join('\n');
+  if (/<\w+>/.test(all) && /\bdelivered\b/i.test(all)) return { status: 'delivered' };
   if (EXCEPTION.test(all)) return { status: 'exception' };
   if (IN_TRANSIT.test(all)) return { status: 'in_transit' };
   return { status: 'unknown' };
