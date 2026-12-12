@@ -148,3 +148,26 @@ test('paymentBonusCents: credit above the receipt total (1-10 cents), a bonus-on
   assert.equal(paymentBonusCents(['1', '2', '3'], rec, credit), 15);
   assert.equal(paymentBonusCents(['4', '9'], rec, credit), 0);
 });
+
+test('orderCentsOfReceipts: shared boxes are split over all the payment receipts at once (waterfall), not one receipt at a time', () => {
+  const o = (id: number, orderNumber: string | null, trackingNumbers: string | null) => ({ id, orderNumber, salePrice: 100, bgExpectedPayout: id === 3 ? 140 : 100, trackingNumbers, buyer: null });
+  const orders = [o(1, null, '1111'), o(2, null, '1111,2222'), o(3, '111-0000003', '2222')];
+  const r = (id: string, total: number, extra: Record<string, unknown>) => [id, { receipt_id: id, total, paid: true, status: 'paid', ...extra }] as const;
+  const byKey = new Map<string, unknown>([
+    r('1', 100, { tracking: { tracking_id: '1111' } }), r('2', 100, { tracking: { tracking_id: '2222' } }), r('3', 40, { order_number: '1110000003' }),
+  ]);
+  const cents = new Map([['1', 10005], ['2', 10005], ['3', 4005]]);
+  const m = orderCentsOfReceipts(['1', '2', '3'], byKey, cents, orders)!;
+  // Order 3 has 40 in its own box, so 60 is outstanding: the second shared box gives it 60 and order 2 the remaining 40 (one at a time it was 100 / 0).
+  assert.deepEqual([...m].sort(), [[1, 10005], [2, 4000], [3, 10010]]);
+});
+
+test('orderCentsOfReceipts: a receipt with several credit rows in one payment counts once, not once per row', () => {
+  const l = buildPaymentLedger([cr('5', 5002, '2027-03-01T08:00:00'), cr('5', 5003, '2027-03-01T08:00:01')], [pay('PA', 10005, '2027-03-02T12:00:00')]);
+  const rids = l.byPayment.get('PA')!;
+  assert.deepEqual(rids, ['5']);
+  const orders = [{ id: 1, orderNumber: '111-0000001', salePrice: 100, bgExpectedPayout: 100, trackingNumbers: null, buyer: null }];
+  const byKey = new Map<string, unknown>([['5', { receipt_id: '5', order_number: '1110000001', total: 100, paid: true, status: 'paid' }]]);
+  assert.deepEqual([...orderCentsOfReceipts(rids, byKey, l.creditsByPayment.get('PA')!, orders)!], [[1, 10005]]);
+  assert.deepEqual([...orderCentsOfReceipts(['5', '5'], byKey, l.creditsByPayment.get('PA')!, orders)!], [[1, 10005]]); // a repeated id too
+});

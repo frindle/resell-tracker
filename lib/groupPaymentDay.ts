@@ -203,16 +203,17 @@ const gapDays = (a: string, b: string) => Math.abs(Date.parse(`${a}T00:00:00Z`) 
 
 /**
  * BFMR's own payment email (an exact stored row under any other ref) is the better record of a deposit than the one rebuilt from
- * reservations, so a reservation-derived payment sharing any order with it is dropped. An email payment stored as a total only
+ * reservations, so a reservation-derived payment within a day of it that shares an order and has the same amount or order set is dropped. An email payment stored as a total only
  * (no orders) is dropped when another BFMR payment with the same amount, within a day, names orders. Other groups are untouched.
  */
 export function dedupBfmrPayments<T extends BfmrDedupPayment>(all: readonly T[]): T[] {
   const bfmr = all.filter(p => p.group === 'bfmr');
   const emailExact = bfmr.filter(p => !isReservationDerived(p) && p.orders.length > 0);
-  const covered = new Set(emailExact.flatMap(p => p.orders.map(o => o.orderId)));
   const drop = new Set<T>();
+  const sameOrders = (a: T, b: T) => a.orders.length === b.orders.length && a.orders.every(o => b.orders.some(x => x.orderId === o.orderId));
   for (const p of bfmr) {
-    if (isReservationDerived(p) && p.orders.some(o => covered.has(o.orderId))) drop.add(p);
+    // The same deposit: within a day, sharing an order, and the same amount or the same orders (a real earlier batch of a shared order stays).
+    if (isReservationDerived(p) && emailExact.some(e => gapDays(e.paidDay, p.paidDay) <= 1 && p.orders.some(o => e.orders.some(x => x.orderId === o.orderId)) && (e.amountCents === p.amountCents || sameOrders(e, p)))) drop.add(p);
   }
   for (const p of bfmr) {
     if (isReservationDerived(p) || p.orders.length > 0) continue;

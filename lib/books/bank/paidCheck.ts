@@ -24,7 +24,7 @@ const isBfmrTwoDay = (p: MatchGroupPayment) => p.group === 'bfmr' && /^bfmr:\d{4
 
 /**
  * Orders whose paid amount in the tracker differs from what the groups' payments name for them. Compared: payments paid in the
- * last PAID_CHECK_DAYS days up to today (a payment dated later is scheduled, not paid), never BFMR's two-day guesses. A BG-only
+ * last PAID_CHECK_DAYS days up to today (a payment dated later is scheduled, not paid), never BFMR's two-day guesses. An under-paid order is not reported when a total-only payment of the same group, dated on/after its last attributed payment and at least the gap, could cover it. A BG-only
  * order paid more than the tracker by a multiple of the 5 cent tracking reward (up to 50 cents) is not reported.
  */
 export function paidMismatches(
@@ -49,6 +49,10 @@ export function paidMismatches(
     const t = tracker.get(orderId) ?? null;
     if (t !== null && t === e.sum) continue;
     const reward = t !== null ? e.sum - t : 0;
+    // A same-group payment stored as a total only, paid on/after the order's last attributed payment and big enough for the gap, may be the one that paid it.
+    const gap = t !== null ? t - e.sum : 0;
+    const last = [...e.payments].sort((a, b) => b.paidDay.localeCompare(a.paidDay))[0];
+    if (gap > 0 && payments.some(p => p.orders.length === 0 && (p.group ?? null) === last.group && p.paidDay >= last.paidDay && p.paidDay <= today && p.amountCents >= gap)) continue;
     if (reward > 0 && reward <= BG_REWARD_MAX_CENTS && reward % BG_REWARD_CENTS === 0 && e.payments.every(x => x.group === 'bg')) continue;
     out.push({
       orderId, trackerCents: t, groupCents: e.sum, diffCents: e.sum - (t ?? 0),

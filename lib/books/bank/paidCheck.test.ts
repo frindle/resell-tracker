@@ -79,3 +79,13 @@ test("BG's 5 cent tracking rewards are not a mismatch", () => {
   // a BG-paid order the tracker does not count as paid is still reported
   assert.equal(paidMismatches(bg(5), [], TODAY).length, 1);
 });
+
+test('an under-paid order is not reported when a same-group total-only payment after its last payment covers the gap', () => {
+  const order = [{ orderId: 1, paidCents: 5000 }];
+  const attributed = pay(1, '2026-11-10', [{ orderId: 1, cents: 3000 }], 'bg');
+  const totalOnly = (day: string, cents: number, group = 'bg'): MatchGroupPayment => ({ id: 2, group, buyerId: null, buyerName: null, paidDay: day, amountCents: cents, orders: [] });
+  assert.deepEqual(paidMismatches([attributed, totalOnly('2026-11-15', 2000)], order, TODAY), []);
+  assert.equal(paidMismatches([attributed, totalOnly('2026-11-15', 1500)], order, TODAY).length, 1); // too small
+  assert.equal(paidMismatches([attributed, totalOnly('2026-11-05', 2000)], order, TODAY).length, 1); // before the last payment
+  assert.equal(paidMismatches([attributed, totalOnly('2026-11-15', 2000, 'other')], order, TODAY).length, 1); // another group
+});
