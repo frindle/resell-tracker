@@ -7,6 +7,8 @@
 // Deals with tracking_linked_required lock earlier: once tracking_link_expiry_date passes
 // (tracking_link_state EXPIRED) BG refuses count edits on its site although `editable` stays true. So for
 // those the release is also kept before that deadline, and nothing is planned once it has passed.
+import { creditOnTracked } from './bgPoolCredit.ts';
+
 
 export const AUTO_RELEASE_KEY = 'bg_auto_release';
 export const EDIT_WINDOW_KEY = 'bg_edit_window_hours';
@@ -102,14 +104,14 @@ export type PoolMember = {
 /**
  * BG credits a deal's shipped units to the deal's oldest open commitment, not to the one an order is linked
  * to, so the deal is judged as one pool. need = live linked units on any commitment of the deal minus what
- * BG credited on closed ones, never below what the open ones show fulfilled; surplus = open counts - need.
+ * BG credited on closed ones (at most the linked units that have tracking: BG only credits shipped units), never below what the open ones show fulfilled; surplus = open counts - need.
  * Due commitments give up the surplus lowest price first, then oldest, each by at most count - fulfilled.
  * Returns the units to cut per due member key.
  */
-export function poolCuts(members: PoolMember[], linkedLive: number): Map<number, number> {
+export function poolCuts(members: PoolMember[], linkedLive: number, linkedTracked = linkedLive): Map<number, number> {
   const open = members.filter(m => m.open);
   const closedCredited = members.filter(m => !m.open).reduce((n, m) => n + m.fulfilled, 0);
-  const need = Math.max(linkedLive - closedCredited, open.reduce((n, m) => n + m.fulfilled, 0));
+  const need = Math.max(linkedLive - creditOnTracked(closedCredited, linkedTracked), open.reduce((n, m) => n + m.fulfilled, 0));
   let surplus = open.reduce((n, m) => n + m.count, 0) - need;
   const cuts = new Map<number, number>();
   const t = (d: Date | null) => d?.getTime() ?? Infinity;

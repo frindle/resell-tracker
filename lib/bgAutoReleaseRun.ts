@@ -22,7 +22,7 @@ type Row = {
   id: number; commitmentId: string; dealId: string; dealTitle: string; count: number; fulfilled: number; price: number;
   createdDt: Date | null; expiryDay: Date | null; raw: string | null; status: string;
   autoReleaseWarnedAt: Date | null;
-  orderLinks: { quantity: number }[];
+  orderLinks: { quantity: number; order: { trackingNumbers: string | null; trackingSubmittedToBg: boolean } }[];
 };
 
 type Rec = Partial<BGCommitment> | null;
@@ -64,7 +64,8 @@ function cutFor(deal: Row[], row: Row, windowHours: number, now: Date, get: (r: 
     };
   });
   const linked = deal.reduce((n, r) => n + r.orderLinks.reduce((m, l) => m + l.quantity, 0), 0);
-  return poolCuts(members, linked).get(row.id) ?? 0;
+  const tracked = deal.reduce((n, r) => n + r.orderLinks.filter(l => l.order.trackingNumbers?.trim() || l.order.trackingSubmittedToBg).reduce((m, l) => m + l.quantity, 0), 0);
+  return poolCuts(members, linked, tracked).get(row.id) ?? 0;
 }
 
 async function notify(userId: number, message: string): Promise<void> {
@@ -94,7 +95,7 @@ async function runForUser(userId: number, now: Date): Promise<void> {
     select: {
       id: true, commitmentId: true, dealId: true, dealTitle: true, count: true, fulfilled: true, price: true, createdDt: true,
       expiryDay: true, raw: true, status: true, autoReleaseWarnedAt: true,
-      orderLinks: { where: { order: { cancelled: false } }, select: { quantity: true } },
+      orderLinks: { where: { order: { cancelled: false } }, select: { quantity: true, order: { select: { trackingNumbers: true, trackingSubmittedToBg: true } } } },
     },
   });
   const byDeal = new Map<string, Row[]>();

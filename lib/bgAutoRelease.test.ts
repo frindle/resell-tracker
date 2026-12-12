@@ -131,3 +131,9 @@ test("pool: never cuts below a commitment's own fulfilled", () => {
   const sib = poolCuts([pm(1, { count: 4, fulfilled: 3, due: true }), pm(2, { count: 4, fulfilled: 1 })], 0);
   assert.equal(sib.get(1), 1);
 });
+
+test('pool: closed credit counts only up to the linked units that have tracking', () => {
+  const closed = pm(2, { open: false, count: 2, fulfilled: 2 });
+  // 3 linked, only 1 shipped: BG's 2 credited units cannot be those linked ones, so all 3 stay needed
+  assert.equal(poolCuts([pm(1, { count: 3, due: true }), closed], 3, 1).get(1), 1);
+});
