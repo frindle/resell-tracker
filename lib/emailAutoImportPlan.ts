@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { routeEmail, type EmailKind, type EmailRowInput, type RefundReason, type RouteRule } from './emailParse.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 import { matchShippingRule, type AddressRule } from './shippingRuleMatch.ts';
-import { parseUserEditedFields } from './orderFieldSync.ts';
 import type { BgReceiptEmail } from './bgReceiptEmail.ts';
 import type { BgExpiry } from './emailNoise.ts';
 import type { BgPriceChange } from './bgPriceChange.ts';
@@ -69,9 +68,9 @@ export type DelayEmail = { id: string; userId: number; platform: string; order: 
 /** An Amazon "Shipping address updated" email for an order the user has: the order's new ship-to. */
 export type AddressUpdateEmail = { id: string; userId: number; platform: string; order: string; address: string };
 
-/** The buyer for an order whose ship-to changed: the one the new address's shipping rule names, unless the buyer was set by hand or no rule matches. */
-export function addressUpdateBuyer(order: { buyerId: number | null; userEditedFields: string | null }, address: string, rules: readonly AddressRule[]): number | null {
-  if (parseUserEditedFields(order.userEditedFields).includes('buyerId')) return order.buyerId;
+/** The buyer for an order whose ship-to changed: the group the new address belongs to, even over a hand-set buyer (a
+ * changed address almost always means a new group). No shipping rule for the new address: the buyer stays. */
+export function addressUpdateBuyer(order: { buyerId: number | null }, address: string, rules: readonly AddressRule[]): number | null {
   return matchShippingRule(address, rules)?.buyerId ?? order.buyerId;
 }
 

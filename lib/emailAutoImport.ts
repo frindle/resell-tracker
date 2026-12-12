@@ -577,8 +577,8 @@ async function applyDelays(delays: DelayEmail[]): Promise<string[]> {
   return done;
 }
 
-// Amazon "Shipping address updated": the order's new ship-to, and the buyer (group) that address belongs to, unless the
-// buyer was set by hand or no shipping rule matches. Cost and notes stay as they are. A cancelled or locked order is left
+// Amazon "Shipping address updated": the order's new ship-to, and the buyer (group) that address belongs to (see
+// addressUpdateBuyer). Cost and notes stay as they are. A cancelled or locked order is left
 // alone; either way the email is handled. No order yet: it stays in the inbox.
 async function applyAddressUpdates(updates: AddressUpdateEmail[]): Promise<string[]> {
   const done: string[] = [];
@@ -587,7 +587,7 @@ async function applyAddressUpdates(updates: AddressUpdateEmail[]): Promise<strin
     try {
       const rows = await prisma.order.findMany({
         where: { userId: u.userId, orderNumber: { not: null } },
-        select: { id: true, orderNumber: true, cancelled: true, locked: true, buyerId: true, userEditedFields: true },
+        select: { id: true, orderNumber: true, cancelled: true, locked: true, buyerId: true },
       });
       const matches = rows.filter(r => digitsOf(r.orderNumber) === u.order);
       const o = matches.find(r => !r.cancelled) ?? matches[0];
