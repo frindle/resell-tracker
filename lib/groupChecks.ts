@@ -16,7 +16,13 @@ export type CheckOrder = {
   hasTracking: boolean;
   /** Any OrderReturn row. */
   hasReturn: boolean;
+  /** What BG paid / expected for the order (bgPaidAmount, bgExpectedPayout): paid in full is a resolved shortfall. */
+  bgPaidAmount?: number | null;
+  bgExpectedPayout?: number | null;
 };
+
+/** The group payment for this order is recorded in full. */
+const paidInFull = (o: CheckOrder) => (o.bgExpectedPayout ?? 0) > 0 && (o.bgPaidAmount ?? 0) >= (o.bgExpectedPayout ?? 0);
 
 export type CheckBfmr = {
   id: number; status: string; qty: number;
@@ -24,11 +30,15 @@ export type CheckBfmr = {
   raw: Record<string, unknown> | null;
   /** Units of this reservation we submitted tracking for (BfmrSubmittedShipment). */
   submittedQty: number;
+  /** BFMR's deal id, retail price and payout for the line. A line with none of the three is a fee or bonus line, not a unit. Omitted: unknown, treated as a unit. */
+  dealId?: string | null; retailPrice?: number | null; totalPayout?: number | null;
+  /** Units of this reservation recorded as returned (OrderReturn quantity on its links). */
+  returnedQty?: number;
   links: { orderId: number; quantity: number }[];
 };
 
 export type CheckCommitment = {
-  id: number; commitmentId: string; dealTitle: string; count: number; fulfilled: number; status: string;
+  id: number; commitmentId: string; /** BG's deal id: BG credits a deal's shipped units to its oldest open commitment. Omitted: the commitment is its own deal. */ dealId?: string; dealTitle: string; count: number; fulfilled: number; status: string;
   expiryDay: Date | null;
   raw: Record<string, unknown> | null;
   links: { orderId: number; quantity: number }[];
@@ -107,11 +117,14 @@ export function receivedFindings(input: GroupChecksInput): Finding[] {
   for (const r of input.bfmr) {
     const status = r.status.toLowerCase();
     if (status === 'cancelled' || status === 'returned' || status === 'set_aside' || status === 'closed') continue;
+    // A fee or bonus line (insurance, cash bonus) is not a shipped unit.
+    if (r.dealId !== undefined && !r.dealId && !((r.retailPrice ?? 0) > 0) && !((r.totalPayout ?? 0) > 0)) continue;
     const live = r.links.filter(l => { const o = order.get(l.orderId); return o != null && !o.cancelled; });
     if (live.length === 0) continue;
     const orderIds = live.map(l => l.orderId);
     const linked = live.reduce((n, l) => n + l.quantity, 0);
-    const shipped = Math.min(r.submittedQty > 0 ? r.submittedQty : linked, r.qty > 0 ? r.qty : Infinity);
+    // Units we got back (a recorded return) are no longer BFMR's to count.
+    const shipped = Math.max(0, Math.min(r.submittedQty > 0 ? r.submittedQty : linked, r.qty > 0 ? r.qty : Infinity) - (r.returnedQty ?? 0));
     const received = num(r.raw?.qty_received);
     const rejected = rejectedCount(r.raw);
     const parts: string[] = [];
@@ -140,41 +153,60 @@ const OPEN_STATUSES = new Set(['ACTIVE', 'PARTIALLY FULFILLED']);
 export function commitmentFindings(input: GroupChecksInput): Finding[] {
   const order = new Map(input.orders.map(o => [o.id, o]));
   const out: Finding[] = [];
-  for (const c of input.commitments) {
-    const status = c.status.toUpperCase();
-    const live = c.links.filter(l => { const o = order.get(l.orderId); return o != null && !o.cancelled; });
-    if (live.length === 0) continue;
+  // BG credits a deal's shipped units to that deal's oldest open commitment, not the one we linked, so the shortfall is judged per deal.
+  const deals = new Map<string, CheckCommitment[]>();
+  for (const c of input.commitments) { const k = c.dealId ? `d:${c.dealId}` : `c:${c.id}`; (deals.get(k) ?? deals.set(k, []).get(k)!).push(c); }
+  for (const g of deals.values()) {
+    g.sort((a, b) => a.id - b.id);
+    const liveOf = (c: CheckCommitment) => c.links.filter(l => { const o = order.get(l.orderId); return o != null && !o.cancelled; });
+    const withLinks = g.filter(c => liveOf(c).length > 0);
+    if (withLinks.length === 0) continue;
+    const rep = withLinks[0];
+    const live = withLinks.flatMap(liveOf);
     const orderIds = live.map(l => l.orderId);
     const linked = live.reduce((n, l) => n + l.quantity, 0);
-    const shipped = Math.min(count(c), live.filter(l => { const o = order.get(l.orderId)!; return o.hasTracking || o.trackingSubmittedToBg; }).reduce((n, l) => n + l.quantity, 0));
-    const unpaid = live.filter(l => !order.get(l.orderId)!.paid);
+    // Units on an order whose group payment is recorded in full are settled: they cannot be short.
+    const shippedOf = (c: CheckCommitment) => Math.min(count(c), liveOf(c).filter(l => { const o = order.get(l.orderId)!; return (o.hasTracking || o.trackingSubmittedToBg) && !paidInFull(o); }).reduce((n, l) => n + l.quantity, 0));
+    const shipped = g.reduce((n, c) => n + shippedOf(c), 0);
+    const fulfilled = g.reduce((n, c) => n + c.fulfilled, 0);
+    const total = g.reduce((n, c) => n + c.count, 0);
+    const unpaid = live.filter(l => { const o = order.get(l.orderId)!; return !o.paid && !paidInFull(o); });
     const unpaidUnits = unpaid.reduce((n, l) => n + l.quantity, 0);
-    const where = `${c.commitmentId} ${status.toLowerCase()}`;
-    // Every unit we shipped is counted: what is left is BG's normal payment wait, unless BG voided or cancelled the commitment.
-    const counted = c.fulfilled >= shipped && !/^(VOIDED|CANCEL)/.test(status);
-    if (!OPEN_STATUSES.has(status)) {
+    const statusOf = (c: CheckCommitment) => c.status.toUpperCase();
+    const where = `${rep.commitmentId} ${statusOf(rep).toLowerCase()}${g.length > 1 ? ` (+${g.length - 1} on the same deal)` : ''}`;
+    const short = shipped - fulfilled;
+    const open = g.filter(c => OPEN_STATUSES.has(statusOf(c)));
+    if (open.length === 0) {
       // The group is done with it. Units it did not count are units nobody will pay for.
-      if (c.fulfilled < shipped && unpaid.length > 0) {
-        out.push(make('commitment_short', `c${c.id}`, 'problem', unpaid.map(l => l.orderId),
-          `BuyingGroup ${where}: it counts ${c.fulfilled} of ${c.count} fulfilled, we shipped ${shipped} (linked ${linked}); ${plural(unpaidUnits, 'unit')} on unpaid orders.`,
-          { short: shipped - c.fulfilled }));
-      } else if (c.fulfilled < shipped) {
-        out.push(make('commitment_short', `c${c.id}`, 'check', orderIds,
-          `BuyingGroup ${where}: it counts ${c.fulfilled} of ${c.count} fulfilled, we shipped ${shipped} (linked ${linked}).`,
-          { short: shipped - c.fulfilled }));
-      } else if (unpaid.length > 0 && status !== 'FULFILLED' && !(shipped > 0 && counted)) {
-        out.push(make('commitment_closed_unpaid', `c${c.id}`, 'problem', unpaid.map(l => l.orderId),
-          `BuyingGroup ${where} with ${plural(unpaidUnits, 'unit')} still on unpaid orders (it counts ${c.fulfilled} of ${c.count} fulfilled).`,
-          { unpaidUnits }));
+      if (short > 0 && unpaid.length > 0) {
+        out.push(make('commitment_short', `c${rep.id}`, 'problem', unpaid.map(l => l.orderId),
+          `BuyingGroup ${where}: it counts ${fulfilled} of ${total} fulfilled, we shipped ${shipped} (linked ${linked}); ${plural(unpaidUnits, 'unit')} on unpaid orders.`,
+          { short }));
+      } else if (short > 0) {
+        out.push(make('commitment_short', `c${rep.id}`, 'check', orderIds,
+          `BuyingGroup ${where}: it counts ${fulfilled} of ${total} fulfilled, we shipped ${shipped} (linked ${linked}).`,
+          { short }));
+      } else {
+        for (const c of withLinks) {
+          const status = statusOf(c);
+          const cUnpaid = liveOf(c).filter(l => { const o = order.get(l.orderId)!; return !o.paid && !paidInFull(o); });
+          // Every unit we shipped is counted: what is left is BG's normal payment wait, unless BG voided or cancelled the commitment.
+          const counted = fulfilled >= shipped && !/^(VOIDED|CANCEL)/.test(status);
+          if (cUnpaid.length > 0 && status !== 'FULFILLED' && !(shipped > 0 && counted)) {
+            out.push(make('commitment_closed_unpaid', `c${c.id}`, 'problem', cUnpaid.map(l => l.orderId),
+              `BuyingGroup ${c.commitmentId} ${status.toLowerCase()} with ${plural(cUnpaid.reduce((n, l) => n + l.quantity, 0), 'unit')} still on unpaid orders (it counts ${fulfilled} of ${total} fulfilled).`,
+              { unpaidUnits: cUnpaid.reduce((n, l) => n + l.quantity, 0) }));
+          }
+        }
       }
       continue;
     }
-    // Still open: units short only matter once the commitment is past its day.
-    const pastDay = c.expiryDay != null && input.now.getTime() > c.expiryDay.getTime() + 3 * DAY_MS;
-    if (pastDay && c.fulfilled < shipped) {
-      out.push(make('commitment_short', `c${c.id}`, 'check', orderIds,
-        `BuyingGroup ${where}, past its expiry day: it counts ${c.fulfilled} of ${c.count} fulfilled, we shipped ${shipped} (linked ${linked}).`,
-        { short: shipped - c.fulfilled }));
+    // Still open: units short only matter once every open commitment is past its day.
+    const pastDay = open.every(c => c.expiryDay != null && input.now.getTime() > c.expiryDay.getTime() + 3 * DAY_MS);
+    if (pastDay && short > 0) {
+      out.push(make('commitment_short', `c${rep.id}`, 'check', orderIds,
+        `BuyingGroup ${where}, past its expiry day: it counts ${fulfilled} of ${total} fulfilled, we shipped ${shipped} (linked ${linked}).`,
+        { short }));
     }
   }
   return out;
@@ -194,13 +226,20 @@ export function parseBgStamp(s: unknown): Date | null {
 /** tracking_link_state values that say there is nothing left to do (only NOT_REQUIRED and EXPIRED are documented; the rest is a guess, and is also covered by our own tracking flag). */
 const LINK_DONE = /^(NOT_REQUIRED|LINKED|COMPLETE|COMPLETED|DONE|SUBMITTED)$/;
 
+/** Nothing of ours is left for BG to count: our linked units are all fulfilled, or sit on orders marked paid or paid in full. */
+function nothingOfOursOwed(c: CheckCommitment, order: Map<number, CheckOrder>): boolean {
+  const live = c.links.filter(l => { const o = order.get(l.orderId); return o != null && !o.cancelled; });
+  const owed = live.filter(l => { const o = order.get(l.orderId)!; return !o.paid && !paidInFull(o); }).reduce((n, l) => n + l.quantity, 0);
+  return owed === 0 || c.fulfilled >= live.reduce((n, l) => n + l.quantity, 0);
+}
+
 export function trackingFindings(input: GroupChecksInput): Finding[] {
   const order = new Map(input.orders.map(o => [o.id, o]));
   const out: Finding[] = [];
   for (const c of input.commitments) {
     if (c.raw?.tracking_linked_required !== true) continue;
     const status = c.status.toUpperCase();
-    if (!OPEN_STATUSES.has(status) || c.fulfilled >= c.count) continue;
+    if (!OPEN_STATUSES.has(status) || c.fulfilled >= c.count || nothingOfOursOwed(c, order)) continue;
     const state = String(c.raw.tracking_link_state ?? '').toUpperCase();
     if (LINK_DONE.test(state)) continue;
     const expiry = parseBgStamp(c.raw.tracking_link_expiry_date);
@@ -227,9 +266,10 @@ export function trackingFindings(input: GroupChecksInput): Finding[] {
  */
 export function trackingHeld(input: GroupChecksInput): Set<string> {
   const held = new Set<string>();
+  const order = new Map(input.orders.map(o => [o.id, o]));
   for (const c of input.commitments) {
     if (c.raw?.tracking_linked_required !== true) continue;
-    if (!OPEN_STATUSES.has(c.status.toUpperCase()) || c.fulfilled >= c.count) continue;
+    if (!OPEN_STATUSES.has(c.status.toUpperCase()) || c.fulfilled >= c.count || nothingOfOursOwed(c, order)) continue;
     if (LINK_DONE.test(String(c.raw.tracking_link_state ?? '').toUpperCase())) continue;
     held.add(keyOf('tracking_link', `c${c.id}`));
   }

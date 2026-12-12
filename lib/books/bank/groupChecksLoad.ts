@@ -22,22 +22,27 @@ export async function loadGroupChecksInput(userId: number, now = new Date(), pai
   const [bfmr, commitments] = await Promise.all([
     prisma.bfmrReservation.findMany({
       where: { userId, orderLinks: { some: {} } },
-      select: { id: true, status: true, qty: true, raw: true, submittedShipments: { select: { qty: true } }, orderLinks: { select: { orderId: true, quantity: true } } },
+      select: { id: true, status: true, qty: true, raw: true, dealId: true, retailPrice: true, totalPayout: true, submittedShipments: { select: { qty: true } }, orderLinks: { select: { id: true, orderId: true, quantity: true } } },
     }),
     prisma.buyingGroupCommitment.findMany({
       where: { userId, orderLinks: { some: {} } },
-      select: { id: true, commitmentId: true, dealTitle: true, count: true, fulfilled: true, status: true, expiryDay: true, raw: true, orderLinks: { select: { orderId: true, quantity: true } } },
+      select: { id: true, commitmentId: true, dealId: true, dealTitle: true, count: true, fulfilled: true, status: true, expiryDay: true, raw: true, orderLinks: { select: { orderId: true, quantity: true } } },
     }),
   ]);
   const ids = [...new Set([...bfmr.flatMap(r => r.orderLinks.map(l => l.orderId)), ...commitments.flatMap(c => c.orderLinks.map(l => l.orderId))])];
   const rows = ids.length === 0 ? [] : await prisma.order.findMany({
     where: { userId, id: { in: ids } },
-    select: { id: true, cancelled: true, locked: true, salePriceSynced: true, trackingSubmittedToBg: true, trackingNumbers: true, _count: { select: { returns: true } } },
+    select: { id: true, cancelled: true, locked: true, salePriceSynced: true, trackingSubmittedToBg: true, trackingNumbers: true, bgPaidAmount: true, bgExpectedPayout: true, _count: { select: { returns: true } } },
   });
   const orders: CheckOrder[] = rows.map(o => ({
     id: o.id, cancelled: o.cancelled, locked: o.locked, paid: o.salePriceSynced, trackingSubmittedToBg: o.trackingSubmittedToBg,
-    hasTracking: !!o.trackingNumbers?.trim(), hasReturn: o._count.returns > 0,
+    hasTracking: !!o.trackingNumbers?.trim(), hasReturn: o._count.returns > 0, bgPaidAmount: o.bgPaidAmount, bgExpectedPayout: o.bgExpectedPayout,
   }));
+  // Units recorded as returned, per reservation (OrderReturn on a BFMR link).
+  const linkRes = new Map(bfmr.flatMap(r => r.orderLinks.map(l => [l.id, r.id] as const)));
+  const retRows = linkRes.size === 0 ? [] : await prisma.orderReturn.findMany({ where: { bfmrLinkId: { in: [...linkRes.keys()] } }, select: { quantity: true, bfmrLinkId: true } });
+  const returned = new Map<number, number>();
+  for (const x of retRows) { const rid = linkRes.get(x.bfmrLinkId!)!; returned.set(rid, (returned.get(rid) ?? 0) + x.quantity); }
   // The paid check covers any order a group payment names, not only linked ones; a failure there leaves the rest of the checks.
   let paid: GroupChecksInput['paid'] = [];
   let paidFailed = false;
@@ -52,8 +57,8 @@ export async function loadGroupChecksInput(userId: number, now = new Date(), pai
   } catch (e) { paidFailed = true; paid = []; console.warn('[group-checks] paid check failed:', String(e).slice(0, 160)); }
   return {
     orders, paid, paidFailed, now,
-    bfmr: bfmr.map(r => ({ id: r.id, status: r.status, qty: r.qty, raw: parse(r.raw), submittedQty: r.submittedShipments.reduce((n, s) => n + s.qty, 0), links: r.orderLinks })),
-    commitments: commitments.map(c => ({ id: c.id, commitmentId: c.commitmentId, dealTitle: c.dealTitle, count: c.count, fulfilled: c.fulfilled, status: c.status, expiryDay: c.expiryDay, raw: parse(c.raw), links: c.orderLinks })),
+    bfmr: bfmr.map(r => ({ id: r.id, status: r.status, qty: r.qty, raw: parse(r.raw), submittedQty: r.submittedShipments.reduce((n, s) => n + s.qty, 0), dealId: r.dealId, retailPrice: r.retailPrice, totalPayout: r.totalPayout, returnedQty: returned.get(r.id) ?? 0, links: r.orderLinks.map(l => ({ orderId: l.orderId, quantity: l.quantity })) })),
+    commitments: commitments.map(c => ({ id: c.id, commitmentId: c.commitmentId, dealId: c.dealId, dealTitle: c.dealTitle, count: c.count, fulfilled: c.fulfilled, status: c.status, expiryDay: c.expiryDay, raw: parse(c.raw), links: c.orderLinks })),
   };
 }
 

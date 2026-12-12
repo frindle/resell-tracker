@@ -49,6 +49,12 @@ test('a cancelled order that is still charged is a problem, until a refund is li
   assert.equal(of(auditLinks(base({ txns: [t, cr], orders: [o], returns: [ret], links: [l, link(cr.id, 'order_refund', 7, 10000)] })), 'cancelled_charged').length, 0);
 });
 
+test('a cancelled order charge offset by a linked cancel refund is not a finding', () => {
+  const o = order({ cancelled: true }), t = matched(-10000), cr = matched(10000);
+  const fs = auditLinks(base({ txns: [t, cr], orders: [o], links: [link(t.id, 'order_charge', o.id, 10000), link(cr.id, 'order_cancel_refund', o.id, 10000)] }));
+  assert.equal(of(fs, 'cancelled_charged').length, 0);
+});
+
 test('an order charged beyond its window is a problem; two charges say double', () => {
   const o = order(), t1 = matched(-10000), t2 = matched(-10000, { postedDate: '2027-02-08' });
   const fs = auditLinks(base({ txns: [t1, t2], orders: [o], links: [link(t1.id, 'order_charge', o.id, 10000), link(t2.id, 'order_charge', o.id, 10000)] }));
