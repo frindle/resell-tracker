@@ -9,7 +9,8 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A newer main push supersedes an older main run too: merges land in bursts and only main's tip is deployed.
+  cancel-in-progress: true
 
 jobs:
   typecheck:
@@ -104,6 +105,15 @@ jobs:
 
       - name: Expected delivery DB tests
         run: npm run test:expected-delivery-db
+
+      - name: Ship-by deadline DB tests
+        run: npm run test:deadline-db
+
+      - name: Ship-by deadline route and reminder DB tests
+        run: npm run test:deadline-route-db
+
+      - name: Order-keyed delivery DB tests
+        run: npm run test:order-delivery-db
 
       - name: Order returns check
         run: npm run test:order-returns-check

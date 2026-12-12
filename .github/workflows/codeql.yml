@@ -15,7 +15,8 @@ permissions:
 # A new push to a PR supersedes its older CodeQL run (the CI, static-checks and Docker workflows already do this).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A newer main push supersedes an older main run too: merges land in bursts and only main's tip is deployed.
+  cancel-in-progress: true
 
 jobs:
   # Runs on a GitHub-hosted runner (free for public repos, no VM of ours). On pull requests, actions and python

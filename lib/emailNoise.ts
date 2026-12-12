@@ -51,6 +51,8 @@ export function classifyNonOrder(senders: readonly string[], rawSubject: string)
   if (onDomain(senders, 'amazon.com') || onDomain(senders, 'wholefoodsmarket.com')) {
     if (/^your recent amazon purchase includes an? apple [a-z+ ]+ trial$/.test(subject)) return note('apple-trial', true);
     if (/^updates to our conditions of use/.test(subject) || /^your new subscription$/.test(subject)) return note('policy');
+    // "Review your <item> delivery": a post-delivery feedback request, never an order.
+    if (/^review your\b.*\bdelivery$/.test(subject)) return note('survey');
     return null;
   }
   if (onDomain(senders, 'lenovo.com')) {

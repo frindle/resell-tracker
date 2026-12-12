@@ -50,7 +50,10 @@
     "test:trust-browser": "node --experimental-strip-types --test lib/trustBrowser.test.ts",
     "test:bfmr-split-sibling": "node --experimental-strip-types --test lib/bfmrSplitSibling.test.ts",
     "test:group-checks-route-db": "TZ=America/Los_Angeles node --experimental-strip-types --experimental-test-module-mocks --import ./lib/books/testsupport/alias-register.mjs --test app/api/bfmr/sync-orders/route.db.test.ts lib/groupChecksPaidError.db.test.ts",
-    "test:group-checks": "TZ=America/Los_Angeles node --experimental-strip-types --test lib/groupChecks.test.ts"
+    "test:group-checks": "TZ=America/Los_Angeles node --experimental-strip-types --test lib/groupChecks.test.ts",
+    "test:deadline-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/deliveryDeadline.db.test.ts",
+    "test:deadline-route-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/route-register.mjs --test lib/deliveryDeadlineRoute.db.test.ts",
+    "test:order-delivery-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/orderDelivery.db.test.ts"
   },
   "dependencies": {
     "@prisma/adapter-better-sqlite3": "^7.10.1",
@@ -77,12 +80,16 @@
     "@tailwindcss/postcss": "^4",
     "@types/better-sqlite3": "^9.6.0",
     "@types/heic-convert": "^2.1.1",
-    "@types/node": "^20",
+    "@types/node": "^26",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^10",
     "eslint-config-next": "16.5.0",
     "tailwindcss": "^4",
     "typescript": "^5"
+  },
+  "overrides": {
+    "effect": "3.22.1",
+    "qs": "6.16.1"
   }
 }

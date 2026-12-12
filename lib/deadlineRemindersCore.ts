@@ -1,3 +1,4 @@
+import { deadlinePassed, deadlineDaysLeft, deadlineToday, deadlineDayStr, deadlineLine } from './deliveryDeadline.ts';
 import { riskPushLine, type CommitmentRisk } from './commitmentExpiryRisk.ts';
 
 // The daily deadline digest with every outside call (database, settings, Pushover, clock) passed in, so the unit tests
@@ -83,11 +84,8 @@ export async function runDeadlineCheckWith(deps: DeadlineDeps): Promise<void> {
   }
 
   const now = deps.now();
-  const nearCutoff = now + NEAR_DAYS * 24 * 60 * 60 * 1000;
-  const actionable = orders.filter(o => {
-    const t = o.deliveryDeadline!.getTime();
-    return t <= nearCutoff; // includes overdue
-  });
+  // Calendar days in the group's zone (lib/deliveryDeadline.ts): due within NEAR_DAYS, which includes overdue.
+  const actionable = orders.filter(o => (deadlineDaysLeft(o.deliveryDeadline!, now) ?? Infinity) <= NEAR_DAYS);
   // Open commitments and reservations that will miss their group deadline, per user.
   const riskByUser = new Map<number | null, CommitmentRisk[]>();
   let riskUserIds: number[] = [];
@@ -116,7 +114,7 @@ export async function runDeadlineCheckWith(deps: DeadlineDeps): Promise<void> {
     (staleByUser.get(o.userId) ?? staleByUser.set(o.userId, []).get(o.userId)!).push(o);
   }
 
-  const today = localDateStr(new Date(now));
+  const today = deadlineDayStr(deadlineToday(now));
   const userIds = new Set([...byUser.keys(), ...staleByUser.keys(), ...riskByUser.keys()]);
   for (const userId of userIds) {
     const list = byUser.get(userId) ?? [];
@@ -130,15 +128,16 @@ export async function runDeadlineCheckWith(deps: DeadlineDeps): Promise<void> {
       const appToken = await deps.getSetting(userId, 'pushover_app_token');
       if (!userKey?.value || !appToken?.value) continue;
 
-      const overdue = list.filter(o => o.deliveryDeadline!.getTime() < now);
-      const near = list.filter(o => o.deliveryDeadline!.getTime() >= now);
+      // A deadline day runs to its end in the group's zone: overdue only once the whole day has passed.
+      const overdue = list.filter(o => deadlinePassed(o.deliveryDeadline!, now));
+      const near = list.filter(o => !deadlinePassed(o.deliveryDeadline!, now));
       const items: DigestItem[] = [];
       const add = (text: string, weight = 1) => items.push({ text, weight });
       for (const o of overdue.slice(0, 5)) {
-        add(`OVERDUE: ${(o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60)} (was due ${localDateStr(o.deliveryDeadline!)})`);
+        add(deadlineLine((o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60), o.deliveryDeadline!, true));
       }
       for (const o of near.slice(0, 5)) {
-        add(`Due ${localDateStr(o.deliveryDeadline!)}: ${(o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60)}`);
+        add(deadlineLine((o.itemDescription ?? o.orderNumber ?? o.platform).slice(0, 60), o.deliveryDeadline!, false));
       }
       const more = list.length - Math.min(overdue.length, 5) - Math.min(near.length, 5);
       if (more > 0) add(`…and ${more} more`, more);

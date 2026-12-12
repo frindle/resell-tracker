@@ -40,7 +40,8 @@ test('runDeadlineCheck puts at-risk commitments in the Pushover it sends', async
 
 test('whole lines only: the message fits 1024, no line is cut, the tail count is right, and the title matches the body', async () => {
   const mk = (n: number, deadline: number) => Array.from({ length: n }, (_, i) => ({ userId: 1, itemDescription: 'X'.repeat(60) + i, orderNumber: null, deliveryDeadline: new Date(deadline), platform: 'Amazon' }));
-  const orders = [...mk(5, NOW - 86400000), ...mk(5, NOW + 86400000)];
+  // Deadlines are a calendar day at UTC midnight (lib/deliveryDeadline.ts): on Dec 4, Dec 3 is overdue and Dec 5 is near.
+  const orders = [...mk(5, Date.UTC(2026, 11, 3)), ...mk(5, Date.UTC(2026, 11, 5))];
   const stale = Array.from({ length: 6 }, (_, i) => ({ userId: 1, itemDescription: 'S'.repeat(60) + i, orderNumber: null, platform: 'Amazon', openedAt: new Date(NOW - 20 * 86400000) }));
   const { deps, sent } = harness({ loadOrders: async () => orders, loadStaleReturns: async () => stale, loadRisks: async () => [risk(1, 'L'.repeat(50))] });
   await runDeadlineCheckWith(deps);

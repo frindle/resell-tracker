@@ -2,6 +2,7 @@ import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { recalcSalePrice } from '@/lib/commitmentSalePrice';
 import { NextRequest } from 'next/server';
+import { refreshDeadline } from '@/lib/deliveryDeadlineDb';
 import { syncOrderFromLinks } from '@/lib/linkedItemsSync';
 
 export const dynamic = 'force-dynamic';
@@ -27,6 +28,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   // Removed on purpose: automatic matching must not link this commitment again.
   await prisma.buyingGroupCommitment.update({ where: { id: link.commitmentId }, data: { autoLinkDismissedAt: new Date() } });
   const salePrice = await recalcSalePrice(orderId);
+  await refreshDeadline(orderId);
   await syncOrderFromLinks(orderId);
   return Response.json({ deleted: true, salePrice });
 }

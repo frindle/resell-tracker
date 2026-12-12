@@ -622,11 +622,16 @@ async function importOrders(req: NextRequest) {
     const existingTracking = new Map(toUpdate.map(u => [u.row, String(u.existing.trackingNumbers ?? '').split(',').map(s => s.trim()).filter(Boolean)]));
     // A delivered email's row date is the email's own send time, so a matched order's own date is the floor.
     const existingOrderDate = new Map(toUpdate.map(u => [u.row, u.existing.orderDate]));
+    // The order each row landed on (the live one when a number is on two): created[i] / updated[i] follow toCreate / toUpdate.
+    const landedOn = new Map<ImportRow, number>();
+    toCreate.forEach((r, i) => { if (created[i]?.id != null) landedOn.set(r, created[i].id); });
+    toUpdate.forEach((u, i) => { if (updated[i]?.id != null) landedOn.set(u.row, updated[i].id); });
     await recordImportSignals(userId, handled
       .filter(r => r.deliveredText || r.deliveredEmailAt || (r.trackingShippedAt && Object.keys(r.trackingShippedAt).length))
       .map(r => ({
         platform: r.platform,
         orderNumber: r.orderNumber,
+        orderId: landedOn.get(r),
         orderDate: existingOrderDate.get(r)?.toISOString() ?? r.orderDate,
         trackingNumbers: deliveredNumbers({
           hasPageText: !!r.deliveredText,
@@ -637,6 +642,7 @@ async function importOrders(req: NextRequest) {
         deliveredText: r.deliveredText,
         deliveredEmailAt: r.deliveredEmailAt,
         trackingShippedAt: r.trackingShippedAt,
+        noTrackingOnOrder: (r.trackingNumbers ?? []).length === 0 && (existingTracking.get(r) ?? []).length === 0,
       })));
   }
 

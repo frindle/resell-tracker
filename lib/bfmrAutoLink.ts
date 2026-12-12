@@ -3,6 +3,7 @@ import { pickByItem } from '@/lib/itemMatch';
 import { recalcBfmrSalePrice } from '@/lib/bfmrSalePrice';
 import { expectedLinkValue } from '@/lib/bfmrLinkValue';
 import { guardLink, applyLinkAdjustments, splitSiblingCoverage, staleSiblingAdjustments, supersededReservedLinks, normTracking } from './bfmrLinkGuard.ts';
+import { refreshDeadline } from '@/lib/deliveryDeadlineDb';
 import { syncOrderFromLinks } from '@/lib/linkedItemsSync';
 
 function normDigits(s: string | null | undefined): string {
@@ -105,6 +106,7 @@ async function retireSupersededReservedLinks(userId: number | null): Promise<num
     }
     if (plan.length) {
       await recalcBfmrSalePrice(o.id, { respectLock: true });
+      await refreshDeadline(o.id);
       await syncOrderFromLinks(o.id);
     }
   }
@@ -289,6 +291,7 @@ export async function autoLinkBfmrReservations(
         }),
       ]);
       touchedOrderIds.add(orderId);
+      await refreshDeadline(orderId);
       linked++;
       console.log(`[bfmr/auto-link] reservation ${r.id} → order ${orderId} (${r.bfmrOrderId ? 'order#' : 'tracking'} match)`);
     } catch (e) {
