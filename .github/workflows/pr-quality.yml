@@ -19,7 +19,7 @@ jobs:
   mutation:
     name: Mutation testing (changed lines)
     container: node:26
-    runs-on: ${{ (vars.CI_HOSTED != 'true' && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","unraid"]') || 'ubuntu-latest' }}
+    runs-on: ${{ (vars.CI_HOSTED != 'true' && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(format('["self-hosted","unraid","job-{0}-{1}-mutation-{2}"]', github.run_id, github.run_attempt, strategy.job-index)) || 'ubuntu-latest' }}
     timeout-minutes: 20
     continue-on-error: true
     steps:
@@ -69,7 +69,7 @@ jobs:
   diff-coverage:
     name: Changed-line coverage
     container: node:26
-    runs-on: ${{ (vars.CI_HOSTED != 'true' && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","unraid"]') || 'ubuntu-latest' }}
+    runs-on: ${{ (vars.CI_HOSTED != 'true' && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(format('["self-hosted","unraid","job-{0}-{1}-diff-coverage-{2}"]', github.run_id, github.run_attempt, strategy.job-index)) || 'ubuntu-latest' }}
     timeout-minutes: 15
     continue-on-error: true
     steps:

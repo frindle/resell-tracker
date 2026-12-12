@@ -18,7 +18,7 @@ env:
 jobs:
   static-checks:
     name: static-checks
-    runs-on: ${{ (vars.CI_HOSTED != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","unraid"]') || 'ubuntu-latest' }}
+    runs-on: ${{ (vars.CI_HOSTED != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON(format('["self-hosted","unraid","job-{0}-{1}-static-checks-{2}"]', github.run_id, github.run_attempt, strategy.job-index)) || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
