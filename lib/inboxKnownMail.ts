@@ -6,6 +6,7 @@ import { parseCcEmail, type CcCommentEvent, type CcReservationEvent } from './cc
 
 export type KnownMail =
   | { type: 'bg_tracking' }
+  | { type: 'group_notice' }
   | { type: 'cc_status'; event: CcReservationEvent }
   | { type: 'cc_comment'; event: CcCommentEvent }
   | { type: 'ignore'; category: 'account' | 'marketing'; reason: string; ruleSubject: string | null };
