@@ -35,7 +35,7 @@ jobs:
         run: npm ci
 
       - name: Install semgrep
-        run: pip install --break-system-packages semgrep==1.188.0 || { python3 -m venv /tmp/sg && /tmp/sg/bin/pip install semgrep==1.188.0 && ln -s /tmp/sg/bin/semgrep /usr/local/bin/semgrep; }
+        run: apt-get update -qq && apt-get install -y -qq python3-pip && pip install --break-system-packages semgrep==1.188.0
 
       - name: gitleaks (this PR's commits only)
         if: github.event_name == 'pull_request'
