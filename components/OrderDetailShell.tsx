@@ -46,6 +46,20 @@ export default function OrderDetailShell(props: OrderShellProps) {
     }
   }
 
+  async function uncancelOrder() {
+    if (!confirm('Mark this order as not cancelled? Its cost comes back from the saved total and it is unlocked. Group links the cancel released are not restored.')) return;
+    setCancelling(true);
+    try {
+      const res = await fetch(`/api/orders/${orderId}/cancel`, { method: 'DELETE' });
+      if (res.ok) router.refresh();
+      else alert('Failed to undo the cancel');
+    } catch {
+      alert('Could not reach the tracker. Try again in a moment.');
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   async function cancelOrder() {
     if (!confirm('Cancel this order? Cost, sale price, cashback, and any commitment links will be zeroed out, and the order will be locked.')) return;
     setCancelling(true);
@@ -104,6 +118,16 @@ export default function OrderDetailShell(props: OrderShellProps) {
           )}
           {cancelled && (
             <span className="bg-gray-800 text-gray-400 text-sm px-3 py-1.5 rounded-md border border-gray-700 whitespace-nowrap">Cancelled</span>
+          )}
+          {cancelled && (
+            <button
+              type="button"
+              onClick={uncancelOrder}
+              disabled={cancelling}
+              className="bg-gray-800 hover:bg-gray-700 disabled:opacity-50 text-gray-300 text-sm px-3 py-1.5 rounded-md transition-colors border border-gray-700 whitespace-nowrap"
+            >
+              Not cancelled
+            </button>
           )}
           {merchantUrl && (
             <a

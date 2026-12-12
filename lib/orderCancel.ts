@@ -1,7 +1,8 @@
 import type { Prisma } from '@/app/generated/prisma/client';
 import { prisma } from '@/lib/db';
 import { scheduleBooksReconcile } from '@/lib/books/service';
-import { withCancelledTotal } from '@/lib/orderNotes';
+import { parseUserEditedFields } from '@/lib/orderFieldSync';
+import { withCancelledTotal, parseCancelledTotal, stripCancelledTotal } from '@/lib/orderNotes';
 
 // Cancelling an order, from the order page's Cancel button or a retailer's
 // cancellation email. Its units stop counting against every group it was
@@ -47,8 +48,35 @@ export async function cancelOrder(orderId: number, userId: number | null, opts: 
 export async function cancelLiveOrder(orderId: number, userId: number | null, opts: { total?: number } = {}) {
   scheduleBooksReconcile(userId);
   return prisma.$transaction(async tx => {
-    const claimed = await tx.order.updateMany({ where: { id: orderId, cancelled: false, locked: false }, data: { cancelled: true } });
+    // An order the person set back to not cancelled stays so: its cancel email is read again on every sync.
+    const claimed = await tx.order.updateMany({ where: { id: orderId, cancelled: false, locked: false, NOT: { userEditedFields: { contains: `"${UNCANCELLED_FIELD}"` } } }, data: { cancelled: true } });
     return claimed.count === 0 ? null : cancelIn(tx, orderId, opts);
+  });
+}
+
+/** Marker in Order.userEditedFields: the person undid a cancel, so the import and cancel emails must not redo it. */
+export const UNCANCELLED_FIELD = 'cancelled';
+
+/**
+ * Undo a wrong cancel: not cancelled, unlocked, cost back from the total the cancel noted (left as is when none).
+ * Group links released by the cancel are not restored. Null when the order is not the user's or not cancelled.
+ */
+export async function uncancelOrder(orderId: number, userId: number | null) {
+  scheduleBooksReconcile(userId);
+  return prisma.$transaction(async tx => {
+    const o = await tx.order.findFirst({ where: { id: orderId, userId: userId ?? null, cancelled: true }, select: { notes: true, userEditedFields: true } });
+    if (!o) return null;
+    const total = parseCancelledTotal(o.notes);
+    const edited = parseUserEditedFields(o.userEditedFields);
+    return tx.order.update({
+      where: { id: orderId },
+      data: {
+        cancelled: false,
+        locked: false,
+        ...(total != null ? { cost: total, notes: stripCancelledTotal(o.notes) } : {}),
+        userEditedFields: JSON.stringify([...new Set([...edited, UNCANCELLED_FIELD])]),
+      },
+    });
   });
 }
 

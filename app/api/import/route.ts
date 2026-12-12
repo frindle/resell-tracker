@@ -17,7 +17,7 @@ import { resolveOrderSyncFields, parseUserEditedFields } from '@/lib/orderFieldS
 import { isPlaceholderDescription, isReplaceableDescription } from '@/lib/gapFill';
 import { isSkippedDigitalOrder } from '@/lib/digitalOrder';
 import { cancelledOrderMoney } from '@/lib/orderNotes';
-import { cancelOrder, type ReleasedLink } from '@/lib/orderCancel';
+import { cancelOrder, UNCANCELLED_FIELD, type ReleasedLink } from '@/lib/orderCancel';
 import { planBfmrCancel } from '@/lib/bfmrCancelPlan';
 import { bfmrLinesFor, cancelOnBfmr } from '@/lib/bfmrCancelRun';
 import { bfmrLeftWarnings } from '@/lib/bfmrCancelPlan';
@@ -228,6 +228,8 @@ async function importOrders(req: NextRequest) {
     seenInBatch.add(norm);
 
     const existing = existingByNorm.get(norm);
+    // The person undid this order's cancel: a cancelled row from the next sync does not redo it.
+    if (existing && r.cancelled === true && parseUserEditedFields(existing.userEditedFields).includes(UNCANCELLED_FIELD)) r.cancelled = false;
     if (existing) {
       // Cancelled import: mark existing order as cancelled (never un-cancel)
       if (r.cancelled === true) {
