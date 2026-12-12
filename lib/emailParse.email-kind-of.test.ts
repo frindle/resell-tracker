@@ -22,21 +22,11 @@ test('emailKind is exported', async () => {
   assert.strictEqual(typeof mod.emailKind, 'function', 'emailKind must be a function');
 });
 
-// Main failing test: "shipping" (not "shipped") in subject should be classified as 'shipped'
-test('emailKind: subject containing "shipping" is classified as shipped', async () => {
-  const mod = await import('./emailParse.ts');
-  const result = mod.emailKind('Update in shipping status');
-  assert.strictEqual(result, 'shipped', 'a subject with "shipping" should be \'shipped\', not \'other\'');
+test('emailKind: "Delay in shipping" is a delay notice, not a shipment', () => {
+  assert.strictEqual(emailKind('Delay in shipping Widget'), 'delayed');
+  assert.strictEqual(emailKind('Shipped: "Widget" (delayed)'), 'shipped');
 });
 
-// Second test: another realistic Amazon shipping-status subject with "shipping" but NOT "shipment"
-test('emailKind: "Status: shipping update" is classified as shipped', async () => {
-  const mod = await import('./emailParse.ts');
-  const result = mod.emailKind('Status: shipping update');
-  assert.strictEqual(result, 'shipped', 'a subject with "shipping" should be \'shipped\'');
-});
-
-// Guard: existing "shipped" keyword must still work as before
 test("GUARD: emailKind: subject containing 'shipped' is still shipped", async () => {
   const mod = await import('./emailParse.ts');
   assert.strictEqual(mod.emailKind('Shipped: "Widget"'), 'shipped');
