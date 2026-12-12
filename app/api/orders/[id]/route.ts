@@ -15,6 +15,7 @@ import { FILES_DIR, UNASSIGNED_DIR } from '@/lib/unassignedPhotos';
 import { NextRequest } from 'next/server';
 import { deleteOrdersGuarded } from '@/lib/books/commissionService';
 import { HttpError } from '@/lib/books/bank/service';
+import { matchAfterBuyerChange } from '@/lib/buyerChangeMatch';
 
 function parseAmount(v: unknown): number {
   return parseFloat(String(v ?? '').replace(/,/g, '')) || 0;
@@ -345,10 +346,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         }
       }
     }
+    const buyerBefore = 'buyerId' in data ? (await prisma.order.findUnique({ where: { id: parseInt(id) }, select: { buyerId: true } }))?.buyerId : undefined;
     const order = await prisma.order.update({
       where: { id: parseInt(id), userId: userId ?? null },
       data,
     });
+    if ('buyerId' in data) await matchAfterBuyerChange(userId ?? null, [{ id: order.id, before: buyerBefore, after: order.buyerId }]);
     if (patchKeys.some(k => k === 'cost' || k === 'merchandiseSubtotal' || k === 'memberReward')) {
       const reward = await syncMemberReward(order.id);
       if (reward !== undefined) order.memberReward = reward;
