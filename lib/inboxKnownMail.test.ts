@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { classifyKnownMail, knownMailReason } from './inboxKnownMail.ts';
 
 // Synthetic mails: made-up ids, brands and text.
@@ -50,4 +51,36 @@ test('an account notice that carries money, an order or a refund is not ignored'
   assert.equal(mail('Your account information was changed', 'Your refund of $12.00 is on its way.'), null);
   assert.equal(mail('Your password was changed', 'Order #123 was updated too.'), null);
   assert.equal(mail('Welcome to the store', 'Thanks for joining.'), null);
+});
+
+// Escalation samples are shape-only: the subject line and the literal wording lines are read back as they are.
+const sample = (name: string) => {
+  const text = readFileSync(new URL(`./fixtures/escalations/${name}`, import.meta.url), 'utf8');
+  return { subject: text.split('\n')[2].replace(/^Subject:\s*/, '').replace(/<w>\+?/g, 'Thursday'), body: text };
+};
+
+test('forwarded buying-group notices that ask the owner to look are held, never noise', () => {
+  for (const f of [
+    '1016405f03a9-triage-other-1016405f.txt', 'd77cdee75d36-triage-other-d77cdee7.txt', 'a66b91bc9fcc-triage-other-a66b91bc.txt',
+    '67f7bd490d8e-triage-other-67f7bd49.txt', '4f5234bddd39-triage-other-4f5234bd.txt', '3720e47cb350-triage-other-3720e47c.txt', '1f3ee6025377-triage-other-1f3ee602.txt',
+  ]) {
+    const { subject, body } = sample(f);
+    const k = mail(subject, body);
+    assert.equal(k?.type, 'group_notice', f);
+    assert.match(knownMailReason(k!), /nothing is written/);
+  }
+});
+
+test('a sign-in link notice is account noise; one that mentions money or an order is not', () => {
+  const { subject, body } = sample('e94deee291a5-triage-other-e94deee2.txt');
+  const k = mail(subject, body);
+  assert.equal(k?.type === 'ignore' && k.category, 'account');
+  assert.equal(mail(subject, `${body}\nYour refund of $12.00`), null);
+  assert.equal(mail('Welcome to Example', body), null);
+});
+
+test('ordinary mail is still not a group notice', () => {
+  assert.equal(mail('Your receipt', 'Thanks for your order. Total $5.00'), null);
+  assert.equal(mail('New comment on a post', 'Someone commented on your post.'), null);
+  assert.equal(mail('Reservation declined', 'Bistro has declined your reservation for 2 guests.'), null);
 });

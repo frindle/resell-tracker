@@ -14,7 +14,7 @@ function fieldsOf(k: KnownMail): Record<string, string> {
     case 'bg_tracking': return {};
     case 'cc_status': return { status: k.event.status, reservation_id: k.event.reservationId ?? '', brand: k.event.brand ?? '', value: String(k.event.value ?? ''), quantity: String(k.event.quantity ?? ''), rate: String(k.event.rate ?? '') };
     case 'cc_comment': return { brand: k.event.brand, quantity: String(k.event.quantity), value: String(k.event.value), comment: k.event.comment };
-    case 'ignore': return {};
+    case 'group_notice': case 'ignore': return {};
   }
 }
 
@@ -36,6 +36,13 @@ export async function handleKnownMail(messageId: string, base: Base, body: strin
   const reason = knownMailReason(k);
   if (k.type === 'ignore') {
     await ensureIgnoreRule(base, k.ruleSubject);
+  }
+  // A group notice stays undecided in the owner's review list; escalatedAt keeps it out of the parser-report queue.
+  if (k.type === 'group_notice') {
+    const held = { ...base, status: 'done', error: null, category: 'order', recommend: 'review', reason: reason.slice(0, 200), fields: '{}', decision: null, decidedAt: null, decidedBy: null, escalatedAt: new Date(), answeredBy: 'local' };
+    await prisma.inboxTriage.upsert({ where: { messageId }, create: { messageId, ...held }, update: held });
+    console.log(`[inbox-triage] known mail held: ${k.type}`);
+    return true;
   }
   const category = k.type === 'bg_tracking' ? 'order' : k.type === 'ignore' ? k.category : 'other';
   const data = {

@@ -1,0 +1,14 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: other
+Subject: sign in to <w>+
+
+hello
+please click the link below to sign in to your <w>+ account
+<url>
+or <w> this <w>+ the <w> <n>
+this link will expire in <n> <w>
+if you <w> request this email you can <w>+ it
+thank you
+the <w>+ team
+<url>
+need help contact us at <email>

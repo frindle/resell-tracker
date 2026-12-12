@@ -1,0 +1,20 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: other
+Subject: new <w> on <w> <n> to <w>
+
+to <email> <w>+ by <w>
+from <email>
+<w>+
+<n> <w> email
+<n> <w>+
+<n>
+<w>+
+<email> <w> on <w> <n> to <w>
+<n>
+<w> is <w> in <w> cancel the <w> hi there if <w>+ to
+<w> these <w> please submit <w>+ we can see <w>+ in
+<w> please cancel your <w> thank you
+<w>+ <n>
+<w>+ <n> <w>+ <n> <w>+ <n>
+<w> or update your notification <w>
+<w>
