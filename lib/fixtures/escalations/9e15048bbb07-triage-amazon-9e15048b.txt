@@ -1,0 +1,22 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: amazon
+Subject: shipping address updated <w>
+
+your orders
+<url>
+your account
+<url>
+<w>+
+<url>
+shipping address updated
+<w>+
+<w>+
+order
+<n>
+<w> or <w> order
+<url>
+total
+<money> <w>
+<n> <w>+ or <w>+ and all <w>+ are <w> of <w>+ or <w>+ <n> <w>+ <n>
+<w> notice <url>
+<w>
