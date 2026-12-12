@@ -20,6 +20,12 @@ test('CardCenter status and comment mail', () => {
   assert.match(knownMailReason(c!), /informational/);
 });
 
+test('CardCenter status mail that never names CardCenter is still known by its wording', () => {
+  const s = mail('Reservation declined', 'Team has declined your reservation. ID: 77 Brand: Example Mart Value: $50.00 Quantity: 2 Payment terms: 3 days');
+  assert.equal(s?.type === 'cc_status' && s.event.status, 'declined');
+  assert.equal(mail('Reservation declined', 'Bistro has declined your reservation for 2 guests.'), null);
+});
+
 test('a reservation subject from a sender that is not CardCenter is left alone', () => {
   assert.equal(mail('Reservation declined', 'Your table reservation was declined. ID: 5 Brand: Bistro Value: $5.00'), null);
 });

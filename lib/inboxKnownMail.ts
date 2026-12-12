@@ -35,7 +35,9 @@ const rulePhrase = (m: RegExpMatchArray | null): string | null => {
 export function classifyKnownMail(m: KnownMailInput): KnownMail | null {
   const subject = m.subject ?? '';
   const body = m.body ?? '';
-  const cc = /cardcenter/i.test(body) || /to cardcenter\s*$/i.test(subject);
+  // CardCenter's own wording, for status mail whose text never names CardCenter ("X has declined your reservation ... Quantity").
+  const ccWording = /\bhas (?:approved|declined|cancell?ed) your reservation\b/i.test(body) && /\bquantity\b/i.test(body);
+  const cc = /cardcenter/i.test(body) || /to cardcenter\s*$/i.test(subject) || ccWording;
 
   // The BuyingGroup API is the source of truth for the deadline; the mail only repeats it.
   if (BG_TRACKING.test(subject)) return { type: 'bg_tracking' };
