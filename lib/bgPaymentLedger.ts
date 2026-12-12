@@ -194,8 +194,16 @@ export function orderCentsOfReceipts(
   const out = new Map<number, number>();
   let loose = 0;
   const opts = { creditedOnly: new Set<string>(), syncStartDate: null, cutoff: new Date(0) };
-  const sharesOf = (att: ReturnType<typeof attributeReceipts>) =>
-    [...att.bgMatchedOrderIds].sort((a, b) => a - b).map(id => ({ id, cents: Math.round((att.inBalanceAmountByOrder.get(id) ?? 0) * 100) }));
+  // Cents by running total, so the parts add up to the rounded total (rounding each order alone can be 1 cent off).
+  const sharesOf = (att: ReturnType<typeof attributeReceipts>) => {
+    let run = 0, given = 0;
+    return [...att.bgMatchedOrderIds].sort((a, b) => a - b).map(id => {
+      run += att.inBalanceAmountByOrder.get(id) ?? 0;
+      const cents = Math.round(run * 100) - given;
+      given += cents;
+      return { id, cents };
+    });
+  };
   // First pass: which receipts map to an order on their own (their total, and which orders they touch).
   const mapped: { orderIds: number[]; residual: number }[] = [];
   const mappedReceipts: unknown[] = [];

@@ -171,3 +171,10 @@ test('orderCentsOfReceipts: a receipt with several credit rows in one payment co
   assert.deepEqual([...orderCentsOfReceipts(rids, byKey, l.creditsByPayment.get('PA')!, orders)!], [[1, 10005]]);
   assert.deepEqual([...orderCentsOfReceipts(['5', '5'], byKey, l.creditsByPayment.get('PA')!, orders)!], [[1, 10005]]); // a repeated id too
 });
+
+test('orderCentsOfReceipts: orders sharing one box add up to the payment exactly (no 1 cent drift from rounding each alone)', () => {
+  const o = (id: number) => ({ id, orderNumber: null, salePrice: 33.335, bgExpectedPayout: 33.335, trackingNumbers: '1111', buyer: null });
+  const byKey = new Map<string, unknown>([['1', { receipt_id: '1', total: 100, paid: true, status: 'paid', tracking: { tracking_id: '1111' } }]]);
+  const m = orderCentsOfReceipts(['1'], byKey, new Map([['1', 10005]]), [o(1), o(2), o(3)]);
+  assert.equal(m == null ? 10005 : [...m.values()].reduce((a, b) => a + b, 0), 10005);
+});

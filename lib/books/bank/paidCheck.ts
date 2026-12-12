@@ -45,14 +45,17 @@ export function paidMismatches(
     }
   }
   const out: PaidMismatch[] = [];
-  for (const [orderId, e] of by) {
+  // A total-only payment excuses orders only until its amount is used up.
+  const left = new Map(payments.filter(p => p.orders.length === 0).map(p => [p, p.amountCents]));
+  for (const [orderId, e] of [...by].sort((a, b) => a[0] - b[0])) {
     const t = tracker.get(orderId) ?? null;
     if (t !== null && t === e.sum) continue;
     const reward = t !== null ? e.sum - t : 0;
     // A same-group payment stored as a total only, paid on/after the order's last attributed payment and big enough for the gap, may be the one that paid it.
     const gap = t !== null ? t - e.sum : 0;
     const last = [...e.payments].sort((a, b) => b.paidDay.localeCompare(a.paidDay))[0];
-    if (gap > 0 && payments.some(p => p.orders.length === 0 && (p.group ?? null) === last.group && p.paidDay >= last.paidDay && p.paidDay <= today && p.amountCents >= gap)) continue;
+    const cover = gap > 0 ? [...left].find(([p, rest]) => (p.group ?? null) === last.group && p.paidDay >= last.paidDay && p.paidDay <= today && rest >= gap) : undefined;
+    if (cover) { left.set(cover[0], cover[1] - gap); continue; }
     if (reward > 0 && reward <= BG_REWARD_MAX_CENTS && reward % BG_REWARD_CENTS === 0 && e.payments.every(x => x.group === 'bg')) continue;
     out.push({
       orderId, trackerCents: t, groupCents: e.sum, diffCents: e.sum - (t ?? 0),

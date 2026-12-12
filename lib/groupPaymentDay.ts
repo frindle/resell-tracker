@@ -212,8 +212,8 @@ export function dedupBfmrPayments<T extends BfmrDedupPayment>(all: readonly T[])
   const drop = new Set<T>();
   const sameOrders = (a: T, b: T) => a.orders.length === b.orders.length && a.orders.every(o => b.orders.some(x => x.orderId === o.orderId));
   for (const p of bfmr) {
-    // The same deposit: within a day, sharing an order, and the same amount or the same orders (a real earlier batch of a shared order stays).
-    if (isReservationDerived(p) && emailExact.some(e => gapDays(e.paidDay, p.paidDay) <= 1 && p.orders.some(o => e.orders.some(x => x.orderId === o.orderId)) && (e.amountCents === p.amountCents || sameOrders(e, p)))) drop.add(p);
+    // The same deposit: within a day, sharing an order, and the same amount, the same orders, or only orders the email names (one day of a deposit that spans midnight) (a real earlier batch of a shared order stays).
+    if (isReservationDerived(p) && emailExact.some(e => gapDays(e.paidDay, p.paidDay) <= 1 && p.orders.some(o => e.orders.some(x => x.orderId === o.orderId)) && (e.amountCents === p.amountCents || sameOrders(e, p) || p.orders.every(o => e.orders.some(x => x.orderId === o.orderId))))) drop.add(p);
   }
   for (const p of bfmr) {
     if (isReservationDerived(p) || p.orders.length > 0) continue;

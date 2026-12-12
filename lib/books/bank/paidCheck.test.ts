@@ -89,3 +89,10 @@ test('an under-paid order is not reported when a same-group total-only payment a
   assert.equal(paidMismatches([attributed, totalOnly('2026-11-05', 2000)], order, TODAY).length, 1); // before the last payment
   assert.equal(paidMismatches([attributed, totalOnly('2026-11-15', 2000, 'other')], order, TODAY).length, 1); // another group
 });
+
+test('a total-only payment is used up: it excuses orders only while its amount lasts', () => {
+  const orders = [{ orderId: 1, paidCents: 5000 }, { orderId: 2, paidCents: 5000 }];
+  const ps = [pay(1, '2026-11-10', [{ orderId: 1, cents: 3000 }], 'bg'), pay(2, '2026-11-10', [{ orderId: 2, cents: 3000 }], 'bg'),
+    { id: 3, group: 'bg', buyerId: null, buyerName: null, paidDay: '2026-11-15', amountCents: 2000, orders: [] } as MatchGroupPayment];
+  assert.deepEqual(paidMismatches(ps, orders, TODAY).map(m => m.orderId), [2]); // 2000 covers order 1's gap only
+});
