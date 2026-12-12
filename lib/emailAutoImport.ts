@@ -587,12 +587,12 @@ async function applyAddressUpdates(updates: AddressUpdateEmail[]): Promise<strin
       const matches = rows.filter(r => digitsOf(r.orderNumber) === u.order);
       const o = matches.find(r => !r.cancelled) ?? matches[0];
       const action = delayAction(o);
-      if (!o || action === 'no-order') { console.log(`[email-address] platform=${u.platform} updated=0 order=missing user=${u.userId}`); continue; }
+      if (!o || action === 'no-order') { console.log('[email-address] platform=%s updated=0 order=missing user=%d', u.platform, u.userId); continue; }
       if (action === 'note') await prisma.order.update({ where: { id: o.id }, data: { shippingAddress: u.address } });
-      console.log(`[email-address] platform=${u.platform} updated=${action === 'note' ? 1 : 0} user=${u.userId}`);
+      console.log('[email-address] platform=%s updated=%d user=%d', u.platform, action === 'note' ? 1 : 0, u.userId);
       done.push(u.id);
     } catch (e) {
-      console.error(`[email-address] failed for user ${u.userId}:`, String(e).slice(0, 160));
+      console.error('[email-address] failed for user %d: %s', u.userId, String(e).slice(0, 160));
     }
   }
   return done;
