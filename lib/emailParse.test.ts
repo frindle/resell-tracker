@@ -896,3 +896,32 @@ test('an unconfirmed cancel is marked on the parse; stated ones and undeliverabl
   assert.equal(s.kind, 'cancelled');
   assert.equal(s.cancel?.confirmed, undefined);
 });
+
+// Synthetic Target order-placed email (fake number, name, card digits).
+const TARGET_BODY = [
+  'Hi Sam,', 'Order #123456789012345', 'Placed December 5, 2026',
+  '$500 Holiday Plaid Target GiftCard', 'Qty: 1', '$500.00 / ea',
+  'Subtotal (1 item)', '$500.00', 'Save 10% On Target Giftcard', '-$50.00', 'Total', '$450.00', 'Visa *1234',
+];
+const TARGET_SUBJECT = "Thanks for shopping with us! Here's your order #:123456789012345";
+
+test('parseOrderEmail: Target order placed, direct', () => {
+  const p = parseOrderEmail({ subject: TARGET_SUBJECT, from: 'Target <orders@oe1.target.com>', text: TARGET_BODY.join('\n') });
+  assert.equal(p.platform, 'Target');
+  assert.equal(p.kind, 'ordered');
+  assert.equal(p.orderNumber, '123456789012345');
+  assert.equal(p.itemDescription, '$500 Holiday Plaid Target GiftCard');
+  assert.equal(p.cost, 450);
+});
+
+test('parseOrderEmail: Target order placed, forwarded with "> " prefixes', () => {
+  const text = ['FYI', '', '---------- Forwarded message ---------', 'From: Target <orders@oe1.target.com>', 'Date: Sat, Dec 5, 2026 at 10:30 AM',
+    `Subject: ${TARGET_SUBJECT}`, 'To: sam@example.com', '', ...TARGET_BODY.map(l => `> ${l}`)].join('\n');
+  const p = parseOrderEmail({ subject: `Fwd: ${TARGET_SUBJECT}`, from: 'Sam <sam@example.com>', text });
+  assert.equal(p.platform, 'Target');
+  assert.equal(p.forwarded, true);
+  assert.equal(p.orderNumber, '123456789012345');
+  assert.equal(p.itemDescription, '$500 Holiday Plaid Target GiftCard');
+  assert.equal(p.cost, 450);
+  assert.equal(detectPlatform('Sam <sam@example.com>', 'a target for you'), 'Unknown');
+});

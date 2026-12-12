@@ -3,7 +3,7 @@ import { parseBgReceipt, type BgReceipt } from './bgReceiptEmail.ts';
 import { parseRemittanceEmail, type RemittanceParse } from './remittanceParse.ts';
 import { REMITTANCE_PARSERS } from './remittanceParsers.ts';
 import type { PayPalReceipt } from './paypalReceipt.ts';
-import { classifyNonOrder, parseBgExpiry, type NoiseClass, type BgExpiry } from './emailNoise.ts';
+import { classifyNonOrder, parseBgExpiry, parseBgUploadDeadline, type NoiseClass, type BgExpiry, type BgUploadDeadline } from './emailNoise.ts';
 import { parseBgPriceChange, type BgPriceChange } from './bgPriceChange.ts';
 import { parseWalmartReturnLabel, type WalmartReturnLabel } from './walmartReturnLabel.ts';
 import { trustedForwardFromParsed, directDmarcPassFromParsed } from './forwardedSender.ts';
@@ -67,6 +67,7 @@ export type ParsedEmailOrder = {
   extraOrders?: ExtraOrder[]; // a shipping/delivery email covering more than one order: the others
   noise?: NoiseClass; // positively not an order (only when the caller asks): safe to delete
   bgExpiry?: BgExpiry; // a BuyingGroup deal-expired notice (only when the caller asks for them)
+  bgUploadDeadline?: BgUploadDeadline; // a BuyingGroup "Tracking Upload Deadline" reminder: held once as an alert, nothing written
   bgPriceChange?: BgPriceChange; // a BuyingGroup "Commitment Price Change Scheduled" notice (same)
   bgReceipt?: BgReceipt; // a BuyingGroup.com receipt email (only when the caller asks for them)
   remittance?: RemittanceParse; // a buying group's payment email: amount, payment id, tracking numbers with values (same flag)
@@ -189,6 +190,8 @@ export async function parseRawOrderEmail(
     if (bgExpiry) return { ...bare('BuyingGroup'), bgExpiry };
     const bgPriceChange = opts.bgReceipts ? parseBgPriceChange(p.subject, p.body) : null;
     if (bgPriceChange) return { ...bare('BuyingGroup'), bgPriceChange };
+    const bgUploadDeadline = opts.bgReceipts ? parseBgUploadDeadline(p.subject, p.body) : null;
+    if (bgUploadDeadline) return { ...bare('BuyingGroup'), bgUploadDeadline };
     // A payment table is read one table row per line. The text a mail library derives from HTML-only mail runs the rows
     // together and wraps them, and flattening the HTML as written puts each cell on its own line when the source does
     // (BFMR's does), so the source's own line breaks are collapsed first, as a browser does, and only tags break lines.

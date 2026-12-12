@@ -13,7 +13,7 @@ import { firstSafeOrderLink } from './amazonOrderLink.ts';
 import { isFedExNumber } from './carrier.ts';
 import { isPayPalSender, parsePayPalReceipt, type PayPalReceipt } from './paypalReceipt.ts';
 
-export type EmailPlatform = 'Amazon' | 'Walmart' | 'BuyingGroup' | 'Costco' | 'Lenovo' | 'Unknown';
+export type EmailPlatform = 'Amazon' | 'Walmart' | 'BuyingGroup' | 'Costco' | 'Lenovo' | 'Target' | 'Unknown';
 // 'payment' is a PayPal receipt: it says which card paid, not what was ordered.
 // 'action-needed' is a store asking the owner a question ("keep or cancel your order"): it never changes the order.
 export type EmailKind = 'ordered' | 'shipped' | 'delivered' | 'cancelled' | 'refund' | 'delayed' | 'payment' | 'action-needed' | 'other';
@@ -192,6 +192,8 @@ export function detectPlatform(from: string, subject: string): EmailPlatform {
   if (f.includes('buyinggroup') || f.includes('buying group') || s.includes('buying group')) return 'BuyingGroup';
   if (f.includes('costco') || s.includes('costco')) return 'Costco';
   if (f.includes('lenovo')) return 'Lenovo';
+  // Sender domain only (orders@oe1.target.com): "target" in a subject or display name is too common a word.
+  if (emailAddresses(f).some(a => /@(?:[a-z0-9-]+\.)*target\.com$/.test(a))) return 'Target';
   return 'Unknown';
 }
 
@@ -257,13 +259,13 @@ function emailKindOf(head: string): EmailKind {
   // Only the event part is read (head), never the item title: "Ordered: Delayed Gratification" is an order.
   // Walmart: "Your delivery is delayed"; Amazon: "Delivery estimate update: <category>".
   // "Shipped ... delayed" still carries the shipment's tracking, so it stays 'shipped'.
-  if (/\bdelayed\b|^delivery estimate update\b/.test(head) && !/\bshipped\b|\bhas shipped\b/.test(head)) return 'delayed';
+  if (/\bdelay(?:ed)?\b|^delivery estimate update\b/.test(head) && !/\bshipped\b|\bhas shipped\b/.test(head)) return 'delayed';
   // Walmart's delivered email is subject "Arrived: Your <item>... +N item".
   if (/\bdelivered\b|^arrived\s*:/.test(head)) return 'delivered';
   if (/\bshipped\b|\bon (?:its|the) way\b|\bout for delivery\b|\bshipment\b|\bhas shipped\b|\barriving\b/.test(head)) return 'shipped';
   // Costco's "Manage Your Order" is a gift-delivery notice with no figures.
   if (/\bmanage your order\b/.test(head)) return 'other';
-  if (/\bordered\b|\border confirm|\bthanks for your order|\bthank you for your order|\byour order\b|\border (?:placed|received)\b|\byour .*order\b/.test(head)) return 'ordered';
+  if (/\bordered\b|\border confirm|\bthanks for your order|\bthank you for your order|\byour order\b|\border (?:placed|received)\b|\byour .*order\b|\border of\b/.test(head)) return 'ordered';
   return 'other';
 }
 
@@ -339,11 +341,12 @@ export function itemFromImageAlts(html: string): string {
  * "Item", item number, "Price", price, "Quantity", quantity.
  */
 export function itemFromBody(platform: EmailPlatform, body: string): string {
-  if (platform !== 'Lenovo' && platform !== 'Costco') return '';
+  if (platform !== 'Lenovo' && platform !== 'Costco' && platform !== 'Target') return '';
   // Soft hyphens and zero-width marks pad Costco's figures (and Amazon's preheader).
   const lines = String(body ?? '').replace(/[­͏​-‏‪-‮⁠﻿]/g, '')
     .split('\n').map(l => l.trim()).filter(Boolean);
   if (platform === 'Costco') return summarizeItems(costcoItems(lines));
+  if (platform === 'Target') return summarizeItems(targetItems(lines));
   const head = lines.findIndex(l => /(?:^|\s)total price$/i.test(l));
   if (head < 0) return '';
   const items: { name: string; qty: number }[] = [];
@@ -356,6 +359,18 @@ export function itemFromBody(platform: EmailPlatform, body: string): string {
     if (/^\$[\d,]+\.\d{2}$/.test(l)) { items.push({ name, qty }); name = ''; }
   }
   return summarizeItems(items);
+}
+
+// Target: the title line, then "Qty: 1", then "$500.00 / ea". A forwarded copy has "> " quote prefixes.
+// shortcut: the order date (email date is used), card last 4 and gift-card marking are not read, add when other stores get them.
+function targetItems(raw: readonly string[]): { name: string; qty: number }[] {
+  const lines = raw.map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean);
+  const items: { name: string; qty: number }[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    const q = lines[i].match(/^qty:?\s*(\d{1,3})$/i);
+    if (q) items.push({ name: lines[i - 1], qty: parseInt(q[1], 10) });
+  }
+  return items;
 }
 
 function costcoItems(lines: readonly string[]): { name: string; qty: number }[] {

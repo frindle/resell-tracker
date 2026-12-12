@@ -155,7 +155,8 @@ export type PlanContext = {
 /** The one user holding the commitment a BuyingGroup notice names; null when none or several do. */
 function bgNoticeOwner(email: ParsedEmailOrder, ctx: PlanContext): number | null {
   const ids = email.bgPriceChange ? [email.bgPriceChange.commitmentId]
-    : email.bgExpiry ? [email.bgExpiry.expiredId, email.bgExpiry.originalId] : [];
+    : email.bgExpiry ? [email.bgExpiry.expiredId, email.bgExpiry.originalId]
+    : email.bgUploadDeadline ? [email.bgUploadDeadline.commitmentId] : [];
   const owners = new Set(ids.flatMap(c => (c && ctx.commitmentOwners ? ctx.commitmentOwners(c) : [])));
   return owners.size === 1 ? [...owners][0] : null;
 }
@@ -311,6 +312,11 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     for (const [order, event] of orderEvents(email)) events.set(`${owner}:${order}`, [...(events.get(`${owner}:${order}`) ?? []), { id, event }]);
     if (email.bgExpiry) {
       expiries.push({ id, userId: owner, ...email.bgExpiry });
+      continue;
+    }
+    // A deadline reminder changes nothing: one plain held alert (needs-review), so triage stops escalating it.
+    if (email.bgUploadDeadline) {
+      held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'needs-review' });
       continue;
     }
     if (email.bgPriceChange) {

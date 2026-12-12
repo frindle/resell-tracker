@@ -68,8 +68,12 @@ test('a label body stays kind label', () => {
   assert.ok(r.ok && r.value.kind === 'label' && r.value.qr === null && r.value.page === null);
 });
 
+test('a page-only body is a QR drop-off (the QR image was on a host the plan does not list)', () => {
+  const r = validateReturnLabelBody(ok({ parts: [{ role: 'page', data: PDF }] }));
+  assert.ok(r.ok && r.value.kind === 'qr' && r.value.qr === null && r.value.page?.length);
+});
+
 test('QR body refusals', () => {
-  assert.match(error(ok({ parts: [{ role: 'page', data: PDF }] })) ?? '', /qr part is required/);
   assert.match(error(ok({ parts: [{ role: 'qr', data: PDF }] })) ?? '', /qr part is not/);
   assert.match(error(ok({ parts: [{ role: 'qr', data: PNG }, { role: 'page', data: PNG }] })) ?? '', /not a PDF/);
   assert.match(error(ok({ parts: [{ role: 'qr', data: PNG }, { role: 'label', data: PNG }] })) ?? '', /mixed/);

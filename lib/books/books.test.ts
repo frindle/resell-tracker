@@ -277,6 +277,7 @@ test('tally consumer posts once, re-posts on change, skips non-final and pre-go-
   assert.equal(s.balance(U, 'other_income'), -700);        // income posts once, via other_income_cents
   assert.equal(s.balance(U, 'owner_draws'), 432);          // API spend is an owner draw, never an expense
   assert.equal(s.balance(U, 'owner_contributions'), -2500); // card top-up
+  assert.equal(s.balance(U, 'utilities_payable'), -4500);   // metered power is owed to the utility
   assert.equal(s.balance(U, 'exp_utilities'), 7500);       // 4500 power column + 3000 internet; the metered_power entry is not posted again
   const r2 = await syncTally(s, rows, U, opts);
   assert.ok(!('disabled' in r2));

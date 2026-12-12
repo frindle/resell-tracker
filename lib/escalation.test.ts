@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { shapeOfLine, shapeOfText, fingerprint, UnparsedTally, postEscalation, reportUnparsed, reportTriageNeedsParser, TRIAGE_SIGNAL, TRIAGE_REVIEW_SIGNAL, FIXTURE_LEGEND, type EscalationReport, type TriageMail } from './escalation.ts';
 import { parseRawOrderEmail, groupOf, type UnparsedGroupMail } from './emailMessage.ts';
 
@@ -283,4 +284,17 @@ test('an unconfirmed-cancel report has its own signal and fixture name, and carr
   assert.match(r.fixture!.name, /^unconfirmed-cancel-amazon-[0-9a-f]{8}\.txt$/);
   const text = JSON.stringify(r);
   for (const leak of ['Acme', 'Lamp', '111-', '4445556', '40.00']) assert.ok(!text.includes(leak), `report leaked ${leak}`);
+});
+
+test('a BuyingGroup tracking-upload-deadline notice is recognized, with or without a commitment id', async () => {
+  const [head, , ...rest] = readFileSync(new URL('./fixtures/escalations/1f9c6869a05e-unparsed-buyinggroup-1f9c6869.txt', import.meta.url), 'utf8').split('\n').slice(2);
+  const subject = head.replace(/^Subject:\s*/, '').replace('<w>', 'Friday');
+  const opts = { shared: true, bgReceipts: true };
+  const r = await parseRawOrderEmail(groupMail(subject, rest.join('\n')), 'k-deadline', opts);
+  assert.equal(r?.platform, 'BuyingGroup');
+  assert.deepEqual(r?.bgUploadDeadline, { commitmentId: null });
+  const withId = await parseRawOrderEmail(groupMail(subject, 'Commitment: CM-1000000001\nUpload tracking soon.'), 'k-deadline2', opts);
+  assert.deepEqual(withId?.bgUploadDeadline, { commitmentId: 'CM-1000000001' });
+  // Unrelated BuyingGroup mail is still unparsed.
+  assert.equal(await parseRawOrderEmail(groupMail(UNKNOWN_SUBJECT, UNKNOWN_BODY), 'k-other', opts), null);
 });

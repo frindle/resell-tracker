@@ -45,6 +45,8 @@ export type OrderForBooks = {
   /** Costco Executive reward (lib/costcoReward.ts); a credit like cashback. */
   memberReward?: number | null;
   bgPaidAmount: number | null;
+  /** Order.paidBy: a person pays the user for this order (their credit is linked by hand), not the buyer group. */
+  paidBy?: string | null;
   bfmrStatus: string | null;
   lost: boolean;
   cancelled: boolean;
@@ -144,6 +146,11 @@ export type OrderState = { sold: boolean; paid: boolean; finalPay: boolean; lost
  * stamp it stays sold / paid: a new batch of cards still Waiting must not reverse a sale and payout that already posted.
  */
 export function orderState(o: OrderForBooks, now: Date, events?: ReadonlyMap<string, string>): OrderState {
+  if (o.paidBy) {
+    const sold = o.salePrice != null;
+    const paid = sold && o.bgPaidAmount != null;
+    return { sold, paid, finalPay: paid, lost: o.lost && !sold };
+  }
   const gift = isGiftCardOrder(o);
   const giftDone = gift && giftPaymentReceived(o, now);
   const keeps = gift && o.salePrice != null;

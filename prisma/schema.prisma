@@ -283,6 +283,7 @@ model Order {
   salePriceSynced   Boolean     @default(false)
   buyerId         Int?
   buyer           Buyer?      @relation(fields: [buyerId], references: [id], onDelete: SetNull)
+  paidBy          String?     // the person who pays the user for this order (Zelle / Apple Cash) instead of the buyer group; null = the group pays
   cardId          Int?
   card            CreditCard? @relation(fields: [cardId], references: [id], onDelete: SetNull)
   cashbackAmount  Float       @default(0)
@@ -1349,6 +1350,7 @@ model GroupPayment {
   payType     String?             // BuyingGroup's payment type as listed (claims are told apart by it); null for other groups
   rawJson     String?             // BuyingGroup's payment row as listed, JSON, so a claim's own fields stay readable
   claimJson   String?             // BuyingGroup's /claim/get_claim response for a claim payment, JSON, to check the real shape
+  bonusCents  Int?                // BuyingGroup: the pre-scan bonus cents its receipts carried in this payment (activity credit above the receipt total); null when unknown
   createdAt   DateTime            @default(now())
   updatedAt   DateTime            @updatedAt
   orders      GroupPaymentOrder[]
