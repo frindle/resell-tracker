@@ -1,0 +1,39 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more. A page diagnostic keeps words the page showed that are plain words; ids and names are <id> or <w>.
+Component: carrier-page
+What failed: no-status-found (ups), class parse
+Expected result: The sample page text is read as a delivery status (delivered, exception or in transit) and every page that already works reads the same.
+
+Carrier: ups
+Page text, shaped:
+<w> to <w> content
+<w>+
+<n>
+log in
+log in
+hello there
+create a <w> and <w>+ to
+<w>+ to <n> <w>
+tracking <w>
+saved <w> for <w> shipping
+tracking details
+<w>
+scan <w>
+<w>
+tracking no or delivery notice
+delivered <w>
+<n>
+<w>
+<w> tracking number
+check
+close
+tracking number <w> to <w>
+<w>+ <n>
+left at the <w>
+at
+<n> <w>
+delivered to
+<w>+ us
+received by
+<w>
+
+The sample page text is read as a delivery status (delivered, exception or in transit) and every page that already works reads the same.
