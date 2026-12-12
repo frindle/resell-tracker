@@ -62,3 +62,17 @@ test('dedup: a total-only email row yields to an exact row of the same amount wi
   const cc = pay({ id: 4, group: 'cc', ref: 'cc:P1', orders: [{ orderId: 1, cents: 300 }] });
   assert.deepEqual(dedupBfmrPayments([cc, derived]).map(p => p.id), [4, -1]);
 });
+
+test('dedup: a reservation-derived batch sharing an order with an email row on another day (different amount and orders) stays', () => {
+  const email = pay({ id: 1, ref: 'bfmr:PAY-9', paidDay: '2027-03-10', amountCents: 300, orders: [{ orderId: 1, cents: 300 }] });
+  const earlier = pay({ id: -1, ref: 'bfmr:2027-02-01', paidDay: '2027-02-01', amountCents: 500, orders: [{ orderId: 1, cents: 200 }, { orderId: 2, cents: 300 }] });
+  const same = pay({ id: -2, ref: 'bfmr:2027-03-09', paidDay: '2027-03-09', amountCents: 300, orders: [{ orderId: 1, cents: 300 }] });
+  assert.deepEqual(dedupBfmrPayments([email, earlier, same]).map(p => p.id), [1, -1]);
+});
+
+test('dedup: a deposit that spans midnight is not counted twice (each single day is only orders the email names)', () => {
+  const email = pay({ id: 1, ref: 'bfmr:PAY-9', amountCents: 300, orders: [{ orderId: 1, cents: 100 }, { orderId: 2, cents: 200 }] });
+  const d1 = pay({ id: -1, ref: 'bfmr:2027-02-08', paidDay: '2027-02-08', amountCents: 100, orders: [{ orderId: 1, cents: 100 }] });
+  const d2 = pay({ id: -2, ref: 'bfmr:2027-02-09', amountCents: 200, orders: [{ orderId: 2, cents: 200 }] });
+  assert.deepEqual(dedupBfmrPayments([email, d1, d2]).map(p => p.id), [1]);
+});

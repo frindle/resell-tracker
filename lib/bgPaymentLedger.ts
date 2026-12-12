@@ -138,7 +138,8 @@ export function buildPaymentLedger(credits: ReceiptCredit[], payments: LedgerPay
     }
     if (pick && pick.length > 0) {
       for (const i of pick) assigned.add(i);
-      byPayment.set(p.id, pick.map(i => credits[i].receiptId));
+      // A receipt can have several credit rows in one payment (one per unit): list it once, its cents are summed in `own`.
+      byPayment.set(p.id, [...new Set(pick.map(i => credits[i].receiptId))]);
       const own = new Map<string, number>();
       for (const i of pick) own.set(credits[i].receiptId, (own.get(credits[i].receiptId) ?? 0) + credits[i].cents);
       creditsByPayment.set(p.id, own);
@@ -192,21 +193,38 @@ export function orderCentsOfReceipts(
 ): Map<number, number> | null {
   const out = new Map<number, number>();
   let loose = 0;
-  for (const rid of receiptIds) {
+  const opts = { creditedOnly: new Set<string>(), syncStartDate: null, cutoff: new Date(0) };
+  // Cents by running total, so the parts add up to the rounded total (rounding each order alone can be 1 cent off).
+  const sharesOf = (att: ReturnType<typeof attributeReceipts>) => {
+    let run = 0, given = 0;
+    return [...att.bgMatchedOrderIds].sort((a, b) => a - b).map(id => {
+      run += att.inBalanceAmountByOrder.get(id) ?? 0;
+      const cents = Math.round(run * 100) - given;
+      given += cents;
+      return { id, cents };
+    });
+  };
+  // First pass: which receipts map to an order on their own (their total, and which orders they touch).
+  const mapped: { orderIds: number[]; residual: number }[] = [];
+  const mappedReceipts: unknown[] = [];
+  for (const rid of new Set(receiptIds)) { // once per receipt: a repeated id would add its share again
     const receipt = receiptByKey.get(rid), rowCents = creditCents.get(rid);
     if (rowCents == null) return null;
-    const att = receipt == null ? null : attributeReceipts(orders, [receipt], { creditedOnly: new Set(), syncStartDate: null, cutoff: new Date(0) });
-    const shares = att ? [...att.bgMatchedOrderIds].sort((a, b) => a - b).map(id => ({ id, cents: Math.round((att.inBalanceAmountByOrder.get(id) ?? 0) * 100) })) : [];
+    const shares = receipt == null ? [] : sharesOf(attributeReceipts(orders, [receipt], opts));
     const residual = rowCents - shares.reduce((a, x) => a + x.cents, 0);
     // A few cents its receipt does not explain is the tracking bonus alone (the receipt's own money came in another payment): it rides
     // on the payment's largest order, so the orders still add up to the payment.
     if ((shares.length === 0 || residual < 0) && rowCents >= 1 && rowCents <= 10) { loose += rowCents; continue; }
     if (shares.length === 0 || residual < 0 || residual > 10) return null;
-    const top = [...shares].sort((a, b) => b.cents - a.cents || a.id - b.id)[0];
-    for (const x of shares) {
-      const c = x.cents + (x.id === top.id ? residual : 0);
-      if (c > 0) out.set(x.id, (out.get(x.id) ?? 0) + c);
-    }
+    mapped.push({ orderIds: shares.map(x => x.id), residual });
+    mappedReceipts.push(receipt);
+  }
+  // Second pass: the split over all the payment's receipts at once, so a shared box sees what the others already gave each order.
+  const joint = new Map(sharesOf(attributeReceipts(orders, mappedReceipts, opts)).map(x => [x.id, x.cents]));
+  for (const [id, c] of joint) if (c > 0) out.set(id, c);
+  for (const m of mapped) {
+    const top = [...m.orderIds].sort((a, b) => (joint.get(b) ?? 0) - (joint.get(a) ?? 0) || a - b)[0];
+    out.set(top, (out.get(top) ?? 0) + m.residual);
   }
   if (out.size === 0) return null;
   if (loose > 0) { const [top] = [...out].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]; out.set(top, out.get(top)! + loose); }
