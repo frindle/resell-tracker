@@ -18,7 +18,7 @@ before(async () => { userId = (await prisma.user.create({ data: { name: 'uncance
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
 
 const mk = (data: Record<string, unknown> = {}) =>
-  prisma.order.create({ data: { userId, orderNumber: '000-0000000-0000000', cost: 80, notes: 'keep me', ...data } as never });
+  prisma.order.create({ data: { userId, platform: 'Amazon', orderDate: new Date('2026-11-01'), orderNumber: '000-0000000-0000000', cost: 80, notes: 'keep me', ...data } as never });
 
 test('undo restores cost from the noted total and keeps other notes', async () => {
   const o = await mk();
