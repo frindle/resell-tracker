@@ -106,6 +106,27 @@ test('orderCentsOfReceipts: per-order cents carry the 5 cent reward and add up t
   assert.equal(orderCentsOfReceipts(['1'], byKey, new Map([['1', 19999]]), orders), null); // not a few cents over its total
 });
 
+test('a receipt credited in two payments (its total, then a late 5 cent bonus): each payment keeps its own credit, and the bonus maps', () => {
+  const l = buildPaymentLedger(
+    [cr('7', 6007, '2027-03-01T08:00:00'), cr('1', 60005, '2027-03-05T08:00:00'), cr('2', 5405, '2027-03-05T09:00:00'), cr('7', 5, '2027-03-05T10:00:00')],
+    [pay('PA', 6007, '2027-03-01T12:00:00'), pay('PB', 65415, '2027-03-06T12:00:00')],
+  );
+  assert.deepEqual([...l.creditsByPayment.get('PA')!], [['7', 6007]]);
+  const own = l.creditsByPayment.get('PB')!;
+  assert.deepEqual([...own].sort(), [['1', 60005], ['2', 5405], ['7', 5]]);
+  const orders = [
+    { id: 1, orderNumber: '111-0000001', salePrice: 600, bgExpectedPayout: 600, trackingNumbers: null, buyer: null },
+    { id: 2, orderNumber: '111-0000002', salePrice: 54, bgExpectedPayout: 54, trackingNumbers: null, buyer: null },
+    { id: 7, orderNumber: '111-0000007', salePrice: 60.02, bgExpectedPayout: 60.02, trackingNumbers: null, buyer: null },
+  ];
+  const rcpt = (id: string, order: string, total: number) => [id, { receipt_id: id, order_number: order, total, paid: true, status: 'paid' }] as const;
+  const byKey = new Map<string, unknown>([rcpt('1', '1110000001', 600), rcpt('2', '1110000002', 54), rcpt('7', '1110000007', 60.02)]);
+  const rids = l.byPayment.get('PB')!;
+  assert.equal(paymentBonusCents(rids, byKey, own), 15);
+  assert.deepEqual([...orderCentsOfReceipts(rids, byKey, own, orders)!].sort(), [[1, 60010], [2, 5405]]); // adds up to 65415
+  assert.deepEqual([...orderCentsOfReceipts(l.byPayment.get('PA')!, byKey, l.creditsByPayment.get('PA')!, orders)!], [[7, 6007]]);
+});
+
 test('a voided payment before its PAID re-request: the PAID one takes the receipts and nothing is held; SENT is not open', () => {
   const credits = [cr('A', 1000, '2027-01-01T10:00:00'), cr('B', 500, '2027-01-01T10:10:00')];
   const pays = [
