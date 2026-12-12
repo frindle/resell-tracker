@@ -455,3 +455,15 @@ test('splitActed: a cancel email already acted on is set aside, the rest is appl
   assert.ok(!ACTED_HOLD_REASONS.has('partial-cancel'), 'a partial cancel that applied nothing is read again');
   assert.ok(!ACTED_HOLD_REASONS.has('locked-order'), 'a locked order may be unlocked: its email is read again');
 });
+
+test('a BuyingGroup upload-deadline notice is held once as an alert and writes nothing', () => {
+  const bg = { platform: 'BuyingGroup' as const, kind: 'other' as const, orderNumber: '', from: 'support@buyinggroup.example.test', senders: ['support@buyinggroup.example.test'] };
+  const plan = planAutoImport([
+    email({ uid: 'm:u', ...bg, recipients: ['kim@orders.example.test'], bgUploadDeadline: { commitmentId: null } }),
+    email({ uid: 'm:v', ...bg, recipients: ['me@personal.example.test'], bgUploadDeadline: { commitmentId: 'CM-1000000001' } }),
+  ], ctx({ commitmentOwners: id => (id === 'CM-1000000001' ? [1] : []) }));
+  assert.deepEqual(plan.held.map(h => [h.id, h.userId, h.reason]), [['m:u', 2, 'needs-review'], ['m:v', 1, 'needs-review']]);
+  assert.ok(plan.held.every(h => needsAttention(h.reason)));
+  assert.equal(plan.users.size, 0);
+  assert.equal(plan.priceChanges.length + plan.expiries.length + plan.receipts.length, 0);
+});

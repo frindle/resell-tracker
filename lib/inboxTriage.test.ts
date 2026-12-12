@@ -442,6 +442,7 @@ test('dataUnused: each payload a consumer reads makes the row used, and so does 
     { bgReceipt: { receiptId: 'R-TEST1', trackingNumbers: [] } },
     { bgExpiry: {} as never },
     { bgPriceChange: {} as never },
+    { bgUploadDeadline: { commitmentId: null } },
     { remittance: {} as never },
     { returnLabel: {} as never },
     { amazonReturn: {} as never },
