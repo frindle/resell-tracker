@@ -319,7 +319,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
       continue;
     }
     // A deadline reminder changes nothing: one plain held alert (needs-review), so triage stops escalating it.
-    if (email.bgUploadDeadline || email.bfmrNotice) {
+    if (email.bgUploadDeadline || email.bfmrNotice || email.retailNotice) {
       held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'needs-review' });
       continue;
     }

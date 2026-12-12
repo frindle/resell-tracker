@@ -3,7 +3,7 @@ import { parseBgReceipt, type BgReceipt } from './bgReceiptEmail.ts';
 import { parseRemittanceEmail, type RemittanceParse } from './remittanceParse.ts';
 import { REMITTANCE_PARSERS } from './remittanceParsers.ts';
 import type { PayPalReceipt } from './paypalReceipt.ts';
-import { classifyNonOrder, parseBgExpiry, parseBgUploadDeadline, parseBfmrNotice, type NoiseClass, type BgExpiry, type BgUploadDeadline } from './emailNoise.ts';
+import { classifyNonOrder, parseBgExpiry, parseBgUploadDeadline, parseBfmrNotice, parseRetailNotice, type NoiseClass, type BgExpiry, type BgUploadDeadline } from './emailNoise.ts';
 import { parseBgPriceChange, type BgPriceChange } from './bgPriceChange.ts';
 import { parseWalmartReturnLabel, type WalmartReturnLabel } from './walmartReturnLabel.ts';
 import { trustedForwardFromParsed, directDmarcPassFromParsed } from './forwardedSender.ts';
@@ -69,6 +69,7 @@ export type ParsedEmailOrder = {
   bgExpiry?: BgExpiry; // a BuyingGroup deal-expired notice (only when the caller asks for them)
   bgUploadDeadline?: BgUploadDeadline; // a BuyingGroup "Tracking Upload Deadline" reminder: held once as an alert, nothing written
   bfmrNotice?: true; // a BFMR notice no consumer reads (deadline digest, payment details changed, support reply): held once as an alert, nothing written
+  retailNotice?: true; // an Amazon / Walmart notice no consumer reads (delivery notice, return-pickup reminder): held once as an alert, nothing written
   bgPriceChange?: BgPriceChange; // a BuyingGroup "Commitment Price Change Scheduled" notice (same)
   bgReceipt?: BgReceipt; // a BuyingGroup.com receipt email (only when the caller asks for them)
   remittance?: RemittanceParse; // a buying group's payment email: amount, payment id, tracking numbers with values (same flag)
@@ -278,5 +279,6 @@ export async function parseRawOrderEmail(
     ...(returnLabel ? { returnLabel } : {}),
     ...(amazonReturn ? { amazonReturn } : {}),
     ...(amazonReturnEvent ? { amazonReturnEvent } : {}),
+    ...(!returnLabel && !amazonReturn && !amazonReturnEvent && parseRetailNotice(p.platform, p.kind, p.subject) ? { retailNotice: true as const } : {}),
   }, egift ? { ...egift, ...(deliveredAt ? { deliveredAt } : {}) } : null);
 }

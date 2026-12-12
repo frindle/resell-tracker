@@ -1,0 +1,44 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: walmart
+Subject: reminder your return will be <w>+
+
+to <email> <w>+ by <w>
+from <email>
+<w>+
+<n> <w> email
+<n> <w>+
+<n>
+removed <n> tracking <w>+
+<n>
+a <w> will <w> by for your return <w> <n> and <n>
+<w>+
+<n>
+<n>
+order date <w>+ <n>+
+order number <n>
+your return <w> is <w>
+hi <w>
+as a reminder the return <w> you requested is <w> for <w>+ <n>
+<w> <n>
+<w> these <w>+ to complete your return
+for your <w>
+<n> <w> the items <n> <w> and <w> the <w> label at the <w> of this
+email <n> <w> will <w> by <w> the <w>+ to <w>+
+return <w>+
+<w>+
+<w>+ <n> <w> <n>+
+<w> address
+<n> <w>+ new <w>+ <n>
+<w>+ your refund within <n> day after the <w> if you <w> to check
+the status of your return you can <w>+ to order details
+<n>
+return items
+<w> and shipped by <w>
+return by <w>+ <n>
+item <w>
+<n>
+<w>+ for <w>+
+<w>+ and more <w> <n>
+<money>+ <w>
+refund <w>
+<w> <n> items <money> <w> <money>
