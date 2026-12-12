@@ -1,0 +1,44 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: buyinggroup
+Subject: <w>+ update is <w>
+
+<n> <w> email
+<n> <w>+
+<n>
+<w>+
+<w>+
+<url>
+<w>+ a <w> update <w>+ new
+deals
+<w>+ on the deal <w>+ to your <w>+
+<w>+ or <w>
+<w> deal <w> your commitment and <w> you can still change it
+<w> your commitment to open that commitment not the <w>+
+request to change a commitment <w> to <n>
+tracking
+no more <w> tracking to commitments <w>+ it and the <w>
+<w> it
+<w>+ on deals that <w> it <w> the commitment is <w>
+deals <w> tracking <w> a <w> with <w>+
+order <w>
+<w> by <w>+ it on <w> you <w> it and <w>+ in account
+new <w>+
+<w>+ with the <w> in <w>
+<w>+ in <w> with <w>+
+<w>+ in <w> with <w>+
+<w>+
+<w>+
+more <w> and <w>+
+<w>
+<w>+ before <w>+ account <w>
+<w>+ after <w> in the <w>
+confirmation before <w> your <w>+
+<w>+ on <w>
+<w> new
+<w> new <w> after each update
+<w>+ in <w>
+update now
+<w> <url>
+<w> <url>
+<w> the <w>+ us a <w> review it <w> a <w> and <w> more
+<w>+ us we <w> you <w>+

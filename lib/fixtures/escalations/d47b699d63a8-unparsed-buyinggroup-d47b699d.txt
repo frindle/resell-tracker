@@ -1,0 +1,43 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: buyinggroup
+Subject: <w>+ request rejected
+
+<w>+
+<w>+
+<w>
+<w> <n>
+<w>+
+<w>
+<w>
+<w>+
+<n> <w>+ <n>
+<w>
+<w>+ <n>
+we <w> to <w> you that your <w>+ change request <n> has been <w>
+and rejected
+<w>
+<w>
+<w>
+<w>+ <n>
+<w>
+<w>+ <n>
+<w>+
+<w>+ need more <w>
+<w>
+<w>
+<w>
+<w>+ <n>
+you <w> submit a new request at any <w>
+<w>
+<w>
+<w>
+<w>
+<w>
+<w>+
+<w> a <w>+
+<w>+
+email <email>
+<w>
+<w>
+<w>
+<w>
