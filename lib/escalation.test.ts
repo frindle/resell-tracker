@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { shapeOfLine, shapeOfText, fingerprint, UnparsedTally, postEscalation, reportUnparsed, reportTriageNeedsParser, TRIAGE_SIGNAL, TRIAGE_REVIEW_SIGNAL, FIXTURE_LEGEND, type EscalationReport, type TriageMail } from './escalation.ts';
 import { parseRawOrderEmail, groupOf, type UnparsedGroupMail } from './emailMessage.ts';
 
@@ -268,4 +269,32 @@ test('an undecided review report uses its own signal, a different fingerprint, a
   assert.equal(r.fingerprint, fingerprint([TRIAGE_REVIEW_SIGNAL, 'amazon', SHAPE]));
   assert.notEqual(r.fingerprint, fingerprint([TRIAGE_SIGNAL, 'amazon', SHAPE]));
   for (const leak of ['Sam', 'CM-', 'Widget', 'Portland', 'abcDEF123', 'm7']) assert.ok(!bodies[0].includes(leak), `report leaked ${leak}`);
+});
+
+test('an unconfirmed-cancel report has its own signal and fixture name, and carries shapes only', async () => {
+  const { UNCONFIRMED_CANCEL_SIGNAL } = await import('./escalation.ts');
+  const t = new UnparsedTally(50, UNCONFIRMED_CANCEL_SIGNAL);
+  t.add({ id: 'm1', group: 'amazon', subject: 'Need to cancel your Acme Desk Lamp order 111-2223334-4445556?', body: 'Use this link to cancel your order. Total $40.00 for Acme Desk Lamp', day: '2026-12-04' });
+  t.add({ id: 'm2', group: 'amazon', subject: 'Need to cancel your Acme Desk Lamp order 111-2223334-4445556?', body: 'Use this link to cancel your order.', day: '2026-12-04' });
+  const [r] = t.due('owner/repo', 'order-email');
+  assert.equal(r.signal, 'unconfirmed-cancel');
+  assert.equal(r.component, 'order-email');
+  assert.equal(r.error_class, 'parse');
+  assert.equal(r.count, 2);
+  assert.match(r.fixture!.name, /^unconfirmed-cancel-amazon-[0-9a-f]{8}\.txt$/);
+  const text = JSON.stringify(r);
+  for (const leak of ['Acme', 'Lamp', '111-', '4445556', '40.00']) assert.ok(!text.includes(leak), `report leaked ${leak}`);
+});
+
+test('a BuyingGroup tracking-upload-deadline notice is recognized, with or without a commitment id', async () => {
+  const [head, , ...rest] = readFileSync(new URL('./fixtures/escalations/1f9c6869a05e-unparsed-buyinggroup-1f9c6869.txt', import.meta.url), 'utf8').split('\n').slice(2);
+  const subject = head.replace(/^Subject:\s*/, '').replace('<w>', 'Friday');
+  const opts = { shared: true, bgReceipts: true };
+  const r = await parseRawOrderEmail(groupMail(subject, rest.join('\n')), 'k-deadline', opts);
+  assert.equal(r?.platform, 'BuyingGroup');
+  assert.deepEqual(r?.bgUploadDeadline, { commitmentId: null });
+  const withId = await parseRawOrderEmail(groupMail(subject, 'Commitment: CM-1000000001\nUpload tracking soon.'), 'k-deadline2', opts);
+  assert.deepEqual(withId?.bgUploadDeadline, { commitmentId: 'CM-1000000001' });
+  // Unrelated BuyingGroup mail is still unparsed.
+  assert.equal(await parseRawOrderEmail(groupMail(UNKNOWN_SUBJECT, UNKNOWN_BODY), 'k-other', opts), null);
 });

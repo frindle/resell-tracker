@@ -22,17 +22,24 @@ export async function reconcileBankRows(userId: number, goLive: string, now: Dat
   const links = await prisma.bankMatch.findMany({ where: { userId } });
   const txnIds = [...new Set(links.map(l => l.txnId))];
   const partnerIds = links.filter(l => l.kind === 'transfer').map(l => l.refId);
-  const [rows, accounts, orders] = await Promise.all([
+  const [rows, bankAccounts, orders, ledgers] = await Promise.all([
     prisma.bankTransaction.findMany({ where: { userId, id: { in: [...new Set([...txnIds, ...partnerIds])] } } }),
     prisma.bankAccount.findMany({ where: { userId }, select: { id: true, creditCardId: true, ledgerAccountId: true } }),
     prisma.order.findMany({ where: { userId, id: { in: [...new Set(links.filter(l => l.kind === 'order_charge' || l.kind === 'order_cancel_refund').map(l => l.refId))] } }, select: { id: true, orderDate: true } }),
+    prisma.ledgerAccount.findMany({ where: { userId, type: 'asset' }, select: { id: true, business: true } }),
   ]);
+  // A bank account's business is its mapped ledger account's business (set on the Accounts table).
+  const bizOf = new Map(ledgers.map(l => [l.id, l.business]));
+  const accounts: BankAcctForBooks[] = bankAccounts.map(a => ({ ...a, business: a.ledgerAccountId != null ? bizOf.get(a.ledgerAccountId) ?? null : null }));
+  const commissionIds = [...new Set(links.filter(l => l.kind === 'commission').map(l => l.refId))];
+  const commissions = commissionIds.length ? await prisma.orderCommission.findMany({ where: { userId, id: { in: commissionIds } }, select: { id: true, date: true } }) : [];
   const desired = desiredBankEntries({
     rows: rows.map(r => ({ id: r.id, accountId: r.bankAccountId, postedDate: r.postedDate, amountCents: r.amountCents, pending: r.pending, description: r.description })),
     links: links.map(l => ({ txnId: l.txnId, kind: l.kind, refId: l.refId, amountCents: l.amountCents, note: l.note })),
     accounts,
     orderDays: new Map(orders.map(o => [o.id, orderDay(o.orderDate)])),
     goLive,
+    commissionDays: new Map(commissions.map(c => [c.id, c.date])),
   });
   return applyDesired(new PrismaStore(), userId, desired, { prefix: 'bank:' }, now);
 }

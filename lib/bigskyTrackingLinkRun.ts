@@ -47,7 +47,7 @@ async function run(userId: number, dryRun: boolean): Promise<TrackRunResult> {
   if (!commitments.length) return { linked: 0, unplaced: 0 };
 
   const orderRows = await prisma.order.findMany({
-    where: { userId, trackingNumbers: { not: null }, orderDate: { gte: since } },
+    where: { userId, paidBy: null, trackingNumbers: { not: null }, orderDate: { gte: since } },
     select: {
       id: true, trackingNumbers: true, cancelled: true, locked: true,
       bfmrLinks: { select: { id: true }, take: 1 },

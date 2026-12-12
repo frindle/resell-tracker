@@ -28,6 +28,11 @@ test('isExtensionAllowedPath allows ingest + existing extension paths', () => {
   assert.equal(typeof fn, 'function', 'proxy.ts must export isExtensionAllowedPath');
   assert.equal(fn('/api/giftcard-ocr/ingest'), true);
   assert.equal(fn('/api/import'), true);
+  assert.equal(fn('/api/portal-rates/for-host'), true);
+  assert.equal(fn('/api/portal-rates'), false);
+  assert.equal(fn('/api/portal-rates/bulk'), true, 'the Cashback Monitor scrape posts rates here');
+  assert.equal(fn('/api/portal-rates/click-url'), false, 'the click-url writer stays session-only');
+  assert.equal(fn('/api/portal-rates/1'), false);
   assert.equal(fn('/api/extension/amazon-page'), true);
   assert.equal(fn('/api/extension/amazon-run'), true);
   assert.equal(fn('/api/extension/commands'), true);
@@ -120,4 +125,36 @@ test('middleware: the sign-in redirect keeps the page to come back to', () => {
   };
   assert.deepEqual(go('/extension/pair', '?code=abc'), { pathname: '/login', search: '?next=%2Fextension%2Fpair%3Fcode%3Dabc' });
   assert.deepEqual(go('/', ''), { pathname: '/login', search: '' });
+});
+
+type ProxyResult = { status: number; next_: boolean };
+
+test('middleware: the Analytics owed and Bloom endpoints answer 401 without a session', async () => {
+  const had = process.env.SESSION_SECRET;
+  delete process.env.SESSION_SECRET;
+  try {
+    for (const p of ['/api/analytics/owed', '/api/analytics/bloom']) {
+      const none = (await proxy.default(fakeReq(p, {}))) as ProxyResult;
+      assert.equal(none.status, 401, `${p} needs a session`);
+      const withCookie = (await proxy.default({ ...fakeReq(p, {}), cookies: { get: () => ({ value: '1' }) } })) as ProxyResult;
+      assert.equal(withCookie.next_, true, `${p} passes with a session`);
+    }
+  } finally {
+    if (had !== undefined) process.env.SESSION_SECRET = had;
+  }
+});
+
+test('middleware: the extension can post portal rates with the secret, not without it; click-url stays closed', () => {
+  process.env.EXTENSION_SHARED_SECRET = 's3cret';
+  try {
+    const ok = proxy.default(fakeReq('/api/portal-rates/bulk', { 'X-Extension-User-Id': '1', 'X-Extension-Secret': 's3cret' })) as unknown as { next_?: boolean; status?: number };
+    assert.equal(ok.next_, true);
+    const bad = proxy.default(fakeReq('/api/portal-rates/bulk', { 'X-Extension-User-Id': '1', 'X-Extension-Secret': 'nope' })) as unknown as { next_?: boolean; status?: number };
+    assert.equal(bad.status, 401);
+    const click = proxy.default(fakeReq('/api/portal-rates/click-url', { 'X-Extension-User-Id': '1', 'X-Extension-Secret': 's3cret' })) as unknown as { next_?: boolean; status?: number };
+    assert.notEqual(click.next_, true, 'click-url is not an extension route');
+    assert.equal(click.status, 401, 'it needs the session cookie');
+  } finally {
+    delete process.env.EXTENSION_SHARED_SECRET;
+  }
 });

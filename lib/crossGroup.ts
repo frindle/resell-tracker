@@ -28,6 +28,10 @@ export type CrossGroupFlag = {
   diff: number;        // other group's payout minus this deal's payout
   href: string;
   matchedBy: 'upc' | 'model';
+  /** Set by annotateDismissed: the (this deal, other deal) pair this flag is about. */
+  pair?: string;
+  /** Set by annotateDismissed: the user dismissed this pair and the gap has not grown past the threshold since. */
+  dismissed?: boolean;
 };
 
 export type SkippedGroup = { group: GroupId; reason: string };
@@ -98,6 +102,15 @@ export function buildIndex(entries: GroupEntry[]): CrossGroupIndex {
  * `threshold`. A UPC match wins over a model match; model is tried only when
  * no other group matched on UPC.
  */
+/** Higher payout wins; on a tie the smaller group:id wins, so the pick never depends on load order. */
+const beats = (a: GroupEntry, b: GroupEntry) => a.payout > b.payout || (a.payout === b.payout && flagKey(a.group, a.id) < flagKey(b.group, b.id));
+
+/** Entries in a fixed order (group, then id), whatever order the groups finished loading in. */
+export const byStableId = (a: GroupEntry, b: GroupEntry) => {
+  const x = flagKey(a.group, a.id), y = flagKey(b.group, b.id);
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+
 export function flagFor(entry: GroupEntry, index: CrossGroupIndex, threshold = DEFAULT_THRESHOLD): CrossGroupFlag | null {
   const others = (list: GroupEntry[] | undefined) => (list ?? []).filter(o => o.group !== entry.group);
   const hits = new Set<GroupEntry>();
@@ -108,7 +121,7 @@ export function flagFor(entry: GroupEntry, index: CrossGroupIndex, threshold = D
     for (const m of entry.models) { const n = normalizeModel(m); if (n) for (const o of others(index.byModel.get(n))) hits.add(o); }
   }
   let best: GroupEntry | null = null;
-  for (const o of hits) if (!best || o.payout > best.payout) best = o;
+  for (const o of hits) if (!best || beats(o, best)) best = o;
   if (!best) return null;
   const diff = best.payout - entry.payout;
   if (!(diff > threshold)) return null;
@@ -116,6 +129,11 @@ export function flagFor(entry: GroupEntry, index: CrossGroupIndex, threshold = D
 }
 
 export const flagKey = (group: GroupId, id: string) => `${group}:${id}`;
+
+/** Dismissed flags on a group's own page: keys are `<page group>:<id>`, so the other group's dismissals are not counted. */
+export function dismissedOnPage(flags: Record<string, CrossGroupFlag>, group: GroupId): number {
+  return Object.entries(flags).filter(([k, f]) => f.dismissed && k.startsWith(`${group}:`)).length;
+}
 
 export function computeFlags(entries: GroupEntry[], threshold = DEFAULT_THRESHOLD): Record<string, CrossGroupFlag> {
   const index = buildIndex(entries);

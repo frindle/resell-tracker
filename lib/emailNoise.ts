@@ -76,6 +76,14 @@ function section(body: string, heading: RegExp): { id: string; qty: number | nul
   return { id: id[1], qty: q ? parseInt(q[1], 10) : null };
 }
 
+export type BgUploadDeadline = { commitmentId: string | null };
+
+/** A "Tracking Upload Deadline" reminder: the id is the first CM id in the body, null when it has none. */
+export function parseBgUploadDeadline(subject: string, body: string): BgUploadDeadline | null {
+  if (!/tracking\s+upload\s+deadline/i.test(subject)) return null;
+  return { commitmentId: String(body ?? '').match(CM_ID)?.[1] ?? null };
+}
+
 export function parseBgExpiry(subject: string, body: string): BgExpiry | null {
   if (!/commitment has been affected/i.test(subject) || !/deal expired/i.test(subject)) return null;
   const text = String(body ?? '');

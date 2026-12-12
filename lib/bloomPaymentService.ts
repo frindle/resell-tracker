@@ -1,6 +1,5 @@
 import { prisma } from './db';
 import { exclusive } from './books/exclusive';
-import { getGoLive } from './books/service';
 import { laDay } from './books/dates';
 import { isOwner } from './owner';
 import {
@@ -43,10 +42,10 @@ const store: PaymentStore = {
   async clearSent(userId, id) {
     await prisma.bloomPayoutRequest.updateMany({ where: { id, userId }, data: { sentDate: null, sentCents: null, sentTxnId: null } });
   },
+  // No go-live gate: whether the money arrived does not depend on when the books start, and nothing here posts to the books.
   async deposits(userId): Promise<Deposit[]> {
-    const goLive = await getGoLive(userId);
     const links = await prisma.bankMatch.findMany({ where: { userId, kind: 'darkbloom' }, include: { txn: { select: { postedDate: true, pending: true } } } });
-    return links.filter(l => !l.txn.pending && l.txn.postedDate >= goLive).map(l => ({ txnId: l.txnId, date: l.txn.postedDate, cents: l.amountCents }));
+    return links.filter(l => !l.txn.pending).map(l => ({ txnId: l.txnId, date: l.txn.postedDate, cents: l.amountCents }));
   },
 };
 

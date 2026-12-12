@@ -1,0 +1,79 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a PR supersedes its older CodeQL run (the CI, static-checks and Docker workflows already do this).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Runs on a GitHub-hosted runner (free for public repos, no VM of ours). On pull requests, actions and python
+  # are analyzed only when .github/ or *.py files change; javascript-typescript always runs. Other events run all three.
+  detect:
+    name: Select languages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          js='{"language":"javascript-typescript","build-mode":"none"}'
+          act='{"language":"actions","build-mode":"none"}'
+          py='{"language":"python","build-mode":"none"}'
+          list="$js"
+          if [ "$EVENT" != pull_request ]; then
+            list="$act,$js,$py"
+          else
+            # PR checkout is a merge commit; its first parent is the base branch tip.
+            git diff --name-only --no-renames HEAD^1 HEAD > changed.txt
+            grep -q '^\.github/' changed.txt && list="$act,$list"
+            grep -q '\.py$' changed.txt && list="$list,$py"
+          fi
+          echo "matrix=[$list]" >> "$GITHUB_OUTPUT"
+
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ${{ (vars.CI_HOSTED != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","unraid"]') || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    needs: detect
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: matrix.language == 'javascript-typescript'
+        with:
+          node-version: 22
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: "/language:${{ matrix.language }}"

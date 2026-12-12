@@ -68,7 +68,7 @@ test('receipt sync failures back off, then give up after N failures or 24h', () 
 
 test('receiptSyncOutcome: one user failing while another synced counts as done', () => {
   assert.equal(receiptSyncOutcome({ failed: 0, synced: 2, failedUserIds: [] }), 'ok');
-  assert.equal(receiptSyncOutcome({ failed: 0, synced: 0, failedUserIds: [] }), 'ok');
+  assert.equal(receiptSyncOutcome({ failed: 0, synced: 0, failedUserIds: [] }), 'idle');
   assert.equal(receiptSyncOutcome({ failed: 1, synced: 1, failedUserIds: [2] }), 'partial');
   assert.equal(receiptSyncOutcome({ failed: 1, synced: 0, failedUserIds: [2] }), 'failed');
   // A fatal error (no user id) is a failed run even if some user synced first.
@@ -79,8 +79,9 @@ test('receiptSyncOutcome: one user failing while another synced counts as done',
 test('receiptSyncOutcome: an expired session is not a failure, even as the only BG user', () => {
   // Expired sessions are reported apart from `failed` (lib/bgSync.ts), so a run whose only hitch was an expired
   // login reads as ok and the receipt emails are kept, never deleted — even when no user synced (the owner's own
-  // session is the expired one and nobody else uses BG). The nudge to re-login goes out separately.
-  assert.equal(receiptSyncOutcome({ failed: 0, synced: 0, failedUserIds: [], expiredUserIds: [1] }), 'ok');
+  // session is the expired one and nobody else uses BG): that reads 'idle', which keeps the emails for the next poll
+  // (handleBgReceipts returns no ids). The nudge to re-login goes out separately.
+  assert.equal(receiptSyncOutcome({ failed: 0, synced: 0, failedUserIds: [], expiredUserIds: [1] }), 'idle');
   assert.equal(receiptSyncOutcome({ failed: 0, synced: 1, failedUserIds: [], expiredUserIds: [2] }), 'ok');
   // A real failure alongside an expired session is still judged on the real failure alone.
   assert.equal(receiptSyncOutcome({ failed: 1, synced: 0, failedUserIds: [3], expiredUserIds: [1] }), 'failed');

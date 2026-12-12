@@ -9,7 +9,9 @@ import { isReviewCard } from '@/lib/giftCardReview';
 import { autoSendImages } from '@/lib/cardcenterImages';
 import { NextRequest } from 'next/server';
 import { matchBySuffix } from '@/lib/ccCodeMatch';
+import { reservationRateWhere } from '@/lib/ccRateBackfill';
 import { claimCards, CLAIM_MARKER } from '@/lib/ccClaim';
+import { salePriceUpdate } from '@/lib/salePriceUpdate';
 
 // POST /api/cardcenter/reserve
 // Body: { buyOrderId: number, quantity: number, cardIds: number[] }
@@ -213,8 +215,18 @@ export async function POST(req: NextRequest) {
     // Mark only submitted cards as submitted
     await prisma.giftCard.updateMany({
       where: { id: { in: cardsToSubmit.map(c => c.id) } },
-      data: { ccSubmittedAt: new Date(), ccReservationId: offerReservationId(firstOffer, reservation.id) },
+      data: {
+        ccSubmittedAt: new Date(),
+        ccReservationId: offerReservationId(firstOffer, reservation.id),
+      },
     });
+    // The rate this reservation was made at, read off the reservation itself (a hand-entered rate is kept).
+    if (typeof firstOffer.reservation.rate === 'number' && firstOffer.reservation.rate > 0) {
+      await prisma.giftCard.updateMany({
+        where: reservationRateWhere(cardsToSubmit.map(c => c.id)),
+        data: { ccRate: firstOffer.reservation.rate, ccRateSource: 'reservation' },
+      });
+    }
 
     // Populate ccGiftCardId by matching card code suffix from submittedCards
     const submittedCards = detail.groups.flatMap(g => g.submittedCards ?? []);
@@ -265,12 +277,7 @@ export async function POST(req: NextRequest) {
           id: { notIn: cardsToSubmit.map(c => c.id) },
         },
       });
-      if (priorSubmittedCount > 0) {
-        const o = await prisma.order.findUnique({ where: { id: orderId }, select: { salePrice: true } });
-        orderUpdate.salePrice = (o?.salePrice ?? 0) + totalSalePrice;
-      } else {
-        orderUpdate.salePrice = totalSalePrice;
-      }
+      orderUpdate.salePrice = await salePriceUpdate(orderId, priorSubmittedCount > 0, totalSalePrice); // atomic add: overlapping requests must not lose one
     }
     if (Object.keys(orderUpdate).length) {
       // Locked orders are an explicit signal that the user has finalized

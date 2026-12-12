@@ -7,12 +7,14 @@ import { costIsChargeTotal, type CardLastFours } from '../match.ts';
 import { getGoLive, todayLA } from '../service.ts';
 import { withTies } from '../cardTies.ts';
 import { loadTies } from '../cardTiesLoad.ts';
+import { loadGroupFindings } from './groupChecksLoad.ts';
+import { GROUP_KIND } from '../../groupChecks.ts';
 import { applyDismissals, auditCounts, auditLinks, type AuditCounts, type AuditInput, type Finding } from './audit.ts';
 
 const orderDayOf = (d: Date) => (isDateOnlyOrderDate(d) ? formatOrderDateIso(d) : laDay(d));
 
 export async function loadAuditInput(userId: number): Promise<AuditInput> {
-  const [txns, links, accounts, orders, returns, cards, goLive] = await Promise.all([
+  const [txns, links, accounts, orders, returns, cards, goLive, commissions] = await Promise.all([
     prisma.bankTransaction.findMany({ where: { userId }, select: { id: true, bankAccountId: true, postedDate: true, amountCents: true, description: true, matchStatus: true, pending: true } }),
     prisma.bankMatch.findMany({ where: { userId }, select: { txnId: true, kind: true, refId: true, amountCents: true, matchedBy: true } }),
     prisma.bankAccount.findMany({ where: { userId }, select: { id: true, name: true, last4: true, creditCardId: true, ledgerAccountId: true, hidden: true } }),
@@ -23,6 +25,7 @@ export async function loadAuditInput(userId: number): Promise<AuditInput> {
     prisma.orderReturn.findMany({ where: { order: { userId } }, select: { id: true, orderId: true, status: true, refundAmount: true, refundedAt: true } }),
     prisma.creditCard.findMany({ where: { userId }, select: { id: true, last4: true, lastFours: { select: { last4: true } } } }),
     getGoLive(userId),
+    prisma.orderCommission.findMany({ where: { userId }, select: { id: true } }),
   ]);
   const cardLastFours: CardLastFours = new Map(cards.map(c => [c.id, new Set([...(c.last4 ? [c.last4] : []), ...c.lastFours.map(l => l.last4)])]));
   const ties = await loadTies(userId);
@@ -38,7 +41,7 @@ export async function loadAuditInput(userId: number): Promise<AuditInput> {
   }
   return {
     txns: txns.map(t => ({ id: t.id, accountId: t.bankAccountId, postedDate: t.postedDate, amountCents: t.amountCents, description: t.description, matchStatus: t.matchStatus, pending: t.pending })),
-    links, accounts, cardLastFours: withTies(cardLastFours, ties), feedStart, goLive, today: todayLA(),
+    links, accounts, commissionIds: new Set(commissions.map(c => c.id)), cardLastFours: withTies(cardLastFours, ties), feedStart, goLive, today: todayLA(),
     orders: orders.map(o => ({
       id: o.id, platform: o.platform, orderNumber: o.orderNumber, orderDate: formatOrderDateIso(o.orderDate), day: orderDayOf(o.orderDate), cardId: o.cardId,
       cost: o.cost, shippingCost: o.shippingCost, insuranceCost: o.insuranceCost, taxAmount: o.taxAmount, subtotalAmount: o.subtotalAmount,
@@ -57,12 +60,14 @@ export async function dismissedMap(userId: number): Promise<Map<string, string>>
 /** Every open finding, with the dismissed ones left out. */
 export async function openFindings(userId: number): Promise<{ input: AuditInput; all: Finding[]; findings: Finding[] }> {
   const input = await loadAuditInput(userId);
-  const all = auditLinks(input);
+  // The group cross-checks (lib/groupChecks.ts) read what the group syncs stored; a failure there never hides the bank findings.
+  const all = [...auditLinks(input), ...(await loadGroupFindings(userId).catch(e => { console.warn('[group-checks] failed:', String(e).slice(0, 160)); return []; }))];
   return { input, all, findings: applyDismissals(all, await dismissedMap(userId)) };
 }
 
+/** The bank audit's counts (the digest line): the group cross-checks are their own findings, not link problems. */
 export async function auditCountsFor(userId: number): Promise<AuditCounts> {
-  return auditCounts((await openFindings(userId)).findings);
+  return auditCounts((await openFindings(userId)).findings.filter(f => f.kind !== GROUP_KIND));
 }
 
 /** Remember that the finding with `key` was reviewed, as it stands now. false when no such finding is open. */

@@ -1,6 +1,6 @@
 import { prisma } from './db';
 import { buildDigestLines, daysToPost, dayWindow, postDigestLines, type DigestCounts } from './digestLines';
-import { resetRanges, type ResetItem, type ResetOrder } from './resetLines.ts';
+import { GROUP_ORDER_WHERE, resetRanges, type ResetItem, type ResetOrder } from './resetLines.ts';
 import { watchLines, parseWatchState } from './bgPayoutWatch.ts';
 import { gated } from './primaryFlag.ts';
 import { classifyActionOrders, ACTION_WINDOW_DAYS, type ActionGroups, type ActionOrder, type ActionDelivery } from './orderActions.ts';
@@ -10,6 +10,7 @@ import { loadDeliveryVsReceived } from './deliveryVsReceivedDb';
 import { OPEN_RETURN_STATUSES } from './returnStatus.ts';
 import { getOwnerUserId } from './owner.ts';
 import { mineUserWhere, mineAnd } from './digestScope.ts';
+import { loadCommitmentRisks } from './commitmentExpiryRiskDb.ts';
 
 // Hourly: posts count-only lines for the homelab digest email's "Resell"
 // section (see lib/digestLines.ts). Does nothing unless DIGEST_QUEUE_URL and
@@ -37,6 +38,7 @@ export async function resetOrdersFor(day: string, ownerId: number | null): Promi
   const rows = await prisma.order.findMany({
     where: mineAnd(ownerId, {
       cancelled: false,
+      AND: [GROUP_ORDER_WHERE],
       OR: [
         { platform: 'Amazon', orderedAt: { gte: r.Amazon.from, lt: r.Amazon.to } },
         { platform: 'Walmart', orderedAt: { gte: r.Walmart.from, lt: r.Walmart.to } },
@@ -69,10 +71,10 @@ export async function actionGroupsFor(now: Date, ownerId: number | null): Promis
   // Per order, across all its deposits, and only once 2 business days have passed since the group paid.
   const shortfalls = await loadOpenOrderShortfalls(undefined, now);
   const rows = await prisma.order.findMany({
-    where: mineAnd(ownerId, { cancelled: false, ignoredByRule: false, blockedAddressPattern: null, OR: [{ orderDate: { gte: since } }, { id: { in: [...shortfalls.keys()] } }] }),
+    where: mineAnd(ownerId, { cancelled: false, ignoredByRule: false, paidBy: null, blockedAddressPattern: null, OR: [{ orderDate: { gte: since } }, { id: { in: [...shortfalls.keys()] } }] }),
     select: {
       id: true, userId: true, orderNumber: true, platform: true, buyerId: true, orderDate: true, cost: true, salePrice: true, salePriceSynced: true,
-      bgExpectedPayout: true, bgPaidAmount: true, bgPaidAt: true, bgCredited: true, bfmrStatus: true, buyerMismatch: true, overdueAt: true,
+      bgExpectedPayout: true, bgPaidAmount: true, bgClaimPaidAmount: true, bgPaidAt: true, bgCredited: true, bfmrStatus: true, buyerMismatch: true, overdueAt: true,
       lost: true, locked: true, cancelled: true, trackingNumbers: true, trackingSubmittedToBg: true, blockedAddressPattern: true,
       belowCostAlert: true, bfmrRejectedItems: true, bfmrReceived: true,
       buyer: { select: { name: true } },
@@ -98,7 +100,7 @@ export async function actionGroupsFor(now: Date, ownerId: number | null): Promis
   }
   const orders: ActionOrder[] = rows.map(o => ({
     id: o.id, orderNumber: o.orderNumber, platform: o.platform, buyerId: o.buyerId, buyerName: o.buyer?.name ?? null, orderDate: o.orderDate,
-    cost: o.cost, salePrice: o.salePrice, salePriceSynced: o.salePriceSynced, bgExpectedPayout: o.bgExpectedPayout, bgPaidAmount: o.bgPaidAmount,
+    cost: o.cost, salePrice: o.salePrice, salePriceSynced: o.salePriceSynced, bgExpectedPayout: o.bgExpectedPayout, bgPaidAmount: o.bgPaidAmount, bgClaimPaidAmount: o.bgClaimPaidAmount,
     bgPaidAt: o.bgPaidAt, bgCredited: o.bgCredited, bfmrStatus: o.bfmrStatus, buyerMismatch: o.buyerMismatch, overdueAt: o.overdueAt,
     lost: o.lost, locked: o.locked, cancelled: o.cancelled, trackingNumbers: o.trackingNumbers, trackingSubmittedToBg: o.trackingSubmittedToBg,
     blockedAddressPattern: o.blockedAddressPattern, belowCostAlert: o.belowCostAlert, bfmrRejectedItems: o.bfmrRejectedItems,
@@ -158,6 +160,8 @@ export async function runDigestLines(now: Date = new Date()): Promise<void> {
     const ownerId = await getOwnerUserId().catch(() => null);
     // The action section is as of now whichever day is posted; a failed query costs it, not the day's counts.
     const actions = await actionGroupsFor(now, ownerId).catch(e => { console.warn('[digest-lines] action query failed:', String(e).slice(0, 160)); return undefined; });
+    // Commitments that will miss their deadline; a failed query costs only this line.
+    const expiryRisks = ownerId == null ? undefined : await loadCommitmentRisks(ownerId, now).catch(e => { console.warn('[digest-lines] expiry risk query failed:', String(e).slice(0, 160)); return undefined; });
     // BG payout watcher lines, from the state the payout step saved; a failed read costs only these lines.
     const payout = await payoutDigestLines(now).catch(() => undefined);
     // Bank-link audit counts for the owner; a failed audit costs only its line.
@@ -167,7 +171,7 @@ export async function runDigestLines(now: Date = new Date()): Promise<void> {
       const counts = await countsFor(start, end, now, ownerId);
       // A failed reset query costs the reset lines, not the day's counts.
       const orders = await resetOrdersFor(day, ownerId).catch(e => { console.warn('[digest-lines] reset query failed:', String(e).slice(0, 160)); return null; });
-      const { lines, needsYou } = buildDigestLines({ ...counts, ...(payout ? { payout } : {}), ...(bankAudit ? { bankAudit } : {}), ...(orders ? { resets: { day, orders } } : {}), ...(actions ? { actions } : {}) });
+      const { lines, needsYou } = buildDigestLines({ ...counts, ...(payout ? { payout } : {}), ...(bankAudit ? { bankAudit } : {}), ...(orders ? { resets: { day, orders } } : {}), ...(actions ? { actions } : {}), ...(expiryRisks ? { expiryRisks } : {}) });
       const r = await postDigestLines(day, lines, needsYou);
       if (r.result === 'failed') console.warn(`[digest-lines] ${day} not sent: ${r.status ?? 'no response'} ${r.error ?? ''}`.trim());
       if (r.result === 'skipped') break; // queue lacks the route or its key; try again next tick

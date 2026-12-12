@@ -7,7 +7,8 @@ import { PrismaStore } from '../prismaStore.ts';
 import { cents } from '../money.ts';
 import { clearedByOrder, agingByBuyer, isPreFeed, goLiveCheckSum, inGoLiveWindow, goLiveCheckStart, type PayoutLink } from '../payoutReview.ts';
 import type { MatchPayout, MatchGroupPayment } from '../match.ts';
-import { bfmrBatches, commonBuyerId, dayOf, dedupBfmrPayments, type BfmrBatch, type BfmrPaidRes } from '../../groupPaymentDay.ts';
+import { bfmrBatches, commonBuyerId, dedupBfmrPayments, type BfmrBatch } from '../../groupPaymentDay.ts';
+import { loadBfmrPaidRes } from '../../bfmrPaidRes.ts';
 
 export type PayoutOrder = MatchPayout & {
   orderNumber: string | null; platform: string; itemDescription: string | null; buyerName: string | null;
@@ -16,6 +17,8 @@ export type PayoutOrder = MatchPayout & {
   preFeed: boolean;
   /** A gift card order paid in parts whose last part is still to come: listed for what its paid parts came to (see loadPayoutOrders). */
   partPaid?: boolean;
+  /** A paid BuyingGroup claim on the order (Order.bgClaimPaidAmount): its own open payout beside the normal one. */
+  claim?: boolean;
 };
 
 export async function loadPayoutLinks(userId: number): Promise<PayoutLink[]> {
@@ -23,34 +26,13 @@ export async function loadPayoutLinks(userId: number): Promise<PayoutLink[]> {
   return rows.map(r => ({ txnId: r.txnId, kind: r.kind, refId: r.refId, amountCents: r.amountCents, note: r.note }));
 }
 
-const BFMR_BATCH_DAYS = 200;
-
-const num = (v: unknown): number | null => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
-
 /**
  * BFMR's payment batches, derived from the reservations the BFMR sync already stored (no table, no API call): every reservation
  * with a paid date in the last 200 days, grouped by that day, amounts from amount_paid (raw JSON; a package's payment, counted once
  * per package, see bfmrPaidCents) with total_payout only where amount_paid is absent, spread over the orders each is linked to. Also what BFMR actually paid per order.
  */
 export async function loadBfmrPaid(userId: number, now = new Date()): Promise<{ batches: (BfmrBatch & { buyerId: number | null })[]; paidByOrder: Map<number, number> }> {
-  const since = new Date(now.getTime() - BFMR_BATCH_DAYS * 86400000);
-  const rows = await prisma.bfmrReservation.findMany({
-    where: { userId, datePaid: { gte: since } },
-    select: { id: true, qty: true, datePaid: true, totalPayout: true, trackingNumber: true, raw: true, orderLinks: { select: { orderId: true, quantity: true } } },
-  });
-  const rs: BfmrPaidRes[] = [];
-  for (const r of rows) {
-    let rawPaid: unknown = null, rawDay: string | null = null, weight: number | null = null;
-    try {
-      const j = r.raw ? JSON.parse(r.raw) as Record<string, unknown> : {};
-      rawPaid = j.amount_paid; rawDay = dayOf(typeof j.date_paid === 'string' ? j.date_paid : null);
-      const price = num(j.payout_price), got = num(j.qty_received);
-      weight = price != null && got != null ? price * got : null;
-    } catch { /* no raw */ }
-    const day = rawDay ?? (r.datePaid ? r.datePaid.toISOString().slice(0, 10) : null);
-    if (!day) continue;
-    rs.push({ id: r.id, qty: r.qty, day, amountPaid: num(rawPaid), totalPayout: r.totalPayout, links: r.orderLinks, box: r.trackingNumber, weight });
-  }
+  const rs = await loadBfmrPaidRes(userId, { now });
   const { batches, paidByOrder } = bfmrBatches(rs);
   const ids = [...new Set(batches.flatMap(b => b.orders.map(o => o.orderId)))];
   const buyerBy = new Map((await prisma.order.findMany({ where: { userId, id: { in: ids } }, select: { id: true, buyerId: true } })).map(o => [o.id, o.buyerId]));
@@ -71,7 +53,7 @@ export async function loadGroupPayments(userId: number): Promise<MatchGroupPayme
   }));
   // BFMR's own payment email (any other bfmr ref) wins over the same deposit rebuilt from reservations (see dedupBfmrPayments)
   return dedupBfmrPayments([...rows.map(r => ({
-    id: r.id, group: r.group, ref: `${r.group}:${r.externalRef}`, buyerId: r.buyerId, buyerName: r.buyerId != null ? names.get(r.buyerId) ?? null : null, paidDay: r.paidDate, amountCents: r.amountCents,
+    id: r.id, group: r.group, ref: `${r.group}:${r.externalRef}`, buyerId: r.buyerId, buyerName: r.buyerId != null ? names.get(r.buyerId) ?? null : null, paidDay: r.paidDate, amountCents: r.amountCents, ...(r.bonusCents != null ? { bonusCents: r.bonusCents } : {}),
     orders: r.orders.map(o => ({ orderId: o.orderId, cents: o.amountCents })),
   })), ...derived]);
 }
@@ -104,9 +86,10 @@ export async function loadPayoutOrders(userId: number, now = new Date()): Promis
     const prev = partBy.get(r.orderId);
     partBy.set(r.orderId, { cents: (prev?.cents ?? 0) + r.amountCents, day: prev && prev.day < r.payment.paidDate ? prev.day : r.payment.paidDate });
   }
+  const claimIds = orders.filter(o => (o.bgClaimPaidAmount ?? 0) > 0).map(o => o.id);
   const [stamps, meta, buyers, bfmrPaid] = await Promise.all([
     new PrismaStore().eventStamps(ids, 'paid'),
-    prisma.order.findMany({ where: { userId, id: { in: [...ids, ...partBy.keys()] } }, select: { id: true, orderNumber: true, platform: true, itemDescription: true, bgPayoutDay: true } }),
+    prisma.order.findMany({ where: { userId, id: { in: [...ids, ...partBy.keys(), ...claimIds] } }, select: { id: true, orderNumber: true, platform: true, itemDescription: true, bgPayoutDay: true, trackingNumbers: true } }),
     prisma.buyer.findMany({ select: { id: true, name: true } }),
     loadBfmrPaid(userId, now),
   ]);
@@ -121,7 +104,7 @@ export async function loadPayoutOrders(userId: number, now = new Date()): Promis
     const actual = bfmrPaid.paidByOrder.get(o.id);
     const payOpenCents = actual != null && actual < P ? Math.max(0, actual - (P - open)) : undefined;
     return {
-      orderId: o.id, buyerId: o.buyerId, paidDay, paidCents: P, openCents: open, ...(m?.bgPayoutDay ? { payoutDay: m.bgPayoutDay } : {}),
+      orderId: o.id, buyerId: o.buyerId, paidDay, paidCents: P, openCents: open, ...(m?.bgPayoutDay ? { payoutDay: m.bgPayoutDay } : {}), trackings: (m?.trackingNumbers ?? '').split(',').filter(t => t.trim()).length,
       ...(payOpenCents != null ? { payOpenCents } : {}), groupPaid: actual != null || (o.bgPaidAmount != null && o.bgPaidAmount > 0),
       orderNumber: m?.orderNumber ?? null, platform: o.platform, itemDescription: m?.itemDescription ?? null,
       buyerName: o.buyerId != null ? buyerBy.get(o.buyerId) ?? null : null, orderDay: orderDay(o), saleCents: S, finalPay: orderState(o, now, events.get(o.id)).finalPay, preFeed: isPreFeed(paidDay, feedStart),
@@ -135,6 +118,19 @@ export async function loadPayoutOrders(userId: number, now = new Date()): Promis
       orderNumber: m?.orderNumber ?? null, platform: o.platform, itemDescription: m?.itemDescription ?? null,
       buyerName: o.buyerId != null ? buyerBy.get(o.buyerId) ?? null : null, orderDay: orderDay(o), saleCents: cents(o.salePrice!), finalPay: false,
       preFeed: isPreFeed(part.day, feedStart), partPaid: true,
+    });
+  }
+  // A paid claim is its own payout. Deposits on the order clear the normal payout first, the rest clears the claim (one total, no double count).
+  for (const o of orders) {
+    const C = o.bgClaimPaidAmount != null ? cents(o.bgClaimPaidAmount) : 0, day = o.bgClaimPaidAt?.slice(0, 10) ?? null;
+    if (o.cancelled || o.ignoredByRule || C <= 0 || !day) continue;
+    const normal = paid.some(p => p.id === o.id) ? (o.bgPaidAmount != null ? cents(o.bgPaidAmount) : cents(o.salePrice!)) : 0;
+    const m = metaBy.get(o.id);
+    all.push({
+      orderId: o.id, buyerId: o.buyerId, paidDay: day, paidCents: C, openCents: Math.max(0, C - Math.max(0, (cleared.get(o.id) ?? 0) - normal)), groupPaid: true,
+      orderNumber: m?.orderNumber ?? null, platform: o.platform, itemDescription: m?.itemDescription ?? null,
+      buyerName: o.buyerId != null ? buyerBy.get(o.buyerId) ?? null : null, orderDay: orderDay(o), saleCents: o.salePrice != null ? cents(o.salePrice) : C, finalPay: false,
+      preFeed: isPreFeed(day, feedStart), claim: true,
     });
   }
   return { all, links, goLive, feedStart };

@@ -2,6 +2,8 @@ import { postCardError } from '@/lib/storeCardWrite';
 import { reportRouteFailure } from '@/lib/escalationFailures';
 import { poolPhotosForOrders } from '@/lib/poolPhotosForOrders';
 import { prisma } from '@/lib/db';
+import { deleteOrdersGuarded } from '@/lib/books/commissionService';
+import { HttpError } from '@/lib/books/bank/service';
 import { scheduleBooksReconcile } from '@/lib/books/service';
 import { orderOverLink } from '@/lib/commitmentUnits';
 import { loadCommitmentUnits } from '@/lib/commitmentUnitsDb';
@@ -52,7 +54,7 @@ export async function GET(req: NextRequest) {
   const [orders, total] = await Promise.all([
     prisma.order.findMany({
       where,
-      include: { buyer: true, card: true, giftCards: { select: { value: true, ccSubmittedAt: true, ccGiftCardId: true, cardNumber: true } }, commitmentLinks: { select: { id: true, quantity: true } }, bfmrLinks: { select: { id: true, quantity: true, trackingNumber: true, reservation: { select: { status: true, qty: true, trackingNumber: true, submittedShipments: { select: { trackingNumber: true, qty: true } } } } } }, returns: { select: { status: true, quantity: true, returnTracking: true } }, attachments: { where: { mimeType: 'application/pdf', OR: [{ sourceKey: { startsWith: 'return-label:' } }, { sourceKey: { startsWith: 'email-label:' } }] }, select: { id: true, sourceKey: true }, take: 1 }, _count: { select: { attachments: true } } },
+      include: { buyer: true, card: true, giftCards: { select: { value: true, ccSubmittedAt: true, ccGiftCardId: true, cardNumber: true } }, commitmentLinks: { select: { id: true, quantity: true, commitment: { select: { trackingDueAt: true, trackingLinkState: true, status: true } } } }, bfmrLinks: { select: { id: true, quantity: true, trackingNumber: true, reservation: { select: { status: true, qty: true, trackingNumber: true, submittedShipments: { select: { trackingNumber: true, qty: true } } } } } }, returns: { select: { status: true, quantity: true, returnTracking: true } }, commissions: { select: { amountCents: true } }, attachments: { where: { mimeType: 'application/pdf', OR: [{ sourceKey: { startsWith: 'return-label:' } }, { sourceKey: { startsWith: 'email-label:' } }] }, select: { id: true, sourceKey: true }, take: 1 }, _count: { select: { attachments: true } } },
       orderBy: { createdAt: 'desc' },
       ...(limit != null ? { take: limit } : {}),
       ...(offset > 0 ? { skip: offset } : {}),
@@ -106,10 +108,17 @@ export async function DELETE() {
   scheduleBooksReconcile(userId);
   // Locked (settled) orders stay, as with the single delete; the rest hand their photos back to the pool first.
   const where = { ...(userId ? { userId } : { userId: null }), locked: false };
-  const ids = (await prisma.order.findMany({ where, select: { id: true } })).map(o => o.id);
-  await poolPhotosForOrders(ids, userId ?? null);
-  const { count } = await prisma.order.deleteMany({ where });
-  return Response.json({ deleted: count });
+  // Refuses the whole operation (409) if any of these orders has a paid commission; unpaid ones cascade and are reversed.
+  try {
+    const count = await deleteOrdersGuarded(userId ?? null, async () => (await prisma.order.findMany({ where, select: { id: true } })).map(o => o.id), async ids => {
+      await poolPhotosForOrders(ids, userId ?? null);
+      return (await prisma.order.deleteMany({ where: { ...where, id: { in: ids } } })).count;
+    }, true);
+    return Response.json({ deleted: count });
+  } catch (e) {
+    if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status });
+    throw e;
+  }
   } catch (e) {
     reportRouteFailure('app/api/orders/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });

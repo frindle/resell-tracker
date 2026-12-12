@@ -216,6 +216,8 @@ model PortalRate {
   portal     String   // e.g. "TopCashback", "Rakuten"
   rate       String   // e.g. "3%", "4.5%", "Excluded", "$5 flat"
   clickUrl   String?  // the portal's own store page for this merchant; opening it activates the portal (/go page)
+  ratesAt    DateTime? // when the rate was last read or changed; written only by the rate refresh (bulk) and a manual add, never by a link edit
+  manual     Boolean  @default(false) // added by hand (Settings): never moves a merchant's latest refresh and is never dropped as not in it; a bulk upsert clears it
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -281,6 +283,7 @@ model Order {
   salePriceSynced   Boolean     @default(false)
   buyerId         Int?
   buyer           Buyer?      @relation(fields: [buyerId], references: [id], onDelete: SetNull)
+  paidBy          String?     // the person who pays the user for this order (Zelle / Apple Cash) instead of the buyer group; null = the group pays
   cardId          Int?
   card            CreditCard? @relation(fields: [cardId], references: [id], onDelete: SetNull)
   cashbackAmount  Float       @default(0)
@@ -322,6 +325,9 @@ model Order {
   bgCredited      Boolean   @default(false)  // BG has a receipt in balance for this order
   buyerMismatch    Boolean   @default(false)  // paying group doesn't match assigned buyer
   groupReferenceId String?   // group-specific reference: BFMR order_id override, CardCenter payment ID, etc.
+  bgClaimId        String?   // BuyingGroup's claim id for a package it lost, typed by the user; a claim payment naming it links to this order
+  bgClaimPaidAmount Float?   // dollars a BG claim payment paid for this order; kept apart from bgPaidAmount (the normal payout)
+  bgClaimPaidAt    String?   // 'YYYY-MM-DD' that claim payment was made
   bfmrReceived     Boolean     @default(false)
   bfmrStatus       String?   // last known BFMR status: received, processed, paid, etc.
   bfmrRejectedItems String?  // JSON array of {name, reason} for rejected items at processing
@@ -331,6 +337,7 @@ model Order {
   // (cost - returnedCost). Recomputed from OrderReturn rows, never hand-set.
   returnedCost     Float       @default(0)
   returns          OrderReturn[]
+  commissions      OrderCommission[]
   overdueAt        DateTime?
   deliveryDeadline DateTime?   // hard deadline the group set for delivery; badge on order card
   lost             Boolean     @default(false)
@@ -371,6 +378,7 @@ model Order {
 
   @@index([userId, orderDate])
   @@index([userId, trackingSubmittedToBg])
+  @@index([bgClaimId])
 }
 
 // BigSky Buyers commitments (commitmentFulfillment.getUserFulfillment), synced read-only.
@@ -458,6 +466,9 @@ model BuyingGroupCommitment {
   // Unlinked units released before the edit window closes (lib/bgAutoRelease.ts): when the user was warned, and when released.
   autoReleaseWarnedAt DateTime?
   autoReleasedAt      DateTime?
+  // Tracking upload deadline (lib/bgTrackingDue.ts): the API's tracking_link_expiry_date when the deal requires tracking linked, and its tracking_link_state.
+  trackingDueAt       DateTime?
+  trackingLinkState   String?
   status          String   // "ACTIVE", etc.
   raw             String?  // JSON of the full BG record for future fields
   createdDt       DateTime?
@@ -873,6 +884,8 @@ model GiftCard {
   photoLinks      GiftCardPhoto[]
   ccImagesFails   Int       @default(0) // failed photo sends; the hourly backfill stops retrying a card at 3 (manual send ignores it)
   ccPurchasePrice Float?    // what CardCenter actually paid for this card (set at submission time)
+  ccRate          Float?    // CC rate (fraction of face) in effect when the card was sold; see ccRateSource
+  ccRateSource    String?   // 'reservation' (read off the reservation) | 'history' (rate history at ccSubmittedAt) | 'current' (today's rate stood in; the backfill may replace it) | 'manual' (typed by hand, never overwritten); NULL with a rate = unknown, never overwritten
   ccPaymentStatus String?   // 'Waiting' | 'Sent' | 'Completed' — payment lifecycle state from CC
   ccPaymentName   String?   // e.g. 'P1056-20260709' — the reference we're tracking
   ccPaymentDueAt  DateTime? // payment's receivedOn (scheduled/actual date). CC is manual about
@@ -1268,7 +1281,7 @@ model BankTransaction {
 }
 
 // ---- Books P3: what a bank row is linked to. One row can have several links; their amounts add up to |amountCents|. ----
-// kind: order_charge | order_refund | payout | payout_shortfall | payout_bonus | cashback | darkbloom | transfer | reversal_pair | personal | cost | ignore
+// kind: commission (refId: OrderCommission id) | order_charge | order_refund | payout | payout_shortfall | payout_bonus | cashback | darkbloom | transfer | reversal_pair | personal | cost | ignore
 // refId: order id, return id, other transaction id (transfer / reversal_pair), cost id; 0 when the kind has no target.
 // matchedBy: user | auto:<rule> | rule:<id>
 model BankMatch {
@@ -1335,12 +1348,55 @@ model GroupPayment {
   externalRef String
   amountCents Int
   paidDate    String              // 'YYYY-MM-DD'
+  payType     String?             // BuyingGroup's payment type as listed (claims are told apart by it); null for other groups
+  rawJson     String?             // BuyingGroup's payment row as listed, JSON, so a claim's own fields stay readable
+  claimJson   String?             // BuyingGroup's /claim/get_claim response for a claim payment, JSON, to check the real shape
+  bonusCents  Int?                // BuyingGroup: the pre-scan bonus cents its receipts carried in this payment (activity credit above the receipt total); null when unknown
   createdAt   DateTime            @default(now())
   updatedAt   DateTime            @updatedAt
   orders      GroupPaymentOrder[]
 
   @@unique([userId, group, externalRef])
   @@index([userId, amountCents])
+}
+
+// A BuyingGroup payment that looks like a claim reimbursement (a claim-typed payment, or one no receipt credit explains). matched:
+// linked to orderId (exact match, or a suggestion the user confirmed). suggested: one order fits by amount, awaiting a confirm.
+// unmatched: no order fits, or several do (candidates lists their ids; the user may pick one).
+model GroupClaim {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  paymentId   String   // BuyingGroup's payment id
+  claimId     String?  // the claim id found in the payment's fields, when it names one
+  payType     String?
+  amountCents Int
+  paidDate    String   // 'YYYY-MM-DD'
+  orderId     Int?
+  status      String   // matched | suggested | unmatched
+  via         String?  // claim-id | tracking | receipt | amount | manual
+  candidates  String?  // JSON array of order ids, set when more than one order fits
+  unlinkedOrders String? // JSON array of order ids the user unlinked this payment from; never suggested again
+  setsOrderClaimId Boolean @default(false) // the matcher (not the user) wrote this claim id onto the order
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  shares      GroupClaimShare[]
+
+  @@unique([userId, paymentId])
+  @@index([userId, status])
+  @@index([orderId])
+}
+
+// One payment paid for several orders: each order's share of a matched GroupClaim (orderId is then the first of them). No rows = the whole payment is orderId's.
+model GroupClaimShare {
+  id          Int        @id @default(autoincrement())
+  claimId     Int
+  claim       GroupClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  orderId     Int
+  amountCents Int
+
+  @@unique([claimId, orderId])
+  @@index([orderId])
 }
 
 model GroupPaymentOrder {
@@ -1542,4 +1598,25 @@ model BankAuditDismissal {
   createdAt   DateTime @default(now())
 
   @@unique([userId, key])
+}
+
+// A commission owed to a person for placing an order for the business (Books). The order is tracked normally; this counts against its
+// profit at once and posts Dr 6000 Commissions and fees / Cr 2600 Commissions payable (source `commission:<id>`). It is paid when a
+// bank debit of exactly amountCents is linked to it (BankMatch kind `commission`, refId = this id): paid is derived from that link,
+// never stored, so undoing the link makes it unpaid again. Edit and delete are allowed only while unpaid. payee is free text, kept
+// only in the database. date: 'YYYY-MM-DD' (Los Angeles), the day it was earned (defaults to the order's day). Deleting an order with a PAID
+// commission is refused by the routes (commissionService.deleteOrdersGuarded); unpaid ones cascade and their postings are reversed. lib/books/commission.ts.
+model OrderCommission {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  orderId     Int
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  amountCents Int
+  payee       String
+  date        String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId, date])
+  @@index([orderId])
 }

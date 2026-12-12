@@ -4,7 +4,7 @@ import { prisma, getSetting, upsertSetting } from '../../db';
 import { encryptRequired, decryptRequired, hasEncryptionKey, EncryptionKeyMissingError } from '../../secrets';
 import { formatOrderDateIso, isDateOnlyOrderDate } from '../../formatOrderDate.ts';
 import { exclusive } from '../exclusive.ts';
-import { booksEnabled, reconcileInner } from '../service.ts';
+import { booksEnabled, getGoLive, reconcileInner } from '../service.ts';
 import { bankPostingEnabled } from './posting.ts';
 import { PrismaStore } from '../prismaStore.ts';
 import { postEntry } from '../ledger.ts';
@@ -13,9 +13,14 @@ import { cents } from '../money.ts';
 import { isGiftCardOrder } from '../orderPostings.ts';
 import { isMapped, accountRef, parseCashbackNote, cashbackNote } from '../bankPostings.ts';
 import { labeller } from './accountLabel.ts';
+import { ERROR_HISTORY_KEY, parseHistory, updateHistory, unaccountedSince, syncLogLine, HISTORY_DAYS } from './feedErrorHistory.ts';
+import { bridgeOrigin, carryFirstSeen, feedErrorHelp } from './feedErrorHelp.ts';
 import { COST_CATEGORIES } from '../chart.ts';
+import { commissionLinkRefusal, COMMISSION_KIND } from '../commission.ts';
+import { interestAutoPicks, interestAccountIds, interestBusiness, INTEREST_TEXT } from './interest.ts';
+import { utilityAutoPicks, UTILITY_PAYEE_KEY } from './utility.ts';
 import { MOVE_ACTIONS, isMove, moveRefusal, type MoveAction } from './moves.ts';
-import { planInterest, INTEREST_COST_CATEGORY } from './interest.ts';
+import { planInterest, effectiveInterest, INTEREST_COST_CATEGORY } from './interest.ts';
 import { loadInterestAccounts } from './interestLoad.ts';
 import { darkbloomAutoPick, personalOrderAutoPick } from '../../darkbloomPurchase.ts';
 import { buildBankEntry, cleanCostInput, formRefusal, type CostInput } from './darkbloomCost.ts';
@@ -34,7 +39,7 @@ import { loadCancelledCharges, returnOrderIds } from './cancelRefundLoad.ts';
 import { cancelRefundKind } from './cancelRefund.ts';
 import { parseOfx, looksLikeOfx, MAX_OFX_BYTES } from './ofx.ts';
 import {
-  suggestAll, cancelRefundAutoPicks, uniqueTransferPairs, dayDiff, TRANSFER_DAYS, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName, BONUS_MAX_CENTS_PER_ORDER,
+  suggestAll, bonusCap, cancelRefundAutoPicks, uniqueTransferPairs, dayDiff, TRANSFER_DAYS, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName,
   type MatchPayout, type MatchGroupPayment, type DepositPart, type DepositOption, type MatchTxn, type MatchAccount, type MatchOrder, type MatchReturn, type MatchRecv, type CardLastFours, type CashbackOption, type MatchReceipt, type Suggestion,
 } from '../match.ts';
 import { closedOnRefusal, isPostClose, leftoverCents, leftoverMessage } from './closed.ts';
@@ -164,6 +169,10 @@ export async function disconnect(userId: number) {
   await prisma.bankConnection.deleteMany({ where: { userId, provider: 'simplefin' } }); // accounts and rows stay (connectionId -> null)
 }
 
+function parseErrors(raw: string | null): FeedError[] {
+  try { const v = raw ? JSON.parse(raw) : []; return Array.isArray(v) ? v.filter((e): e is FeedError => !!e && typeof e === 'object' && typeof (e as FeedError).code === 'string') : []; } catch { return []; }
+}
+
 export type SyncSummary = { inserted: number; updated: number; removed: number; moved: number; accounts: number; errors: FeedError[]; requests: number };
 
 export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; manual?: boolean } = {}): Promise<SyncSummary> {
@@ -196,10 +205,15 @@ export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; m
     }
     const back = await backfillHistory(userId, conn.id, accessUrl!, result.accounts.map(a => a.providerAccountId), range.startDay, [...log, ...Array(result.requests).fill(now.getTime())], now, opts);
     sum.inserted += back.inserted; sum.requests += back.requests;
+    const stamped = carryFirstSeen(parseErrors(conn.lastErrors), result.errors, now);
     await prisma.bankConnection.update({
       where: { id: conn.id },
-      data: { lastSyncAt: now, lastError: null, lastErrors: result.errors.length ? JSON.stringify(result.errors) : null },
+      data: { lastSyncAt: now, lastError: null, lastErrors: stamped.length ? JSON.stringify(stamped) : null },
     });
+    try { // the record of past problems is only for display: failing to save it must not stop matching
+      await upsertSetting(userId, ERROR_HISTORY_KEY, JSON.stringify(updateHistory(parseHistory((await getSetting(userId, ERROR_HISTORY_KEY))?.value), stamped, now)));
+    } catch { console.warn('[bank/sync] could not save the problem history'); }
+    console.log(syncLogLine(result.accounts.length, stamped));
     await runMatchingInner(userId);
     await postAfterChange(userId);
     return sum;
@@ -308,7 +322,7 @@ export async function importOfx(userId: number, bytes: Uint8Array, bankAccountId
 async function runMatchingInner(userId: number) {
   const [allTxnRows, accts, orderRows, dbOrderRows, dbChargeSums, blockedRows, personalSums, cards, chargeSums, refundSums, returnRows, cbOrders, cbLinks, rules, mappedAccts] = await Promise.all([
     prisma.bankTransaction.findMany({ where: { userId, matchStatus: { in: ['unmatched', 'suggested'] }, account: { hidden: false } } }),
-    prisma.bankAccount.findMany({ where: { userId }, select: { id: true, last4: true, creditCardId: true, ledgerAccountId: true, closedOn: true } }),
+    prisma.bankAccount.findMany({ where: { userId }, select: { id: true, name: true, last4: true, creditCardId: true, ledgerAccountId: true, closedOn: true } }),
     prisma.order.findMany({ where: { userId, cardId: { not: null }, darkbloomCategory: null, blockedAddressPattern: null } }), // cancelled ones too: they block a twin auto-accept
     prisma.order.findMany({ where: { userId, cancelled: false, cardId: { not: null }, darkbloomCategory: { not: null } } }),
     prisma.bankMatch.groupBy({ by: ['refId'], where: { userId, kind: 'darkbloom_cost', refId: { gt: 0 } }, _sum: { amountCents: true } }),
@@ -357,6 +371,7 @@ async function runMatchingInner(userId: number) {
     cost: o.cost, shippingCost: o.shippingCost, insuranceCost: o.insuranceCost, taxAmount: o.taxAmount, subtotalAmount: o.subtotalAmount, cancelled: o.cancelled,
     costIsTotal: costIsChargeTotal(o.platform, o.sourceUrl),
     linkedCents: dbCharged.get(o.id) ?? 0,
+    day: isDateOnlyOrderDate(o.orderDate) ? formatOrderDateIso(o.orderDate) : laDay(o.orderDate),
   }));
   const personalLinked = new Map(personalSums.map(g => [g.refId, g._sum.amountCents ?? 0]));
   const blockedOrders: MatchOrder[] = blockedRows.map(o => ({
@@ -364,6 +379,7 @@ async function runMatchingInner(userId: number) {
     cost: o.cost, shippingCost: o.shippingCost, insuranceCost: o.insuranceCost, taxAmount: o.taxAmount, subtotalAmount: o.subtotalAmount, cancelled: o.cancelled,
     costIsTotal: costIsChargeTotal(o.platform, o.sourceUrl),
     linkedCents: personalLinked.get(o.id) ?? 0,
+    day: isDateOnlyOrderDate(o.orderDate) ? formatOrderDateIso(o.orderDate) : laDay(o.orderDate),
   }));
   const plainLastFours: CardLastFours = new Map(cards.map(c => [c.id, new Set([...(c.last4 ? [c.last4] : []), ...c.lastFours.map(l => l.last4)])]));
   // Cards with no account of their own that the owner's confirmed links show are paid by one account (lib/books/cardTies.ts).
@@ -397,7 +413,7 @@ async function runMatchingInner(userId: number) {
   const depositAccountIds = new Set(accts.filter(a => a.ledgerAccountId != null && a.creditCardId == null).map(a => a.id));
   let payouts: MatchPayout[] | undefined, aliases: Map<string, number> | undefined, groupPayments: MatchGroupPayment[] | undefined, bonusBuyerIds: Set<number> | undefined;
   if (txns.some(t => t.amountCents > 0 && depositAccountIds.has(t.accountId)) && (await booksEnabled(userId))) {
-    payouts = (await loadPayoutOrders(userId)).all.map(p => ({ orderId: p.orderId, buyerId: p.buyerId, paidDay: p.paidDay, paidCents: p.paidCents, openCents: p.openCents, payOpenCents: p.payOpenCents, groupPaid: p.groupPaid, payoutDay: p.payoutDay, buyerName: p.buyerName }));
+    payouts = (await loadPayoutOrders(userId)).all.map(p => ({ orderId: p.orderId, buyerId: p.buyerId, paidDay: p.paidDay, paidCents: p.paidCents, openCents: p.openCents, payOpenCents: p.payOpenCents, groupPaid: p.groupPaid, payoutDay: p.payoutDay, buyerName: p.buyerName, trackings: p.trackings }));
     aliases = await loadAliases(userId);
     groupPayments = await loadGroupPayments(userId);
     bonusBuyerIds = new Set((await prisma.buyer.findMany({ select: { id: true, name: true } })).filter(b => isBuyingGroupName(b.name)).map(b => b.id));
@@ -447,11 +463,14 @@ async function runMatchingInner(userId: number) {
       await prisma.matchRule.update({ where: { id: h.ruleId }, data: { hits: { increment: 1 } } });
     } catch (e) { console.error('[books] rule', h.ruleId, 'failed on row', t.id, e instanceof Error ? e.message : 'error'); }
   }
+  const askInterestIds = new Set<number>();
   // Interest rows follow the account's interest setting (interest.ts), written exactly as a click on the row would: interest income,
   // Personal, or (a card's interest charge) a cost entry. A row a rule took, one the user undid, and `ask` accounts are left alone.
   try {
     const openRows = txns.filter(t => !ruled.has(t.id) && !noRule.has(t.id) && !cardSideIds.has(t.id));
-    for (const p of planInterest(openRows, await loadInterestAccounts(userId, [...new Set(openRows.map(t => t.accountId))]))) {
+    const interestAccts = await loadInterestAccounts(userId, [...new Set(openRows.map(t => t.accountId))]);
+    for (const [id, a] of interestAccts) if (effectiveInterest(a).mode === 'ask') askInterestIds.add(id); // `ask` also switches the plain auto-link below off
+    for (const p of planInterest(openRows, interestAccts)) {
       const t = hitTxn.get(p.txnId)!, abs = Math.abs(t.amountCents), by = 'auto:interest';
       try {
         if (p.action === 'personal') await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'personal', refId: 0, amountCents: abs }], 'matched', undefined, by);
@@ -655,7 +674,7 @@ async function runMatchingInner(userId: number) {
     for (const p of closedTwinPairs(txns, accts as MatchAccount[], orders, lastFours, taken)) {
       const sg = sug.get(p.txnId), t = hitTxn.get(p.txnId);
       if (!t || ruled.has(p.txnId) || noRule.has(p.txnId) || sg?.kind !== 'order' || sg.orderIds.length !== 1 || sg.orderIds[0] !== p.orderId) continue;
-      try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_charge', refId: p.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:twin'); sug.delete(p.txnId); ruled.add(p.txnId); } catch { /* stays suggested */ }
+      try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_charge', refId: p.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, p.single ? 'auto:single_order' : 'auto:twin'); sug.delete(p.txnId); ruled.add(p.txnId); } catch { /* stays suggested */ }
     }
   }
   // Deposits auto-accept with a known payee (or a group's own payment of that amount) and one exact answer; the orders are
@@ -728,7 +747,35 @@ async function runMatchingInner(userId: number) {
       }
     }
   } catch (e) { console.error('[books] precedent failed:', e instanceof Error ? e.message : 'error'); }
-
+  // A credit on an interest-bearing account whose text says interest links as interest at once (matchedBy auto:interest; Undo sticks via
+  // noRule). Only a plain asset account counts: one with a ledger account, no card link and no card's last 4 (a card or loan credit
+  // such as an interest-charge reversal is not income). It runs after the transfer, precedent and every other step and takes no row
+  // that already has a suggestion or link of any kind. An account where the user has ever linked an interest-text credit as
+  // something else (Personal, ...) is left to the user.
+  try {
+    const assetIds = new Set((await prisma.ledgerAccount.findMany({ where: { userId, type: 'asset' }, select: { id: true } })).map(l => l.id));
+    const cardLast4 = new Set<string>();
+    for (const s4 of lastFours.values()) for (const l of s4) cardLast4.add(l);
+    const eligible = interestAccountIds(accts, cardLast4, assetIds);
+    const eligList = [...eligible];
+    const prior = eligList.length ? await prisma.bankMatch.findMany({ where: { userId, matchedBy: 'user', kind: { not: 'interest' }, txn: { bankAccountId: { in: eligList }, amountCents: { gt: 0 } } }, select: { txn: { select: { bankAccountId: true, description: true } } } }) : [];
+    const declined = new Set([...prior.filter(p => INTEREST_TEXT.test(p.txn.description)).map(p => p.txn.bankAccountId), ...askInterestIds]);
+    const skip = new Set<number>([...noRule, ...ruled, ...cardSideIds, ...sug.keys()]);
+    for (const id of interestAutoPicks(txns, { mappedIds: eligible, skip, declinedAccountIds: declined, accounts: accts })) {
+      const t = hitTxn.get(id);
+      if (!t) continue;
+      try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'interest', refId: 0, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:interest'); ruled.add(id); } catch { /* stays open */ }
+    }
+  } catch (e) { console.error('[books] interest auto-link failed:', e instanceof Error ? e.message : 'error'); }
+  // A debit naming the utility payee (setting accounting.utilityPayee; unset = off) links as a utility payment (matchedBy auto:utility; Undo sticks via noRule).
+  try {
+    const payee = (await getSetting(userId, UTILITY_PAYEE_KEY))?.value;
+    for (const id of utilityAutoPicks(txns, { payee, mappedIds, skip: new Set<number>([...noRule, ...ruled, ...cardSideIds, ...sug.keys()]) })) {
+      const t = hitTxn.get(id);
+      if (!t) continue;
+      try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'utility', refId: 0, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:utility'); ruled.add(id); } catch { /* stays open */ }
+    }
+  } catch (e) { console.error('[books] utility auto-link failed:', e instanceof Error ? e.message : 'error'); }
   const ops = [];
   // Pending rows and posted copies left out above: no suggestion of their own.
   for (const t of allTxnRows) if ((t.pending || copies.has(t.id)) && (t.matchStatus !== 'unmatched' || t.suggestion != null)) ops.push(prisma.bankTransaction.update({ where: { id: t.id }, data: { matchStatus: 'unmatched', suggestion: null } }));
@@ -758,6 +805,8 @@ export type MatchAction =
   /** Make a cost entry from this debit (paid from the row's account) and link the row as `cost`. */
   | { action: 'cost'; category: string; business?: string; vendor?: string; purpose?: string; businessPct?: number }
   | { action: 'reset' }
+  /** Link a debit to ONE unpaid commission owed (lib/books/commission.ts): marks it paid. The amounts must be equal. */
+  | { action: 'commission'; commissionId: number }
   /** Split an open row into parts (order / return, Personal, cost entry) that add up to its amount. `parts` is checked by checkSplit. */
   | { action: 'split'; parts: unknown }
   /**
@@ -867,6 +916,17 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
       const cost = await createCostFromRow(userId, t.id, act);
       await linkCost(userId, t.id, cost.id, abs, 'user');
       await reconcileInner(userId, new Date()); // the cost entry posts whether or not bank posting is on
+    } else if (act.action === 'commission') {
+      if (!open(t)) throw new HttpError(409, 'this transaction is already linked; undo it first');
+      const c = Number.isInteger(act.commissionId) ? await prisma.orderCommission.findFirst({ where: { id: act.commissionId, userId } }) : null;
+      const on = await booksEnabled(userId);
+      const why = commissionLinkRefusal({
+        txnAmountCents: t.amountCents, mapped: isMapped(t.account), commission: c,
+        txnDay: t.postedDate, goLive: await getGoLive(userId), bankPostingOff: on && !(await bankPostingEnabled(userId)),
+        alreadyPaid: c != null && await prisma.bankMatch.count({ where: { userId, kind: COMMISSION_KIND, refId: c.id } }) > 0,
+      });
+      if (why) throw new HttpError(why.status, why.error);
+      await writeLinks(t.id, userId, [{ txnId: t.id, kind: COMMISSION_KIND, refId: c!.id, amountCents: abs }], 'matched');
     } else if (act.action === 'split') {
       if (!open(t)) throw new HttpError(409, 'this transaction is already linked; undo it first');
       await splitRow(userId, t, act.parts);
@@ -878,10 +938,10 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
     } else if (act.action === 'deposit') {
       if (!open(t)) throw new HttpError(409, 'this transaction is already linked; undo it first');
       const parts = act.parts === undefined ? undefined : depositParts(act.parts, act.orderIds ?? []);
-      // the bonus is never assumed: it is whatever the deposit holds above what the orders were paid, 0 to 5 cents an order
+      // the bonus is never assumed: it is whatever the deposit holds above what the orders were paid, 0 or more; the cap is 5 cents a tracking number
       const bonus = act.bonusCents ?? 0;
       if (bonus !== 0 && !parts) throw new HttpError(400, 'a bonus needs the parts');
-      if (parts && (!Number.isInteger(bonus) || bonus < 0 || bonus > BONUS_MAX_CENTS_PER_ORDER * parts.length)) throw new HttpError(400, `a bonus is 0 to ${BONUS_MAX_CENTS_PER_ORDER} cents an order`);
+      if (parts && (!Number.isInteger(bonus) || bonus < 0)) throw new HttpError(400, 'a bonus is 0 or more cents'); // the cap (5 cents a tracking number) is checked in writeDepositLinks
       if (parts && t.amountCents > 0 && parts.reduce((a, p) => a + p.cents, 0) + bonus !== t.amountCents) throw new HttpError(400, 'the parts and the bonus must add up to the deposit');
       await linkDeposit(userId, t, act.orderIds, 'user', parts, bonus, parts !== undefined);
     } else if (act.action === 'shortfall') {
@@ -1069,15 +1129,21 @@ async function linkDeposit(userId: number, t: { id: number; amountCents: number;
   await writeDepositLinks(userId, t.id, t.amountCents, t.description, picks as MatchPayout[], by, exact, bonusCents);
 }
 
+/** The bonus BuyingGroup's own feed credited in a payment of exactly this many cents (0 when none is stored). */
+async function bgBonusOf(userId: number, cents: number): Promise<number> {
+  const r = await prisma.groupPayment.aggregate({ where: { userId, group: 'bg', amountCents: cents, bonusCents: { not: null } }, _max: { bonusCents: true } });
+  return r._max.bonusCents ?? 0;
+}
+
 /**
  * Payout links, one per order, adding up to the deposit; what the deposit leaves of an order's open amount goes in the link's
  * note as `short=` for the Shortfalls tab. Learns the payee when all the orders are one buyer's.
  */
-async function writeDepositLinks(userId: number, txnId: number, abs: number, description: string, picks: { orderId: number; buyerId: number | null; openCents: number }[], by: string, exact?: DepositPart[], bonusCents = 0) {
+async function writeDepositLinks(userId: number, txnId: number, abs: number, description: string, picks: { orderId: number; buyerId: number | null; openCents: number; trackings?: number }[], by: string, exact?: DepositPart[], bonusCents = 0) {
   // `bonusCents` (BuyingGroup's pre-scan bonus): the orders keep their full amounts as payout links and the bonus is its own
   // `payout_bonus` link on the first order, posted to Other income. It needs the exact parts, and at most 5 cents per order.
   if (bonusCents !== 0) {
-    if (!Number.isInteger(bonusCents) || bonusCents < 1 || !exact || bonusCents > BONUS_MAX_CENTS_PER_ORDER * exact.length || exact.reduce((a, p) => a + p.cents, 0) + bonusCents !== abs
+    if (!Number.isInteger(bonusCents) || bonusCents < 1 || !exact || bonusCents > bonusCap(exact.map(e => picks.find(p => p.orderId === e.orderId) ?? {}), await bgBonusOf(userId, abs)) || exact.reduce((a, p) => a + p.cents, 0) + bonusCents !== abs
       || !exact.every(e => (picks.find(p => p.orderId === e.orderId)?.openCents ?? -1) >= e.cents)) throw new HttpError(409, 'that bonus suggestion no longer fits this deposit');
     const sorted = [...exact].sort((a, b) => a.orderId - b.orderId);
     await writeLinks(txnId, userId, [
@@ -1225,12 +1291,13 @@ const refundLeft = async (userId: number, r: { id: number; refundAmount: number 
   return r.refundAmount == null ? null : cents(r.refundAmount) - (g._sum.amountCents ?? 0); // null: amount not entered yet
 };
 
-type SaleOrder = { id: number; cancelled: boolean; salePrice: number | null; bgPaidAmount: number | null; bgExpectedPayout: number | null; bfmrStatus: string | null; platform: string };
+type SaleOrder = { id: number; cancelled: boolean; salePrice: number | null; bgPaidAmount: number | null; bgExpectedPayout: number | null; bfmrStatus: string | null; platform: string; paidBy?: string | null };
 
 /** Why a credit cannot mark this unpaid sale paid, or null. A group's sync marks its own orders paid; a gift card order has its own rules. */
 export function saleMarkRefusal(o: SaleOrder, giftCards: number): string | null {
   if (o.cancelled) return 'that order is cancelled';
   if (o.salePrice == null || o.salePrice <= 0) return 'that order has no sale price; enter it on the order first';
+  if (o.paidBy) return null; // a person pays this one: their credit marks it paid
   if (o.bfmrStatus != null || o.bgExpectedPayout != null) return "that order's group marks it paid; link the deposit once it shows as paid";
   if (isGiftCardOrder({ platform: o.platform, giftCards: new Array(giftCards) })) return 'a gift card order is marked paid on the order';
   return null;
@@ -1615,14 +1682,42 @@ export class HttpError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
 
-/** What the UI shows about the connection. Never includes the Access URL. */
+/** What an act.* problem probably left out of one account: last clean balance, newest row held, and the estimated gap. */
+async function missingDetail(userId: number, providerAccountId: string, firstSeenAt: string | undefined) {
+  const a = await prisma.bankAccount.findFirst({ where: { userId, providerAccountId }, select: { id: true, balanceCents: true, balanceDate: true } });
+  if (!a) return null;
+  const sinceDay = firstSeenAt ? laDay(new Date(firstSeenAt)) : null;
+  const base = sinceDay ? await prisma.statementBalance.findFirst({ where: { bankAccountId: a.id, source: 'simplefin', date: { lt: sinceDay } }, orderBy: { date: 'desc' } }) : null;
+  const newest = await prisma.bankTransaction.findFirst({ where: { bankAccountId: a.id, pending: false }, orderBy: { postedDate: 'desc' }, select: { postedDate: true } });
+  const rows = base ? await prisma.bankTransaction.findMany({ where: { bankAccountId: a.id, pending: false, postedDate: { gt: base.date } }, select: { postedDate: true, amountCents: true, pending: true } }) : [];
+  const est = unaccountedSince(base ? { balanceCents: base.balanceCents, date: base.date } : null, a, rows);
+  return { lastCleanBalanceDate: base?.date ?? null, newestPostedDate: newest?.postedDate ?? null, balanceDate: a.balanceDate, unaccountedCents: est?.cents ?? null, unaccountedSince: est?.since ?? null };
+}
+
+/** What the UI shows about the connection. Never includes the Access URL: only its scheme and host, as the bridge link. */
 export async function connectionStatus(userId: number) {
-  const c = await prisma.bankConnection.findFirst({ where: { userId, provider: 'simplefin' }, select: { id: true, lastSyncAt: true, lastError: true, lastErrors: true } });
-  let errors: FeedError[] = [];
-  try { errors = c?.lastErrors ? JSON.parse(c.lastErrors) : []; } catch { errors = []; }
+  const c = await prisma.bankConnection.findFirst({ where: { userId, provider: 'simplefin' }, select: { id: true, lastSyncAt: true, lastError: true, lastErrors: true, accessUrlEnc: true } });
+  const errors = parseErrors(c?.lastErrors ?? null);
+  const history = c ? parseHistory((await getSetting(userId, ERROR_HISTORY_KEY))?.value) : [];
+  const now = new Date();
+  const cutoff = now.getTime() - HISTORY_DAYS * 86_400_000;
+  const recent = history.filter(h => h.clearedAt != null && new Date(h.clearedAt).getTime() >= cutoff);
+  let bridge = bridgeOrigin(null);
+  const accounts = c && (errors.length || recent.length) ? await prisma.bankAccount.findMany({ where: { userId, connectionId: c.id }, select: { providerAccountId: true, name: true, last4: true, orgName: true } }) : [];
+  if (c && errors.length) { try { bridge = bridgeOrigin(decryptRequired(c.accessUrlEnc)); } catch { /* no key or unreadable: public bridge */ } }
+  const withHelp = [];
+  for (const e of errors) {
+    const detail = e.code.startsWith('act.') && e.accountId ? await missingDetail(userId, e.accountId, e.firstSeenAt) : null;
+    withHelp.push({ ...e, help: feedErrorHelp(e, accounts, bridge, now), detail });
+  }
+  const dayOf = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso.slice(0, 10) : laDay(d); };
+  const recentOut = [...recent].sort((a, b) => b.clearedAt!.localeCompare(a.clearedAt!)).map(h => {
+    const help = feedErrorHelp({ code: h.code, msg: '', connId: h.connId, accountId: h.accountId, connName: h.connName, firstSeenAt: h.firstSeenAt }, accounts, bridge, now);
+    return { code: h.code, who: help.who, meaning: help.meaning, from: dayOf(h.firstSeenAt), to: dayOf(h.clearedAt!) };
+  });
   return {
     encryptionConfigured: hasEncryptionKey(),
-    connection: c ? { id: c.id, lastSyncAt: c.lastSyncAt, lastError: c.lastError, errors } : null,
+    connection: c ? { id: c.id, lastSyncAt: c.lastSyncAt, lastError: c.lastError, errors: withHelp, recent: recentOut } : null,
   };
 }
 
@@ -1643,6 +1738,42 @@ export function setAccountClosed(userId: number, accountId: number, closedOn: st
     await runMatchingInner(userId);
     return { ok: true };
   });
+}
+
+/**
+ * Set which business a mapped bank account belongs to (resell | darkbloom | shared). It is stored on the account's ledger account,
+ * and decides which interest income account its interest credits post to. Posted interest moves to the right account at once.
+ */
+export async function businessRefusal(userId: number, ledgerAccountId: number | null, business: string): Promise<HttpError | null> {
+  if (ledgerAccountId == null) return new HttpError(409, 'map this account to a ledger account first');
+  if (interestBusiness(business) !== business) return new HttpError(400, 'business must be resell, darkbloom or shared');
+  const la = await prisma.ledgerAccount.findFirst({ where: { id: ledgerAccountId, userId }, select: { type: true } });
+  if (!la) return new HttpError(400, 'unknown ledger account');
+  if (la.type !== 'asset') return new HttpError(409, 'business applies only to an asset account (a card or loan has no interest income)');
+  return null;
+}
+
+/**
+ * Change a bank account's links (card, ledger account, last 4, name, hidden) and, optionally, its business, in ONE transaction. The business
+ * and the mapping it lands on are checked first, so a refusal writes nothing.
+ */
+export function updateAccountAndBusiness(userId: number, accountId: number, data: { creditCardId?: number | null; ledgerAccountId?: number | null; last4?: string | null; name?: string; hidden?: boolean }, business?: string) {
+  return exclusive(userId, async () => {
+    const a = await prisma.bankAccount.findFirst({ where: { id: accountId, userId } });
+    if (!a) throw new HttpError(404, 'not found');
+    const ledgerId = data.ledgerAccountId !== undefined ? data.ledgerAccountId : a.ledgerAccountId;
+    if (business !== undefined) { const r = await businessRefusal(userId, ledgerId, business); if (r) throw r; }
+    await prisma.$transaction(async tx => {
+      await tx.bankAccount.update({ where: { id: a.id }, data });
+      if (business !== undefined && ledgerId != null) await tx.ledgerAccount.update({ where: { id: ledgerId }, data: { business } });
+    });
+    if (business !== undefined) await postAfterChange(userId); // the interest entries re-post to the right account (the old one is reversed)
+    return { ok: true };
+  });
+}
+
+export function setAccountBusiness(userId: number, accountId: number, business: string) {
+  return updateAccountAndBusiness(userId, accountId, {}, business);
 }
 
 /** For a closed account: what is left in it (cents) and the message to show, or nulls when it is open, zero or unknown. */

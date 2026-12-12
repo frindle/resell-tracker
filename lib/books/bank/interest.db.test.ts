@@ -1,4 +1,5 @@
-// DB tests for automatic interest classification against a real SQLite file (migrations applied). Invented data only.
+// DB-level tests: interest credits auto-link and post by the bank account's business. Made-up data only.
+// Run with `npm run test:books-db`.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -8,100 +9,192 @@ import path from 'node:path';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'interest-db-'));
 process.env.DATABASE_URL = `file:${path.join(dir, 'test.db')}`;
+process.env.EXTENSION_DATA_KEY = 'ab'.repeat(32);
 execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 'pipe' });
 
-const { prisma } = await import('../../db.ts');
+const { prisma, upsertSetting } = await import('../../db.ts');
 const svc = await import('./service.ts');
+const books = await import('../service.ts');
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
 
-async function world(name: string, o: { acctName?: string; ledgerName?: string | null; interestMode?: string | null; card?: boolean } = {}) {
-  const userId = (await prisma.user.create({ data: { name } })).id;
-  let ledgerAccountId: number | null = null, creditCardId: number | null = null;
-  if (o.ledgerName !== null && !o.card) ledgerAccountId = (await prisma.ledgerAccount.create({ data: { userId, code: '1000', name: o.ledgerName ?? 'Test Checking', type: 'asset' } })).id;
-  if (o.card) creditCardId = (await prisma.creditCard.create({ data: { userId, name: 'Test Card', last4: '4242' } })).id;
-  const acct = await prisma.bankAccount.create({ data: { userId, provider: 'ofx', providerAccountId: `ofx:${name}`, name: o.acctName ?? 'Checking', last4: '1111', ledgerAccountId, creditCardId, interestMode: o.interestMode ?? null } });
-  let n = 0;
-  const row = (amountCents: number, postedDate: string, description = 'Interest Earned') =>
-    prisma.bankTransaction.create({ data: { userId, bankAccountId: acct.id, providerTxnId: `${name}-${n++}`, source: 'ofx', postedDate, amountCents, description } });
-  const links = async (id: number) => (await prisma.bankMatch.findMany({ where: { txnId: id } })).map(l => `${l.kind}:${l.matchedBy}`);
-  const status = async (id: number) => (await prisma.bankTransaction.findUniqueOrThrow({ where: { id } })).matchStatus;
-  return { userId, acct, row, links, status };
+const NOW = new Date('2027-03-20T20:00:00Z');
+let u = 0;
+async function setup(business = 'shared', mapped = true) {
+  u = (await prisma.user.create({ data: { name: `interest ${Math.random()}` } })).id;
+  for (const [k, v] of [['accounting.enabled', 'true'], ['accounting.goLive', '2027-01-01'], ['accounting.bankPosting', 'true']]) await upsertSetting(u, k, v);
+  const la = await prisma.ledgerAccount.create({ data: { userId: u, code: '1010', name: 'Savings', type: 'asset', business } });
+  const acct = await prisma.bankAccount.create({ data: { userId: u, provider: 'ofx', providerAccountId: `ofx:${u}`, name: 'Savings', ledgerAccountId: mapped ? la.id : null } });
+  const row = (id: string, amountCents: number, description = 'INTEREST PAID', postedDate = '2027-02-01') =>
+    prisma.bankTransaction.create({ data: { userId: u, bankAccountId: acct.id, providerTxnId: id, source: 'ofx', postedDate, amountCents, description } });
+  return { la, acct, row };
 }
+const live = () => prisma.journalEntry.findMany({ where: { userId: u, sourceKey: { startsWith: 'bank:' }, reversedAt: null, source: 'bank' }, include: { lines: { include: { account: true } } } });
+const links = (txnId: number) => prisma.bankMatch.findMany({ where: { txnId } });
 
-test('business: a credit posts as interest income, a card debit becomes an interest cost entry', async () => {
-  const w = await world('biz', { interestMode: 'business' });
-  const r = await w.row(96, '2026-11-30');
-  await svc.runMatching(w.userId);
-  assert.deepEqual(await w.links(r.id), ['interest:auto:interest']);
-  assert.equal(await w.status(r.id), 'matched');
-  const c = await world('bizcard', { card: true, interestMode: 'business' });
-  const d = await c.row(-900, '2026-11-30', 'INTEREST CHARGE');
-  await svc.runMatching(c.userId);
-  assert.deepEqual(await c.links(d.id), ['cost:auto:interest']);
-  const cost = await prisma.costEntry.findFirstOrThrow({ where: { userId: c.userId } });
-  assert.equal(cost.category, 'interest');
-  assert.equal(cost.amountCents, 900);
+test('an interest credit auto-links, posts to the account of each business, and a change of business replaces the entry', async () => {
+  const { row, acct } = await setup('resell');
+  const r = await row('i1', 1234);
+  await svc.runMatching(u);
+  assert.deepEqual((await links(r.id)).map(l => [l.kind, l.amountCents, l.matchedBy]), [['interest', 1234, 'auto:interest']]);
+  await books.runReconcile(u, NOW);
+  let e = await live();
+  assert.equal(e.length, 1);
+  assert.deepEqual(e[0].lines.map(l => l.account.systemKey).filter(Boolean), ['interest_resell']);
+  for (const [biz, key] of [['darkbloom', 'interest_darkbloom'], ['shared', 'interest_income'], ['resell', 'interest_resell']]) {
+    await svc.setAccountBusiness(u, acct.id, biz);
+    e = await live();
+    assert.equal(e.length, 1, 'old entry replaced, not duplicated');
+    assert.deepEqual(e[0].lines.map(l => l.account.systemKey).filter(Boolean), [key]);
+    assert.equal(e[0].lines.find(l => l.account.systemKey === key)?.amountCents, -1234);
+  }
+  const all = await prisma.journalEntry.count({ where: { userId: u, sourceKey: `bank:${r.id}`, reversedAt: null, reversesId: null } });
+  assert.equal(all, 1);
+  const r2 = await books.runReconcile(u, NOW);
+  assert.deepEqual([r2.bank.posted, r2.bank.reversed], [0, 0]);
 });
 
-test('personal: a credit and a card debit are marked Personal', async () => {
-  const w = await world('pers', { interestMode: 'personal' });
-  const r = await w.row(96, '2026-11-30');
-  await svc.runMatching(w.userId);
-  assert.deepEqual(await w.links(r.id), ['personal:auto:interest']);
-  const c = await world('perscard', { card: true, interestMode: 'personal' });
-  const d = await c.row(-900, '2026-11-30', 'Interest Charged');
-  await svc.runMatching(c.userId);
-  assert.deepEqual(await c.links(d.id), ['personal:auto:interest']);
+test('undo sticks: the row is not auto-linked again', async () => {
+  const { row } = await setup();
+  const r = await row('u1', 500);
+  await svc.runMatching(u);
+  assert.equal((await links(r.id)).length, 1);
+  await svc.applyMatchAction(u, r.id, { action: 'reset' });
+  assert.equal((await prisma.bankTransaction.findUniqueOrThrow({ where: { id: r.id } })).noRule, true);
+  await svc.runMatching(u);
+  assert.equal((await links(r.id)).length, 0);
 });
 
-test('ask: rows stay open, and a merchant containing "interest" is left alone', async () => {
-  const w = await world('ask', { interestMode: 'ask' });
-  const r = await w.row(96, '2026-11-30');
-  const c = await world('askcard', { card: true, interestMode: 'ask' });
-  const d = await c.row(-900, '2026-11-30', 'INTEREST CHARGE');
-  const b = await world('look', { interestMode: 'business' });
-  const m = await b.row(500, '2026-11-30', 'Interest Capital LLC');
-  for (const u of [w.userId, c.userId, b.userId]) await svc.runMatching(u);
-  for (const [x, id] of [[w, r.id], [c, d.id], [b, m.id]] as const) { assert.deepEqual(await x.links(id), []); assert.notEqual(await x.status(id), 'matched'); }
+test('skipped: unmapped account, debit, pending, and an account where the user linked interest text as Personal', async () => {
+  const un = await setup('shared', false);
+  const a = await un.row('x1', 500);
+  await svc.runMatching(u);
+  assert.equal((await links(a.id)).length, 0);
+
+  const m = await setup();
+  const debit = await m.row('x2', -500);
+  const pending = await prisma.bankTransaction.create({ data: { userId: u, bankAccountId: m.acct.id, providerTxnId: 'x3', source: 'ofx', postedDate: '2027-02-02', amountCents: 500, description: 'INTEREST PAID', pending: true } });
+  await svc.runMatching(u);
+  assert.equal((await links(debit.id)).length, 0);
+  assert.equal((await links(pending.id)).length, 0);
+
+  const p = await setup();
+  const first = await p.row('p1', 700, 'Interest earned');
+  await svc.applyMatchAction(u, first.id, { action: 'personal' });
+  const next = await p.row('p2', 800, 'INTEREST PAID', '2027-03-01');
+  await svc.runMatching(u);
+  assert.equal((await links(next.id)).length, 0);
 });
 
-test('an already-classified row is untouched, and a second run changes nothing', async () => {
-  const w = await world('idem', { interestMode: 'business' });
-  const done = await w.row(50, '2026-10-31');
-  await prisma.bankMatch.create({ data: { userId: w.userId, txnId: done.id, kind: 'personal', refId: 0, amountCents: 50, matchedBy: 'user' } });
-  await prisma.bankTransaction.update({ where: { id: done.id }, data: { matchStatus: 'matched' } });
-  const open = await w.row(96, '2026-11-30');
-  await svc.runMatching(w.userId);
-  const once = await prisma.bankMatch.findMany({ where: { userId: w.userId }, orderBy: { id: 'asc' } });
-  await svc.runMatching(w.userId);
-  const twice = await prisma.bankMatch.findMany({ where: { userId: w.userId }, orderBy: { id: 'asc' } });
-  assert.deepEqual(twice, once);
-  assert.deepEqual(await w.links(done.id), ['personal:user']);
-  assert.deepEqual(await w.links(open.id), ['interest:auto:interest']);
+test('setAccountBusiness refuses an unmapped account and an unknown business', async () => {
+  const un = await setup('shared', false);
+  await assert.rejects(svc.setAccountBusiness(u, un.acct.id, 'resell'), /map this account/);
+  const m = await setup();
+  await assert.rejects(svc.setAccountBusiness(u, m.acct.id, 'nope'), /business must be/);
 });
 
-test('the default follows history, then the mapping', async () => {
-  const p = await world('hist'); // mapped, no setting: earlier interest was Personal, so this one is too
-  const old = await p.row(40, '2026-10-31');
-  await prisma.bankMatch.create({ data: { userId: p.userId, txnId: old.id, kind: 'personal', refId: 0, amountCents: 40, matchedBy: 'user' } });
-  await prisma.bankTransaction.update({ where: { id: old.id }, data: { matchStatus: 'matched' } });
-  const next = await p.row(96, '2026-11-30');
-  const m = await world('map'); // mapped, no history: business
-  const r = await m.row(96, '2026-11-30');
-  const u = await world('unmapped', { ledgerName: null }); // not in the books: ask
-  const q = await u.row(96, '2026-11-30');
-  for (const x of [p, m, u]) await svc.runMatching(x.userId);
-  assert.deepEqual(await p.links(next.id), ['personal:auto:interest']);
-  assert.deepEqual(await m.links(r.id), ['interest:auto:interest']);
-  assert.deepEqual(await u.links(q.id), []);
+// ---- Regressions and mutant killers ----
+const extraAcct = async (name: string, o: { type?: string; last4?: string; creditCardId?: number; mapped?: boolean } = {}) => {
+  const la = o.mapped === false ? null : await prisma.ledgerAccount.create({ data: { userId: u, code: `9${Math.floor(Math.random() * 1e6)}`, name, type: o.type ?? 'asset', business: 'shared' } });
+  const acct = await prisma.bankAccount.create({ data: { userId: u, provider: 'ofx', providerAccountId: `ofx:${u}:${name}`, name, last4: o.last4 ?? null, creditCardId: o.creditCardId ?? null, ledgerAccountId: la?.id ?? null } });
+  const row = (id: string, amountCents: number, description: string, postedDate = '2027-02-01') =>
+    prisma.bankTransaction.create({ data: { userId: u, bankAccountId: acct.id, providerTxnId: id, source: 'ofx', postedDate, amountCents, description } });
+  return { la, acct, row };
+};
+const kinds = async (txnId: number) => (await links(txnId)).map(l => l.kind);
+
+test('regression 1: a credit on a card or a loan is never booked as interest income', async () => {
+  await setup();
+  const card = await prisma.creditCard.create({ data: { userId: u, name: 'Test Card', last4: '4242' } });
+  const byLink = await extraAcct('Card by link', { type: 'liability', creditCardId: card.id });
+  const byLast4 = await extraAcct('Card by last4', { type: 'liability', last4: '4242' });
+  const assetCard = await extraAcct('Card on asset ledger', { type: 'asset', creditCardId: card.id });
+  const loan = await extraAcct('Loan', { type: 'liability' });
+  const rows = [
+    await byLink.row('c1', 1500, 'INTEREST CHARGE REVERSAL'),
+    await byLast4.row('c2', 1500, 'INTEREST CHARGE REVERSAL'),
+    await assetCard.row('c3', 1500, 'INTEREST CHARGE REVERSAL'),
+    await loan.row('l1', 40000, 'PAYMENT - PRINCIPAL AND INTEREST'),
+  ];
+  await svc.runMatching(u);
+  for (const r of rows) assert.ok(!(await kinds(r.id)).includes('interest'), `row ${r.id}`);
+  await books.runReconcile(u, NOW);
+  assert.equal((await live()).filter(e => e.lines.some(l => l.account.systemKey?.startsWith('interest'))).length, 0);
 });
 
-test('a row the user reset is not classified again', async () => {
-  const w = await world('undo', { interestMode: 'business' });
-  const r = await w.row(96, '2026-11-30');
-  await svc.runMatching(w.userId);
-  await svc.applyMatchAction(w.userId, r.id, { action: 'reset' });
-  await svc.runMatching(w.userId);
-  assert.deepEqual(await w.links(r.id), []);
+test('regression 2: interest does not take a row a transfer suggestion owns (interest income stays $25, not $50)', async () => {
+  const { row } = await setup('shared');
+  const checking = await extraAcct('Checking');
+  const earned = await row('s1', 2500, 'INTEREST PAID', '2027-02-01');
+  const out = await row('s2', -2500, 'ONLINE TRANSFER', '2027-02-05');
+  const into = await checking.row('k1', 2500, 'INTEREST TRANSFER', '2027-02-05');
+  await svc.runMatching(u);
+  assert.deepEqual(await kinds(earned.id), ['interest']);
+  assert.ok(!(await kinds(into.id)).includes('interest'));
+  assert.ok(!(await kinds(out.id)).includes('interest'));
+  const intoRow = await prisma.bankTransaction.findUniqueOrThrow({ where: { id: into.id } });
+  assert.ok(intoRow.matchStatus === 'matched' ? (await kinds(into.id)).includes('transfer') : JSON.parse(intoRow.suggestion ?? '{}').kind === 'transfer', 'the transfer suggestion or link survives');
+  await books.runReconcile(u, NOW);
+  const income = (await live()).flatMap(e => e.lines).filter(l => l.account.systemKey?.startsWith('interest')).reduce((s, l) => s - l.amountCents, 0);
+  assert.equal(income, 2500);
+});
+
+test('regression 3: business is refused on a non-asset account (the picker is hidden there too), accepted on an asset one', async () => {
+  await setup();
+  const loan = await extraAcct('Loan', { type: 'liability' });
+  await assert.rejects(svc.setAccountBusiness(u, loan.acct.id, 'resell'), /asset/);
+  assert.equal((await prisma.ledgerAccount.findUniqueOrThrow({ where: { id: loan.la!.id } })).business, 'shared');
+  const ok = await extraAcct('Savings 2');
+  await svc.setAccountBusiness(u, ok.acct.id, 'resell');
+  assert.equal((await prisma.ledgerAccount.findUniqueOrThrow({ where: { id: ok.la!.id } })).business, 'resell');
+});
+
+test('regression 4: a refused business writes nothing, a good one is written together with the other fields', async () => {
+  await setup();
+  const a = await extraAcct('Old name');
+  const loan = await extraAcct('Loan', { type: 'liability' });
+  await assert.rejects(svc.updateAccountAndBusiness(u, a.acct.id, { name: 'New name', ledgerAccountId: loan.la!.id }, 'resell'), /asset/);
+  await assert.rejects(svc.updateAccountAndBusiness(u, a.acct.id, { name: 'New name' }, 'nope'), /business must be/);
+  let cur = await prisma.bankAccount.findUniqueOrThrow({ where: { id: a.acct.id } });
+  assert.deepEqual([cur.name, cur.ledgerAccountId], ['Old name', a.la!.id]);
+  await svc.updateAccountAndBusiness(u, a.acct.id, { name: 'New name' }, 'darkbloom');
+  cur = await prisma.bankAccount.findUniqueOrThrow({ where: { id: a.acct.id } });
+  assert.equal(cur.name, 'New name');
+  assert.equal((await prisma.ledgerAccount.findUniqueOrThrow({ where: { id: a.la!.id } })).business, 'darkbloom');
+});
+
+test('mutant: a credit the user linked as interest does not make the account "declined"', async () => {
+  const { row } = await setup();
+  const first = await row('m1', 700, 'Interest earned');
+  await svc.applyMatchAction(u, first.id, { action: 'interest' });
+  assert.equal((await links(first.id))[0].matchedBy, 'user');
+  const next = await row('m2', 800, 'INTEREST PAID', '2027-03-01');
+  await svc.runMatching(u);
+  assert.deepEqual((await links(next.id)).map(l => [l.kind, l.matchedBy]), [['interest', 'auto:interest']]);
+});
+
+test('mutant: a row a user rule already linked is not re-linked as interest', async () => {
+  const { row, acct } = await setup();
+  await prisma.matchRule.create({ data: { userId: u, bankAccountId: acct.id, pattern: 'INTEREST BONUS', action: 'personal' } });
+  const r = await row('r1', 300, 'INTEREST BONUS');
+  await svc.runMatching(u);
+  assert.deepEqual((await links(r.id)).map(l => [l.kind, l.matchedBy.startsWith('rule:')]), [['personal', true]]);
+});
+
+test('transfer and double-credit probes stay open; real interest still links; dividends stay open; ambiguous text stays open', async () => {
+  const { row } = await setup('shared');
+  const checking = await extraAcct('Checking');
+  // Probe 1: a large credit from a hidden or unconnected account, no transfer suggestion in the run.
+  const big = await row('p1', 500000, 'ONLINE TRANSFER FROM HIGH INTEREST SAVINGS');
+  // Probe 2: savings interest, and the checking side of an interest-named move imported before the savings debit.
+  const earned = await row('p2', 2500, 'INTEREST PAID');
+  const checkingSide = await checking.row('p3', 2500, 'ONLINE TRANSFER FROM INTEREST SAVINGS');
+  const checkingAmbiguous = await checking.row('p4', 2500, 'HIGH INTEREST SAVINGS');
+  const div = await row('p5', 4100, 'BROKERAGE DIVIDEND');
+  await svc.runMatching(u);
+  assert.deepEqual(await kinds(earned.id), ['interest']);
+  for (const r of [big, checkingSide, checkingAmbiguous, div]) assert.ok(!(await kinds(r.id)).includes('interest'), `row ${r.id}`);
+  await books.runReconcile(u, NOW);
+  const income = (await live()).flatMap(e => e.lines).filter(l => l.account.systemKey?.startsWith('interest')).reduce((s, l) => s - l.amountCents, 0);
+  assert.equal(income, 2500);
 });

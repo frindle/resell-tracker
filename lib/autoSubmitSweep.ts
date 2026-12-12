@@ -18,7 +18,7 @@ export async function sweepUnsubmittedTracking(userId: number, nowMs = Date.now(
   const since = new Date(nowMs - SWEEP_DAYS * 86400000);
   const rows = await prisma.order.findMany({
     where: {
-      userId, cancelled: false, locked: false, trackingSubmittedToBg: false,
+      userId, cancelled: false, locked: false, paidBy: null, trackingSubmittedToBg: false,
       trackingNumbers: { not: null }, orderDate: { gte: since },
     },
     select: { id: true, orderDate: true, trackingNumbers: true, trackingSubmittedToBg: true, cancelled: true, locked: true, buyer: { select: { name: true } } },

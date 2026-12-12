@@ -465,6 +465,27 @@ for (const on of MODES) {
 }
 
 // An email with no Date must never be applied from its read time: the dedupe note would carry a different day on a re-read.
+test('a partial cancel held on a locked order is applied on a later run once the order is unlocked', async () => {
+  await mode(false);
+  const c = await commitment(6);
+  const { o, number } = await order({ cost: 100, bg: [{ c: c.row, qty: 4 }] });
+  await prisma.order.update({ where: { id: o.id }, data: { locked: true } });
+  const id = nextId();
+  const first = await deliver({ order: number, item: 'Acme Kettle', qty: 2, amount: 50 }, id);
+  assert.equal(first.stillInInbox, true);
+  assert.deepEqual((await state(o.id)).bgLinks, [{ quantity: 4, commitmentId: c.row.id }], 'locked: nothing applied');
+  await prisma.order.update({ where: { id: o.id }, data: { locked: false } });
+  // The same email id is read again from the inbox: it was never acted on, so it applies now.
+  const second = await deliver({ order: number, item: 'Acme Kettle', qty: 2, amount: 50 }, id);
+  assert.deepEqual((await state(o.id)).bgLinks, [{ quantity: 2, commitmentId: c.row.id }], 'unlocked: the link is cut');
+  assert.match((await state(o.id)).notes, /Partial cancel 2026-11-23: 2× Acme Kettle/);
+  assert.match(second.push, /Released BuyingGroup: 2× Acme Kettle/);
+  // Applied now, so a third read changes nothing.
+  const third = await deliver({ order: number, item: 'Acme Kettle', qty: 2, amount: 50 }, id);
+  assert.deepEqual((await state(o.id)).bgLinks, [{ quantity: 2, commitmentId: c.row.id }]);
+  assert.doesNotMatch(third.push, /Released/);
+});
+
 test('undated partial cancel is held for a person and changes nothing', async () => {
   await mode(true);
   const c = await commitment(6);
@@ -661,15 +682,14 @@ test('7 an open return is not marked by a repeat of a refunded return\'s email w
   assert.equal((await prisma.orderReturn.findUniqueOrThrow({ where: { id: open.id } })).status, 'requested');
 });
 
-test('7 a held refund is recorded as held for review: one alert, its id kept so it is not alerted again', async () => {
+test('7 a held refund is recorded as held for review: no push, its id kept so it is not logged again', async () => {
   await mode(false);
   const { o, number } = await refundOrder({ cost: 25 });
   await prisma.orderReturn.create({ data: { orderId: o.id, itemName: 'Acme Kettle', quantity: 1, status: 'requested' } });
   await prisma.orderReturn.create({ data: { orderId: o.id, itemName: 'Acme Kettle', quantity: 1, status: 'requested' } });
   const r = await deliverRefund(number, RETURN_TEXT(25));
   assert.equal(r.stillInInbox, true);
-  assert.match(r.push, /order emails? needs? a look in Import › Email/);
-  assert.match(r.push, /Walmart refund: needs a person/);
+  assert.equal(r.push, '', 'a held cancel is settled by later mail or inbox triage: nothing goes to the phone');
   assert.ok((await alerted()).includes(r.id), 'its id is in the alerted list');
 });
 
@@ -854,14 +874,15 @@ test('7 a second, distinct cancel email for the same item reduces the link again
   const r = await deliver(second);
   assert.deepEqual((await state(o.id)).bgLinks, [{ quantity: 2, commitmentId: c.row.id }], 'a real second cancel takes the link from 3 to 2');
   assert.equal(await count(c.row.id), 4, 'and BG with it');
-  assert.match(r.push, /its links are reduced/);
+  assert.match(r.push, /partial cancel on order #\d+: 1× Acme Kettle released/);
+  assert.doesNotMatch(r.push, /need.*a look/);
   // The 11-27 email again: nothing changes, and the alert does not say the links were reduced.
   const again = await deliver(second);
   assert.deepEqual((await state(o.id)).bgLinks, [{ quantity: 2, commitmentId: c.row.id }]);
   assert.equal(bgEdits(again.requests).length, 0);
   assert.equal(again.stillInInbox, true);
   assert.doesNotMatch(again.push, /its links are reduced/);
-  assert.match(again.push, /some items cancelled: adjust the order and its links/);
+  assert.equal(again.push, '', 'a held partial cancel sends no push');
   assert.equal((await state(o.id)).notes.match(/Partial cancel/g)?.length, 2, 'one note per cancel email');
 });
 

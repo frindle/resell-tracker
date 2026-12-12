@@ -47,6 +47,8 @@ export type ActionOrder = {
   salePriceSynced: boolean;
   bgExpectedPayout: number | null;
   bgPaidAmount: number | null;
+  /** BuyingGroup claim money; counts as paid (see lib/paymentStatus.ts). */
+  bgClaimPaidAmount?: number | null;
   bgPaidAt: Date | null;
   bgCredited: boolean;
   bfmrStatus: string | null;
@@ -114,11 +116,12 @@ function expectedPayout(o: ActionOrder): number | null {
 }
 
 /** How far under the expected payout the group paid, in dollars (0 when it paid in full or nothing yet). Not for a synced sale price, as on /orders. */
-export function paidShortBy(o: Pick<ActionOrder, 'bgPaidAmount' | 'bgExpectedPayout' | 'salePrice' | 'salePriceSynced'>): number {
-  if (o.salePriceSynced || o.bgPaidAmount == null || o.bgPaidAmount <= 0) return 0;
+export function paidShortBy(o: Pick<ActionOrder, 'bgPaidAmount' | 'bgClaimPaidAmount' | 'bgExpectedPayout' | 'salePrice' | 'salePriceSynced'>): number {
+  const paid = (o.bgPaidAmount ?? 0) + (o.bgClaimPaidAmount ?? 0);
+  if (o.salePriceSynced || paid <= 0 || (o.bgClaimPaidAmount ?? 0) > 0) return 0; // a claim settles the order (lib/paymentStatus.ts)
   const expected = o.bgExpectedPayout ?? o.salePrice;
   if (expected == null) return 0;
-  const short = expected - o.bgPaidAmount;
+  const short = expected - paid;
   return short > SHORT_TOLERANCE ? round2(short) : 0;
 }
 
@@ -139,7 +142,7 @@ export function classifyActionOrders(orders: readonly ActionOrder[], shortfalls:
     if (o.cancelled || o.ignoredByRule || o.blockedAddressPattern) continue;
     const owed = o.salePrice ?? expectedPayout(o) ?? 0;
     const short = paidShortBy(o);
-    const paidInFull = o.salePriceSynced || (o.bgPaidAmount != null && o.bgPaidAmount > 0 && short === 0);
+    const paidInFull = o.salePriceSynced || ((o.bgPaidAmount ?? 0) + (o.bgClaimPaidAmount ?? 0) > 0 && short === 0);
     const credited = o.bgCredited || (!!o.bfmrStatus && PROCESSED_STATUSES.has(o.bfmrStatus.toLowerCase()));
     const cands: Candidate[] = [];
     const add = (c: Candidate) => { cands.push(c); };
@@ -147,7 +150,9 @@ export function classifyActionOrders(orders: readonly ActionOrder[], shortfalls:
     // Dispute with the group.
     const shortCents = shortfalls.get(o.id) ?? 0;
     if (o.buyerMismatch && !o.lost) add({ group: 'dispute', code: 'buyer_mismatch', amount: owed, since: o.bgPaidAt ?? o.orderDate, reason: 'paid by a different group than assigned', action: 'confirm which group owes this order' });
-    if (shortCents > 0) add({ group: 'dispute', code: 'deposit_short', amount: round2(shortCents / 100), since: o.bgPaidAt ?? o.orderDate, reason: 'deposit came in short of the payout', action: 'ask the group where the rest is' });
+    // The group says it paid in full and credited it: a bank-side gap (split or misattributed deposit) is a books matter, not a dispute with the group.
+    const groupSettled = credited && (o.bgPaidAmount ?? 0) + (o.bgClaimPaidAmount ?? 0) > 0 && short === 0;
+    if (shortCents > 0 && !groupSettled) add({ group: 'dispute', code: 'deposit_short', amount: round2(shortCents / 100), since: o.bgPaidAt ?? o.orderDate, reason: 'deposit came in short of the payout', action: 'ask the group where the rest is' });
     if (!o.lost && !paidInFull && !credited && o.overdueAt && pastDue(o.overdueAt, now) && (o.buyerId != null || o.buyerName)) {
       // A partly paid order owes only the unpaid remainder.
       add({ group: 'dispute', code: 'overdue', amount: short > 0 ? short : owed, since: o.overdueAt, reason: 'payment is past its due date', action: 'ask the group for the payment' });

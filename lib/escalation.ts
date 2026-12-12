@@ -52,9 +52,13 @@ export function kindOf(token: string, vocab: ReadonlySet<string> = VOCAB): strin
 /** One line of text as a shape: known words kept, the rest as placeholders, a run of one placeholder written once with "+". */
 export function shapeOfLine(line: string, maxTokens = MAX_LINE_TOKENS, vocab: ReadonlySet<string> = VOCAB): string {
   const out: string[] = [];
+  let afterGreeting = false;
   for (const token of String(line ?? '').split(/\s+/)) {
-    const k = kindOf(token, vocab);
+    let k = kindOf(token, vocab);
     if (!k) continue;
+    // The word after a greeting is a name, whatever the keep list says ("Hello Will").
+    if (afterGreeting && !k.startsWith('<')) k = '<w>';
+    afterGreeting = /^(?:hello|hi|dear|hey)$/i.test(token.replace(/[^\p{L}]/gu, ''));
     const last = out[out.length - 1];
     if (k.startsWith('<') && last && (last === k || last === `${k}+`)) out[out.length - 1] = `${k}+`;
     else out.push(k);
@@ -103,6 +107,8 @@ export type EscalationReport = {
 export type UnparsedMail = { id: string; group: string; subject: string; body: string; day: string; kind?: string };
 
 export const UNPARSED_SIGNAL = 'unparsed-group-mail';
+/** Order mail whose subject says cancel but that is not the store's own plain stated cancel: not applied (later mail or triage settles it). */
+export const UNCONFIRMED_CANCEL_SIGNAL = 'unconfirmed-cancel';
 
 // First line of every sample. Whoever writes a parser from the sample has only the shape to go on, and the shape
 // dropped case and punctuation: a pattern copied from it word for word misses the real mail ("Action Required: ...").
@@ -156,7 +162,7 @@ export class UnparsedTally {
         repo, component, error_class: 'parse', signal: this.signal, fingerprint: fp,
         count: row.ids.size, first_day: row.first, last_day: row.last,
         fields: { sender_group: row.group, subject_shape: row.subjectShape.slice(0, MAX_FIELD_CHARS), asks_for_action: row.action ? 'yes' : 'no', ...(row.kind ? { ingest_kind: row.kind } : {}) },
-        fixture: { name: `${this.signal === UNPARSED_SIGNAL ? 'unparsed' : 'triage'}-${row.group}-${fp.slice(0, 8)}.txt`, text: row.fixture },
+        fixture: { name: `${this.signal === UNPARSED_SIGNAL ? 'unparsed' : this.signal === UNCONFIRMED_CANCEL_SIGNAL ? 'unconfirmed-cancel' : 'triage'}-${row.group}-${fp.slice(0, 8)}.txt`, text: row.fixture },
       });
       if (out.length >= max) break;
     }

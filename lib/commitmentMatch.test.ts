@@ -224,6 +224,15 @@ test('itemFits: different products, generations, capacities, colours and accesso
   assert.match(itemMisfit('Acme Tab Pro 11"', 'Acme Tab Air 11"') ?? '', /variant/);
 });
 
+test('itemFits: Amazon title without "Slim" fits the Slim commitment with the same capacity; other conflicts still reject', () => {
+  const amazon = 'PlayStation®5 Digital Edition – 825GB';
+  assert.equal(itemFits(amazon, 'PlayStation 5 Slim Digital 825GB'), true);
+  assert.equal(itemFits(amazon, 'PlayStation 5 Slim Digital 1TB'), false);
+  assert.equal(itemFits(amazon, 'PlayStation 5 Slim Disc 825GB'), false);
+  assert.equal(itemFits('PlayStation 5 Slim Digital 825GB', 'PlayStation 5 Digital 825GB'), false);
+  assert.equal(itemFits(amazon, 'PlayStation 5 Slim Digital Edition Controller'), false);
+});
+
 test('itemFits: a colour only the commitment names is allowed, one the order contradicts is not', () => {
   assert.equal(itemFits('Acme Tab 11-inch, 128GB', 'Acme Tab 11 - 128GB - Pink'), true);
   assert.equal(itemFits('Acme Tab 11-inch, 128GB - Silver', 'Acme Tab 11 - 128GB - Pink'), false);
@@ -330,7 +339,8 @@ test('matchOrder: none says why', () => {
   assert.deepEqual(matchOrder(o, []), { kind: 'none', detail: 'no-open-rows' });
   assert.deepEqual(matchOrder({ ...o, buyer: 'Card Shop' }, [cand(1, 'Acme Kettle Steel')]), { kind: 'none', detail: 'buyer-not-a-group' });
   assert.deepEqual(matchOrder({ ...o, buyer: 'BFMR' }, [cand(1, 'Acme Kettle Steel')]), { kind: 'none', detail: 'group-has-none' });
-  assert.deepEqual(matchOrder(o, [cand(1, 'Garden Hose')]), { kind: 'none', detail: 'name' });
+  const miss = matchOrder(o, [cand(1, 'Garden Hose')]);
+  assert.ok(miss.kind === 'none' && /^name: \w+#1=[a-z ]+$/.test(miss.detail));
 });
 
 test('changedLines: a reason is logged once until it changes', () => {

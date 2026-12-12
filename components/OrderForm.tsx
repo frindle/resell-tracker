@@ -45,9 +45,14 @@ type OrderFormProps = {
     bgShortPaid?: number | null;
     /** Card Center cards; the P&L preview counts only the sent share. */
     giftCards?: CardForShare[];
+    /** Commissions owed on the order (cents each): they come off P&L at once, paid or not. */
+    commissions?: { amountCents: number }[];
     salePrice: number | null;
     salePriceSynced: boolean;
     buyerId: number | null;
+    paidBy?: string | null;
+    bgPaidAmount?: number | null;
+    bgPaidAt?: string | Date | null;
     cardId: number | null;
     cashbackAmount: number;
     portalCashback: number | null;
@@ -136,6 +141,9 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
     insuranceCost: initialData?.insuranceCost?.toString() ?? '0',
     salePrice: initialData?.salePrice?.toString() ?? '',
     buyerId: initialData?.buyerId?.toString() ?? '',
+    paidBy: initialData?.paidBy ?? '',
+    paidAmount: initialData?.bgPaidAmount?.toString() ?? '',
+    paidOn: initialData?.bgPaidAt ? new Date(initialData.bgPaidAt).toISOString().slice(0, 10) : '',
     cardId: initialData?.cardId?.toString() ?? '',
     cashbackAmount: initialData?.cashbackAmount?.toString() ?? '0',
     portalCashback: initialData?.portalCashback?.toString() ?? '',
@@ -502,11 +510,11 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
   const autoReward = costcoReward(
     { platform: form.platform, cost: parseAmt(form.cost), returnedCost, cancelled: initialData?.cancelled ?? false }, rewardRate);
   const memberReward = form.memberReward.trim() !== '' ? parseAmt(form.memberReward) : autoReward;
-  const { effCost, profit: pl, share } = orderPnl({
+  const { effCost, profit: pl, share, commission } = orderPnl({
     salePrice: parseAmt(form.salePrice), cost: parseAmt(form.cost), shippingCost: parseAmt(form.shippingCost),
     insuranceCost: parseAmt(form.insuranceCost), returnedCost, cashbackAmount: parseAmt(form.cashbackAmount),
     portalCashback: parseAmt(form.portalCashback), amexOfferDollars: parseAmt(form.amexOfferDollars),
-    memberReward, giftCards: initialData?.giftCards, bgShortPaid: initialData?.bgShortPaid,
+    memberReward, giftCards: initialData?.giftCards, bgShortPaid: initialData?.bgShortPaid, commissions: initialData?.commissions,
   });
   const fmt = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
 
@@ -652,6 +660,27 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
             <button type="button" onClick={addBuyer} className="text-xs bg-gray-700 hover:bg-gray-600 px-2 rounded transition-colors">Add</button>
           </div>
         </div>
+        {initialData && (
+          <div>
+            <label className="label">Paid by (person)</label>
+            <input type="text" value={form.paidBy} onChange={e => set('paidBy', e.target.value)} className="input" placeholder="Someone who pays you by Zelle instead of the buyer" />
+            {initialData && initialData.paidBy && form.paidBy && (
+              <div className="flex gap-2 mt-1.5 items-end">
+                <div className="flex-1"><label className="label">Payment received</label>
+                  <input type="number" step="0.01" value={form.paidAmount} onChange={e => set('paidAmount', e.target.value)} className="input" /></div>
+                <div className="flex-1"><label className="label">Received on</label>
+                  <input type="date" value={form.paidOn} onChange={e => set('paidOn', e.target.value)} className="input" /></div>
+                <button type="button" className="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-2 rounded transition-colors" onClick={async () => {
+                  const res = await fetch(`/api/orders/${initialData.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+                    bgPaidAmount: form.paidAmount === '' ? null : form.paidAmount,
+                    bgPaidAt: form.paidOn ? `${form.paidOn}T12:00:00Z` : null,
+                  }) });
+                  setSaveError(res.ok ? null : ((await res.json().catch(() => ({}))).error ?? 'Could not save the payment'));
+                }}>Save payment</button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {!initialData && (
@@ -960,6 +989,7 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
           <span className="text-gray-400">Eff. Cost</span>
           <span className="ml-2 font-medium">{fmt(effCost)}</span>
           {share < 1 && <span className="ml-2 text-xs text-gray-500">{Math.round(share * 100)}% of cards sent; the rest is inventory</span>}
+          {commission > 0 && <span className="ml-2 text-xs text-gray-500">includes {fmt(commission)} commission owed</span>}
         </div>
         <div>
           <span className="text-gray-400">Sale</span>

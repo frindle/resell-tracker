@@ -14,7 +14,7 @@ export async function GET() {
       connectionStatus(userId),
       prisma.bankAccount.findMany({ where: { userId }, orderBy: { name: 'asc' } }),
       bankPickerCards(userId),
-      prisma.ledgerAccount.findMany({ where: { userId, active: true, type: { in: ['asset', 'liability'] } }, select: { id: true, code: true, name: true }, orderBy: { code: 'asc' } }),
+      prisma.ledgerAccount.findMany({ where: { userId, active: true, type: { in: ['asset', 'liability'] } }, select: { id: true, code: true, name: true, type: true, business: true }, orderBy: { code: 'asc' } }),
       prisma.bankTransaction.groupBy({ by: ['bankAccountId', 'matchStatus'], where: { userId }, _count: true }),
     ]);
     // A card or ledger account whose bank account is closed is marked closed in the pickers (it still resolves for old links).
@@ -33,7 +33,8 @@ export async function GET() {
       ...status,
       accounts: closedLast(named.map(n => ({ ...n.a, label: n.label }))).map(a => ({
         id: a.id, name: a.label, bankName: a.name, orgName: a.orgName, kind: a.kind, last4: a.last4, currency: a.currency, provider: a.provider,
-        creditCardId: a.creditCardId, ledgerAccountId: a.ledgerAccountId, balanceCents: a.balanceCents, balanceDate: a.balanceDate, hidden: a.hidden, closedOn: a.closedOn, interestMode: a.interestMode, interestEffective: effectiveInterest(interest.get(a.id)!), ...(a.closedOn ? closedInfo(a) : {}),
+        creditCardId: a.creditCardId, ledgerAccountId: a.ledgerAccountId, business: (() => { const l = a.ledgerAccountId != null ? ledger.find(x => x.id === a.ledgerAccountId) : undefined; return l && l.type === 'asset' ? l.business : null; })(), // only an asset account has a business
+        balanceCents: a.balanceCents, balanceDate: a.balanceDate, hidden: a.hidden, closedOn: a.closedOn, interestMode: a.interestMode, interestEffective: effectiveInterest(interest.get(a.id)!), ...(a.closedOn ? closedInfo(a) : {}),
         counts: Object.fromEntries(counts.filter(c => c.bankAccountId === a.id).map(c => [c.matchStatus, c._count])),
       })),
       cards: closedLast(cards.map(c => ({ ...c, closedOn: closedBy('creditCardId', c.id) }))),

@@ -5,9 +5,8 @@
 // The browser extension sends only url (and src), so everything else is derived.
 import { useEffect, useMemo, useState } from 'react';
 import { cleanUrl, hostOf, httpHref, isHttpUrl } from '@/lib/linkClean';
-import { clickUrlBody, merchantForHost, portalOptions, type PortalOption, type PortalRateRow } from '@/lib/portalPicker';
-
-const SRC_LABEL: Record<string, string> = { bfmr: 'BFMR', bg: 'BuyingGroup', bigsky: 'BigSky', cok: 'Cash Out Kings' };
+import { ageLabel, isRateStale, rateAgeDays } from '@/lib/portalRefresh';
+import { clickUrlBody, merchantForHost, srcDealLabel, portalOptions, type PortalOption, type PortalRateRow } from '@/lib/portalPicker';
 
 type Params = { url: string; src: string; merchant: string; category: string; value: number | null };
 
@@ -32,6 +31,7 @@ export default function GoPage() {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [saveErr, setSaveErr] = useState('');
+  const [loadedAt] = useState(() => Date.now());
 
   useEffect(() => {
     const params = readParams();
@@ -60,6 +60,12 @@ export default function GoPage() {
     () => portalOptions(rates, { merchant, category: p?.category, ignored, dealValue: p?.value ?? null }),
     [rates, merchant, p, ignored],
   );
+
+  // When the best row shown was last read (not when a link was saved).
+  const rateAge = useMemo(() => {
+    const at = (options.find(o => !o.excluded) ?? options[0])?.ratesAt ?? null;
+    return at === null ? null : rateAgeDays(at, loadedAt);
+  }, [options, loadedAt]);
 
   if (!p) return <div className="text-gray-500 py-12 text-center">Loading…</div>;
 
@@ -101,7 +107,7 @@ export default function GoPage() {
       <div>
         <h1 className="text-2xl font-bold">Open deal link</h1>
         <p className="text-gray-400 text-sm mt-1 break-words">
-          {p.src && <span>{Object.hasOwn(SRC_LABEL, p.src) ? SRC_LABEL[p.src] : p.src} deal. </span>}
+          {srcDealLabel(p.src) && <span>{srcDealLabel(p.src)} </span>}
           {host && <span>Goes to <span className="text-gray-200">{host}</span>.</span>}
         </p>
       </div>
@@ -113,6 +119,12 @@ export default function GoPage() {
           </h2>
           {p.value !== null && <span className="text-xs text-gray-500">on ${p.value.toFixed(2)}</span>}
         </div>
+
+        {merchant && options.length > 0 && rateAge !== null && (
+          <p className={`text-xs ${isRateStale(rateAge) ? 'text-amber-400' : 'text-gray-500'}`}>
+            Rates updated {ageLabel(rateAge)}{isRateStale(rateAge) ? ' (stale, over 7 days: check the portal before relying on these)' : ''}
+          </p>
+        )}
 
         {!merchant ? (
           <p className="text-sm text-gray-500">No merchant recognized for this link, so no portal rates to show.</p>

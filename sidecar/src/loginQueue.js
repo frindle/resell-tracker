@@ -15,6 +15,7 @@
 const { hasSession, getSettings, launchBrowser, acquireBrowserLock, BrowserBusyError, logApiError } = require('./lib');
 const loginFlow = require('./loginFlow');
 const loginCooldown = require('./loginCooldown');
+const walmartEmailCodeLogin = require('./walmartEmailCodeLogin');
 
 const CHECK_INTERVAL_MS = parseInt(process.env.LOGIN_QUEUE_CHECK_MS || '30000', 10);
 // Shorter than login.js's interactive 30-min default -- this runs
@@ -138,6 +139,13 @@ async function runQueueOnce() {
       const page = await context.newPage();
 
       console.log(`[login-queue] opening ${site} login page — connect VNC to complete it (retries after ~${Math.round(LOGIN_TIMEOUT_MS / 60000)} min if idle)`);
+      // Walmart: try the emailed sign-in code once per cooldown window before asking a person.
+      // Any other result falls through to the manual window below, unchanged.
+      if (site === 'walmart' && await walmartEmailCodeLogin.tryAutoLogin({ context, page })) {
+        console.log(`[login-queue] ${site} signed in automatically with an emailed code.`);
+        try { loginCooldown.clearCooldown(site); } catch (e) { /* non-fatal */ }
+        continue;
+      }
       const outcome = {};
       const hadCooldownBefore = (() => { try { return loginCooldown.getCooldown(site) !== null; } catch (e) { return false; } })();
       const loggedIn = await loginFlow.waitForLogin(site, page, { timeoutMs: LOGIN_TIMEOUT_MS, context, outcome });

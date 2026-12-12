@@ -110,7 +110,7 @@ const SITES = {
   SYNC_WALMART_ORDER: {
     kind: 'site', site: 'walmart', platform: 'Walmart',
     lastSyncKey: null,
-    run: (page, ctx) => syncWalmartOrders(page, ctx.payload && ctx.payload.orderNumbers),
+    run: (page, ctx) => syncWalmartOrders(page, ctx.payload && ctx.payload.orderNumbers, ctx.payload && ctx.payload.purpose),
   },
   SYNC_COSTCO: {
     kind: 'site', site: 'costco', platform: 'Costco',
@@ -412,6 +412,7 @@ async function handleCommand(cmd) {
       platform: cfg.platform,
       scraped: orders.length,
       ...result,
+      ...(Array.isArray(out.pageStatus) ? { pageStatus: out.pageStatus } : {}),
       ...(receiptResult ? { receiptsLinked: receiptResult.linked, receiptsUnlinked: receiptResult.unlinked } : {}),
     });
   } catch (err) {

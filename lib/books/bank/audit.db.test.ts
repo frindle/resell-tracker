@@ -58,6 +58,7 @@ test('a dismissal hides the finding until its row changes', async () => {
   assert.equal(await load.dismissFinding(userId, key), true);
   assert.equal((await load.openFindings(userId)).findings.filter(f => f.kind === 'unexplained').length, 0);
   assert.equal(await load.dismissFinding(userId, 'unexplained:unexplained:t999999:o:r:a'), false);
-  await prisma.bankTransaction.update({ where: { id: odd.id }, data: { matchStatus: 'suggested' } });
+  // A suggested row is no longer unexplained (it has a candidate), so change the amount instead.
+  await prisma.bankTransaction.update({ where: { id: odd.id }, data: { amountCents: -12346 } });
   assert.equal((await load.openFindings(userId)).findings.filter(f => f.kind === 'unexplained').length, 1);
 });

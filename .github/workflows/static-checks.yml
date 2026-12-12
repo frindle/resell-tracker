@@ -16,10 +16,10 @@ env:
   SEMGREP_SEND_METRICS: "off"
 
 jobs:
-  semgrep:
-    name: semgrep
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
+  static-checks:
+    name: static-checks
+    runs-on: ${{ (vars.CI_HOSTED != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","unraid"]') || 'ubuntu-latest' }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -41,22 +41,17 @@ jobs:
             semgrep scan $rules --metrics off --disable-version-check
           fi
 
-  eslint:
-    name: eslint (changed files)
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: success() || failure()
         with:
           node-version: 22
           cache: npm
       - run: npm ci --ignore-scripts
+        if: success() || failure()
       # Existing code is not linted clean. Pull requests fail only when a changed file has MORE eslint errors than it had
       # on the base commit (old errors in a touched file never block). Pushes to main only report.
       - name: eslint
+        if: success() || failure()
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |

@@ -22,8 +22,8 @@ export type CpLinked = { id: number; cardAccountId: number; postedDate: string; 
 export const cardAccountIdOf = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : null);
 
 /** Words in a debit description that say it is a payment (a store purchase from a card-named shop has none). */
-// Bare "pay"/"ach" are left out: "AMAZON PAY", "APPLE PAY" are wallets, not a card payment.
-const PAY_WORDS = new Set(['payment', 'payments', 'pymt', 'pmt', 'autopay', 'epay']);
+// Bare "pay"/"ach" are left out (a leading "ach" plus exactly one named card counts, below): "AMAZON PAY", "APPLE PAY" are wallets, not a card payment.
+const PAY_WORDS = new Set(['payment', 'payments', 'pymt', 'pmt', 'autopay', 'epay', 'epayment']);
 const saysPayment = (toks: Set<string>) => [...toks].some(w => PAY_WORDS.has(w));
 
 /** Two BankAccounts mapped to the same credit card are one card: a key equal for both. Unmapped accounts key by account id. */
@@ -183,7 +183,7 @@ export function suggestCardPayments(input: { rows: CpRow[]; accounts: CpAccount[
     else {
       const toks = new Set(key.split(' '));
       const named = cards.filter(c => [...words.get(c.id)!].some(w => toks.has(w)));
-      if (named.length === 1 && saysPayment(toks)) card = named[0].id; // a shop named like the card is not a payment
+      if (named.length === 1 && (saysPayment(toks) || key.split(' ')[0] === 'ach')) card = named[0].id; // a shop named like the card is not a payment
     }
     if (card == null || namesOtherCard(t.description, card)) continue;
     const abs = Math.abs(t.amountCents);

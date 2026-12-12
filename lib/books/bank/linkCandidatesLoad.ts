@@ -112,13 +112,13 @@ async function creditCandidates(userId: number, t: Row, q: string): Promise<Link
   // A direct sale nobody has marked paid: linking marks it paid at its sale price (linkSalePayment), so only those it would take.
   const direct = await prisma.order.findMany({
     where: {
-      userId, cancelled: false, salePrice: { gt: 0 }, bgPaidAmount: null, bfmrStatus: null, bgExpectedPayout: null,
-      ...(named ? { OR: [{ orderDate: { gte: lo, lte: hi } }, named] } : { orderDate: { gte: lo, lte: hi } }),
+      userId, cancelled: false, salePrice: { gt: 0 }, bgPaidAmount: null,
+      AND: [{ OR: [{ paidBy: { not: null } }, { bfmrStatus: null, bgExpectedPayout: null }] }, named ? { OR: [{ orderDate: { gte: lo, lte: hi } }, named] } : { orderDate: { gte: lo, lte: hi } }],
     },
     include: { _count: { select: { giftCards: true } } }, orderBy: { orderDate: 'desc' }, take: MAX_ROWS,
   });
   for (const o of direct) {
-    if (waiting.has(o.id) || withReturns.has(o.id) || isGiftCardOrder({ platform: o.platform, giftCards: new Array(o._count.giftCards) })) continue;
+    if (waiting.has(o.id) || withReturns.has(o.id) || (!o.paidBy && isGiftCardOrder({ platform: o.platform, giftCards: new Array(o._count.giftCards) }))) continue;
     out.push({
       key: `o:${o.id}`, kind: 'sale', orderId: o.id, orderNumber: o.orderNumber, platform: o.platform, day: orderDayOf(o.orderDate), item: o.itemDescription,
       cents: cents(o.salePrice!), tags: ['marks it paid'], body: { action: 'link', orderId: o.id },

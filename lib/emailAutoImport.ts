@@ -1,13 +1,15 @@
 import { prisma, getSetting, upsertSetting } from '@/lib/db';
-import { sendPushover } from '@/lib/pushover';
+import { sendPushover, type PushoverOptions } from '@/lib/pushover';
 import { scheduleBooksReconcile } from '@/lib/books/service';
 import { cloudflareCreds, INBOX_MODE_KEY } from '@/lib/emailCreds';
 import { extractLabelPdf } from '@/lib/walmartLabelPdf';
 import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessages, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
 import { mergeEmailImportRows } from '@/lib/emailParse';
-import { planAutoImport, cancelledOnlyNumbers, parseMissLine, heldSummary, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type PaymentEmail } from '@/lib/emailAutoImportPlan';
+import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, sendActionNeededAlerts, parseMissLine, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type OrderEvidence } from '@/lib/emailAutoImportPlan';
+import type { ParsedEmailOrder } from '@/lib/emailMessage';
+import { carrierKey } from '@/lib/carrierQueue';
 import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
-import { cancelOrder, releaseCancelledOrder } from '@/lib/orderCancel';
+import { cancelLiveOrder, releaseCancelledOrder } from '@/lib/orderCancel';
 import { planBfmrCancel, type BfmrCancelPlan } from '@/lib/bfmrCancelPlan';
 import { bfmrLinesFor, cancelOnBfmr } from '@/lib/bfmrCancelRun';
 import { MERCHANTS_KEY, parseLearnedMerchants } from '@/lib/merchants';
@@ -40,7 +42,7 @@ import { recordRemittanceEmails } from '@/lib/remittanceRun';
 import { backfillEgiftFromArchive, egiftBackfillLine, EGIFT_BACKFILL_KEY } from '@/lib/egiftBackfill';
 import { recordExpectedDeliveries, type ExpectedObservation } from '@/lib/expectedDeliveryDb';
 import { runInboxTriage } from '@/lib/inboxTriageRun';
-import { UnparsedTally, reportUnparsed } from '@/lib/escalation';
+import { UnparsedTally, reportUnparsed, UNCONFIRMED_CANCEL_SIGNAL } from '@/lib/escalation';
 
 // Automatic order-email import. Every 5 minutes it reads the Cloudflare order
 // inbox, imports what the Email tab would import by default (see
@@ -55,10 +57,14 @@ const BOOT_DELAY_MS = 2 * 60 * 1000;
 export const AUTO_IMPORT_KEY = 'email_auto_import';
 const ALERTED_KEY = 'email_auto_import_alerted';
 const ALERTED_MAX = 500;
+// Ids of cancel emails this code acted on and left held for a person: read again, they do nothing and log nothing.
+const ACTED_KEY = 'email_auto_cancel_acted';
 
 const cache: ParsedCache = new Map();
 // Buying-group mail no parser recognized, counted per kind for the life of the process (lib/escalation.ts).
 const unparsed = new UnparsedTally();
+// Cancel mail the import did not apply (not the store's own stated cancel), per store and subject shape (lib/escalation.ts, shapes only).
+const unconfirmedCancel = new UnparsedTally(50, UNCONFIRMED_CANCEL_SIGNAL);
 const laDay = (d: Date): string => d.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
 let running = false;
 let lastReceiptSyncAt: number | null = null;
@@ -97,28 +103,72 @@ async function alertedIds(): Promise<string[]> {
   }
 }
 
-async function notify(userIds: number[], message: string): Promise<void> {
-  for (const uid of userIds) {
-    const [key, token] = await Promise.all([getSetting(uid, 'pushover_user_key'), getSetting(uid, 'pushover_app_token')]);
-    if (!key?.value || !token?.value) continue;
-    await sendPushover(key.value, token.value, message, 'Order email').catch(e => console.error('[email-auto-import] pushover failed:', String(e).slice(0, 160)));
+async function actedIds(): Promise<Set<string>> {
+  try {
+    const v = JSON.parse((await getSetting(null, ACTED_KEY))?.value ?? '[]');
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
   }
 }
 
-async function alertHeld(held: HeldEmail[], allUserIds: number[]): Promise<void> {
-  const worth = held.filter(h => needsAttention(h.reason));
+async function notify(userIds: number[], message: string, opts?: PushoverOptions): Promise<void> {
+  for (const uid of userIds) {
+    const [key, token] = await Promise.all([getSetting(uid, 'pushover_user_key'), getSetting(uid, 'pushover_app_token')]);
+    if (!key?.value || !token?.value) continue;
+    await sendPushover(key.value, token.value, message, opts?.priority != null && opts.priority >= 1 ? 'Order email: answer needed' : 'Order email', opts).catch(e => console.error('[email-auto-import] pushover failed:', String(e).slice(0, 160)));
+  }
+}
+
+/**
+ * A store asked the owner a question. One high-priority push per email (sounds through quiet hours, never repeats; deduped by email id with the held alerts),
+ * with the tracker's order id and item when the order is found. The order itself is never touched.
+ */
+async function alertActionNeeded(list: ActionNeededEmail[]): Promise<void> {
+  await sendActionNeededAlerts(list, {
+    alerted: alertedIds,
+    // Inbox mail expires after 30 days, so the newest ids are all that matter.
+    save: async ids => { await upsertSetting(null, ALERTED_KEY, JSON.stringify(ids.slice(-ALERTED_MAX))); },
+    findOrder: async (userId, num) => {
+      const rows = await prisma.order.findMany({ where: { userId, orderNumber: { not: null } }, select: { id: true, orderNumber: true, itemDescription: true } });
+      const hit = rows.find(o => digitsOf(o.orderNumber) === num);
+      return hit ? { id: hit.id, item: hit.itemDescription } : undefined;
+    },
+    push: (userId, _a, text) => pushAsk(userId, text),
+    log: line => console.log(line),
+  });
+}
+
+/**
+ * One high-priority push for a store's question. Unlike notify, a failure is not swallowed: false when the user has no
+ * Pushover keys, and a Pushover error throws, so sendActionNeededAlerts records the ask only once a push really went out.
+ */
+async function pushAsk(userId: number, message: string): Promise<boolean> {
+  const [key, token] = await Promise.all([getSetting(userId, 'pushover_user_key'), getSetting(userId, 'pushover_app_token')]);
+  if (!key?.value || !token?.value) return false;
+  await sendPushover(key.value, token.value, message, 'Order email: answer needed', { priority: 1 });
+  return true;
+}
+
+const loggedAsks = new Set<string>();
+/**
+ * Held emails (a cancel not applied, partial cancels, negations, forwards, new stores, ...) are settled by later mail (resolveHeldCancel) or inbox triage,
+ * never by the owner: they get a log line and the order's "cancel not applied" badge, and no push. Only alertActionNeeded (a store's question or a deadline) pushes.
+ */
+async function alertHeld(held: HeldEmail[]): Promise<void> {
+  const worth = held.filter(h => needsAttention(h.reason) && h.reason !== 'action-needed');
   if (!worth.length) return;
   const seen = await alertedIds();
-  const fresh = worth.filter(h => !seen.includes(h.id));
+  const fresh = worth.filter(h => !seen.includes(h.id) && !loggedAsks.has(h.id));
   if (!fresh.length) return;
   for (const h of fresh) console.log(parseMissLine(h));
-
-  const byUser = new Map<number | null, HeldEmail[]>();
-  for (const h of fresh) byUser.set(h.userId, [...(byUser.get(h.userId) ?? []), h]);
-  for (const [uid, list] of byUser) await notify(uid == null ? allUserIds : [uid], heldSummary(list));
-
+  // A store's question held for now (its order not imported yet) is not recorded: the alerted ids also dedupe the asks'
+  // pushes (sendActionNeededAlerts), and it must still be pushed once its order is known. It is logged once per process.
+  for (const h of fresh) if (h.kind === 'action-needed') loggedAsks.add(h.id);
+  while (loggedAsks.size > ALERTED_MAX) loggedAsks.delete(loggedAsks.values().next().value as string);
+  const record = fresh.filter(h => h.kind !== 'action-needed').map(h => h.id);
   // Inbox mail expires after 30 days, so the newest ids are all that matter.
-  await upsertSetting(null, ALERTED_KEY, JSON.stringify([...seen, ...fresh.map(h => h.id)].slice(-ALERTED_MAX)));
+  if (record.length) await upsertSetting(null, ALERTED_KEY, JSON.stringify([...seen, ...record].slice(-ALERTED_MAX)));
 }
 
 // Orders that shipped with no tracking number in the email and still have none
@@ -436,7 +486,17 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
         if (action === 'cancel' && o) {
           // Read the BFMR side before the cancel drops the links.
           const bfmrPlan = planBfmrCancel(o, await bfmrLinesFor(o.id, uid));
-          const { released } = await cancelOrder(o.id, uid, { total: c.amount });
+          const res = await cancelLiveOrder(o.id, uid, { total: c.amount });
+          if (!res) {
+            // Cancelled or locked since it was read (another run, or by hand): nothing is changed. A cancelled order is
+            // done; a locked one waits like any locked order.
+            const now = await prisma.order.findUnique({ where: { id: o.id }, select: { cancelled: true } });
+            console.log(`[email-auto-cancel] platform=${c.platform} action=skipped-${now?.cancelled ? 'already-cancelled' : 'locked'} user=${uid}`);
+            if (now?.cancelled) done.push(c.id);
+            else held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: 'locked-order' });
+            continue;
+          }
+          const { released } = res;
           if (c.undeliverable) await dropUndeliverableReturns(o.id, o.orderNumber);
           const bfmr = released.some(r => r.group === 'BFMR') ? await cancelOnBfmr(o.id, uid, bfmrPlan) : undefined;
           notes.push({ platform: c.platform, orderId: o.id, wasCost: o.cost, released, bfmr, groupLines: await bgReduceLines(uid, released, reduceOn, undefined, { orderId: o.id, source: 'auto' }), ...(c.undeliverable ? { undeliverable: true } : {}) });
@@ -457,8 +517,9 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
           // Stays flagged either way: the order's cost is for a person to fix.
           const res = await applyPartialCancel(o, c, uid, reduceOn);
           if (res && res !== 'already') notes.push(res);
-          // 'already': this run reduced nothing, so the alert must not say the links were reduced.
-          held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: res && res !== 'already' ? 'partial-cancel-applied' : 'partial-cancel' });
+          // 'already': this run reduced nothing, so the alert must not say the links were reduced. Only 'already' and
+          // applied holds are marked acted; a null (no BG link yet, no date) is tried again next run.
+          held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: res === 'already' ? 'partial-cancel-already' : res ? 'partial-cancel-applied' : 'partial-cancel' });
           if (res && res !== 'already') refundAction = 'partial';
         } else {
           held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: action === 'cancel' || action === 'already-cancelled' ? 'no-matching-order' : action });
@@ -715,6 +776,8 @@ async function handleBgReceipts(receipts: BgReceiptEmail[], allUserIds: number[]
   const failing = dueUserFailAlerts([...summary.failedUserIds, ...(summary.expiredUserIds ?? [])], userFailAlertAt, now);
   for (const uid of failing) userFailAlertAt.set(uid, now);
   if (failing.length) await notify(failing, userSyncFailText());
+  // Nothing synced and nothing failed: keep the emails for the next poll, no back-off, no give-up.
+  if (outcome === 'idle') return [];
   const alerted = await alertedIds();
   const newAlerts: string[] = [];
   let gaveUp = false;
@@ -744,10 +807,65 @@ async function handleBgReceipts(receipts: BgReceiptEmail[], allUserIds: number[]
 async function triageUnknown(cf: CloudflareCreds): Promise<void> {
   // Kinds of buying-group mail no parser reads are reported to the queue (off unless configured): counts and shapes only.
   for (const line of await reportUnparsed(unparsed, 'order-email').catch(() => [])) console.log(line);
+  for (const line of await reportUnparsed(unconfirmedCancel, 'order-email').catch(() => [])) console.log(line);
   await runInboxTriage(cf, cache, { maxSubmit: 10, maxPoll: 20, budgetMs: 60_000 }).catch(e => console.error('[inbox-triage] failed:', String(e).slice(0, 160)));
 }
 
 export type AutoImportResult = { pulled: number; imported: Record<number, Record<string, number>>; held: number; removed: number };
+
+type EvidenceOrder = { userId: number | null; orderNumber: string | null; cancelled: boolean; cost: number; trackingNumbers: string | null };
+
+/**
+ * What the database knows about the orders that held cancel emails name (planAutoImport settles them with resolveHeldCancel):
+ * the order's cost, whether it is cancelled, and the latest carrier ship and delivery times of its tracking numbers. Keyed
+ * "userId:digits"; a number two of the user's orders share is left out (the email can't say which one it means).
+ */
+async function heldCancelEvidence(emails: readonly ParsedEmailOrder[], orders: readonly EvidenceOrder[]): Promise<Map<string, OrderEvidence>> {
+  const wanted = new Set(emails.filter(e => e.kind === 'cancelled' && e.cancel?.confirmed === false).map(e => digitsOf(e.orderNumber)).filter(Boolean));
+  const out = new Map<string, OrderEvidence>();
+  if (!wanted.size) return out;
+  const byKey = new Map<string, EvidenceOrder[]>();
+  for (const o of orders) {
+    const d = digitsOf(o.orderNumber);
+    if (o.userId == null || !wanted.has(d)) continue;
+    byKey.set(`${o.userId}:${d}`, [...(byKey.get(`${o.userId}:${d}`) ?? []), o]);
+  }
+  const single = [...byKey].filter(([, list]) => list.length === 1).map(([key, [o]]) => ({ key, o, userId: o.userId as number, tracking: String(o.trackingNumbers ?? '').split(',').map(carrierKey).filter(Boolean) }));
+  const byUser = new Map<number, Set<string>>();
+  for (const x of single) for (const t of x.tracking) byUser.set(x.userId, (byUser.get(x.userId) ?? new Set<string>()).add(t));
+  const seen = new Map<string, { deliveredAt: Date | null; shippedAt: Date | null }>();
+  for (const [userId, numbers] of byUser) {
+    const rows = await prisma.carrierDelivery.findMany({ where: { userId, trackingNumber: { in: [...numbers] } }, select: { trackingNumber: true, deliveredAt: true, shippedAt: true } });
+    for (const r of rows) seen.set(`${userId}:${r.trackingNumber}`, r);
+  }
+  const latest = (times: (Date | null | undefined)[]): number | null => {
+    const ms = times.map(t => t?.getTime()).filter((t): t is number => t != null && Number.isFinite(t));
+    return ms.length ? Math.max(...ms) : null;
+  };
+  for (const { key, o, userId, tracking } of single) {
+    const rows = tracking.map(t => seen.get(`${userId}:${t}`));
+    out.set(key, { cost: o.cost, cancelled: o.cancelled, deliveredAt: latest(rows.map(r => r?.deliveredAt)), shippedAt: latest(rows.map(r => r?.shippedAt)) });
+  }
+  return out;
+}
+
+/** For each user's one live Walmart order a no-reason refund email names ("userId:digits"): its total and whether a return is on file. */
+async function walmartRefundFacts(emails: readonly ParsedEmailOrder[], orders: readonly (EvidenceOrder & { id: number; platform: string | null })[]): Promise<Map<string, { cost: number; hasReturn: boolean }>> {
+  const wanted = new Set(emails.filter(e => e.kind === 'refund' && e.platform === 'Walmart' && e.refund?.reason === 'unknown').map(e => digitsOf(e.orderNumber)).filter(Boolean));
+  const out = new Map<string, { cost: number; hasReturn: boolean }>();
+  if (!wanted.size) return out;
+  const byKey = new Map<string, (typeof orders)[number][]>();
+  for (const o of orders) {
+    const d = digitsOf(o.orderNumber);
+    if (o.userId == null || !wanted.has(d) || o.platform !== 'Walmart') continue;
+    byKey.set(`${o.userId}:${d}`, [...(byKey.get(`${o.userId}:${d}`) ?? []), o]);
+  }
+  const single = [...byKey].filter(([, list]) => list.length === 1 && !list[0].cancelled).map(([key, [o]]) => ({ key, o }));
+  if (!single.length) return out;
+  const withReturn = new Set((await prisma.orderReturn.findMany({ where: { orderId: { in: single.map(x => x.o.id) } }, select: { orderId: true } })).map(r => r.orderId));
+  for (const { key, o } of single) out.set(key, { cost: o.cost, hasReturn: withReturn.has(o.id) });
+  return out;
+}
 
 export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
   if (running) return null;
@@ -786,7 +904,7 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       getSetting(null, MERCHANTS_KEY),
     ]);
     const userIds = users.map(u => u.id);
-    const orders = await prisma.order.findMany({ where: { userId: { in: userIds }, orderNumber: { not: null } }, select: { userId: true, orderNumber: true, cancelled: true } });
+    const orders = await prisma.order.findMany({ where: { userId: { in: userIds }, orderNumber: { not: null } }, select: { id: true, userId: true, orderNumber: true, platform: true, cancelled: true, cost: true, trackingNumbers: true } });
     const known = new Map<number, Set<string>>();
     const cancelledBy = cancelledOnlyNumbers(orders);
     for (const o of orders) {
@@ -807,6 +925,17 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       }
     }
 
+    // Held cancel emails are settled from later mail and from what the database knows about their order.
+    const evidence = await heldCancelEvidence(emails, orders).catch(e => {
+      console.error('[email-held-cancel] evidence read failed:', String(e).slice(0, 160));
+      return new Map<string, OrderEvidence>();
+    });
+
+    const refundFacts = await walmartRefundFacts(emails, orders).catch(e => {
+      console.error('[email-refund] facts read failed:', String(e).slice(0, 160));
+      return new Map<string, { cost: number; hasReturn: boolean }>();
+    });
+
     const plan = planAutoImport(emails, {
       rules: senderRules,
       onlyUserId: userIds.length === 1 ? userIds[0] : null,
@@ -815,6 +944,8 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       shippingRules: uid => shippingRules.filter(s => s.userId === uid && s.buyerId != null) as { pattern: string; buyerId: number }[],
       learnedMerchants: parseLearnedMerchants(merchants?.value),
       commitmentOwners: id => commitmentOwners.get(id) ?? [],
+      orderEvidence: (uid, order) => evidence.get(`${uid}:${order}`),
+      refundFacts: (uid, order) => refundFacts.get(`${uid}:${order}`),
       now: Date.now(),
     });
 
@@ -854,17 +985,26 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       for (const [uid, list] of byUser) await recordExpectedDeliveries(uid, list).catch(err => console.error('[expected-delivery] email failed:', String(err).slice(0, 160)));
     }
 
+    // Cancel emails this code already acted on and left held: nothing is read, written or logged for them again.
+    const acted = await actedIds();
+    const { fresh: freshCancels, repeats } = splitActed(plan.cancels, acted);
+    for (const c of repeats) plan.held.push({ id: c.id, userId: c.userId, platform: c.platform, kind: 'cancelled', reason: 'partial-cancel' });
+    for (const u of plan.unconfirmedCancels) unconfirmedCancel.add({ id: u.id, group: u.platform.toLowerCase(), subject: u.subject, body: u.snippet, day: laDay(new Date(u.date)) });
+
     let filledCancels: CancelEmail[] = [];
     // Cancellations and PayPal receipts: the emails whose effect is written (or already
     // there) are removed from the inbox in one delete, the way cancels always were.
     const done: string[] = [];
-    if (plan.cancels.length) {
-      const res = await applyCancels(plan.cancels, plan.held).catch(e => {
+    if (freshCancels.length) {
+      const res = await applyCancels(freshCancels, plan.held).catch(e => {
         console.error('[email-auto-cancel] run failed:', String(e).slice(0, 160));
         return { done: [] as string[], filled: [] as CancelEmail[] };
       });
       done.push(...res.done);
       filledCancels = res.filled;
+      const freshIds = new Set(freshCancels.map(c => c.id));
+      const nowActed = plan.held.filter(h => freshIds.has(h.id) && ACTED_HOLD_REASONS.has(h.reason)).map(h => h.id);
+      if (nowActed.length) await upsertSetting(null, ACTED_KEY, JSON.stringify([...acted, ...nowActed].slice(-ALERTED_MAX))).catch(e => console.error('[email-auto-cancel] could not record acted ids:', String(e).slice(0, 160)));
     }
     if (plan.refunds.length) {
       done.push(...await applyRefunds(plan.refunds, plan.held).catch(e => {
@@ -874,6 +1014,13 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     }
     // A refund with no stated reason whose order page read as cancelled is applied; the rest wait for a read.
     done.push(...plan.refundDone);
+    // Held cancel emails later mail settled: a clear cancel came after (superseded) or the order shipped (dismiss). Removed from
+    // the inbox (its 7-day archive). One settled by a full refund is applied above with the other cancels.
+    if (plan.resolvedCancels.length) {
+      done.push(...plan.resolvedCancels.filter(c => c.outcome !== 'apply').map(c => c.id));
+      const n = (o: string) => plan.resolvedCancels.filter(c => c.outcome === o).length;
+      console.log(`[email-held-cancel] superseded=${n('superseded')} dismissed=${n('dismiss')} applied=${n('apply')} open=${plan.unconfirmedCancels.length}`);
+    }
     if (plan.refundChecks.length) await queueRefundChecks(plan.refundChecks).catch(e => console.warn('[email-refund-check] queue failed:', String(e).slice(0, 160)));
     if (plan.payments.length) {
       done.push(...await applyPayments(prisma as unknown as PayPalDb, plan.payments, plan.held, Date.now(), { log: console.log, error: console.error }, uid => scheduleBooksReconcile(uid)).catch(e => {
@@ -952,7 +1099,8 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     await applyAmazonReturnEvents(emails).catch(e => console.error('[amazon-return-event] failed:', String(e).slice(0, 160)));
     // Links saved while no recipient address was known: queue them once one is set.
     await sweepEgiftScrapes().catch(() => undefined);
-    await alertHeld(plan.held, userIds);
+    await alertActionNeeded(plan.actionNeeded).catch(e => console.error('[email-action-needed] alert failed:', String(e).slice(0, 160)));
+    await alertHeld(plan.held);
     const sidecarUser = trackingUserId();
     const cancelledNow = new Set(filledCancels.filter(c => c.userId === sidecarUser).map(c => c.order));
     if (imported[sidecarUser] || cancelledNow.size) await fillGaps(plan.users.get(sidecarUser), sidecarUser, cancelledNow).catch(e => console.error('[gap-fill] failed:', String(e).slice(0, 160)));
