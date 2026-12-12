@@ -58,6 +58,8 @@ test('a real BFMR payout or payment is never noise, even with a deal-like subjec
   assert.equal(classifyNonOrder(senders, 'Payout raised $5.00 above retail', 'we raised our payout for the following deal')?.reason, 'promo');
   // An ad wording next to a sent-payment table is still not noise.
   assert.equal(classifyNonOrder(senders, 'Payout sent', 'we raised our payout for the following deal\nPayment Sent\nTotal 3 $120.00'), null);
+  // A new-deal footer under a bare payment table (no "payment sent" words) is still not noise.
+  assert.equal(classifyNonOrder(senders, 'Your payout', 'Total 3 $120.00\nWe added a new deal for you'), null);
 });
 
 test('a BFMR notice is held once as an alert and writes nothing', async () => {

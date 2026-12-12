@@ -18,7 +18,8 @@ const onDomain = (senders: readonly string[], d: string) => domains(senders).som
 const PAYMENT_WORDS = /\b(?:payouts?|payments?|paid|refund(?:ed)?|received)\b/;
 
 const BFMR_DEAL_BLAST = /\bour payout (?:for|on) the following deals?\b|\badded a new deal\b/i;
-const BFMR_PAID_BODY = /\bpayment sent\b|\btotal paid\b|\byou(?:'ve| have) been paid\b/i;
+// The payment table's "Total 3 $1,234.50" row counts too: a real payment can carry a new-deal footer.
+const BFMR_PAID_BODY = /\bpayment sent\b|\btotal paid\b|\byou(?:'ve| have) been paid\b|^\s*total\s+(?:\d+\s*)?\$\s*[\d,]/im;
 
 /** Why a message is not an order, or null when it is not positively known. */
 export function classifyNonOrder(senders: readonly string[], rawSubject: string, body = ''): NoiseClass | null {
