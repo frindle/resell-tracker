@@ -5,7 +5,7 @@ import { cloudflareCreds, INBOX_MODE_KEY } from '@/lib/emailCreds';
 import { extractLabelPdf } from '@/lib/walmartLabelPdf';
 import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessages, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
 import { mergeEmailImportRows } from '@/lib/emailParse';
-import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, sendActionNeededAlerts, parseMissLine, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type BgExpiryEmail, type BgPriceChangeEmail, type OrderEvidence } from '@/lib/emailAutoImportPlan';
+import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, sendActionNeededAlerts, parseMissLine, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type AddressUpdateEmail, type BgExpiryEmail, type BgPriceChangeEmail, type OrderEvidence } from '@/lib/emailAutoImportPlan';
 import type { ParsedEmailOrder } from '@/lib/emailMessage';
 import { carrierKey } from '@/lib/carrierQueue';
 import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
@@ -577,6 +577,27 @@ async function applyDelays(delays: DelayEmail[]): Promise<string[]> {
   return done;
 }
 
+// Amazon "Shipping address updated": the order's new ship-to. The buyer, cost and notes stay as they are. A cancelled or
+// locked order is left alone; either way the email is handled. No order yet: it stays in the inbox.
+async function applyAddressUpdates(updates: AddressUpdateEmail[]): Promise<string[]> {
+  const done: string[] = [];
+  for (const u of updates) {
+    try {
+      const rows = await prisma.order.findMany({ where: { userId: u.userId, orderNumber: { not: null } }, select: { id: true, orderNumber: true, cancelled: true, locked: true } });
+      const matches = rows.filter(r => digitsOf(r.orderNumber) === u.order);
+      const o = matches.find(r => !r.cancelled) ?? matches[0];
+      const action = delayAction(o);
+      if (!o || action === 'no-order') { console.log('[email-address] platform=%s updated=0 order=missing user=%d', u.platform, u.userId); continue; }
+      if (action === 'note') await prisma.order.update({ where: { id: o.id }, data: { shippingAddress: u.address } });
+      console.log('[email-address] platform=%s updated=%d user=%d', u.platform, action === 'note' ? 1 : 0, u.userId);
+      done.push(u.id);
+    } catch (e) {
+      console.error('[email-address] failed for user %d: %s', u.userId, String(e).slice(0, 160));
+    }
+  }
+  return done;
+}
+
 // BuyingGroup "Deal Expired" notices: mark the commitment expired (or cut the
 // split original back to what was received). Unmatched ones wait for the next
 // BuyingGroup sync, then are flagged.
@@ -1049,6 +1070,7 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     }
     const handled = [
       ...(plan.delays.length ? await applyDelays(plan.delays).catch(e => { console.error('[email-delay] run failed:', String(e).slice(0, 160)); return [] as string[]; }) : []),
+      ...(plan.addressUpdates.length ? await applyAddressUpdates(plan.addressUpdates).catch(e => { console.error('[email-address] run failed:', String(e).slice(0, 160)); return [] as string[]; }) : []),
       ...(plan.expiries.length ? await applyBgExpiries(plan.expiries, plan.held).catch(e => { console.error('[email-bg-expiry] run failed:', String(e).slice(0, 160)); return [] as string[]; }) : []),
       ...(plan.priceChanges.length ? await applyBgPriceChanges(plan.priceChanges, plan.held).catch(e => { console.error('[email-bg-price] run failed:', String(e).slice(0, 160)); return [] as string[]; }) : []),
     ];
