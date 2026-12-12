@@ -40,7 +40,7 @@ test('BFMR payment-details changed and payout-account updated are held notices, 
 
 test('real payout mail is not taken as the account notice or as noise', () => {
   const senders = ['no-reply@mail.buyformeretail.com'];
-  for (const s of ['Payout sent', 'Payout account updated: payout sent $5.00', 'Payment received']) assert.equal(parseBfmrNotice(senders, s, ''), s.startsWith('Payout account updated:') ? false : false, s);
+  for (const s of ['Payout sent', 'Payout account updated: payout sent $5.00', 'Payment received']) assert.equal(parseBfmrNotice(senders, s, ''), false, s);
   assert.equal(classifyNonOrder(senders, 'Payout account updated'), null);
   assert.equal(classifyNonOrder(senders, 'Payout sent', 'Payment Sent\nTotal 3 $5.00'), null);
 });
