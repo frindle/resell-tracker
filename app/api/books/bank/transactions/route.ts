@@ -71,6 +71,7 @@ export async function GET(req: NextRequest) {
         description: r.description, pending: r.pending, source: r.source, matchStatus: r.matchStatus,
         mapped: r.account.creditCardId != null || r.account.ledgerAccountId != null,
         onCard: r.account.creditCardId != null,
+        cardPayment: r.account.creditCardId != null && r.amountCents > 0 && saysCardCreditPayment(r.description),
         depositable: r.account.ledgerAccountId != null && r.account.creditCardId == null,
         bloom: r.bloomEntryId != null ? { entryId: r.bloomEntryId, linked: r.bloomLinked, receiptDone: r.bloomReceiptDone, note: r.bloomNote } : null,
         links: r.links.map(l => ({ id: l.id, kind: l.kind, refId: l.refId, amountCents: l.amountCents, note: l.note, matchedBy: l.matchedBy })), suggestion, peers, orders, cards,

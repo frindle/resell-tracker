@@ -1,7 +1,7 @@
 // Card payments with no card-side row: suggestion, auto-accept rule, refusals, postings. Made-up data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { suggestCardPayments, cardSideOfPayments, cardAccountIdOf, cardPaymentAuto, cardPaymentRefusal, normDesc, type CpAccount, type CpCardRow, type CpLearned, type CpRow } from './cardPayments.ts';
+import { suggestCardPayments, cardSideOfPayments, cardAccountIdOf, cardPaymentAuto, cardPaymentRefusal, normDesc, saysCardCreditPayment, type CpAccount, type CpCardRow, type CpLearned, type CpRow } from './cardPayments.ts';
 import { desiredBankEntries, type BankAcctForBooks } from '../bankPostings.ts';
 import { linkBody, acceptOptions } from './acceptOptions.ts';
 
@@ -280,7 +280,18 @@ test('a leading ACH naming one card, and EPAYMENT, are card payments; shops and 
 
 test('Personal credit: on a card it is a transfer from a personal account; on a bank account it is a contribution', () => {
   const personal = (r: ReturnType<typeof row>) => desiredBankEntries({ rows: [r], links: [{ txnId: r.id, kind: 'personal', refId: 0, amountCents: Math.abs(r.amountCents) }], accounts: accts, orderDays: new Map(), goLive: GO });
-  assert.deepEqual(personal(row(20, 2, '2027-02-04', 90000))[0].lines.map(l => [l.account, l.amountCents]), [['card:7', 90000], ['card_payment_transfers', -90000]]);
+  assert.deepEqual(personal({ ...row(20, 2, '2027-02-04', 90000), description: 'ONLINE PAYMENT THANK YOU' })[0].lines.map(l => [l.account, l.amountCents]), [['card:7', 90000], ['card_payment_transfers', -90000]]);
   assert.deepEqual(personal(row(21, 1, '2027-02-04', 90000))[0].lines.map(l => [l.account, l.amountCents]), [[50, 90000], ['owner_contributions', -90000]]);
   assert.deepEqual(personal(row(22, 2, '2027-02-04', -1500))[0].lines.map(l => [l.account, l.amountCents]), [['owner_draws', 1500], ['card:7', -1500]]);
+});
+
+test('Personal credit on a card: a store refund goes back to owner draws, a payment text to card-payment transfers', () => {
+  const personal = (description: string) => desiredBankEntries({ rows: [{ ...row(30, 2, '2027-02-04', 4500), description }], links: [{ txnId: 30, kind: 'personal', refId: 0, amountCents: 4500 }], accounts: accts, orderDays: new Map(), goLive: GO })[0].lines.map(l => [l.account, l.amountCents]);
+  assert.deepEqual(personal('ACME STORE REFUND 1234'), [['card:7', 4500], ['owner_draws', -4500]]);
+  assert.deepEqual(personal('AUTOPAY 0302'), [['card:7', 4500], ['card_payment_transfers', -4500]]);
+});
+
+test('saysCardCreditPayment: issuer texts and payment words yes, refunds no', () => {
+  for (const s of ['PAYMENT - THANK YOU', 'AUTOPAY PAYMENT THANK YOU 0302', 'ACH PMT 99', 'Online transfer from checking', 'THANK YOU', 'PYMT RECEIVED']) assert.equal(saysCardCreditPayment(s), true, s);
+  for (const s of ['ACME STORE REFUND', 'WIDGET SHOP RETURN 4411', 'STATEMENT CREDIT', '1234']) assert.equal(saysCardCreditPayment(s), false, s);
 });
