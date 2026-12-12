@@ -64,7 +64,7 @@ export default function RowActions({ t, h, inline = false }: { t: Txn; h: RowHan
           onClick={() => { if (confirm('Mark this order a Darkbloom purchase? Its items and cost go to bloom-ledger.')) act(t.id, o.body); }}>{o.label}</button>
       ))}
       {isOpen && <>
-        {t.onCard && t.amountCents > 0
+        {t.cardPayment && t.amountCents > 0
           ? <button className="text-amber-300" title="A payment onto this card from an account not in Books. Booked as a transfer: not a draw or a contribution." onClick={() => act(t.id, { action: 'personal' })}>Card payment</button>
           : <button className="text-amber-300" onClick={() => act(t.id, { action: 'personal' })}>Personal</button>}
         {inline

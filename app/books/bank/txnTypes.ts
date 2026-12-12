@@ -4,6 +4,7 @@ export type Txn = {
   id: number; accountId: number; accountName: string; postedDate: string; amountCents: number; description: string; pending: boolean; source: string;
   matchStatus: string; mapped: boolean; depositable?: boolean;
   onCard?: boolean; // the row is on a card account
+  cardPayment?: boolean; // a card credit whose text reads as a payment onto the card (not a merchant refund)
   links: { id: number; kind: string; refId: number; amountCents: number; note: string | null; matchedBy: string }[];
   peers?: Record<number, { accountName: string; postedDate: string }>; // the other row of a transfer or a pair
   cards?: Record<number, string>; // the card account of a card payment, by account id

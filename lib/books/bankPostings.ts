@@ -16,6 +16,7 @@ import { interestAccountKey, interestBusiness } from './bank/interest.ts';
 import type { DesiredEntry } from './desired.ts';
 import { commissionPaymentAccount, COMMISSION_KIND } from './commission.ts';
 import type { AcctRef, LineInput } from './types.ts';
+import { saysCardCreditPayment } from './bank/cardPayments.ts';
 
 export type BankAcctForBooks = { id: number; creditCardId: number | null; ledgerAccountId: number | null; /** resell | darkbloom | shared; the mapped ledger account's business. Unset = shared. */ business?: string | null };
 export type BankRowForBooks = { id: number; accountId: number; postedDate: string; amountCents: number; pending: boolean; description: string };
@@ -55,8 +56,7 @@ export const shortfallClass = (note: string | null | undefined): 'fee' | 'return
 const SHARED = 'shared' as const;
 const ln = (account: AcctRef, amountCents: number, memo?: string): LineInput => ({ account, amountCents, business: SHARED, memo: memo ?? null });
 /** Every card payment is a transfer. One onto a mixed-use card from an account not in Books (the card row's Card payment button,
- * stored as a personal link) posts against the card-payment transfers account: neither a draw nor a contribution.
- * shortcut: a refund of a personal buy marked Personal on a card lands here too, not back in draws; add a refund action if that matters. */
+ * stored as a personal link) posts against the card-payment transfers account: neither a draw nor a contribution. */
 const ownerIn = (ref: AcctRef): AcctRef => (typeof ref === 'string' && ref.startsWith('card:') ? 'card_payment_transfers' : 'owner_contributions');
 
 /** Entry for money moving between two rows (or one row and a personal account). null when nothing should post. */
@@ -118,11 +118,12 @@ export function desiredBankEntries(input: {
       out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Card payment, ${row.description}`, source: 'bank', lines });
     }
 
-    // Personal: on a mapped account only. A debit is a draw, a credit is a contribution (on a card: a transfer, ownerIn).
+    // Personal: on a mapped account only. A debit is a draw, a credit is a contribution (on a card: a payment is a transfer, ownerIn; any other credit is a refund, back to draws).
     const personal = links.find(x => x.kind === 'personal');
     if (personal && ref != null) {
       const a = personal.amountCents;
-      const lines = row.amountCents < 0 ? [ln('owner_draws', a), ln(ref, -a)] : [ln(ref, a), ln(ownerIn(ref), -a)];
+      const isCard = typeof ref === 'string' && ref.startsWith('card:');
+      const lines = row.amountCents < 0 ? [ln('owner_draws', a), ln(ref, -a)] : [ln(ref, a), ln(isCard && !saysCardCreditPayment(row.description) ? 'owner_draws' : ownerIn(ref), -a)];
       out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `Personal, ${row.description}`, source: 'bank', lines });
     }
 
