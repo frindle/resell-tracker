@@ -4,7 +4,7 @@ import {
   commitmentRisk, commitmentRisks, bfmrRiskInputs, parseRiskWindow, riskDigestLine, riskText, riskPushLines, parseDeadline,
   type RiskInput, type RiskLinkedOrder,
 } from './commitmentExpiryRisk.ts';
-import { buildDigestLines } from './digestLines.ts';
+import { buildDigestLines, lineLooksPrivate } from './digestLines.ts';
 
 // Made-up data only.
 const NOW = new Date('2026-12-04T20:00:00Z'); // 12:00 Pacific, 2026-12-04
@@ -167,7 +167,7 @@ test('commitmentRisks sorts the soonest deadline first, past ones on top', () =>
 
 test('digest line is counts only, and the push lines are capped', () => {
   const list = commitmentRisks([bg({ id: 1 }), bg({ id: 2, deadline: day('2026-12-02') }), sky({ id: 3 })], NOW);
-  assert.equal(riskDigestLine(list), 'ALERT 3 commitments may miss the deadline (BuyingGroup 2, BigSky 1), 1 already past. Open the group commitment pages.');
+  assert.equal(riskDigestLine(list), 'ALERT 3 commitments may miss the deadline (BuyingGroup 2, BigSky 1), 1 already past. Not ordered yet, see /buyinggroup/commitments /bigsky (the commitment pages).');
   assert.equal(riskDigestLine([]), null);
   const many = commitmentRisks(Array.from({ length: 8 }, (_, i) => bg({ id: i + 1 })), NOW);
   const push = riskPushLines(many);
@@ -326,4 +326,12 @@ test('BFMR order-only: a missing tracking deadline does not drop a reservation w
 test('BFMR with neither deadline gives no input (the caller counts it)', () => {
   assert.deepEqual(bfmrRiskInputs(mixedRow({ trackingDeadline: null, orderDeadline: null })), []);
   assert.deepEqual(bfmrRiskInputs(mixedRow({ trackingDeadline: null, orderDeadline: null, linked: [link(30, 1, false)] })), []);
+});
+
+test('digest line links the at-risk orders as #id, capped at 8, and the group page when nothing is ordered', () => {
+  const linked = Array.from({ length: 10 }, (_, i) => link(100 + i, 1, false));
+  const l = riskDigestLine(commitmentRisks([bg({ committed: 20, linked })], NOW))!;
+  assert.match(l, /Orders #100 #101 #102 #103 #104 #105 #106 #107 \+2 more\./);
+  assert.equal(riskDigestLine(commitmentRisks([bfmr()!], NOW))!.includes('/bfmr/reservations'), true);
+  assert.equal(lineLooksPrivate(l), false);
 });

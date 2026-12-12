@@ -21,6 +21,7 @@ const SELECT = {
   salePrice: true, cost: true, shippingCost: true, insuranceCost: true, returnedCost: true, cashbackAmount: true, portalCashback: true, amexOfferDollars: true, memberReward: true, amexOfferPoints: true, orderDate: true, platform: true,
   ...STATS_MILES_SELECT,
   giftCards: { select: { value: true, ccSubmittedAt: true } },
+  commissions: { select: { amountCents: true } },
 };
 
 export default async function DashboardPage() {
@@ -29,7 +30,7 @@ export default async function DashboardPage() {
   const now = new Date();
 
   const [allOrders, allPnlOrders, monthOrders, quarterOrders, ytdOrders] = await Promise.all([
-    prisma.order.findMany({ where: { ...userFilter }, include: { buyer: true, card: { include: { merchantRates: true } }, returns: { select: { status: true, quantity: true } }, bfmrLinks: { select: { quantity: true } }, commitmentLinks: { select: { quantity: true } }, giftCards: { select: { value: true, ccSubmittedAt: true } } }, orderBy: { orderDate: 'desc' } }),
+    prisma.order.findMany({ where: { ...userFilter }, include: { buyer: true, card: { include: { merchantRates: true } }, returns: { select: { status: true, quantity: true } }, bfmrLinks: { select: { quantity: true } }, commitmentLinks: { select: { quantity: true } }, giftCards: { select: { value: true, ccSubmittedAt: true } }, commissions: { select: { amountCents: true } } }, orderBy: { orderDate: 'desc' } }),
     // Profit cards use PNL_ORDER_WHERE, the same filter as /api/analytics:
     // no cancelled or rule-ignored orders, and no Card Center orders whose
     // cards are all unsubmitted. allOrders above stays unfiltered for the
@@ -69,7 +70,7 @@ export default async function DashboardPage() {
   for (const o of allOrders) {
     if (o.lost || o.cancelled || o.salePriceSynced || !o.buyer || o.salePrice == null || o.blockedAddressPattern) continue;
     if (fullyReturned(o) || (o.bgShortPaid ?? 0) > 0.01) continue; // finished: a short pay is not owed
-    const paid = o.bgPaidAmount != null && o.bgPaidAmount > 0 ? o.bgPaidAmount : 0;
+    const paid = Math.max(o.bgPaidAmount ?? 0, 0) + (o.bgClaimPaidAmount ?? 0);
     const due = o.salePrice - paid;
     if (due <= 0.01) continue;
     const entry = owedMap.get(o.buyer.name) ?? { group: o.buyer.name, count: 0, outstanding: 0, overdue: 0 };
@@ -88,9 +89,10 @@ export default async function DashboardPage() {
   const overdueCount = allOrders.filter(o => {
     if (o.lost || o.cancelled || o.salePriceSynced || o.blockedAddressPattern) return false;
     if (fullyReturned(o)) return false;
-    if (o.bgPaidAmount != null && o.bgPaidAmount > 0) {
+    const paidTotal = Math.max(o.bgPaidAmount ?? 0, 0) + (o.bgClaimPaidAmount ?? 0);
+    if (paidTotal > 0) {
       const expected = o.bgExpectedPayout ?? o.salePrice;
-      if (expected != null && o.bgPaidAmount >= expected - 0.01) return false;
+      if (expected != null && paidTotal >= expected - 0.01) return false;
     }
     if (o.bgCredited || (o.bfmrStatus && PROCESSED_STATUSES.has(o.bfmrStatus.toLowerCase()))) return false;
     return o.overdueAt != null && isOverdue(o.overdueAt);

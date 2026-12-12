@@ -3,13 +3,13 @@ import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { NextRequest } from 'next/server';
-import { shouldWriteSetting } from '@/lib/settingsWrite';
 import { COSTCO_REWARD_RATE_KEY } from '@/lib/costcoReward';
 import { sweepEgiftScrapes } from '@/lib/egiftIngestDb';
 import { EGIFT_DEFAULT_EMAIL_KEY, EGIFT_DEFAULT_EMAIL_MASKED_KEY, normalizeEgiftEmail, maskEgiftEmail } from '@/lib/egiftEmail';
 import { withKeyedLock } from '@/lib/keyedLock';
 import { syncAllMemberRewards } from '@/lib/memberRewardSync';
 import { scheduleBooksReconcile } from '@/lib/books/service';
+import { maskSettings, settingsToWrite } from '@/lib/settingsMask';
 
 // Force per-request evaluation -- GET route handlers in this Next.js
 // version can otherwise get statically evaluated once (e.g. at build
@@ -35,9 +35,9 @@ export async function GET(req: NextRequest) {
   try {
   const uid = await resolveUserId(req);
   const rows = await prisma.setting.findMany({ where: { userId: uid } });
-  const settings: Record<string, string> = {};
+  // Secrets never leave: maskSettings reports only `<key>_set` (and `<key>_last4` for tokens).
   // The upload Cloudflare token only leaves the server inside a setup code.
-  rows.forEach(r => { if (!r.key.startsWith('cf_upload_') && r.key !== 'email_inbox_app_password' && r.key !== 'email_cf_token' && r.key !== EGIFT_DEFAULT_EMAIL_KEY) settings[r.key] = r.value; });
+  const settings = maskSettings(rows);
   // The default eGift address never leaves in full: only a mask for display.
   const egift = await getSetting(uid, EGIFT_DEFAULT_EMAIL_KEY);
   const egiftEmail = normalizeEgiftEmail(egift?.value);
@@ -53,6 +53,7 @@ export async function POST(req: NextRequest) {
   try {
   const uid = await resolveUserId(req);
   const body: Record<string, string> = await req.json();
+  const clear: unknown = (body as Record<string, unknown>).clear; // explicit secret removals, e.g. ['bg_password']
   // The default eGift address is validated and stored encrypted (upsertSetting
   // does that for sensitive keys); an empty value clears it. The mask is display-only.
   const { [EGIFT_DEFAULT_EMAIL_KEY]: egiftRaw, [EGIFT_DEFAULT_EMAIL_MASKED_KEY]: _mask, ...rest } = body;
@@ -71,13 +72,11 @@ export async function POST(req: NextRequest) {
   }
   // Skip secrets the page sent back untouched (still ciphertext) so they are not encrypted twice.
   const storedRows = await prisma.setting.findMany({ where: { userId: uid, key: { in: Object.keys(rest) } } });
-  const storedRaw = new Map(storedRows.map(r => [r.key, r.value]));
-  await Promise.all(
-    Object.entries(rest)
-      .filter(([key, value]) => shouldWriteSetting(key, value, storedRaw.get(key)))
-      .map(([key, value]) => upsertSetting(uid, key, value))
-  );
-  if ('vnc_password' in rest) pushVncPasswordRefresh();
+  const storedRaw = new Map<string, string>(storedRows.map((r: { key: string; value: string }) => [r.key, r.value]));
+  // A blank or placeholder secret means "unchanged"; only `clear` removes one.
+  const writes = settingsToWrite(rest, storedRaw, clear);
+  await Promise.all(writes.map(([key, value]) => upsertSetting(uid, key, value)));
+  if (writes.some(([key]) => key === 'vnc_password')) pushVncPasswordRefresh();
   // A new Costco reward rate re-figures the reward on every Costco order the user has not typed one on.
   if (COSTCO_REWARD_RATE_KEY in rest) {
     await syncAllMemberRewards(uid);

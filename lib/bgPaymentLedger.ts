@@ -26,6 +26,9 @@ export type LedgerPaymentIn = { id: string; cents: number; at: number };
 export type PaymentLedger = {
   /** payment id -> the receipt ids it covers (exact). */
   byPayment: Map<string, string[]>;
+  /** payment id -> receipt id -> the cents that payment's own credit rows give it. A receipt can be credited in two payments (its total, then
+   * a late 5 cent tracking bonus), so one map per payment, never one for the whole feed. */
+  creditsByPayment: Map<string, Map<string, number>>;
   /** Payments with no exact answer, with the receipts credited in their request window (a conservative stand-in, not an answer). */
   unassignedPayments: { id: string; cents: number; windowReceipts: string[] }[];
   /** Receipt credits no payment covers. */
@@ -69,6 +72,23 @@ export function receiptCreditsOf(rows: BGActivity[]): ReceiptCredit[] {
   return out;
 }
 
+/**
+ * The pre-scan bonus BG paid in a payment: for each receipt it covers, the activity credit above the receipt's own total (1-10
+ * cents). A credit of 10 cents or less counts whole: a bonus-only credit (a receipt not on the list, or one whose own money came in
+ * another payment). Anything else adds 0.
+ */
+export function paymentBonusCents(receiptIds: string[], receiptByKey: Map<string, unknown>, creditCents: Map<string, number>): number {
+  let sum = 0;
+  for (const rid of receiptIds) {
+    const credit = creditCents.get(rid);
+    if (credit == null) continue;
+    const r = receiptByKey.get(rid) as { total?: unknown } | undefined;
+    const extra = credit - (r && credit > 10 ? Math.round((parseFloat(String(r.total ?? 0)) || 0) * 100) : 0);
+    if (extra >= 1 && extra <= 10) sum += extra;
+  }
+  return sum;
+}
+
 const SUBSET_CANDIDATES = 40;
 const MAX_SUBSET_MEMO = 1_000_000;
 
@@ -104,6 +124,7 @@ export function buildPaymentLedger(credits: ReceiptCredit[], payments: LedgerPay
   const pays = [...payments].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
   const assigned = new Set<number>(); // indexes into credits
   const byPayment = new Map<string, string[]>();
+  const creditsByPayment = new Map<string, Map<string, number>>();
   const unassignedPayments: PaymentLedger['unassignedPayments'] = [];
   let prevAt = -Infinity;
   for (const p of pays) {
@@ -118,6 +139,9 @@ export function buildPaymentLedger(credits: ReceiptCredit[], payments: LedgerPay
     if (pick && pick.length > 0) {
       for (const i of pick) assigned.add(i);
       byPayment.set(p.id, pick.map(i => credits[i].receiptId));
+      const own = new Map<string, number>();
+      for (const i of pick) own.set(credits[i].receiptId, (own.get(credits[i].receiptId) ?? 0) + credits[i].cents);
+      creditsByPayment.set(p.id, own);
     } else {
       unassignedPayments.push({ id: p.id, cents: p.cents, windowReceipts: window.map(x => x.c.receiptId) });
     }
@@ -126,15 +150,23 @@ export function buildPaymentLedger(credits: ReceiptCredit[], payments: LedgerPay
   const left = credits.filter((_, i) => !assigned.has(i));
   return {
     byPayment,
+    creditsByPayment,
     unassignedPayments,
     unassignedReceipts: left.map(c => c.receiptId),
     afterLastPayment: left.filter(c => c.at > prevAt).map(c => c.receiptId),
   };
 }
 
+type BgPay = { status?: string; payment_id?: unknown; key?: unknown };
+const statusOf = (p: BgPay) => String(p.status ?? '').toUpperCase();
+/** Payments that can still pay: VOIDED ones are dropped. */
+export const notVoided = <T extends BgPay>(payments: T[]): T[] => payments.filter(p => statusOf(p) !== 'VOIDED');
+/** Ids of the payments not paid yet: REQUESTED only (SENT is paid, VOIDED never pays). */
+export const openPaymentIds = (payments: BgPay[]): Set<string> => new Set(payments.filter(p => statusOf(p) === 'REQUESTED').map(p => String(p.payment_id ?? p.key ?? '')));
+
 /**
  * Receipts that are credited but not paid out yet (attributeReceipts must not count them as paid). `openPaymentIds` are the
- * payments not PAID (REQUESTED / SENT). Held: receipts of an open payment, and every unassigned credit except those in the
+ * payments not yet sent (REQUESTED; SENT counts as paid). Held: receipts of an open payment, and every unassigned credit except those in the
  * request window of an unassigned PAID payment. A credit left over after a PAID payment was matched by the subset fallback is in
  * no window, and is held: when unsure, it reads as "not paid yet".
  */
@@ -159,20 +191,24 @@ export function orderCentsOfReceipts(
   receiptIds: string[], receiptByKey: Map<string, unknown>, creditCents: Map<string, number>, orders: AttributionOrder[],
 ): Map<number, number> | null {
   const out = new Map<number, number>();
+  let loose = 0;
   for (const rid of receiptIds) {
     const receipt = receiptByKey.get(rid), rowCents = creditCents.get(rid);
-    if (receipt == null || rowCents == null) return null;
-    const att = attributeReceipts(orders, [receipt], { creditedOnly: new Set(), syncStartDate: null, cutoff: new Date(0) });
-    const ids = [...att.bgMatchedOrderIds].sort((a, b) => a - b);
-    if (ids.length === 0) return null;
-    const shares = ids.map(id => ({ id, cents: Math.round((att.inBalanceAmountByOrder.get(id) ?? 0) * 100) }));
+    if (rowCents == null) return null;
+    const att = receipt == null ? null : attributeReceipts(orders, [receipt], { creditedOnly: new Set(), syncStartDate: null, cutoff: new Date(0) });
+    const shares = att ? [...att.bgMatchedOrderIds].sort((a, b) => a - b).map(id => ({ id, cents: Math.round((att.inBalanceAmountByOrder.get(id) ?? 0) * 100) })) : [];
     const residual = rowCents - shares.reduce((a, x) => a + x.cents, 0);
-    if (residual < 0 || residual > 10) return null;
+    // A few cents its receipt does not explain is the tracking bonus alone (the receipt's own money came in another payment): it rides
+    // on the payment's largest order, so the orders still add up to the payment.
+    if ((shares.length === 0 || residual < 0) && rowCents >= 1 && rowCents <= 10) { loose += rowCents; continue; }
+    if (shares.length === 0 || residual < 0 || residual > 10) return null;
     const top = [...shares].sort((a, b) => b.cents - a.cents || a.id - b.id)[0];
     for (const x of shares) {
       const c = x.cents + (x.id === top.id ? residual : 0);
       if (c > 0) out.set(x.id, (out.get(x.id) ?? 0) + c);
     }
   }
-  return out.size > 0 ? out : null;
+  if (out.size === 0) return null;
+  if (loose > 0) { const [top] = [...out].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]; out.set(top, out.get(top)! + loose); }
+  return out;
 }

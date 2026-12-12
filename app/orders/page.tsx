@@ -29,6 +29,8 @@ import { isNoTrackingOnly, type DeliveryDisplay } from '@/lib/deliveryVsReceived
 import { commandTarget, commandWorker } from '@/lib/commandWorker';
 import { shipChipFor, orderStage } from '@/lib/shipChip';
 import { summarizeBulk, type BulkItemResult } from '@/lib/bulkResult';
+import BgClaimNote from '@/components/BgClaimNote';
+import { orderTrackingDue } from '@/lib/bgTrackingDue';
 
 /** The tracker's own order number (the id in /orders/<id>), typed as "1056" or "#1056". */
 function matchesTrackerId(id: number, q: string): boolean {
@@ -61,6 +63,7 @@ type Order = {
   trackingSubmittedToBg: boolean;
   bgExpectedPayout: number | null;
   bgPaidAmount: number | null;
+  bgClaimPaidAmount?: number | null;
   bgShortPaid?: number | null;
   /** Commitment links add up to more units than their commitments hold (lib/commitmentUnits.ts). */
   commitOverLink?: { linked: number; committed: number } | null;
@@ -79,13 +82,14 @@ type Order = {
   cancelled: boolean;
   bfmrRejectedItems: string | null;
   returns: { status: string; quantity: number; returnTracking?: string | null }[];
+  commissions?: { amountCents: number }[]; // owed to a person for this order; they come off profit (lib/orderPnl.ts)
   bgTasks?: { status: string; effect: string | null; damaged: boolean; discount: number | null }[]; // BG accepted/damaged tasks (orders API)
   attachments?: { sourceKey: string | null }[]; // only the return-label PDFs (orders API)
   noRushBonusPercent: number | null;
   delayedShipping: boolean;
   giftCards: { value: number | null; ccSubmittedAt: string | null; ccGiftCardId: string | null; cardNumber: string | null }[];
   _count?: { attachments: number };
-  commitmentLinks: { id: number; quantity: number }[];
+  commitmentLinks: { id: number; quantity: number; commitment?: { trackingDueAt: string | null; trackingLinkState: string | null; status: string } }[];
   bfmrLinks: { id: number; quantity: number; trackingNumber: string | null; reservation: { status: string | null; qty: number; trackingNumber: string | null; submittedShipments: { trackingNumber: string; qty: number }[] } | null }[];
   createdAt: string;
 };
@@ -297,14 +301,14 @@ function StatusBadges({ o }: { o: Order }) {
     <div className="flex flex-col gap-0.5 items-center">
       {(() => {
         const ps = paymentStatus(o);
-        if (ps === 'lost') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Lost</span>;
+        if (ps === 'lost') return <><span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Lost</span><BgClaimNote orderId={o.id} /></>;
         // Fully returned: the return badge below is the status (open return or Refunded); a plain tag only when it shows nothing.
         if (ps === 'returned') return (o.returns ?? []).some(r => r.status === 'refunded' || OPEN_RETURN_STATUSES.includes(r.status))
           ? null
           : <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Returned</span>;
         if (ps === 'paid') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-green-900/50 text-green-300">Paid</span>;
         if (ps === 'short') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-amber-900/50 text-amber-300" title="BG paid in full but under the expected payout">Paid · short {fmt(o.bgShortPaid ?? 0)}</span>;
-        if (ps === 'partial') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-blue-900/50 text-blue-300">Partial {o.bgPaidAmount != null ? fmt(o.bgPaidAmount) : ''}</span>;
+        if (ps === 'partial') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-blue-900/50 text-blue-300">Partial {(o.bgPaidAmount ?? 0) + (o.bgClaimPaidAmount ?? 0) > 0 ? fmt((o.bgPaidAmount ?? 0) + (o.bgClaimPaidAmount ?? 0)) : ''}</span>;
         // Reservation-derived processed state: when an order's BFMR
         // items are mixed, show "Partial N/M" instead of prematurely
         // reading Processed. Only when we have linked reservations.
@@ -325,7 +329,7 @@ function StatusBadges({ o }: { o: Order }) {
         // there isn't one for an order that was never priced.
         if (ps === 'overdue') {
           if (o.salePrice == null) return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-amber-900/50 text-amber-300" title="No sale price recorded 14+ days after order">Stale</span>;
-          return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-red-900/50 text-red-300">Overdue</span>;
+          return <><span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-red-900/50 text-red-300">Overdue</span><BgClaimNote orderId={o.id} /></>;
         }
         // Every gift card submitted to CardCenter: derived "Processed" (see
         // lib/orderDisplayStatus.ts). Same badge as the other Processed
@@ -407,6 +411,15 @@ function GroupWarningChips({ o }: { o: Order }) {
           Tracking not uploaded
         </span>
       )}
+      {!o.cancelled && !o.bgCredited && !o.salePriceSynced && /buyinggroup/i.test(o.buyer.name) && (() => {
+        const t = orderTrackingDue(o.commitmentLinks, o.trackingSubmittedToBg);
+        if (!t) return null;
+        return (
+          <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium w-fit ${t.urgent ? 'bg-red-900/50 text-red-300' : 'bg-gray-800 text-gray-300'}`} title={t.detail}>
+            {t.label}{t.linked ? ' · linked' : ''}
+          </span>
+        );
+      })()}
       {/* Once BG has processed (credited) the order its receipt is the payout
           record, so a missing commitment link no longer matters (order 952). */}
       {/* Same once BG has paid anything: the payment is the record, the unit count no longer matters. */}
@@ -502,7 +515,7 @@ function OrdersPageInner() {
 
   useEffect(() => {
     fetch('/api/settings').then(r => r.json()).then((s: Record<string, string>) => {
-      setSidecarNeedsSetup(!s.vnc_password);
+      setSidecarNeedsSetup(s.vnc_password_set !== 'true');
     }).catch(() => {});
     fetch('/api/sidecar/info').then(r => r.json()).then(setSidecarInfo).catch(() => {});
   }, []);
@@ -894,10 +907,11 @@ function OrdersPageInner() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: [...selected] }),
       });
-      const data = res.ok ? await res.json().catch(() => null) : null;
-      results = Array.isArray(data?.results)
+      const data = await res.json().catch(() => null);
+      const reason = typeof data?.error === 'string' && data.error ? data.error : `HTTP ${res.status}`;
+      results = res.ok && Array.isArray(data?.results)
         ? data.results
-        : [...selected].map(id => ({ id, ok: false, reason: `HTTP ${res.status}` }));
+        : [...selected].map(id => ({ id, ok: false, reason }));
     } catch (e) {
       results = [...selected].map(id => ({ id, ok: false, reason: String(e) }));
     }
@@ -1407,7 +1421,7 @@ function OrdersPageInner() {
                               {payoutMismatch(o) && (() => {
                                 const ref = (o.bgExpectedPayout != null && o.bgExpectedPayout > 0) ? o.bgExpectedPayout : o.bgPaidAmount!;
                                 return (
-                                  <span className="inline-flex items-center whitespace-nowrap max-w-full px-1.5 py-0.5 rounded text-xs font-medium bg-orange-900/50 text-orange-300" title={`Paid/expected ${fmt(ref)}`}>
+                                  <span className="inline-flex items-center whitespace-nowrap px-1.5 py-0.5 rounded text-xs font-medium bg-orange-900/50 text-orange-300" title={`Paid/expected ${fmt(ref)}`}>
                                     ≠ {fmt(ref)}
                                   </span>
                                 );

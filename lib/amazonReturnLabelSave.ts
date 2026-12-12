@@ -47,8 +47,8 @@ export async function saveAmazonReturnLabel(userId: number, body: unknown): Prom
   let qrAttachmentId: number | undefined;
   let pageSkipped = false;
 
-  if (kind === 'qr' && qr) {
-    // A store drop-off: the printed page (when the browser could make one) and the QR image, each deduped on its own key.
+  if (kind === 'qr') {
+    // A store drop-off: the printed page and the QR image (either can be missing, not both), each deduped on its own key.
     const qrKey = amazonQrSourceKey(rmaId);
     if (page) {
       if (labelSkipReason(await existing(sourceKey), sourceKey)) pageSkipped = true;
@@ -58,16 +58,18 @@ export async function saveAmazonReturnLabel(userId: number, body: unknown): Prom
         else { attachmentId = (await save(page, 'application/pdf', 'pdf', amazonQrPdfOriginalName(order.orderNumber), sourceKey, sha)).id; saved = true; }
       }
     }
-    let img: Awaited<ReturnType<typeof qrForStorage>>;
-    try {
-      img = await qrForStorage(qr);
-    } catch (e) {
-      return { status: 400, json: { error: String(e instanceof Error ? e.message : e).slice(0, 120) } };
-    }
-    const qrSha = sha256(img.bytes);
-    if (!labelSkipReason(await existing(qrKey), qrKey, qrSha)) {
-      qrAttachmentId = (await save(img.bytes, img.mime, img.ext, amazonQrImageOriginalName(order.orderNumber, img.ext), qrKey, qrSha)).id;
-      saved = true;
+    if (qr) {
+      let img: Awaited<ReturnType<typeof qrForStorage>>;
+      try {
+        img = await qrForStorage(qr);
+      } catch (e) {
+        return { status: 400, json: { error: String(e instanceof Error ? e.message : e).slice(0, 120) } };
+      }
+      const qrSha = sha256(img.bytes);
+      if (!labelSkipReason(await existing(qrKey), qrKey, qrSha)) {
+        qrAttachmentId = (await save(img.bytes, img.mime, img.ext, amazonQrImageOriginalName(order.orderNumber, img.ext), qrKey, qrSha)).id;
+        saved = true;
+      }
     }
     if (!saved) return { status: 200, json: { ok: true, saved: false, reason: 'exists' } };
   } else {

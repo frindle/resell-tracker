@@ -1,3 +1,5 @@
+import { reservationSubmitBlock } from './bfmrReservationHealth.ts';
+
 /**
  * Per-link submission state for a BFMR reservation link.
  *
@@ -103,11 +105,14 @@ export interface SubmitTrackingGate {
 }
 
 export function submitTrackingGate(
-  reservation: { bfmrOrderId: string | null; myTrackerId: number | null; reserveId?: string | null; purchaseId?: string | null },
+  reservation: { bfmrOrderId: string | null; myTrackerId: number | null; reserveId?: string | null; purchaseId?: string | null; status?: string | null },
   hasTracking: boolean,
   submission: { overAllocated: boolean },
   opts: { restWrites?: boolean } = {},
 ): SubmitTrackingGate {
+  // First, so a cancelled / dropped reservation says so instead of "no order number yet".
+  const blocked = reservationSubmitBlock(reservation.status);
+  if (blocked) return { canSubmit: false, reason: blocked };
   if (!reservation.bfmrOrderId) {
     return { canSubmit: false, reason: 'Reservation has no BFMR order number yet' };
   }

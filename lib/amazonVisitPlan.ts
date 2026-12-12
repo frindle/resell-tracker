@@ -48,9 +48,22 @@ export const CLICK_RECENT_READ_MS = 30 * 60_000;
 export const LIST_READ_EVERY_MS = 24 * 3_600_000;
 /** A click that has no order to visit reads the order list when the last read is older than this. */
 export const LIST_READ_IDLE_CLICK_MS = 3_600_000;
+/** An order past its expected delivery with no delivered signal is looked at again at most this often. */
+export const OVERDUE_REVISIT_MS = 12 * 3_600_000;
+/** Only orders whose expected delivery ended within this long ago are re-read: older ones would fill the batch and be re-read forever. */
+export const OVERDUE_WINDOW_MS = 21 * 86_400_000;
+/** The earliest expected-delivery end an overdue order may have. */
+export const overdueSince = (now: Date) => new Date(now.getTime() - OVERDUE_WINDOW_MS);
 /** Finished entries are forgotten after this long. */
 export const KEEP_ENTRY_MS = 60 * 86_400_000;
 export const MAX_ENTRIES = 500;
+/** The "Your Payments" plan (config/plans.json, amazonPayments): at most this many pages, about once a day, charged to the same daily budget. */
+export const PAYMENTS_PLAN = 'amazonPayments';
+export const PAYMENTS_PAGES = 5;
+export const PAYMENTS_EVERY_MS = 24 * 3_600_000;
+export const PAYMENTS_URL = 'https://www.amazon.com/cpe/yourpayments/transactions';
+/** The text that marks a payments RUN_PLAN payload (for a database `contains`). */
+export const PAYMENTS_PAYLOAD_MARK = `"plan":"${PAYMENTS_PLAN}"`;
 
 // --- what an email's order needs ---------------------------------------------
 
@@ -131,6 +144,8 @@ export type VisitState = {
   /** Set when an automatic run hit a sign-in, CAPTCHA or block page; cleared by a click on Sync. */
   pausedAt?: string;
   auto?: { day: string; pageLoads: number };
+  /** When the daily "Your Payments" plan run was last queued. */
+  paymentsAt?: string;
 };
 
 export const emptyState = (): VisitState => ({ entries: [] });
@@ -179,6 +194,22 @@ export function addVisits(
     if (a.url && !e.url) e.url = a.url;
   }
   return { ...state, entries: prune(entries, now) };
+}
+
+/**
+ * Orders past their expected delivery that nothing has marked delivered: reopen their detail page (Amazon's own status
+ * line is read there) unless the entry was queued, sent to or read within OVERDUE_REVISIT_MS.
+ */
+export function reopenOverdue(state: VisitState, orders: readonly string[], now: Date, rnd: () => number = Math.random): VisitState {
+  const adds: { order: string; stages: Stage[] }[] = [];
+  let entries = state.entries;
+  for (const order of orders) {
+    const e = entries.find(x => digits(x.order) === digits(order));
+    if (e && [e.queuedAt, e.lastVisitAt, e.lastReadAt].some(t => t && now.getTime() - ms(t) < OVERDUE_REVISIT_MS)) continue;
+    if (e) entries = entries.map(x => (x === e ? { ...x, done: x.done.filter(st => st !== 'detail') } : x));
+    adds.push({ order, stages: ['detail'] });
+  }
+  return adds.length ? addVisits({ ...state, entries }, adds, now, rnd) : state;
 }
 
 function prune(entries: VisitEntry[], now: Date): VisitEntry[] {
@@ -254,6 +285,22 @@ export function pickAuto(state: VisitState, now: Date, rnd: () => number = Math.
   }
   return { visits: shuffle(visits, rnd), state: visits.length ? { ...state, entries, auto: { day, pageLoads: used } } : state };
 }
+
+/**
+ * Whether the daily Your Payments plan run is due: not paused, the last one queued over a day ago, and the
+ * day's page budget still holds its pages. When due, the run's pages are charged and the time noted.
+ */
+export function pickPayments(state: VisitState, now: Date): { due: boolean; state: VisitState } {
+  if (state.pausedAt) return { due: false, state };
+  if (state.paymentsAt && now.getTime() - ms(state.paymentsAt) < PAYMENTS_EVERY_MS) return { due: false, state };
+  const day = dayOf(now);
+  const used = state.auto?.day === day ? state.auto.pageLoads : 0;
+  if (used + PAYMENTS_PAGES > AUTO_DAILY_PAGE_LOADS) return { due: false, state };
+  return { due: true, state: { ...state, paymentsAt: now.toISOString(), auto: { day, pageLoads: used + PAYMENTS_PAGES } } };
+}
+
+/** The RUN_PLAN payload for the daily run. The key order is fixed: the queue finds these commands by their text. */
+export const paymentsPlanPayload = (): string => JSON.stringify({ plan: PAYMENTS_PLAN, inputs: { pageUrl: PAYMENTS_URL } });
 
 /** How long an order waits after a run that read none of its pages. */
 export function failBackoffMs(fails: number): number {

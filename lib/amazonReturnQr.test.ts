@@ -5,6 +5,7 @@ import { fetchQrImage, QR_MAX_BYTES, QR_TIMEOUT_MS } from './amazonQrFetch.ts';
 import type { Resolver } from './safeFetch.ts';
 import {
   queueAmazonReturnLabelFetches, stuckFetchCutoff, stuckFetchWhere, FETCH_RETURN_LABEL, type QueueDeps, type LabelOrder,
+  blocksRequeue, FETCH_RETURN_LABEL_MAX_QUEUED,
 } from './amazonReturnLabelQueue.ts';
 import { amazonQrSourceKey, amazonLabelSourceKey } from './amazonReturnLabel.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
@@ -14,31 +15,32 @@ const PREP = `https://www.amazon.com/spr/returns/prep?contractId=${CONTRACT}&rma
 const BODY = `Your return request is confirmed. View return request (${PREP}) Order # 111-0000001-0000002 Reason for return: Damaged`;
 const SUBJECT = 'Return request confirmed for Example Headset';
 const FROM = 'Amazon <returns@amazon.com>';
-const parse = (html: string, from: string = FROM) => parseAmazonReturnEmail({ subject: SUBJECT, from, body: BODY, html, receivedAt: new Date('2026-01-20T12:00:00Z') });
+const domainOfFrom = (from: string): string | null => { const a = /<([^>]*)>/.exec(from)?.[1] ?? from; return a.includes('@') ? a.slice(a.lastIndexOf('@') + 1).toLowerCase() : null; };
+const parse = (html: string, from: string = FROM) => parseAmazonReturnEmail({ subject: SUBJECT, authenticatedFromDomain: domainOfFrom(from), body: BODY, html, receivedAt: new Date('2026-01-20T12:00:00Z') });
 
 test('parses the QR image by alt text', () => {
-  const r = parse('<p>hi</p><img alt="QR Code Label" src="https://example-bucket.s3.amazonaws.com/qr/abc.png">');
-  assert.equal(r?.qrImageUrl, 'https://example-bucket.s3.amazonaws.com/qr/abc.png');
+  const r = parse('<p>hi</p><img alt="QR Code Label" src="https://trans-qrcode-images-na.s3.amazonaws.com/qr/abc.png">');
+  assert.equal(r?.qrImageUrl, 'https://trans-qrcode-images-na.s3.amazonaws.com/qr/abc.png');
 });
 
 test('tolerates attribute order, quotes, line wraps and entities', () => {
-  const r = parse("<IMG\n  width=100\n  src='https://example-bucket.s3.amazonaws.com/qr/abc.png?a=1&amp;b=2'\n  ALT = 'qr code'\n/>");
-  assert.equal(r?.qrImageUrl, 'https://example-bucket.s3.amazonaws.com/qr/abc.png?a=1&b=2');
+  const r = parse("<IMG\n  width=100\n  src='https://trans-qrcode-images-na.s3.amazonaws.com/qr/abc.png?a=1&amp;b=2'\n  ALT = 'qr code'\n/>");
+  assert.equal(r?.qrImageUrl, 'https://trans-qrcode-images-na.s3.amazonaws.com/qr/abc.png?a=1&b=2');
 });
 
 test('parses by amazonaws host containing qr when alt is missing', () => {
-  assert.equal(parse('<img src="https://example-qr-bucket.s3.amazonaws.com/x.png">')?.qrImageUrl, 'https://example-qr-bucket.s3.amazonaws.com/x.png');
+  assert.equal(parse('<img src="https://trans-qrcode-images-na.s3.amazonaws.com/x.png">')?.qrImageUrl, 'https://trans-qrcode-images-na.s3.amazonaws.com/x.png');
 });
 
 test('rejects a non-amazonaws host without a QR alt, and non-https', () => {
   assert.equal(parse('<img src="https://example.com/qr/abc.png">')?.qrImageUrl, null);
-  assert.equal(parse('<img alt="QR Code" src="http://example-bucket.s3.amazonaws.com/qr/abc.png">')?.qrImageUrl, null);
-  assert.equal(parse('<img alt="logo" src="https://example-bucket.s3.amazonaws.com/logo.png">')?.qrImageUrl, null);
+  assert.equal(parse('<img alt="QR Code" src="http://trans-qrcode-images-na.s3.amazonaws.com/qr/abc.png">')?.qrImageUrl, null);
+  assert.equal(parse('<img alt="logo" src="https://attacker.s3.amazonaws.com/logo.png">')?.qrImageUrl, null);
 });
 
 const img = (bytes: Uint8Array, type = 'image/png') =>
   new Response(bytes as unknown as BodyInit, { status: 200, headers: { 'content-type': type } });
-const GOOD = 'https://example-bucket.s3.amazonaws.com/qr/abc.png';
+const GOOD = 'https://trans-qrcode-images-na.s3.amazonaws.com/qr/abc.png';
 const pub: Resolver = async () => ['203.0.113.9'];
 const qr = (url: string, f: (u: string, init: { signal: AbortSignal }) => Promise<Response>, resolve: Resolver = pub) => fetchQrImage(url, f as unknown as typeof fetch, resolve);
 const redirect = (to: string) => new Response(null, { status: 302, headers: { location: to } });
@@ -56,7 +58,7 @@ test('fetch: rejects a host outside Amazon without requesting it', async () => {
 });
 
 test('fetch: follows an Amazon redirect', async () => {
-  const ok = await qr(GOOD, async u => (u === GOOD ? redirect('https://other.s3.amazonaws.com/q.png') : img(new Uint8Array([9]))));
+  const ok = await qr(GOOD, async u => (u === GOOD ? redirect('https://trans-qrcode-images-eu.s3.amazonaws.com/q.png') : img(new Uint8Array([9]))));
   assert.deepEqual([...(ok ?? [])], [9]);
 });
 
@@ -69,8 +71,8 @@ test('fetch: host is re-checked on every hop (first-hop-only check fails this)',
   assert.deepEqual(seen, [GOOD]);
   const mid = await qr(GOOD, async u => {
     seen.push(u);
-    if (u === GOOD) return redirect('https://a.s3.amazonaws.com/1.png');
-    if (u === 'https://a.s3.amazonaws.com/1.png') return redirect('https://evil.example.com/2.png');
+    if (u === GOOD) return redirect('https://trans-qrcode-images-eu.s3.amazonaws.com/1.png');
+    if (u === 'https://trans-qrcode-images-eu.s3.amazonaws.com/1.png') return redirect('https://evil.example.com/2.png');
     return img(new Uint8Array([7]));
   });
   assert.equal(mid, null);
@@ -79,7 +81,7 @@ test('fetch: host is re-checked on every hop (first-hop-only check fails this)',
 
 const chain = (n: number) => async (u: string): Promise<Response> => {
   const hop = u === GOOD ? 0 : Number(/\/h(\d+)\.png$/.exec(u)?.[1]);
-  return hop >= n ? img(new Uint8Array([5])) : redirect(`https://h.s3.amazonaws.com/h${hop + 1}.png`);
+  return hop >= n ? img(new Uint8Array([5])) : redirect(`https://trans-qrcode-images-eu.s3.amazonaws.com/h${hop + 1}.png`);
 };
 
 test('fetch: at most 3 redirects (a cap of 10 fails the 4-redirect case)', async () => {
@@ -89,26 +91,26 @@ test('fetch: at most 3 redirects (a cap of 10 fails the 4-redirect case)', async
 
 test('fetch: https only, on the first request and on a redirect (dropping the check fails)', async () => {
   let called = 0;
-  assert.equal(await qr('http://example-bucket.s3.amazonaws.com/q.png', async () => { called++; return img(new Uint8Array([1])); }), null);
+  assert.equal(await qr('http://trans-qrcode-images-na.s3.amazonaws.com/q.png', async () => { called++; return img(new Uint8Array([1])); }), null);
   assert.equal(called, 0);
-  const out = await qr(GOOD, async u => (u === GOOD ? redirect('http://h.s3.amazonaws.com/q.png') : img(new Uint8Array([1]))));
+  const out = await qr(GOOD, async u => (u === GOOD ? redirect('http://trans-qrcode-images-eu.s3.amazonaws.com/q.png') : img(new Uint8Array([1]))));
   assert.equal(out, null);
 });
 
 test('fetch: no userinfo in the URL, first request or redirect (dropping the check fails)', async () => {
   let called = 0;
-  assert.equal(await qr('https://user:pass@example-bucket.s3.amazonaws.com/q.png', async () => { called++; return img(new Uint8Array([1])); }), null);
+  assert.equal(await qr('https://user:pass@trans-qrcode-images-na.s3.amazonaws.com/q.png', async () => { called++; return img(new Uint8Array([1])); }), null);
   assert.equal(called, 0);
-  const out = await qr(GOOD, async u => (u === GOOD ? redirect('https://user:pass@h.s3.amazonaws.com/q.png') : img(new Uint8Array([1]))));
+  const out = await qr(GOOD, async u => (u === GOOD ? redirect('https://user:pass@trans-qrcode-images-eu.s3.amazonaws.com/q.png') : img(new Uint8Array([1]))));
   assert.equal(out, null);
 });
 
 test('fetch: only port 443', async () => {
   let called = 0;
   const f = async () => { called++; return img(new Uint8Array([1])); };
-  assert.equal(await qr('https://example-bucket.s3.amazonaws.com:8443/q.png', f), null);
+  assert.equal(await qr('https://trans-qrcode-images-na.s3.amazonaws.com:8443/q.png', f), null);
   assert.equal(called, 0);
-  assert.deepEqual([...((await qr('https://example-bucket.s3.amazonaws.com:443/q.png', f)) ?? [])], [1]);
+  assert.deepEqual([...((await qr('https://trans-qrcode-images-na.s3.amazonaws.com:443/q.png', f)) ?? [])], [1]);
 });
 
 test('fetch: a host that resolves to a private address is refused', async () => {
@@ -273,10 +275,10 @@ test('reaper: only FETCH_RETURN_LABEL, only running, only past 15 minutes', () =
   assert.equal(matches(w, row(FETCH_RETURN_LABEL, 'done', 20)), false);
 });
 
-const IMG_OK = 'https://example-bucket.s3.amazonaws.com/qr/abc.png';
+const IMG_OK = 'https://trans-qrcode-images-na.s3.amazonaws.com/qr/abc.png';
 
 test('a token containing "qr" in the query does not win over the real QR (both orders)', () => {
-  const token = '<img src="https://example-bucket.s3.amazonaws.com/banner.png?X-Amz-Security-Token=abcqrdef">';
+  const token = '<img src="https://images.amazon.com/banner.png?X-Amz-Security-Token=abcqrdef">';
   const real = `<img alt="QR Code Label" src="${IMG_OK}">`;
   assert.equal(qrImageUrlFromHtml(token + real), IMG_OK);
   assert.equal(qrImageUrlFromHtml(real + token), IMG_OK);
@@ -284,10 +286,10 @@ test('a token containing "qr" in the query does not win over the real QR (both o
 });
 
 test('an alt match beats a host/path guess, and a disallowed host with a QR alt is ignored (both orders)', () => {
-  const guess = '<img src="https://example-bucket.s3.amazonaws.com/qr/other.png">';
-  const real = '<img alt="QR code" src="https://example-bucket.s3.amazonaws.com/label/1.png">';
-  assert.equal(qrImageUrlFromHtml(guess + real), 'https://example-bucket.s3.amazonaws.com/label/1.png');
-  assert.equal(qrImageUrlFromHtml(real + guess), 'https://example-bucket.s3.amazonaws.com/label/1.png');
+  const guess = '<img src="https://trans-qrcode-images-na.s3.amazonaws.com/qr/other.png">';
+  const real = '<img alt="QR code" src="https://trans-qrcode-images-na.s3.amazonaws.com/label/1.png">';
+  assert.equal(qrImageUrlFromHtml(guess + real), 'https://trans-qrcode-images-na.s3.amazonaws.com/label/1.png');
+  assert.equal(qrImageUrlFromHtml(real + guess), 'https://trans-qrcode-images-na.s3.amazonaws.com/label/1.png');
   const icon = '<img alt="QR code" src="https://cdn.example.com/icon.png">';
   const good = `<img alt="QR Code Label" src="${IMG_OK}">`;
   assert.equal(qrImageUrlFromHtml(icon + good), IMG_OK);
@@ -296,20 +298,20 @@ test('an alt match beats a host/path guess, and a disallowed host with a QR alt 
 });
 
 test('an out-of-range entity does not throw and decodes to U+FFFD', () => {
-  const html = `<img alt="QR Code" src="https://example-bucket.s3.amazonaws.com/qr/a&#99999999;b&#xD800;c.png">`;
+  const html = `<img alt="QR Code" src="https://trans-qrcode-images-na.s3.amazonaws.com/qr/a&#99999999;b&#xD800;c.png">`;
   assert.doesNotThrow(() => parse(html));
-  assert.equal(parse(html)?.qrImageUrl, new URL('https://example-bucket.s3.amazonaws.com/qr/a\ufffdb\ufffdc.png').href);
+  assert.equal(parse(html)?.qrImageUrl, new URL('https://trans-qrcode-images-na.s3.amazonaws.com/qr/a\ufffdb\ufffdc.png').href);
 });
 
 test('the alt match tolerates line breaks, &nbsp; and hyphens', () => {
   for (const alt of ['QR\n Code', 'QR&nbsp;code', 'QR-Code']) {
-    assert.equal(qrImageUrlFromHtml(`<img alt="${alt}" src="https://example-bucket.s3.amazonaws.com/x/1.png">`), 'https://example-bucket.s3.amazonaws.com/x/1.png', alt);
+    assert.equal(qrImageUrlFromHtml(`<img alt="${alt}" src="https://trans-qrcode-images-na.s3.amazonaws.com/x/1.png">`), 'https://trans-qrcode-images-na.s3.amazonaws.com/x/1.png', alt);
   }
 });
 
 test('a ">" inside a quoted attribute does not end the tag', () => {
   assert.equal(qrImageUrlFromHtml(`<img title="a > b" alt="QR Code" src="${IMG_OK}">`), IMG_OK);
-  assert.equal(qrImageUrlFromHtml(`<img alt='x>y' src='https://example-bucket.s3.amazonaws.com/x/1.png' data-k="QR Code">`), null);
+  assert.equal(qrImageUrlFromHtml(`<img alt='x>y' src='https://images.amazon.com/x/1.png' data-k="QR Code">`), null);
 });
 
 test('only an email from an Amazon sending domain yields a QR', () => {
@@ -321,4 +323,61 @@ test('only an email from an Amazon sending domain yields a QR', () => {
   assert.equal(parse(html, 'Amazon <returns@example.net>')?.qrImageUrl, null);
   assert.equal(parse(html, '')?.qrImageUrl, null);
   assert.equal(isAmazonSender(undefined), false);
+});
+
+test('QR bucket is pinned to the na/eu buckets: look-alike bucket names are rejected', () => {
+  const at = (src: string) => qrImageUrlFromHtml(`<img src="${src}" alt="QR code">`);
+  assert.equal(at('https://trans-qrcode-images-evil-attacker.s3.amazonaws.com/q.png'), null);
+  assert.equal(at('https://trans-qrcode-images-nax.s3.amazonaws.com/q.png'), null);
+  assert.equal(at('https://trans-qrcode-images-na.s3.amazonaws.com/q.png'), 'https://trans-qrcode-images-na.s3.amazonaws.com/q.png');
+  assert.equal(at('https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/q.png'), 'https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/q.png');
+  // the -fe bucket does not exist, so anyone could register it
+  assert.equal(at('https://trans-qrcode-images-fe.s3.ap-northeast-1.amazonaws.com/q.png'), null);
+  assert.equal(at('https://trans-qrcode-images-fe.s3.amazonaws.com/q.png'), null);
+});
+
+test('fetch: a redirect from the real bucket to another bucket is refused; amazon.com is refused; between bucket hosts it is followed', async () => {
+  const REAL = 'https://trans-qrcode-images-na.s3.amazonaws.com/q.png';
+  const seen: string[] = [];
+  const bad = await qr(REAL, async u => { seen.push(u); return u === REAL ? redirect('https://attacker.s3.amazonaws.com/q.png') : img(new Uint8Array([7])); });
+  assert.equal(bad, null);
+  assert.deepEqual(seen, [REAL]);
+  const amz: string[] = [];
+  const refused = await qr(REAL, async u => { amz.push(u); return u === REAL ? redirect('https://www.amazon.com/q.png') : img(new Uint8Array([8])); });
+  assert.equal(refused, null);
+  assert.deepEqual(amz, [REAL]);
+  assert.equal(await qr('https://images.amazon.com/q.png', async () => img(new Uint8Array([8]))), null);
+  const ok2 = await qr(REAL, async u => (u === REAL ? redirect('https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/q.png') : img(new Uint8Array([6]))));
+  assert.deepEqual([...(ok2 ?? [])], [6]);
+});
+
+test('QR bucket region is pinned: GovCloud and unknown regions are rejected; bare host and the two regions accepted', () => {
+  const at = (src: string) => qrImageUrlFromHtml(`<img src="${src}" alt="QR code">`);
+  assert.equal(at('https://trans-qrcode-images-na.s3.us-gov-west-1.amazonaws.com/q.png'), null);
+  assert.equal(at('https://trans-qrcode-images-na.s3.ap-south-1.amazonaws.com/q.png'), null);
+  assert.equal(at('https://trans-qrcode-images-na.s3.amazonaws.com/q.png'), 'https://trans-qrcode-images-na.s3.amazonaws.com/q.png');
+  assert.equal(at('https://trans-qrcode-images-na.s3.us-east-1.amazonaws.com/q.png'), 'https://trans-qrcode-images-na.s3.us-east-1.amazonaws.com/q.png');
+  assert.equal(at('https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/q.png'), 'https://trans-qrcode-images-eu.s3.eu-west-1.amazonaws.com/q.png');
+});
+
+test('requeue: a fetch that failed on the page blocks the email import (allowing it looped every poll)', () => {
+  const pageFail = { status: 'failed', result: JSON.stringify({ error: 'label-image-not-found at qr' }) };
+  assert.equal(blocksRequeue([pageFail]), true);
+  assert.equal(blocksRequeue([{ status: 'failed', result: null }]), true, 'a failure with no result also blocks');
+  assert.equal(blocksRequeue([{ status: 'failed', result: 'not json' }]), true);
+});
+
+test('requeue: only a reaped timeout may be queued again, up to the cap', () => {
+  const reaped = { status: 'failed', result: JSON.stringify({ error: 'timed out' }) };
+  assert.equal(blocksRequeue([]), false, 'nothing queued yet');
+  assert.equal(blocksRequeue([reaped]), false, 'the browser died mid-run: queue again');
+  assert.equal(blocksRequeue(Array.from({ length: FETCH_RETURN_LABEL_MAX_QUEUED - 1 }, () => reaped)), false);
+  assert.equal(blocksRequeue(Array.from({ length: FETCH_RETURN_LABEL_MAX_QUEUED }, () => reaped)), true, 'cap reached');
+  assert.equal(FETCH_RETURN_LABEL_MAX_QUEUED, 3);
+});
+
+test('requeue: a waiting, running, done or cancelled command blocks', () => {
+  for (const status of ['pending', 'running', 'done', 'cancelled']) assert.equal(blocksRequeue([{ status, result: null }]), true, status);
+  const reaped = { status: 'failed', result: JSON.stringify({ error: 'timed out' }) };
+  assert.equal(blocksRequeue([reaped, { status: 'done', result: null }]), true, 'any blocking row wins');
 });

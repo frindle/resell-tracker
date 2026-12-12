@@ -118,6 +118,8 @@ export type OrderForStats = {
   // Gift card orders count only the submitted share of their cost, cashback
   // and points (lib/giftCardShare.ts); the unsent cards are still inventory.
   giftCards?: CardForShare[];
+  /** Commissions owed on the order (cents each); they come off profit and count in cost (lib/orderPnl.ts). */
+  commissions?: readonly { amountCents: number }[] | null;
 };
 
 /**
@@ -190,9 +192,10 @@ export function calcStats(orders: OrderForStats[]): PeriodStats {
       // One profit formula for every surface (lib/orderPnl.ts). salePrice only
       // covers submitted gift cards, so cost, cashback and points are scaled to
       // the same share; 1 for every order without gift cards.
-      const { share, sale, cost: netCost, credits: cashback, reward, profit: orderProfit } = orderPnl(o);
+      const { share, sale, cost: netCost, credits: cashback, reward, commission, profit: orderProfit } = orderPnl(o);
       // The cost-per-point numerator below is the negation of orderProfit
       // rather than re-derived, so it can never drift from the Profit figure.
+      // A commission owed to a person is not what the points cost, so it is added back there.
       const m = share === 1 ? calcMiles(o) : Math.floor(calcMiles(o) * share);
       const program = o.card?.milesProgram ?? null;
       // The totals follow `miles` (every order that earned anything); the
@@ -203,7 +206,7 @@ export function calcStats(orders: OrderForStats[]): PeriodStats {
       // MGCP orders always break even, so their profit/loss is excluded from
       // the cost-per-point numerator (treated as $0) while still counting
       // toward the P&L totals and the points earned.
-      const pointCostContribution = o.platform.toLowerCase() === 'mgcp' ? 0 : -orderProfit;
+      const pointCostContribution = o.platform.toLowerCase() === 'mgcp' ? 0 : -(orderProfit + commission);
       const milesByProgram: Record<string, number> = { ...acc.milesByProgram };
       const pointCostByProgram: Record<string, number> = { ...acc.pointCostByProgram };
       if (earnedPoints && program) {
@@ -212,7 +215,7 @@ export function calcStats(orders: OrderForStats[]): PeriodStats {
       }
       return {
         revenue: acc.revenue + sale,
-        cost: acc.cost + netCost,
+        cost: acc.cost + netCost + commission,
         cashback: acc.cashback + cashback,
         profit: acc.profit + orderProfit,
         costcoCash: acc.costcoCash + reward,

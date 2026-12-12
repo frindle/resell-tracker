@@ -6,6 +6,8 @@ import { expectedLinkValue } from '@/lib/bfmrLinkValue';
 import { syncOrderFromLinks } from '@/lib/linkedItemsSync';
 import { matchOrdersWith, type MatchRunResult, type MatchStore } from '@/lib/commitmentMatchCore';
 import { refreshDeadline } from '@/lib/deliveryDeadlineDb';
+import { pushBfmrOrderNumber } from '@/lib/bfmrOrderNumberPush';
+import { autoPushBlock } from '@/lib/bfmrAutoPushGate';
 import { orderAsins, bfmrModelNumber } from '@/lib/commitmentMatchIds';
 
 // Runs lib/commitmentMatch.ts for orders the current import CREATED, or whose
@@ -39,7 +41,7 @@ export async function matchOrdersToCommitments(
     loadOrders: async ids => {
       const rows = await prisma.order.findMany({
         where: {
-          id: { in: [...ids] }, userId, cancelled: false, locked: false,
+          id: { in: [...ids] }, userId, cancelled: false, locked: false, paidBy: null,
           bfmrLinks: { none: {} }, commitmentLinks: { none: LIVE_COMMITMENT }, bigSkyLinks: { none: {} },
         },
         select: {
@@ -108,6 +110,18 @@ export async function matchOrdersToCommitments(
       await refreshDeadline(orderId);
       // keepItem: the order's own item name stays; only a blank buyer is filled.
       await syncOrderFromLinks(orderId, { keepItem: true });
+    },
+    // Send the order number to BFMR, like a manual link does. A failure is logged and recorded inside; the link stays.
+    afterLinked: async (c, orderId, quantity) => {
+      if (c.group !== 'BFMR' || userId == null) return;
+      const [order, reservation] = await Promise.all([
+        prisma.order.findFirst({ where: { id: orderId, userId }, select: { id: true, orderNumber: true } }),
+        prisma.bfmrReservation.findFirst({ where: { id: c.id, userId } }),
+      ]);
+      if (!order || !reservation) return;
+      const block = autoPushBlock(order.orderNumber, reservation.bfmrOrderId);
+      if (block) { console.log(`[commitment-match] order ${orderId}: BFMR order number not pushed, ${block}`); return; }
+      await pushBfmrOrderNumber({ uid: userId, order, reservation, linkQuantity: quantity, source: 'auto' });
     },
     unlink: async (c, orderId) => {
       if (c.group === 'BG') {

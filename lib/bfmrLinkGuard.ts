@@ -150,15 +150,17 @@ export function supersededReservedLinks(
   orderNumber: string | null,
   links: readonly PushedFamilyLink[],
 ): Array<{ linkId: number; newQuantity: number }> {
+  // itemId is the identity; the same item can sit under a different dealId (a re-listed
+  // deal), so dealId is not required. The tracking check in the loop below is what keeps
+  // a deliberately tracked link safe.
   const sameItem = (a: PushedFamilyLink, b: PushedFamilyLink) =>
-    !!a.reservation.dealId && !!a.reservation.itemId &&
-    a.reservation.dealId === b.reservation.dealId && a.reservation.itemId === b.reservation.itemId;
+    !!a.reservation.itemId && a.reservation.itemId === b.reservation.itemId;
   const pushedRows = links
     .filter(l => orderNumbersAgree(l.reservation.bfmrOrderId, orderNumber))
     .sort((a, b) => a.id - b.id);
   const reserved = links
-    .filter(l => l.reservation.status === 'reserved' && !(l.reservation.bfmrOrderId ?? '').trim()
-      && normTracking(l.reservation.trackingNumber) === '' && normTracking(l.trackingNumber) === '')
+    .filter(l => (l.reservation.status === 'reserved' || l.reservation.status === 'not_reserved') && !(l.reservation.bfmrOrderId ?? '').trim()
+      && normTracking(l.reservation.trackingNumber) === '')
     .sort((a, b) => a.id - b.id);
   const left = new Map(reserved.map(l => [l.id, l.quantity]));
   for (const p of pushedRows) {
@@ -166,6 +168,11 @@ export function supersededReservedLinks(
     for (const r of reserved) {
       if (need <= 0) break;
       if (r.id >= p.id || !sameItem(r, p)) continue;
+      // A tracking number picked on the reserved link is no reason to keep it: when the
+      // pushed row carries the same one, nothing is lost by retiring the stale link.
+      // Otherwise (a different tracking) it is a deliberate link and is left alone.
+      const rt = normTracking(r.trackingNumber);
+      if (rt !== '' && rt !== normTracking(p.trackingNumber)) continue;
       const take = Math.min(left.get(r.id) ?? 0, need);
       left.set(r.id, (left.get(r.id) ?? 0) - take);
       need -= take;
@@ -256,4 +263,28 @@ export function reservationContradictsOrder(
   const oNorm = (orderNumber ?? '').replace(/\D/g, '');
   if (rNorm.length < 7 || oNorm.length < 7) return false;
   return !orderNumbersAgree(reservationBfmrOrderId, orderNumber);
+}
+
+/**
+ * The one place the links route builds guardLink's arguments, so a test can pin them:
+ * dropping reservationBfmrOrderId / orderNumber silently disables the cross-order refusal.
+ */
+export function linkGuardParams(a: {
+  body: { orderId: number; reservationId: number; quantity: number; trackingNumber: string | null };
+  reservation: { qty: number; bfmrOrderId: string | null };
+  order: { orderNumber: string | null };
+  existingId?: number;
+}): GuardParams {
+  return {
+    orderId: a.body.orderId,
+    reservationId: a.body.reservationId,
+    quantity: a.body.quantity,
+    trackingNumber: a.body.trackingNumber,
+    reservationQty: a.reservation.qty,
+    excludeLinkId: a.existingId,
+    // Refuse a link whose reservation already names a DIFFERENT order: the push would
+    // otherwise overwrite BFMR's order number on it.
+    reservationBfmrOrderId: a.reservation.bfmrOrderId,
+    orderNumber: a.order.orderNumber,
+  };
 }

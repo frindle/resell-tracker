@@ -41,6 +41,12 @@ test('buyer mismatch, open deposit shortfall and overdue payment are disputes', 
   assert.equal(g.dispute.find(i => i.orderId === 2)!.amount, 12.5);
 });
 
+test('a deposit gap on an order the group paid in full and credited is not a dispute; a short payment still is', () => {
+  const paid = { bgPaidAmount: 80, bgExpectedPayout: 80, bgCredited: true };
+  const g = classifyActionOrders([o(1, paid), o(2, { ...paid, bgPaidAmount: 50 }), o(3, { bgCredited: true })], new Map([[1, 4000], [2, 3000], [3, 3000]]), NOW);
+  assert.deepEqual(g.dispute.map(i => [i.orderId, i.code]).sort(), [[2, 'deposit_short'], [3, 'deposit_short']]);
+});
+
 test('delivered and not credited after the wait is a dispute; a fresh delivery is not', () => {
   const late = { state: 'delivered' as const, daysSinceDelivered: 9, lateReceipt: true };
   const g = classifyActionOrders([o(1, { delivery: late }), o(2, { delivery: { ...late, daysSinceDelivered: 4 } }), o(3, { delivery: late, bgCredited: true })], none, NOW);

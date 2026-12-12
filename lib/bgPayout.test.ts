@@ -2,11 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { planPayout, requestFields, pickPayTo, confirmNewPayment, parseMode, parseMax, ACH_PAYMENT_TYPE, type PlanInput } from './bgPayout.ts';
 
-const NOW = Date.UTC(2026, 0, 20, 12, 0, 0);
 const old = { payment_id: 'p1', amount: '50.00', created_dt: '01-10-2026, 09:00:00', pay_to: 'Test Buyer' };
 const base: PlanInput = {
   mode: 'on', balance: 123.45, achMinimum: 100, accounts: [{ key: 'acct_test_1', default: true }],
-  payments: [old], now: NOW, maxCap: 10000,
+  payments: [old], maxCap: 10000,
 };
 const skip = (i: Partial<PlanInput>) => {
   const p = planPayout({ ...base, ...i });
@@ -30,19 +29,11 @@ test('missing or non-numeric minimum skips', () => {
   assert.equal(skip({ achMinimum: 'abc' }), 'no-minimum');
   assert.equal(skip({ achMinimum: null }), 'no-minimum');
 });
-test('a payment in the last 24 hours skips, whatever its type', () => {
-  const recent = { payment_id: 'p2', type: 'E-CHECK', status: 'VOIDED', created_dt: '01-19-2026, 13:00:00' };
-  assert.equal(skip({ payments: [old, recent] }), 'already-today');
-  const older = { payment_id: 'p3', created_dt: '01-18-2026, 23:00:00', pay_to: 'Test Buyer' };
-  assert.equal(skip({ payments: [older] }), 'request:123.45');
-});
-test('the recent check has timezone slack: 30 hours ago still skips', () => {
-  const p = { payment_id: 'p4', created_dt: '01-19-2026, 06:00:00', pay_to: 'Test Buyer' };
-  assert.equal(skip({ payments: [p] }), 'already-today');
-});
-test('an open request with an unreadable date skips; a paid one does not', () => {
-  assert.equal(skip({ payments: [old, { payment_id: 'p5', status: 'REQUESTED', created_dt: 'soon' }] }), 'already-today');
-  assert.equal(skip({ payments: [old, { payment_id: 'p6', status: 'PAID', created_dt: '' }] }), 'request:123.45');
+test('earlier payouts never block a request: same day, open, unreadable date or claim', () => {
+  const sameDay = { payment_id: 'p2', type: 'ACH', status: 'REQUESTED', created_dt: '01-20-2026, 08:00:00', pay_to: 'Test Buyer' };
+  const open = { payment_id: 'p5', status: 'REQUESTED', created_dt: 'soon' };
+  const claim = { payment_id: 'p7', type: 'CLAIM', status: 'PAID', created_dt: '01-20-2026, 08:00:00' };
+  assert.equal(skip({ payments: [old, sameDay, open, claim] }), 'request:123.45');
 });
 test('over the cap skips', () => {
   assert.equal(skip({ balance: 500, maxCap: 400 }), 'over-cap');

@@ -2,11 +2,12 @@ import { reportRouteFailure } from '@/lib/escalationFailures';
 import { getSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { testConnection } from '@/lib/bfmr';
+import { unmasked } from '@/lib/secretPlaceholder';
 import { NextRequest } from 'next/server';
 
 async function getCredentials(uid: number | null, body: Record<string, string>) {
-  const apiKey = body.apiKey || (await getSetting(uid, 'bfmr_api_key'))?.value;
-  const apiSecret = body.apiSecret || (await getSetting(uid, 'bfmr_api_secret'))?.value;
+  const apiKey = unmasked(body.apiKey ?? '') || (await getSetting(uid, 'bfmr_api_key'))?.value;
+  const apiSecret = unmasked(body.apiSecret ?? '') || (await getSetting(uid, 'bfmr_api_secret'))?.value;
   return { apiKey, apiSecret };
 }
 

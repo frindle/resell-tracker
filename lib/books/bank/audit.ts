@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { tieToken } from '../cardTies.ts';
 import {
-  dayDiff, expectedChargeCents, namesOtherShop, orderCovered, remainingChargeCents, retailerHit, retailerHit2,
+  dayDiff, expectedChargeCents, namesOtherOrder, namesOtherShop, orderCovered, remainingChargeCents, retailerHit, retailerHit2,
   type CardLastFours, type MatchOrder,
 } from '../match.ts';
 import { findUncharged } from './uncharged.ts';
@@ -22,6 +22,8 @@ export type AuditReturn = { id: number; orderId: number; status: string; refundC
 
 export type AuditInput = {
   txns: AuditTxn[]; links: AuditLink[]; accounts: AuditAccount[]; orders: AuditOrder[]; returns: AuditReturn[];
+  /** Ids of the user's commissions owed. Omitted: the dangling-commission check is skipped. */
+  commissionIds?: ReadonlySet<number>;
   cardLastFours: CardLastFours;
   today: string;
   goLive: string;
@@ -55,9 +57,9 @@ const REVERSAL_DAYS = 60;
 const REFUND_MAX_DAYS = 120;
 const MAX_SPLIT_ROWS = 8;
 
-const DEBIT_ONLY = new Set(['order_charge', 'cost', 'card_payment']);
+const DEBIT_ONLY = new Set(['order_charge', 'cost', 'card_payment', 'commission']);
 const CREDIT_ONLY = new Set(['order_refund', 'payout', 'payout_bonus', 'cashback', 'interest']);
-const HIDING_KINDS = new Set(['personal', 'ignore', 'darkbloom_cost', 'darkbloom_topup', 'cost']);
+const HIDING_KINDS = new Set(['personal', 'ignore', 'darkbloom_cost', 'darkbloom_topup', 'utility', 'cost']);
 
 const rowUrl = (id: number) => `/api/books/bank/transactions/${id}`;
 const linkStep = (txnId: number, orderId: number): ActionStep => ({ method: 'PATCH', url: rowUrl(txnId), body: { action: 'link', orderId } });
@@ -169,6 +171,7 @@ export function auditLinks(inp: AuditInput): Finding[] {
       }
       if (l.kind === 'order_charge' && !orderById.has(l.refId)) add({ kind: 'integrity', code: 'dangling_order', severity: 'problem', txnIds: [t.id], reason: 'It is linked to an order that no longer exists.', actions: [{ label: 'Reset the row', steps: [resetStep(t.id)] }] });
       if (l.kind === 'personal' && l.refId > 0 && !orderById.has(l.refId)) add({ kind: 'integrity', code: 'dangling_order', severity: 'problem', txnIds: [t.id], reason: 'It is linked to an order that no longer exists.', actions: [{ label: 'Reset the row', steps: [resetStep(t.id)] }] });
+      if (l.kind === 'commission' && inp.commissionIds && !inp.commissionIds.has(l.refId)) add({ kind: 'integrity', code: 'dangling_commission', severity: 'problem', txnIds: [t.id], reason: 'It is linked to a commission that no longer exists.', actions: [{ label: 'Reset the row', steps: [resetStep(t.id)] }] });
       if (l.kind === 'order_refund' && !returnById.has(l.refId)) add({ kind: 'integrity', code: 'dangling_return', severity: 'problem', txnIds: [t.id], reason: 'It is linked to a return that no longer exists.', actions: [{ label: 'Reset the row', steps: [resetStep(t.id)] }] });
       if (l.kind === 'transfer') {
         const other = txnById.get(l.refId);
@@ -300,6 +303,8 @@ export function auditLinks(inp: AuditInput): Finding[] {
       if (o.cancelled || !onCard(o, t.accountId) || !orderCovered(o) || !inWindow(o, t) || !plausible(o, t)) continue;
       const e = expectedChargeCents(o);
       if (Math.abs(amt - e.min) > FIT_TOL) continue;
+      // Not a second charge when the descriptor names another order, or another unpaid order fits the row.
+      if (namesOtherOrder(o.orderNumber, o.platform, t.description) || sameFit) continue;
       explained.add(t.id);
       add({ kind: 'overcharged', code: 'double', severity: 'problem', txnIds: [t.id], orderIds: [o.id],
         reason: `This debit is a second charge for ${tag(o)}, which is already paid in full.` });
@@ -328,7 +333,7 @@ export function auditLinks(inp: AuditInput): Finding[] {
   const refundedReturnsOf = (o: AuditOrder) => (returnsOf.get(o.id) ?? []).filter(r => r.status === 'refunded');
   const creditCovered = new Set<number>(); // orders whose missing refund a credit-side finding already names
   for (const t of inp.txns) {
-    if (t.amountCents <= 0 || t.pending || !isOpen(t)) continue;
+    if (t.amountCents <= 0 || t.pending || !isOpen(t) || t.matchStatus === 'suggested') continue;
     const c = cardOfTxn(t);
     if (c == null) continue;
     const amt = t.amountCents;
@@ -396,7 +401,7 @@ export function auditLinks(inp: AuditInput): Finding[] {
   // ---- unexplained charges ----
   const credits = inp.txns.filter(t => t.amountCents > 0);
   for (const t of openDebits) {
-    if (explained.has(t.id)) continue;
+    if (explained.has(t.id) || t.matchStatus === 'suggested') continue;
     const a = acctById.get(t.accountId);
     if (!a || a.hidden || cardOf(a) == null) continue;
     if (dayDiff(t.postedDate, today) < UNEXPLAINED_MIN_DAYS) continue;

@@ -9,6 +9,7 @@ import {
 import { applySubmittedTrackingToLinks } from '@/lib/bfmrAutoLink';
 import { BFMR_STATUS_RANK, BFMR_TERMINAL_STATUSES } from '@/lib/bfmr';
 import { recalcBfmrSalePrice } from '@/lib/bfmrSalePrice';
+import { reservationSubmitBlock, reservationSubmitPreflight } from '@/lib/bfmrReservationHealth';
 import { logApiError } from '@/lib/apiErrorLog';
 import { createKeyedGuard } from '@/lib/singleFlight';
 import { recordGroupAction } from '@/lib/groupActionLog';
@@ -109,13 +110,18 @@ async function submitReservationTrackingOnce(
     });
     if (!reservation) return fail(404, 'reservation not found');
 
-    if (!reservation.bfmrOrderId) {
-      void logApiError({
-        userId, group: 'BFMR', endpoint: ENDPOINT, method: 'POST', status: 409,
-        context: `reservation ${reservationId} has no bfmrOrderId — cannot submit tracking`,
-      });
-      return fail(409, 'reservation has no order number yet — link it to an order (or sync from BFMR) first.');
+    // Cancelled on BFMR / no longer held: BFMR has nothing to attach tracking to.
+    const preflight = reservationSubmitPreflight(reservation);
+    if (preflight) {
+      if (!reservation.bfmrOrderId && !reservationSubmitBlock(reservation.status)) {
+        void logApiError({
+          userId, group: 'BFMR', endpoint: ENDPOINT, method: 'POST', status: 409,
+          context: `reservation ${reservationId} has no bfmrOrderId — cannot submit tracking`,
+        });
+      }
+      return fail(preflight.status, preflight.error);
     }
+    if (!reservation.bfmrOrderId) return fail(409, 'reservation has no order number yet'); // narrowing only; preflight covers it
     // Write transport: unset/anything-but-'rest' keeps the legacy web path.
     const restOn = isRestWrites((await getSetting(userId, 'bfmr_write_transport'))?.value);
     if (restOn) {

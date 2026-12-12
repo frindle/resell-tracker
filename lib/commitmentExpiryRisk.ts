@@ -79,6 +79,8 @@ export type CommitmentRisk = {
   daysLeft: number;
   overdue: boolean;
   unitsNeeded: number;
+  /** Ids of the live linked orders (internal db ids), for the digest's order links. */
+  orderIds: number[];
 };
 
 const upper = (s: string) => s.trim().toUpperCase();
@@ -163,7 +165,7 @@ export function commitmentRisk(it: RiskInput, now: Date, windowDays: number = DE
 
   return {
     group: it.group, id: it.id, label: it.label, cause, deadlineKind: it.deadlineKind,
-    deadlineDay: day, daysLeft, overdue: daysLeft < 0, unitsNeeded: needed,
+    deadlineDay: day, daysLeft, overdue: daysLeft < 0, unitsNeeded: needed, orderIds: it.linked.map(l => l.orderId),
   };
 }
 
@@ -177,7 +179,7 @@ export function commitmentRisks(items: readonly RiskInput[], now: Date, windowDa
     const key = `${r.group}:${r.id}`;
     const have = best.get(key);
     if (!have || r.daysLeft < have.daysLeft) best.set(key, r);
-    else if (r.daysLeft === have.daysLeft) best.set(key, { ...have, unitsNeeded: have.unitsNeeded + r.unitsNeeded });
+    else if (r.daysLeft === have.daysLeft) best.set(key, { ...have, unitsNeeded: have.unitsNeeded + r.unitsNeeded, orderIds: [...have.orderIds, ...r.orderIds] });
   }
   const out = [...best.values()];
   return out.sort((a, b) => a.daysLeft - b.daysLeft || a.group.localeCompare(b.group) || a.id - b.id);
@@ -234,7 +236,10 @@ export function riskText(r: CommitmentRisk): string {
   return `${when}: ${CAUSE_LABEL[r.cause]} (${r.unitsNeeded} ${r.unitsNeeded === 1 ? 'unit' : 'units'})`;
 }
 
-/** Counts-only digest line (the queue refuses names, amounts and numbers of 6+ digits), or null when nothing is at risk. */
+const GROUP_PAGE: Record<RiskGroup, string> = { buyinggroup: '/buyinggroup/commitments', bigsky: '/bigsky', bfmr: '/bfmr/reservations' };
+const MAX_DIGEST_ORDERS = 8;
+
+/** Digest line (the queue refuses names, amounts and numbers of 6+ digits): counts, the at-risk orders as #id (the digest links them), and the group page for risks with no order yet. Null when nothing is at risk. */
 export function riskDigestLine(risks: readonly CommitmentRisk[]): string | null {
   if (risks.length === 0) return null;
   const by = new Map<RiskGroup, number>();
@@ -242,7 +247,12 @@ export function riskDigestLine(risks: readonly CommitmentRisk[]): string | null 
   const parts = [...by].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([g, n]) => `${GROUP_LABEL[g]} ${n}`);
   const past = risks.filter(r => r.overdue).length;
   const n = risks.length;
-  return `ALERT ${n} ${n === 1 ? 'commitment' : 'commitments'} may miss the deadline (${parts.join(', ')})${past ? `, ${past} already past` : ''}. Open the group commitment pages.`;
+  const ids = [...new Set(risks.flatMap(r => r.orderIds))];
+  const pages = [...new Set(risks.filter(r => r.cause === 'not_ordered').map(r => GROUP_PAGE[r.group]))];
+  let tail = '';
+  if (ids.length) tail += ` Orders ${ids.slice(0, MAX_DIGEST_ORDERS).map(i => `#${i}`).join(' ')}${ids.length > MAX_DIGEST_ORDERS ? ` +${ids.length - MAX_DIGEST_ORDERS} more` : ''}.`;
+  if (pages.length) tail += ` Not ordered yet, see ${pages.join(' ')} (the commitment pages).`;
+  return `ALERT ${n} ${n === 1 ? 'commitment' : 'commitments'} may miss the deadline (${parts.join(', ')})${past ? `, ${past} already past` : ''}.${tail || ' Open the group commitment pages.'}`;
 }
 
 /** One Pushover line for a risk. */

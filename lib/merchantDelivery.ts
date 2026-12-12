@@ -1,6 +1,6 @@
 // Amazon and Walmart tell us themselves when their own deliveries arrived (an order page's status line, a
-// Walmart order page, a "delivered" email). FedEx and UPS numbers are NOT taken from them: those go to the
-// carrier's own page (lib/carrierPage.ts). This file decides what to write; lib/merchantDeliveryDb.ts writes it.
+// Walmart order page, a "delivered" email). A carrier's own page (lib/carrierPage.ts) outranks them for
+// FedEx and UPS numbers. This file decides what to write; lib/merchantDeliveryDb.ts writes it.
 import { parseCarrierPage } from './carrierPage.ts';
 import { detectCarrierForOrder } from './carrierDetect.ts';
 import { orderDay } from './formatOrderDate.ts';
@@ -15,6 +15,8 @@ export function merchantSourceFor(
 ): MerchantSource | null {
   const c = detectCarrierForOrder(trackingNumber, carrierName, order);
   if (c === 'amazon' || c === 'walmart') return c;
+  // Amazon's own Delivered counts for UPS / FedEx numbers too; a carrier-page delivered date still wins (decideMerchantDelivery).
+  if ((c === 'ups' || c === 'fedex') && String(order.platform ?? '').trim().toLowerCase() === 'amazon') return 'amazon';
   // A number no carrier format claims (the merchant's own reference) belongs to the merchant of the order. So
   // does a USPS number: the tracker has no USPS lookup, so the merchant's own word is the only one it gets.
   if (c === 'unknown' || c === 'usps') {

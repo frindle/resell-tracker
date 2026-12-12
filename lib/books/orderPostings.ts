@@ -45,6 +45,8 @@ export type OrderForBooks = {
   /** Costco Executive reward (lib/costcoReward.ts); a credit like cashback. */
   memberReward?: number | null;
   bgPaidAmount: number | null;
+  /** Order.paidBy: a person pays the user for this order (their credit is linked by hand), not the buyer group. */
+  paidBy?: string | null;
   bfmrStatus: string | null;
   lost: boolean;
   cancelled: boolean;
@@ -55,6 +57,10 @@ export type OrderForBooks = {
   bfmrPaidAt?: Date | string | null;
   /** The day BuyingGroup credited the order (Order.bgPaidAt). Only deposit matching reads it (see realEventDate). */
   bgPaidAt?: Date | string | null;
+  /** A paid BuyingGroup claim (lost / damaged package), Order.bgClaimPaidAmount / bgClaimPaidAt (lib/bgClaimsRun.ts). Separate from bgPaidAmount. */
+  bgClaimPaidAmount?: number | null;
+  /** 'YYYY-MM-DD', as stored. */
+  bgClaimPaidAt?: string | null;
   /** Sales tax and pre-tax subtotal as imported (both known means the charge is exactly their sum plus extras). */
   taxAmount?: number | null;
   subtotalAmount?: number | null;
@@ -140,6 +146,11 @@ export type OrderState = { sold: boolean; paid: boolean; finalPay: boolean; lost
  * stamp it stays sold / paid: a new batch of cards still Waiting must not reverse a sale and payout that already posted.
  */
 export function orderState(o: OrderForBooks, now: Date, events?: ReadonlyMap<string, string>): OrderState {
+  if (o.paidBy) {
+    const sold = o.salePrice != null;
+    const paid = sold && o.bgPaidAmount != null;
+    return { sold, paid, finalPay: paid, lost: o.lost && !sold };
+  }
   const gift = isGiftCardOrder(o);
   const giftDone = gift && giftPaymentReceived(o, now);
   const keeps = gift && o.salePrice != null;
@@ -409,6 +420,18 @@ export function desiredOrderEntries(o: OrderForBooks, ctx: OrderCtx): DesiredEnt
       else if (d < 0) lines.push(line(buyerAcct, -d, id), line('other_income', d, id, KNOWN_SHORTFALL));
     }
     out.push({ sourceKey: `order:${id}:paid`, date: paidDate, memo: `Payout, ${label}`, source: 'order', lines });
+  }
+
+  // 4b. Claim payout: its own income line, posted once on the day BG paid it (key order:N:claim). A normal payout on the same order
+  // stays its own entry above, so the two add up and a re-run replaces, never adds.
+  const claimC = o.bgClaimPaidAmount != null ? cents(o.bgClaimPaidAmount) : 0;
+  const claimDay = o.bgClaimPaidAt?.slice(0, 10) ?? null;
+  if (claimC > 0 && claimDay) {
+    const date = claimDay < ctx.goLive ? ctx.goLive : claimDay;
+    out.push({
+      sourceKey: `order:${id}:claim`, date, memo: `BuyingGroup claim payout, ${label}`, source: 'order',
+      lines: [line('undeposited_payouts', claimC, id), line('other_income', -claimC, id)],
+    });
   }
 
   // 5. Returns refunded, at the stamped refund date; the credit follows the order's state as of that date

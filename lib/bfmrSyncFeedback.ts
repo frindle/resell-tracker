@@ -23,6 +23,10 @@ export type SyncResponseData = {
   webUnmatched?: number;
   webAmbiguous?: number;
   webRows?: number;
+  /** REST writes are on: the website tracker-id backfill is skipped on purpose. */
+  webSkippedRest?: boolean;
+  /** Local reservations BFMR no longer returns, marked not reserved this sync. */
+  notReserved?: number;
 };
 
 export type SyncResultMessage = { kind: 'error' | 'success'; text: string };
@@ -32,6 +36,11 @@ export function syncResultMessage(d: SyncResponseData): SyncResultMessage {
     d.autoLinked && d.autoLinked > 0
       ? `Synced ${d.synced ?? 0}, auto-linked ${d.autoLinked} by order # / tracking`
       : `Synced ${d.synced ?? 0}`;
+  if (d.notReserved && d.notReserved > 0) {
+    text += ` -- ${d.notReserved} reservation(s) BFMR no longer holds were marked not reserved`;
+  }
+  // REST writes never need the tracker id; its backfill is skipped on purpose, so a "still lack" warning is noise.
+  if (d.webSkippedRest) return { kind: 'success', text };
   // The reservations themselves synced over the REST API; only the tracker-id
   // backfill (BFMR's website) failed. That is a note on a good sync, not an error.
   if (typeof d.webError === 'string' && d.webError !== '') {

@@ -1,7 +1,8 @@
 // Planner for the automatic BuyingGroup payment request (ACH only). Pure: no I/O, no env, unit tested.
 // The run (lib/bgPayoutRun.ts) reads BG, asks this for a plan and posts it.
 //
-// BG's own rules: one ACH per account per day, ACH payouts go out once a day, and a minimum amount per ACH.
+// BG's own rules (its Request Payment page): no request over the unrequested balance, and a minimum per ACH.
+// There is no once-a-day limit: BG takes several ACH requests on the same day. The unrequested balance is the guard.
 
 import { bgTime } from './bgPaymentLedger.ts';
 
@@ -15,17 +16,13 @@ export const ACH_PAYMENT_TYPE = 'ACH';
 export const PAYOUT_MEMO = 'Auto request';
 export const MIN_PAYOUT_FLOOR = 100;
 export const DEFAULT_PAYOUT_MAX = 10000;
-export const RECENT_MS = 24 * 3600 * 1000;
-/** BG's created_dt has no zone and is read as UTC; if BG writes US local time it reads up to ~10h early.
- *  The recent-payment check widens by this so a request made yesterday evening never looks a day old. */
-export const TZ_SLACK_MS = 12 * 3600 * 1000;
 
 export type PayoutMode = 'off' | 'shadow' | 'on';
 export type AchAccount = { key: string; default: boolean };
 export type PayoutPayment = { created_dt?: unknown; pay_to?: unknown; [key: string]: unknown };
 
 export type SkipReason =
-  | 'off' | 'bad-balance' | 'no-minimum' | 'below-threshold' | 'already-today'
+  | 'off' | 'bad-balance' | 'no-minimum' | 'below-threshold'
   | 'over-cap' | 'no-ach-account' | 'no-default-ach' | 'no-pay-to';
 
 export type PayoutPlan =
@@ -87,7 +84,6 @@ export type PlanInput = {
   achMinimum: unknown;
   accounts: AchAccount[];
   payments: PayoutPayment[];
-  now: number;
   maxCap: number;
 };
 
@@ -102,13 +98,6 @@ export function planPayout(i: PlanInput): PayoutPlan {
   if (cents <= 0) return skip('bad-balance');
   const threshold = Math.max(MIN_PAYOUT_FLOOR, min);
   if (cents < Math.round(threshold * 100)) return skip('below-threshold');
-  const recent = i.payments.some(p => {
-    const at = payTime(p.created_dt);
-    // An open request whose date cannot be read counts as recent: never risk a second one.
-    if (at == null) return String(p.status ?? '').trim().toUpperCase() === 'REQUESTED';
-    return at > i.now - RECENT_MS - TZ_SLACK_MS;
-  });
-  if (recent) return skip('already-today');
   if (cents > Math.round(i.maxCap * 100)) return skip('over-cap');
   const acct = pickAchAccount(i.accounts);
   if ('reason' in acct) return skip(acct.reason);

@@ -69,3 +69,11 @@ test('push failure: myTrackerId reason points at the sidecar sync, others pass t
   assert.equal(bfmrPushFailureMessage('BFMR 500'), 'Link saved, but the order number was NOT pushed to BFMR: BFMR 500');
   assert.equal(bfmrPushFailureMessage(undefined), 'Link saved, but the order number was NOT pushed to BFMR: unknown reason');
 });
+
+// With REST writes on, the tracker id is never needed, so "lack a tracker id" is noise that hid real problems.
+test('REST writes: no tracker-id warning, but reservations BFMR dropped are named', () => {
+  assert.deepEqual(syncResultMessage({ synced: 27, webNeeded: 39, webBackfilled: 0, webSkippedRest: true }), { kind: 'success', text: 'Synced 27' });
+  const m = syncResultMessage({ synced: 27, webSkippedRest: true, notReserved: 2 });
+  assert.equal(m.kind, 'success');
+  assert.match(m.text, /2 reservation\(s\) BFMR no longer holds were marked not reserved/);
+});

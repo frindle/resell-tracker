@@ -1,8 +1,9 @@
 import { prisma, getSetting } from '@/lib/db';
 import { getBgAccessToken, isBgConfigured } from '@/lib/bgAuth';
 import { isBgSessionExpired } from '@/lib/bgAuthTokens';
-import { getAllReceipts, getAllOrders, getPayments, getActivities } from '@/lib/buyinggroup';
-import { buildPaymentLedger, heldReceiptKeys, receiptCreditsOf, bgRefKey, bgTime, toCents, orderCentsOfReceipts, type PaymentLedger, type ReceiptCredit } from '@/lib/bgPaymentLedger';
+import { storeBgPaymentRaw, syncBgClaims } from '@/lib/bgClaimsRun';
+import { getAllReceipts, getAllOrders, getPayments, getActivities, getClaims } from '@/lib/buyinggroup';
+import { buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, receiptCreditsOf, bgRefKey, bgTime, toCents, orderCentsOfReceipts, paymentBonusCents, type PaymentLedger } from '@/lib/bgPaymentLedger';
 import { syncBgReturns } from '@/lib/bgReturnsRun';
 import { submitBgTicketLabels } from '@/lib/bgTicketLabelRun';
 import { logApiError } from '@/lib/apiErrorLog';
@@ -15,12 +16,17 @@ import { bgReceiptExpectedPayout } from '@/lib/groupPayoutOwnership';
 import { parseUserEditedFields } from '@/lib/orderFieldSync';
 import { recordGroupPayment, recordGroupPaymentTotal, commonBuyerId, dayOf } from '@/lib/groupPayments';
 import { allTrackingsKnown } from '@/lib/bigskyTrackingFlag';
+import { createSharedFlight } from '@/lib/singleFlight';
 
 function normalize(n: string | null | undefined): string {
   return (n ?? '').replace(/\D/g, '');
 }
 
-export async function runBgReceiptSync(force = false): Promise<{ updated: number; reset: number; failed: number; synced: number; failedUserIds: number[]; expiredUserIds: number[] }> {
+// One run at a time (6 h timer, receipt-email trigger, manual route): a caller arriving mid-run shares that run's result.
+const sharedRun = createSharedFlight<'bg'>();
+export const runBgReceiptSync = (force = false) => sharedRun('bg', () => runBgReceiptSyncBody(force));
+
+async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; reset: number; failed: number; synced: number; failedUserIds: number[]; expiredUserIds: number[] }> {
   let totalUpdated = 0;
   // Users whose sync finished, and the ones whose threw (so a caller can tell one broken login from a broken run).
   let synced = 0;
@@ -53,19 +59,18 @@ export async function runBgReceiptSync(force = false): Promise<{ updated: number
 
         // The activity feed gives the exact payment -> receipts mapping. A failure never fails the sync: the old heuristic below runs.
         let ledger: PaymentLedger | null = null;
-        let ledgerCredits: ReceiptCredit[] = [];
         try {
           const credits = receiptCreditsOf(await getActivities(token));
-          const ledgerPays = payments.flatMap(p => {
+          const live = notVoided(payments); // a voided payment never paid: it must not take receipts from its PAID re-request
+          const ledgerPays = live.flatMap(p => {
             const cents = toCents(p.amount), at = bgTime(p.created_dt);
             return cents != null && at != null ? [{ id: String(p.payment_id ?? p.key ?? ''), cents, at }] : [];
           });
-          if (credits.length > 0 && ledgerPays.length === payments.length) {
+          if (credits.length > 0 && ledgerPays.length === live.length) {
             ledger = buildPaymentLedger(credits, ledgerPays);
-            ledgerCredits = credits;
-            console.log(`[bg/payment-ledger] user ${user.id}: ${credits.length} receipt credits, ${ledger.byPayment.size}/${payments.length} payments assigned, unassigned payments=${JSON.stringify(ledger.unassignedPayments.map(u => ({ id: u.id, cents: u.cents })))}, unassigned receipts=${ledger.unassignedReceipts.length}`);
+            console.log(`[bg/payment-ledger] user ${user.id}: ${credits.length} receipt credits, ${ledger.byPayment.size}/${live.length} payments assigned, unassigned payments=${JSON.stringify(ledger.unassignedPayments.map(u => ({ id: u.id, cents: u.cents })))}, unassigned receipts=${ledger.unassignedReceipts.length}`);
           } else {
-            console.warn(`[bg/payment-ledger] user ${user.id}: no usable activity (${credits.length} receipt credits, ${ledgerPays.length}/${payments.length} payments readable); using the heuristic`);
+            console.warn(`[bg/payment-ledger] user ${user.id}: no usable activity (${credits.length} receipt credits, ${ledgerPays.length}/${live.length} payments readable); using the heuristic`);
           }
         } catch (e) {
           console.warn(`[bg/payment-ledger] user ${user.id}: activities failed, using the heuristic:`, String(e).slice(0, 160));
@@ -80,7 +85,7 @@ export async function runBgReceiptSync(force = false): Promise<{ updated: number
           .reduce((sum, p) => sum + Math.round(parseFloat(p.amount || '0') * 100), 0);
 
         // Diagnostic: payment status breakdown. If a status other than PAID/
-        // REQUESTED/SENT shows up here (e.g. PROCESSING/IN_TRANSIT), the
+        // REQUESTED shows up here (e.g. PROCESSING/IN_TRANSIT), the
         // requestedCents filter is missing it and receipts will read as Paid
         // before the money lands. See which statuses BG is actually returning.
         const statusCounts: Record<string, number> = {};
@@ -91,8 +96,8 @@ export async function runBgReceiptSync(force = false): Promise<{ updated: number
         const creditedOnly = new Set<string>();
         const creditedDbg: Array<{ rid: string; order: string; cents: number }> = [];
         if (ledger) {
-          // Held = covered by a REQUESTED or SENT payment (requested, not yet in the bank), plus credits after the last request (unrequested).
-          const open = new Set(payments.filter(p => String(p.status ?? '').toUpperCase() !== 'PAID').map(p => String(p.payment_id ?? p.key ?? '')));
+          // Held = covered by a REQUESTED payment (not yet sent), plus credits after the last request (unrequested). SENT counts as paid: BG shows it Paid and the bank deposit lands.
+          const open = openPaymentIds(payments);
           for (const r of heldReceiptKeys(ledger, open)) creditedOnly.add(r);
           // attributeReceipts compares BG's own receipt_id strings: add each held receipt's id as the receipts list spells it.
           const heldKeys = new Set(creditedOnly);
@@ -178,24 +183,46 @@ export async function runBgReceiptSync(force = false): Promise<{ updated: number
           const buyerRows = paidIds.length ? await prisma.order.findMany({ where: { id: { in: paidIds }, userId: user.id }, select: { buyerId: true } }) : [];
           const payBuyer = commonBuyerId(buyerRows.map(b => b.buyerId));
           const receiptByKey = new Map<string, unknown>(allReceipts.map(r => [bgRefKey((r as Record<string, unknown>).receipt_id), r]));
-          const creditCents = new Map(ledgerCredits.map(c => [c.receiptId, c.cents]));
           for (const p of payments) {
             if (String(p.status ?? '').toUpperCase() !== 'PAID') continue;
             const ref = String(p.payment_id ?? p.key ?? '');
             const day = dayOf(p.paid_dt) ?? dayOf(p.processed_dt);
             const amount = parseFloat(p.amount || '0');
+            const creditCents = ledger?.creditsByPayment.get(ref) ?? new Map<string, number>();
             const rids = ledger?.byPayment.get(ref);
+            const bonus = rids ? paymentBonusCents(rids, receiptByKey, creditCents) || null : null;
             const byOrder = rids ? orderCentsOfReceipts(rids, receiptByKey, creditCents, orders) : null;
             if (byOrder && day) {
-              await recordGroupPayment(user.id, 'bg', ref, amount, day, new Map([...byOrder].map(([id, c]) => [id, c / 100])));
+              await recordGroupPayment(user.id, 'bg', ref, amount, day, new Map([...byOrder].map(([id, c]) => [id, c / 100])), bonus);
               for (const id of byOrder.keys()) { const prev = ledgerPayoutDay.get(id); if (!prev || day < prev) ledgerPayoutDay.set(id, day); }
             } else {
-              if (rids) console.log(`[bg/payment-ledger] user ${user.id}: payment ${ref} kept as a total: some of its receipts map to no tracker order`);
-              await recordGroupPaymentTotal(user.id, 'bg', ref, amount, day, payBuyer);
+              const unmapped = rids ? rids.filter(r => !orderCentsOfReceipts([r], receiptByKey, creditCents, orders)) : [];
+              if (rids) console.log(`[bg/payment-ledger] user ${user.id}: payment ${ref} kept as a total: some of its receipts map to no tracker order (unmapped receipts: ${JSON.stringify(unmapped)})`);
+              await recordGroupPaymentTotal(user.id, 'bg', ref, amount, day, payBuyer, bonus);
             }
           }
         } catch (e) {
           console.warn(`[BG sync] user ${user.id}: storing payments failed:`, String(e).slice(0, 160));
+        }
+
+        // Claim payments: keep each payment's type and raw fields, then link claims to orders (lib/bgClaims.ts). Its own try: a claim
+        // problem never fails the sync, and nothing here touches bgPaidAmount.
+        try {
+          await storeBgPaymentRaw(user.id, payments);
+          const receiptOrderIds = new Map<string, number>();
+          const payText = payments.map(p => JSON.stringify(p)).join(' ');
+          for (const r of allReceipts as Record<string, unknown>[]) {
+            const rid = String(r.receipt_id ?? '');
+            if (rid.toUpperCase().replace(/[^A-Z0-9]/g, '').length < 8 || !payText.includes(rid)) continue; // short ids never auto-link (lib/bgClaims.ts RECEIPT_MIN)
+            const hit = [...attributeReceipts(orders, [r], { creditedOnly: new Set(), syncStartDate: null, cutoff: new Date(0) }).bgMatchedOrderIds];
+            if (hit.length === 1) receiptOrderIds.set(rid, hit[0]);
+          }
+          const unassignedIds = new Set((ledger?.unassignedPayments ?? []).map(u => u.id));
+          const c = await syncBgClaims(user.id, payments, unassignedIds, receiptOrderIds,
+            (claimId) => getClaims(token, claimId));
+          if (c.matched || c.suggested || c.unmatched) console.log(`[bg/claims] user ${user.id}: ${c.matched} matched, ${c.suggested} suggested, ${c.unmatched} unmatched`);
+        } catch (e) {
+          console.warn('[BG sync] user %s: claim matching failed: %s', user.id, String(e).slice(0, 160));
         }
 
         // Now update orders based on accumulated paid amounts

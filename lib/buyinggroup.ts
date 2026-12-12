@@ -110,6 +110,21 @@ export type BGCommitment = {
   [key: string]: unknown;
 };
 
+/**
+ * /claim/get_claims, sent like the other list calls (POST, multipart form with page/page_size, see bgListForm). With a claim id it
+ * filters by claim_id; without one it asks for one page of 100, newest first.
+ */
+export function bgClaimsForm(claimId: string | null): FormData {
+  const f = bgListForm(1, 100);
+  if (claimId) f.set('claim_id', claimId);
+  else { f.set('order_by', 'created_dt'); f.set('direction', 'desc'); }
+  return f;
+}
+
+export function getClaims(token: string, claimId: string | null) {
+  return bgFetch('/claim/get_claims', token, { method: 'POST', body: bgClaimsForm(claimId) });
+}
+
 export async function bgFetch(path: string, token: string, options?: RequestInit) {
   // Retry once on transient upstream errors (502/503/504 or network failure).
   // BG's edge sporadically returns 502 even though the API is healthy.

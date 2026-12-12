@@ -497,7 +497,7 @@ function pairTwins(out: ChargeSuggestion[], txns: MatchTxn[], ordersOf: Map<numb
   for (const s of out) {
     if (s.candidates.length < 2) continue;
     const t = byTxn.get(s.txnId)!;
-    const key = `${t.amountCents}|${t.postedDate}|${s.candidates.map(c => c.orderId).sort((a, b) => a - b).join(',')}`;
+    const key = `${t.amountCents}|${s.candidates.map(c => c.orderId).sort((a, b) => a - b).join(',')}`;
     groups.set(key, [...(groups.get(key) ?? []), s]);
   }
   for (const sugs of groups.values()) {
@@ -515,7 +515,7 @@ function pairTwins(out: ChargeSuggestion[], txns: MatchTxn[], ordersOf: Map<numb
 }
 
 /**
- * Twin pairs safe to accept without a person: the set is CLOSED. Its N charges and N orders were paired by pairTwins
+ * Twin pairs (and a lone charge that fits exactly one order, `single`) safe to accept without a person: the set is CLOSED. Its N charges and N orders were paired by pairTwins
  * (identical orders: shop, day, card, amount left, PayPal status, ship day), every order has its full amount open and none
  * is linked or cancelled, and nothing else could be paid by these charges or could pay for these orders: no other open
  * charge of that amount on the card from that shop in the window, no other order (open or cancelled) of that shop on
@@ -523,44 +523,50 @@ function pairTwins(out: ChargeSuggestion[], txns: MatchTxn[], ordersOf: Map<numb
  */
 export function closedTwinPairs(
   txns: MatchTxn[], accounts: MatchAccount[], orders: MatchOrder[], cardLastFours: CardLastFours, takenOrderIds: Set<number> = new Set(),
-): { txnId: number; orderId: number }[] {
+): { txnId: number; orderId: number; single?: true }[] {
   const acct = new Map(accounts.map(a => [a.id, a]));
   const byId = new Map(orders.map(o => [o.id, o]));
-  const sugs = suggestCharges(txns, accounts, orders, cardLastFours, takenOrderIds).filter(s => s.twin);
+  // A twin (paired to one of N identical orders) or a charge that fits exactly one order, in the usual window or late.
+  const normal = suggestCharges(txns, accounts, orders, cardLastFours, takenOrderIds);
+  const offered = new Set(normal.flatMap(s => s.candidates.map(c => c.orderId)));
+  const late = suggestLateCharges(txns.filter(t => !normal.some(s => s.txnId === t.id)), accounts, orders, cardLastFours, new Set([...takenOrderIds, ...offered]));
+  const sugs = [...normal, ...late].filter(s => s.twin || (s.candidates.length === 1 && s.candidates[0].exact));
   const groups = new Map<string, ChargeSuggestion[]>();
   for (const s of sugs) {
     const t = txns.find(x => x.id === s.txnId)!;
-    // Card, shop and order day too: two twin sets that only share an amount and a posting day stay apart,
+    // Card, shop and order day too: two twin sets that only share an amount stay apart (posting days may differ),
     // so each is checked against the other charges and orders on its own card.
     const o = byId.get(s.candidates[0].orderId)!;
-    const key = `${t.amountCents}|${t.postedDate}|${o.cardId}|${o.platform.trim().toLowerCase()}|${o.day ?? o.orderDate}`;
+    const key = `${t.amountCents}|${o.cardId}|${o.platform.trim().toLowerCase()}|${o.day ?? o.orderDate}`;
     groups.set(key, [...(groups.get(key) ?? []), s]);
   }
-  const out: { txnId: number; orderId: number }[] = [];
+  const out: { txnId: number; orderId: number; single?: true }[] = [];
   for (const group of groups.values()) {
     const picked = group.map(s => byId.get(s.candidates[0].orderId)!);
     const ids = new Set(group.map(s => s.txnId)), oids = new Set(picked.map(o => o.id));
     const o0 = picked[0], charge = -txns.find(x => x.id === group[0].txnId)!.amountCents;
     if (oids.size !== group.length) continue;
     if (picked.some(o => o.cancelled || (o.linkedCents ?? 0) !== 0 || takenOrderIds.has(o.id))) continue;
-    const post = txns.find(x => x.id === group[0].txnId)!.postedDate;
+    const posts = group.map(s => txns.find(x => x.id === s.txnId)!.postedDate);
+    // Blocking checks look as far as a late charge can post, so a late fit is never missed.
+    const near = (o: MatchOrder, postedDate: string) => { const d = dayDiff(o.day ?? o.orderDate, postedDate); return d >= CHARGE_MIN_DAYS && d <= LATE_CHARGE_MAX_DAYS; };
     const shopSame = (o: MatchOrder) => o.platform.trim().toLowerCase() === o0.platform.trim().toLowerCase();
     const sameCardAs = (a: MatchAccount | undefined) => !!a && o0.cardId != null && sameCard(a, o0.cardId, cardLastFours);
     // another open charge this order's shop could have made
     const otherCharge = txns.some(t => {
       if (ids.has(t.id) || !open(t) || t.amountCents >= 0) return false;
       if (!sameCardAs(acct.get(t.accountId)) || !retailerHit(o0.platform, t.description)) return false;
-      return picked.some(o => inChargeWindow(o, t)) && (() => { const e = remainingChargeCents(o0); return -t.amountCents >= e.min && -t.amountCents <= e.max; })();
+      return picked.some(o => near(o, t.postedDate)) && (() => { const e = remainingChargeCents(o0); return -t.amountCents >= e.min && -t.amountCents <= e.max; })();
     });
     // another order (cancelled ones too) that this charge could belong to
     const otherOrder = orders.some(o => {
       if (oids.has(o.id) || o.cardId !== o0.cardId || !shopSame(o) || (!o.cancelled && (takenOrderIds.has(o.id) || orderCovered(o)))) return false;
-      if (!inChargeWindow(o, { postedDate: post })) return false;
+      if (!posts.some(d => near(o, d))) return false;
       const e = remainingChargeCents(o);
       return charge >= e.min && charge <= e.max;
     });
     if (otherCharge || otherOrder) continue;
-    for (const s of group) out.push({ txnId: s.txnId, orderId: s.candidates[0].orderId });
+    for (const s of group) out.push({ txnId: s.txnId, orderId: s.candidates[0].orderId, ...(group.length === 1 ? { single: true as const } : {}) });
   }
   return out;
 }
@@ -1001,6 +1007,8 @@ export type MatchPayout = {
   payoutDay?: string | null;
   /** The buyer's name: a deposit whose payee is no known alias but names one buyer is searched among that buyer's orders. */
   buyerName?: string | null;
+  /** BuyingGroup only: how many tracking numbers the order has (it pays the tracking reward per tracking number). Missing counts as 1. */
+  trackings?: number;
 };
 /** The cents of an order a search should count: what the group actually paid when known, else its open amount. */
 const searchCents = (p: MatchPayout): number => p.payOpenCents != null && p.payOpenCents > 0 ? Math.min(p.payOpenCents, p.openCents) : p.openCents;
@@ -1026,7 +1034,7 @@ export type DepositOption = {
 export type DepositSuggestion = { txnId: number; buyerId: number | null; aliased: boolean; fromGroup?: boolean; options: DepositOption[] };
 
 /** A payment a buying group made (stored from its sync): total, day, buyer and the orders it paid with their cents. */
-export type MatchGroupPayment = { id: number; group?: string; ref?: string; buyerId: number | null; buyerName: string | null; paidDay: string; amountCents: number; orders: DepositPart[] };
+export type MatchGroupPayment = { id: number; group?: string; ref?: string; buyerId: number | null; buyerName: string | null; paidDay: string; amountCents: number; orders: DepositPart[]; /** BuyingGroup: the bonus cents BG's own activity feed credited in this payment (raises the 5 cents a tracking cap). */ bonusCents?: number };
 /** A deposit may land this many days after the group's payment day. */
 export const GROUP_PAYMENT_DAYS = 7;
 /** ... or this many days before it (payments stored by an older sync carry the received day, one after the send day the bank posts on). */
@@ -1084,6 +1092,9 @@ const optionOf = (how: DepositOption['how'], buyerId: number | null, orders: Mat
 
 /** BuyingGroup adds up to this many cents per item when tracking is submitted before the carrier's first scan. */
 export const BONUS_MAX_CENTS_PER_ORDER = 5;
+/** The most bonus a set of orders can carry: the reward is per tracking number, each order counting as at least one. */
+/** `bgBonus`: what BuyingGroup itself reported paying in the deposit's payment; it can exceed the tracking count (a bonus scanned earlier rides along). */
+export const bonusCap = (ps: { trackings?: number }[], bgBonus = 0): number => Math.max(bgBonus, ps.reduce((a, p) => a + BONUS_MAX_CENTS_PER_ORDER * Math.max(1, p.trackings ?? 1), 0));
 /** The buyer BuyingGroup deposits come from, by name. */
 export const isBuyingGroupName = (name: string | null | undefined): boolean => !!name && /buying\s*group/i.test(name);
 /** subsetSums stops looking after this many hits. */
@@ -1173,7 +1184,7 @@ function paymentOptions(t: MatchTxn, alias: number | null, groupPayments: MatchG
     // cents above the orders' open amounts. The orders keep their full amounts and the difference is the bonus (a payout_bonus link),
     // the same booking receiptOptions makes. Only when every order's own cents are at least its open amount and the extra is at most 5 each.
     const bonus = g.amountCents - negCents - cappedSum;
-    if (neg.length === 0 && bonus >= 1 && bonus <= BONUS_MAX_CENTS_PER_ORDER * pos.length && pos.every(o => o.cents >= openBy.get(o.orderId)!.openCents)) {
+    if (neg.length === 0 && bonus >= 1 && bonus <= bonusCap(pos.map(o => openBy.get(o.orderId)!), g.bonusCents) && pos.every(o => o.cents >= openBy.get(o.orderId)!.openCents)) {
       const sorted = capped.sort((a, b) => a.orderId - b.orderId);
       opts.push({ opt: { how: 'payment', buyerId: g.buyerId, parts: sorted, totalCents: cappedSum, shortfallCents: 0, bonusCents: bonus, ...(g.ref ? { payment: g.ref } : {}) }, day: g.paidDay, id: g.id });
       continue;
@@ -1229,11 +1240,11 @@ function searchLabeled(t: MatchTxn, g: MatchGroupPayment, open: MatchPayout[], b
   const recent = pool.filter(p => dayDiff(p.paidDay, t.postedDate) <= DEPOSIT_DAYS)
     .sort((a, b) => b.paidDay.localeCompare(a.paidDay) || b.orderId - a.orderId).slice(0, DEPOSIT_MAX_ORDERS)
     .sort((a, b) => a.orderId - b.orderId);
-  if (recent.length === 0) return bonusBuyer ? receiptOptions(open.filter(p => p.buyerId === g.buyerId && p.groupPaid), t.postedDate, A, g.buyerId, label) : [];
+  if (recent.length === 0) return bonusBuyer ? receiptOptions(open.filter(p => p.buyerId === g.buyerId && p.groupPaid), t.postedDate, A, g.buyerId, label, g.bonusCents) : [];
   const subs = subsetSums(recent.map(p => searchCents(p)), A, A, 2, DEPOSIT_MAX_OPTIONS).map(h => optionOf('subset', g.buyerId, h.idx.map(i => recent[i]), A, label));
   if (subs.length > 0 || !bonusBuyer) return subs;
-  const byDay = receiptOptions(open.filter(p => p.buyerId === g.buyerId && p.groupPaid), t.postedDate, A, g.buyerId, label);
-  return byDay.length > 0 ? byDay : bonusOptions(recent, A, g.buyerId, label);
+  const byDay = receiptOptions(open.filter(p => p.buyerId === g.buyerId && p.groupPaid), t.postedDate, A, g.buyerId, label, g.bonusCents);
+  return byDay.length > 0 ? byDay : bonusOptions(recent, A, g.buyerId, label, g.bonusCents);
 }
 
 /** Days a BuyingGroup deposit posts after the day its receipts were paid out. */
@@ -1245,15 +1256,15 @@ const payoutGap = (p: MatchPayout, postedDate: string): number | null => (p.payo
  * orders whose receipt was paid out 0-3 days before the deposit (Order.bgPayoutDay); the set whose open amounts plus 5 cents each
  * make the deposit. A bonus of 1-4 cents an order is a fallback when no set carries the full 5 (receipts shared by several orders).
  */
-function receiptOptions(list: MatchPayout[], postedDate: string, A: number, buyerId: number | null, payment?: string): DepositOption[] {
+function receiptOptions(list: MatchPayout[], postedDate: string, A: number, buyerId: number | null, payment?: string, bgBonus = 0): DepositOption[] {
   const recent = list.filter(p => { const g = payoutGap(p, postedDate); return g != null && g >= 0 && g <= RECEIPT_PAYOUT_DAYS; })
     .sort((a, b) => (b.payoutDay ?? '').localeCompare(a.payoutDay ?? '') || b.orderId - a.orderId).slice(0, DEPOSIT_MAX_ORDERS)
     .sort((a, b) => a.orderId - b.orderId);
   if (recent.length === 0) return [];
-  const hits = subsetSums(recent.map(p => searchCents(p)), A - BONUS_MAX_CENTS_PER_ORDER * recent.length, A - 1, 1, SUBSET_HIT_CAP + 1)
+  const hits = subsetSums(recent.map(p => searchCents(p)), A - bonusCap(recent, bgBonus), A - 1, 1, SUBSET_HIT_CAP + 1)
     .map(h => ({ h, b: A - h.sum }))
-    .filter(x => x.b >= 1 && x.b <= BONUS_MAX_CENTS_PER_ORDER * x.h.idx.length);
-  const full = hits.filter(x => x.b === BONUS_MAX_CENTS_PER_ORDER * x.h.idx.length);
+    .filter(x => x.b >= 1 && x.b <= bonusCap(x.h.idx.map(i => recent[i]), bgBonus));
+  const full = hits.filter(x => x.b === bonusCap(x.h.idx.map(i => recent[i]), bgBonus));
   return (full.length > 0 ? full : hits)
     .sort((x, y) => x.h.idx.length - y.h.idx.length || x.b - y.b || x.h.key.localeCompare(y.h.key))
     .slice(0, DEPOSIT_MAX_OPTIONS)
@@ -1267,11 +1278,11 @@ function receiptOptions(list: MatchPayout[], postedDate: string, A: number, buye
  * BuyingGroup's pre-scan bonus: the deposit is the orders' amounts plus a few cents (at most 5 per order). Subsets of `recent` whose
  * sum is A - b, 1 <= b <= 5 x orders, each order exact (no shortfall). Smallest bonus first, then fewest orders.
  */
-function bonusOptions(recent: MatchPayout[], A: number, buyerId: number | null, payment?: string): DepositOption[] {
+function bonusOptions(recent: MatchPayout[], A: number, buyerId: number | null, payment?: string, bgBonus = 0): DepositOption[] {
   const vals = recent.map(p => searchCents(p));
-  return subsetSums(vals, A - BONUS_MAX_CENTS_PER_ORDER * recent.length, A - 1, 1, SUBSET_HIT_CAP + 1)
+  return subsetSums(vals, A - bonusCap(recent, bgBonus), A - 1, 1, SUBSET_HIT_CAP + 1)
     .map(h => ({ h, b: A - h.sum }))
-    .filter(x => x.b >= 1 && x.b <= BONUS_MAX_CENTS_PER_ORDER * x.h.idx.length)
+    .filter(x => x.b >= 1 && x.b <= bonusCap(x.h.idx.map(i => recent[i]), bgBonus))
     .sort((x, y) => x.b - y.b || x.h.idx.length - y.h.idx.length || x.h.key.localeCompare(y.h.key))
     .slice(0, DEPOSIT_MAX_OPTIONS)
     .map(x => {

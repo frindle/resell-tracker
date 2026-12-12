@@ -4,6 +4,7 @@ import { clampedReturns } from './returnLines.ts';
 import { prisma, getSetting, upsertSetting } from '../db';
 import { PrismaStore } from './prismaStore.ts';
 import { CHART } from './chart.ts';
+import { reconcileCommissions } from './commissionPosting.ts';
 import { laDay } from './dates.ts';
 import { type ReconcileResult, applyDesired, reconcileOpening, reconcileOrders } from './reconcile.ts';
 import { type CostForBooks, reconcileCosts } from './costs.ts';
@@ -57,10 +58,10 @@ export async function loadOrders(userId: number): Promise<OrderForBooks[]> {
     id: o.id, platform: o.platform, orderDate: o.orderDate, cost: o.cost, shippingCost: o.shippingCost,
     insuranceCost: o.insuranceCost, returnedCost: o.returnedCost, salePrice: o.salePrice, salePriceSynced: o.salePriceSynced,
     buyerId: o.buyerId, cardId: o.cardId, cashbackAmount: o.cashbackAmount, portalCashback: o.portalCashback,
-    amexOfferDollars: o.amexOfferDollars, memberReward: o.memberReward, bgPaidAmount: o.bgPaidAmount, bfmrStatus: o.bfmrStatus, lost: o.lost,
+    amexOfferDollars: o.amexOfferDollars, memberReward: o.memberReward, bgPaidAmount: o.bgPaidAmount, paidBy: o.paidBy, bfmrStatus: o.bfmrStatus, lost: o.lost,
     cancelled: o.cancelled, ignoredByRule: o.ignoredByRule,
     giftCards: giftCardsForBooks(o.giftCards),
-    bgPaidAt: o.bgPaidAt,
+    bgPaidAt: o.bgPaidAt, bgClaimPaidAmount: o.bgClaimPaidAmount, bgClaimPaidAt: o.bgClaimPaidAt,
     bfmrPaidAt: o.bfmrLinks.map(l => l.reservation?.datePaid).filter((x): x is Date => x != null).sort((a, b) => a.getTime() - b.getTime())[0] ?? null,
     returns: clampedReturns(o.returns, o.bfmrLinks, o.commitmentLinks),
   }));
@@ -74,7 +75,7 @@ export async function loadCosts(userId: number): Promise<CostForBooks[]> {
   }));
 }
 
-export type ReconcileSummary = { orders: ReconcileResult; costs: ReconcileResult; bank: ReconcileResult };
+export type ReconcileSummary = { orders: ReconcileResult; costs: ReconcileResult; commissions: ReconcileResult; bank: ReconcileResult };
 
 /** One reconcile pass. The caller holds the per-user lock. Bank rows post only when accounting.bankPosting is on. */
 export async function reconcileInner(userId: number, now: Date): Promise<ReconcileSummary> {
@@ -83,11 +84,12 @@ export async function reconcileInner(userId: number, now: Date): Promise<Reconci
   const goLive = await getGoLive(userId);
   const orders = await reconcileOrders(store, userId, await loadOrders(userId), { goLive, now });
   const costs = await reconcileCosts(store, userId, await loadCosts(userId), now, goLive);
+  const commissions = await reconcileCommissions(store, userId, goLive, now);
   // Off means nothing from bank rows stays posted: turning it off reverses what an earlier 'on' posted.
   const bank = (await bankPostingEnabled(userId))
     ? await reconcileBankRows(userId, goLive, now)
     : await applyDesired(store, userId, [], { prefix: 'bank:' }, now);
-  return { orders, costs, bank };
+  return { orders, costs, commissions, bank };
 }
 
 export function runReconcile(userId: number, now = new Date()): Promise<ReconcileSummary> {

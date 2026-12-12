@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planAutoImport, parseMissLine, heldSummary, needsAttention, trackingNudgeText, cancelAction, cancelFillsItem, cancelNoteText, cancelWritesTotal, delayAction, WAIT_FOR_ORDER_MS, type PlanContext } from './emailAutoImportPlan.ts';
+import { planAutoImport, parseMissLine, heldSummary, needsAttention, trackingNudgeText, cancelAction, cancelNoteText, cancelWritesTotal, delayAction, WAIT_FOR_ORDER_MS, type PlanContext } from './emailAutoImportPlan.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 
 const NOW = Date.parse('2026-11-15T20:00:00Z');
@@ -371,4 +371,117 @@ test('an undeliverable Amazon cancel is a cancel (not held for review) and carri
   assert.equal(cancelAction(plan.cancels[1], { id: 7, cost: 20.58, cancelled: false, locked: false }), 'cancel');
   const text = cancelNoteText([{ platform: 'Amazon', orderId: 7, wasCost: 20.58, released: [], undeliverable: true }]);
   assert.equal(text, 'Amazon package undeliverable, cancelled order #7 (was $20.58): marked cancelled.');
+});
+
+import { actionNeededText, splitActed, ACTED_HOLD_REASONS } from './emailAutoImportPlan.ts';
+
+test('an action-needed email is held, never a cancel or an import, and is listed for its push', () => {
+  const plan = planAutoImport([
+    email({ uid: 'm:q', kind: 'action-needed', subject: 'Action needed: keep or cancel your order', cost: 40, action: { deadline: 'by Dec 6' } }),
+  ], ctx({ knownOrders: () => new Set(['11122233344445556']) }));
+  assert.deepEqual(plan.held.map(h => [h.id, h.reason, h.userId, h.kind]), [['m:q', 'action-needed', 1, 'action-needed']]);
+  assert.deepEqual(plan.actionNeeded, [{ id: 'm:q', userId: 1, platform: 'Amazon', order: '11122233344445556', deadline: 'by Dec 6' }]);
+  assert.equal(plan.cancels.length, 0);
+  assert.equal(plan.users.size, 0);
+  assert.equal(needsAttention('action-needed'), true);
+  assert.match(heldSummary(plan.held), /Amazon action-needed: the store needs an answer/);
+  // An email no user claims is held for the plain alert, never a priority push to everyone.
+  const lost = planAutoImport([email({ uid: 'm:l', kind: 'action-needed', recipients: ['x@else.test'], senders: ['x@y.test'] })], ctx());
+  assert.deepEqual(lost.actionNeeded, []);
+  assert.deepEqual(lost.held.map(h => [h.id, h.userId, h.reason]), [['m:l', null, 'unassigned']]);
+});
+
+test('actionNeededText: store, tracker order id and item when matched, deadline when given, no retailer order number', () => {
+  const t = actionNeededText({ platform: 'Amazon', deadline: 'by Dec 6' }, { id: 1025, item: 'Acme Desk Lamp' });
+  assert.equal(t, 'Amazon needs an answer about order #1025 (Acme Desk Lamp). Deadline: by Dec 6. Answer the store. The tracker did not change the order.');
+  const bare = actionNeededText({ platform: 'Unknown', deadline: '' });
+  assert.equal(bare, 'A store needs an answer. Answer the store. The tracker did not change the order.');
+  assert.ok(!/111-|\$/.test(t));
+});
+
+test('a cancel email not applied is held as needs-review, never a cancel, and listed for the report', () => {
+  const plan = planAutoImport([
+    email({ uid: 'm:u', kind: 'cancelled', orderNumber: '111-9998887-7776665', subject: 'Need to cancel your order?', rawSnippet: 'use the link to cancel', cancel: { amount: 40, whole: false, confirmed: false } }),
+    email({ uid: 'm:ok', kind: 'cancelled', cancel: { amount: 0, whole: true } }),
+  ], ctx({ knownOrders: () => new Set(['11122233344445556', '11199988877776665']) }));
+  assert.deepEqual(plan.held.map(h => [h.id, h.reason, h.kind]), [['m:u', 'needs-review', 'cancelled']]);
+  assert.deepEqual(plan.cancels.map(c => c.id), ['m:ok']);
+  assert.deepEqual(plan.unconfirmedCancels.map(u => [u.id, u.platform, u.subject]), [['m:u', 'Amazon', 'Need to cancel your order?']]);
+  assert.deepEqual(plan.resolvedCancels, []);
+});
+
+test('a held cancel email for an order another email in the batch clearly cancels is settled (superseded), not held', () => {
+  const plan = planAutoImport([
+    email({ uid: 'm:u', kind: 'cancelled', subject: 'Cancellation update', cancel: { amount: 0, whole: true, confirmed: false } }),
+    email({ uid: 'm:ok', kind: 'cancelled', cancel: { amount: 0, whole: true } }),
+  ], ctx({ knownOrders: () => new Set(['11122233344445556']) }));
+  assert.deepEqual(plan.held, []);
+  assert.deepEqual(plan.cancels.map(c => c.id), ['m:ok']);
+  assert.deepEqual(plan.resolvedCancels.map(r => [r.id, r.userId, r.order, r.outcome]), [['m:u', 1, '11122233344445556', 'superseded']]);
+  assert.deepEqual(plan.unconfirmedCancels, []);
+});
+
+test('a held whole-order cancel is applied by a refund of the order\'s full total; a smaller refund, some items only or a doubting email are not', () => {
+  const W = '2000123456789';
+  const wm = { platform: 'Walmart' as const, from: 'help@walmart.com', senders: ['help@walmart.com'], orderNumber: W };
+  const held = (over: object = {}) => email({ ...wm, uid: 'h', kind: 'cancelled', date: '2026-11-14T12:00:00Z', cancel: { amount: 0, whole: false, confirmed: false, ...over } });
+  const refund = (amount: number) => email({ ...wm, uid: 'r', kind: 'refund', date: '2026-11-15T12:00:00Z', refund: { reason: 'unknown', amount, whole: false } });
+  const c = ctx({ knownOrders: () => new Set([W]), orderEvidence: (uid, order) => (uid === 1 && order === W ? { cost: 40, cancelled: false, deliveredAt: null, shippedAt: null } : undefined) });
+  const full = planAutoImport([held(), refund(40)], c);
+  assert.deepEqual(full.resolvedCancels.map(r => [r.id, r.outcome]), [['h', 'apply']]);
+  assert.deepEqual(full.cancels.map(x => [x.id, x.whole, x.amount]), [['h', true, 40]]);
+  assert.ok(!full.held.some(h => h.id === 'h'));
+  for (const [name, emails] of [
+    ['a refund below the total', [held(), refund(25)]],
+    ['some items only', [held({ partial: true }), refund(40)]],
+    ['a doubting email', [held({ doubt: true }), refund(40)]],
+  ] as const) {
+    const p = planAutoImport([...emails], c);
+    assert.deepEqual(p.resolvedCancels, [], name);
+    assert.ok(!p.cancels.some(x => x.id === 'h'), name);
+    assert.ok(p.held.some(h => h.id === 'h' && h.reason === 'needs-review'), name);
+  }
+});
+
+test('held no-reason Walmart refunds that add up to the order\'s full total cancel it; a partial refund or an order with a return does not', () => {
+  const W = '2000123456789';
+  const wm = { platform: 'Walmart' as const, from: 'help@walmart.com', senders: ['help@walmart.com'], orderNumber: W };
+  const refund = (uid: string, amount: number) => email({ ...wm, uid, kind: 'refund', refund: { reason: 'unknown', amount, whole: false } });
+  const c = (hasReturn = false) => ctx({ knownOrders: () => new Set([W]), refundFacts: (uid, order) => (uid === 1 && order === W ? { cost: 40.01, hasReturn } : undefined) });
+  const full = planAutoImport([refund('a', 25), refund('b', 15)], c());
+  assert.deepEqual(full.cancels.map(x => [x.id, x.order, x.whole, x.amount, x.refund]), [['a', W, true, 40, true]]);
+  assert.ok(!full.held.some(h => h.id === 'a') && !full.refundChecks.some(r => r.id === 'a'));
+  assert.ok(full.held.some(h => h.id === 'b'));
+  for (const [name, plan] of [['a partial refund', planAutoImport([refund('a', 25)], c())], ['a return on file', planAutoImport([refund('a', 25), refund('b', 15)], c(true))]] as const) {
+    assert.deepEqual(plan.cancels, [], name);
+    assert.ok(plan.held.some(h => h.id === 'a') && plan.refundChecks.some(r => r.id === 'a'), name);
+  }
+});
+
+test('a partial cancel is item-level: cancelAction never cancels the whole order for it, whatever the amount', () => {
+  const o = { id: 7, cancelled: false, cost: 40, locked: false };
+  assert.equal(cancelAction({ amount: 40, whole: false, partial: true }, o), 'partial-cancel');
+  assert.equal(cancelAction({ amount: 0, whole: true, partial: true }, o), 'partial-cancel');
+  assert.equal(cancelAction({ amount: 40, whole: false }, o), 'cancel');
+});
+
+test('splitActed: a cancel email already acted on is set aside, the rest is applied', () => {
+  const a = { id: 'm:1' }, b = { id: 'm:2' };
+  assert.deepEqual(splitActed([a, b], new Set(['m:1'])), { fresh: [b], repeats: [a] });
+  assert.deepEqual(splitActed([a, b], new Set()), { fresh: [a, b], repeats: [] });
+  assert.ok(ACTED_HOLD_REASONS.has('partial-cancel-already') && ACTED_HOLD_REASONS.has('partial-cancel-applied'));
+  assert.ok(!ACTED_HOLD_REASONS.has('partial-cancel'), 'a partial cancel that applied nothing is read again');
+  assert.ok(!ACTED_HOLD_REASONS.has('locked-order'), 'a locked order may be unlocked: its email is read again');
+});
+
+test('a BuyingGroup upload-deadline notice is held once as an alert and writes nothing', () => {
+  const bg = { platform: 'BuyingGroup' as const, kind: 'other' as const, orderNumber: '', from: 'support@buyinggroup.example.test', senders: ['support@buyinggroup.example.test'] };
+  const plan = planAutoImport([
+    email({ uid: 'm:u', ...bg, recipients: ['kim@orders.example.test'], bgUploadDeadline: { commitmentId: null } }),
+    email({ uid: 'm:v', ...bg, recipients: ['me@personal.example.test'], bgUploadDeadline: { commitmentId: 'CM-1000000001' } }),
+  ], ctx({ commitmentOwners: id => (id === 'CM-1000000001' ? [1] : []) }));
+  assert.deepEqual(plan.held.map(h => [h.id, h.userId, h.reason]), [['m:u', 2, 'needs-review'], ['m:v', 1, 'needs-review']]);
+  assert.ok(plan.held.every(h => needsAttention(h.reason)));
+  assert.equal(plan.users.size, 0);
+  assert.equal(plan.priceChanges.length + plan.expiries.length + plan.receipts.length, 0);
 });

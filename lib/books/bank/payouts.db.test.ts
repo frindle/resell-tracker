@@ -183,8 +183,8 @@ test('manual deposit with parts: two group payments that each paid part of an or
   await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9700 }]), /add up to the deposit/);
   await assert.rejects(svc.applyMatchAction(u, one.id, { action: 'deposit', orderIds: [a.id], bonusCents: 5 }), /needs the parts/);
   await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 50000 }, { orderId: b.id, cents: 700 }], 5), /more than that order is still owed/);
-  await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9694 }], 11), /0 to 5 cents an order/);
-  await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9710 }], -5), /0 to 5 cents an order/);
+  await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9694 }], 11), /no longer fits/);
+  await assert.rejects(dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9710 }], -5), /0 or more cents/);
   assert.equal(await prisma.bankMatch.count({ where: { txnId: one.id } }), 0);
 
   await dep(one.id, [{ orderId: a.id, cents: 41000 }, { orderId: b.id, cents: 9700 }], 5);
@@ -329,4 +329,15 @@ test('deposit: an order whose paid stamp is inferred (go-live minus a day) match
   await svc.runMatching(u);
   const g = await sugg(dep.id);
   assert.deepEqual(g.s?.options[0].parts, [{ orderId: o2.id, cents: 7000 }]);
+});
+
+test('deposit: a paid BG claim is its own open payout beside the normal one, and a deposit equal to it is suggested', async () => {
+  const { row, order } = await setup();
+  const o = await order('C-1', 100);
+  await prisma.order.update({ where: { id: o.id }, data: { bgPaidAmount: 60, bgClaimPaidAmount: 30, bgClaimPaidAt: '2027-03-01' } });
+  const rows = (await pob.loadPayoutOrders(u, NOW)).all.filter(p => p.orderId === o.id);
+  assert.deepEqual(rows.map(p => [!!p.claim, p.paidCents, p.openCents]).sort(), [[false, 6000, 6000], [true, 3000, 3000]]);
+  const dep = await row('c1', 3000, '2027-03-05');
+  await svc.runMatching(u);
+  assert.equal((await sugg(dep.id)).status, 'suggested');
 });

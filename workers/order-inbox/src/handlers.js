@@ -118,6 +118,11 @@ const DROP_HEADERS = new Set([
   'content-type', 'content-transfer-encoding', 'mime-version', 'content-length',
   'content-disposition', 'content-id', 'content-description', 'bcc',
 ]);
+// Trace and authentication headers are the receiving MX's to write. A payload copy is the sender's claim, and the
+// app reads these to decide whom to believe, so none is carried into the stored message.
+const DROP_PREFIXES = ['arc-', 'x-anonaddy-'];
+const DROP_TRACE = new Set(['received', 'received-spf', 'authentication-results', 'dkim-signature']);
+const dropped = name => DROP_HEADERS.has(name) || DROP_TRACE.has(name) || DROP_PREFIXES.some(x => name.startsWith(x));
 
 function hex(buf) {
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -162,7 +167,7 @@ export function addyMime(p, recipient, boundary = `addy-${crypto.randomUUID()}`)
   const seen = new Set();
   for (const h of Array.isArray(p.headers) ? p.headers : []) {
     const name = String(h?.name ?? '').toLowerCase();
-    if (!/^[!-9;-~]+$/.test(name) || DROP_HEADERS.has(name)) continue;
+    if (!/^[!-9;-~]+$/.test(name) || dropped(name)) continue;
     seen.add(name);
     lines.push(headerLine(name, h.value ?? ''));
   }

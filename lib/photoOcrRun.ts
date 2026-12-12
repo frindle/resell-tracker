@@ -255,7 +255,7 @@ async function readOrderPhoto(att: OcrAttachment, orderId: number): Promise<void
         status: 'done', error: null, kind: m.kind,
         texts: JSON.stringify(best.texts), boxes: JSON.stringify(unturnBoxes(best.boxes, best.rotation)), candidates: JSON.stringify(best.candidates), receipt: JSON.stringify(m.receipt),
         strength: m.strength, suggestedOrderId: m.orderId, giftCardId: m.giftCardId,
-        alternatives: JSON.stringify(m.alternatives), reason: m.reason, draft: null,
+        alternatives: JSON.stringify(m.alternatives), reason: best.candidates.length === 0 && m.strength === 'none' ? (m.reason || 'Read, nothing found') : m.reason, draft: null,
       },
     });
     console.log(`[photo-ocr] ${attachmentId} done in ${secs()}s: ${m.kind}, ${m.strength}, turned ${best.rotation}, ${best.reads} reads`);

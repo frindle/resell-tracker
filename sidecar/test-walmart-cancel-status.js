@@ -34,3 +34,9 @@ test('no group statuses: not a cancel', () => {
   assert.equal(row([]).cancelled, undefined);
   assert.equal(row(undefined).cancelled, undefined);
 });
+
+const { pageStatusOf } = require('./src/walmart');
+test('pageStatusOf reports the normalized status words and isDelivered, nothing else', () => {
+  assert.deepEqual(pageStatusOf({ groupStatuses: [' delivered ', 'Cancelled', 'odd status 12!'], isDelivered: true, cost: 9, address: '1 Test St' }), { groupStatuses: ['DELIVERED', 'CANCELLED', 'OTHER'], isDelivered: true });
+  assert.deepEqual(pageStatusOf(null), { groupStatuses: [], isDelivered: false });
+});

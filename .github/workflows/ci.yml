@@ -65,6 +65,11 @@ jobs:
         env:
           DATABASE_URL: file:./ci.db
 
+      - name: Email action-needed and unconfirmed-cancel DB tests
+        run: npm run test:email-action-needed-db
+        env:
+          DATABASE_URL: file:./ci.db
+
       - name: Store card consolidation DB tests
         run: npm run test:store-card-db
         env:
@@ -81,6 +86,15 @@ jobs:
 
       - name: BG returns DB tests
         run: npm run test:bg-returns-db
+
+      - name: Bloom payment DB tests
+        run: npm run test:bloom-payment-db
+
+      - name: BG claims DB tests
+        run: npm run test:bg-claims-db
+
+      - name: Sale price DB tests
+        run: npm run test:sale-price-db
 
       - name: BigSky tracking link DB tests
         run: npm run test:bigsky-track-link-db

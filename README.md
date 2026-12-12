@@ -378,6 +378,30 @@ sells itself the moment the rate reaches the target:
   never sold; it is marked EXPIRED and stays on the page.
 - Cards that qualify against the same buy order go out as one reservation.
 
+### CardCenter rate history
+
+Each sold gift card stores the CardCenter rate in effect when it was sold
+(`GiftCard.ccRate`, a fraction of face value) and where it came from
+(`ccRateSource`): `reservation` (read off the reservation when the app reserved
+and submitted it), `history` (looked up in CardCenter's rate history at
+`ccSubmittedAt`), `current` (today's rate stood in; replaceable) or `manual`
+(typed by hand via `PATCH /api/orders/:id/gift-cards` with `ccRate`; never
+overwritten). History comes from `GET /Api/Rates` on CardCenter
+(`activeDuring.start` / `activeDuring.end`, `date`, per-item `startDate` /
+`endDate`); `lib/ccRateOn.ts` `rateOn()` picks the rate whose
+`[startDate, endDate)` contains the instant. The older `/Api/Rates/v2` and
+`/Api/BuyOrders/v2` calls are still used for live rates.
+
+Backfill past cards with the rate in effect when they were sold:
+
+- `GET /api/cardcenter/rates/backfill` is a dry run: counts only, no writes,
+  one history request per brand (plus one shared brand-id read).
+- `POST /api/cardcenter/rates/backfill` applies it (409 if a run is already
+  going). It only fills cards with no rate or a `current` one.
+
+Run the dry run first and check `wouldChange`, `unresolvedBrands` and
+`skippedHandEntered` before the POST.
+
 ### Analytics
 
 Revenue, cost, cashback, and profit breakdowns. Filter by date window (30d / 90d / 6mo / 1yr / all).

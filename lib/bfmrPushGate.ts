@@ -90,3 +90,14 @@ export function shouldPushOrderNumberRest(
   }
   return { push: true, partial: isPartialLink(quantity, reservationQty) };
 }
+
+/**
+ * Row update after a REST order-number push. A split or an UNVERIFIED push (BFMR's reply and the
+ * follow-up lookup proved nothing) records the number but marks the row stale (lastSyncedAt 0)
+ * so the next sync corrects it.
+ */
+export function restLinkRowUpdate(result: { split: boolean; unverified?: boolean }, orderNumber: string): { bfmrOrderId: string; lastSyncedAt?: Date } {
+  return result.split || result.unverified
+    ? { bfmrOrderId: orderNumber, lastSyncedAt: new Date(0) }
+    : { bfmrOrderId: orderNumber };
+}

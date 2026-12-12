@@ -99,7 +99,7 @@ const decodeEntities = (s: string): string => s
 const IMG_TAG = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
 // One attribute: name, then an optional double-quoted, single-quoted or bare value.
 const ATTR = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
-const QR_ALT = /\bqr[\s-]*code/i;
+const QR_ALT = /\bqr[\s-]*code|return\s+code/i;
 
 /** The attributes src and alt of an <img> tag, entity-decoded. */
 function imgAttrs(tag: string): { src: string; alt: string } {
@@ -129,18 +129,23 @@ export function qrImageUrlFromHtml(html: string): string | null {
 }
 
 /** True when a From header's address is on an Amazon sending domain (amazon.com or a subdomain of it). */
+export function isAmazonDomain(d: string | null | undefined): boolean {
+  const x = (d ?? '').toLowerCase();
+  return x === 'amazon.com' || x.endsWith('.amazon.com');
+}
+
 export function isAmazonSender(from: string | null | undefined): boolean {
   const addrs = emailAddresses(from);
   return addrs.length > 0 && addrs.every(a => {
-    const d = a.slice(a.lastIndexOf('@') + 1);
-    return d === 'amazon.com' || d.endsWith('.amazon.com');
+    return isAmazonDomain(a.slice(a.lastIndexOf('@') + 1));
   });
 }
 
 export function parseAmazonReturnEmail(
-  e: { subject: string; body: string; html?: string; receivedAt: Date; from?: string },
+  e: { subject: string; body: string; html?: string; receivedAt: Date; originalFrom?: string; authenticatedFromDomain?: string | null },
 ): AmazonReturn | null {
   if (!/^\s*return request confirmed/i.test(e.subject)) return null;
+  const fromAmazon = isAmazonDomain(e.authenticatedFromDomain) || isAmazonSender(e.originalFrom);
   const ids = findIds(e.body) ?? (e.html ? findIds(e.html) : null);
   if (!ids) return null;
   const text = e.body.trim() ? e.body : htmlToPlain(e.html ?? '');
@@ -155,7 +160,7 @@ export function parseAmazonReturnEmail(
     carrier: carrierOf(text),
     reason: reason || null,
     refundSubtotal: refund ? Number(refund.replace(/,/g, '')) : null,
-    // Only an email really from Amazon may supply a QR to save: a spoofed one gets no label.
-    qrImageUrl: e.html && isAmazonSender(e.from) ? qrImageUrlFromHtml(e.html) : null,
+    // Only an email really from Amazon (directly, or via a verified forwarder: lib/forwardedSender.ts) may supply a QR: a spoofed one gets no label.
+    qrImageUrl: e.html && fromAmazon ? qrImageUrlFromHtml(e.html) : null,
   };
 }

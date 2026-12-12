@@ -1,5 +1,5 @@
 import {
-  matchOrder, bfmrCandidates, bgCandidates, bigskyCandidates,
+  matchOrder, buyerGroups, bfmrCandidates, bgCandidates, bigskyCandidates,
   type Candidate, type MatchOutcome, type BfmrRow, type BgRow, type BigSkyRow,
 } from './commitmentMatch.ts';
 import { withKeyedLock } from './keyedLock.ts';
@@ -33,6 +33,11 @@ export type MatchStore = {
   link(candidate: Candidate, orderId: number, quantity: number): Promise<void>;
   /** Undo one link written by this run (used when a later allocation of the same order fails). */
   unlink?(candidate: Candidate, orderId: number): Promise<void>;
+  /**
+   * Called once per written link, only after EVERY allocation of the order linked (never for a link that was
+   * rolled back). It must not undo the link: a throw here is logged and ignored.
+   */
+  afterLinked?(candidate: Candidate, orderId: number, quantity: number): Promise<void>;
 };
 
 // One run at a time per process: the hourly sweep and an import must not both claim the same remaining
@@ -48,6 +53,14 @@ export function matchOrdersWith(
   itemCounts: ReadonlyMap<number, number> = new Map(),
 ): Promise<MatchRunResult> {
   return withKeyedLock('commitment-match', () => matchOrdersLocked(store, orderIds, quantities, nowMs, itemCounts));
+}
+
+/** Why an automatic link must not push its order number yet (null = push). */
+export function pushSkipReason(buyer: { name: string } | null | undefined, cs: readonly Candidate[]): string | null {
+  if (!buyerGroups(buyer === undefined ? null : buyer?.name ?? null)?.includes('BFMR')) return 'buyer is not explicitly BFMR';
+  if (!cs.length || cs.some(c => c.group !== 'BFMR')) return 'not all rows are BFMR';
+  if (cs[0].itemKey == null || cs.some(c => c.itemKey !== cs[0].itemKey)) return 'rows are not one deal item';
+  return null;
 }
 
 async function matchOrdersLocked(
@@ -134,6 +147,19 @@ async function matchOrdersLocked(
       }
       done.length = 0;
       for (const w of left) done.push(`${w.c.group} x${w.quantity}`);
+    }
+    // Push only when the match is certain: the buyer is explicitly BFMR (no buyer lets every group match), every
+    // allocation went to BFMR rows of one deal item. Anything else stays not-sent for a person's Retry.
+    const skip = failed || !store.afterLinked ? null : pushSkipReason(o.buyer, written.map(w => w.c));
+    if (skip && written.some(w => w.c.group === 'BFMR')) result.lines.push(`order ${o.id}: BFMR order number not pushed, ${skip}`);
+    if (!failed && store.afterLinked && !skip) {
+      for (const w of written) {
+        try {
+          await store.afterLinked(w.c, o.id, w.quantity);
+        } catch (e) {
+          console.warn('[commitment-match] after-link step failed group=%s:', w.c.group, String(e).slice(0, 160));
+        }
+      }
     }
     if (failed && done.length) {
       result.unplaced.push({ orderId: o.id, reason: 'none', detail: 'partial' });

@@ -70,6 +70,7 @@ export async function GET(req: NextRequest) {
         id: r.id, accountId: r.bankAccountId, accountName: label(r.account), postedDate: r.postedDate, amountCents: r.amountCents,
         description: r.description, pending: r.pending, source: r.source, matchStatus: r.matchStatus,
         mapped: r.account.creditCardId != null || r.account.ledgerAccountId != null,
+        onCard: r.account.creditCardId != null,
         depositable: r.account.ledgerAccountId != null && r.account.creditCardId == null,
         bloom: r.bloomEntryId != null ? { entryId: r.bloomEntryId, linked: r.bloomLinked, receiptDone: r.bloomReceiptDone, note: r.bloomNote } : null,
         links: r.links.map(l => ({ id: l.id, kind: l.kind, refId: l.refId, amountCents: l.amountCents, note: l.note, matchedBy: l.matchedBy })), suggestion, peers, orders, cards,

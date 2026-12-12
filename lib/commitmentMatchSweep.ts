@@ -3,6 +3,8 @@ import { gated } from '@/lib/primaryFlag';
 import { matchOrdersToCommitments, LIVE_COMMITMENT } from '@/lib/commitmentMatchRun';
 import { backfillDeadlines } from '@/lib/deliveryDeadlineDb';
 import { linkBigSkyByTracking } from '@/lib/bigskyTrackingLinkRun';
+import { catchUpWith } from '@/lib/bfmrPushCatchup';
+import { pushBfmrOrderNumber } from '@/lib/bfmrOrderNumberPush';
 import { changedLines as changed } from '@/lib/commitmentMatchIds';
 
 // Re-runs the commitment matcher over recent orders that still have no group link (a link to a BG
@@ -18,13 +20,36 @@ export const SWEEP_DAYS = 21;
 
 const lastLine = new Map<string, string>(); // `${userId}:${orderId}` -> last logged reason
 
+// Links the matcher made without an order number push (see lib/bfmrPushCatchup.ts for the bounds).
+async function catchUpBfmrPushes(userId: number, nowMs: number): Promise<void> {
+  const n = await catchUpWith(async since => {
+    const rows = await prisma.orderBfmrLink.findMany({
+      where: { createdAt: { gte: since }, order: { userId }, reservation: { userId } },
+      select: {
+        id: true, orderId: true, reservationId: true, createdAt: true, quantity: true,
+        order: { select: { orderNumber: true, buyer: { select: { name: true } }, bfmrLinks: { select: { reservationId: true, reservation: { select: { status: true, bfmrOrderId: true, dealId: true, itemId: true } } } }, _count: { select: { commitmentLinks: true, bigSkyLinks: true } } } },
+        reservation: true,
+      },
+    });
+    return rows.map(r => ({
+      ...r, orderNumber: r.order.orderNumber, buyer: r.order.buyer?.name ?? null,
+      otherGroupLinks: r.order._count.commitmentLinks + r.order._count.bigSkyLinks,
+      siblings: r.order.bfmrLinks.filter(x => x.reservationId !== r.reservationId).map(x => x.reservation),
+    }));
+  }, async l => {
+    return pushBfmrOrderNumber({ uid: userId, order: { id: l.orderId, orderNumber: l.orderNumber }, reservation: l.reservation, linkQuantity: l.quantity, source: 'auto' });
+  }, nowMs);
+  if (n) console.log(`[commitment-sweep] bfmr order-number catch-up: ${n} link(s)`);
+}
+
 export async function sweepRecentOrders(userId: number, nowMs = Date.now()): Promise<{ checked: number; linked: number }> {
   // Tracking evidence first (any order age: a scan can arrive weeks after the order).
   await linkBigSkyByTracking(userId);
+  try { await catchUpBfmrPushes(userId, nowMs); } catch (e) { console.warn('[commitment-sweep] bfmr catch-up failed:', String(e).slice(0, 160)); }
   const since = new Date(nowMs - SWEEP_DAYS * 86400000);
   const orders = await prisma.order.findMany({
     where: {
-      userId, cancelled: false, locked: false, orderDate: { gte: since },
+      userId, cancelled: false, locked: false, paidBy: null, orderDate: { gte: since },
       bfmrLinks: { none: {} }, commitmentLinks: { none: LIVE_COMMITMENT }, bigSkyLinks: { none: {} },
     },
     select: { id: true },

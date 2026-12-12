@@ -1,6 +1,6 @@
 import { prisma } from './db';
 import { buildDigestLines, daysToPost, dayWindow, postDigestLines, type DigestCounts } from './digestLines';
-import { resetRanges, type ResetItem, type ResetOrder } from './resetLines.ts';
+import { GROUP_ORDER_WHERE, resetRanges, type ResetItem, type ResetOrder } from './resetLines.ts';
 import { watchLines, parseWatchState } from './bgPayoutWatch.ts';
 import { gated } from './primaryFlag.ts';
 import { classifyActionOrders, ACTION_WINDOW_DAYS, type ActionGroups, type ActionOrder, type ActionDelivery } from './orderActions.ts';
@@ -37,6 +37,7 @@ export async function resetOrdersFor(day: string, ownerId: number | null): Promi
   const rows = await prisma.order.findMany({
     where: mineAnd(ownerId, {
       cancelled: false,
+      AND: [GROUP_ORDER_WHERE],
       OR: [
         { platform: 'Amazon', orderedAt: { gte: r.Amazon.from, lt: r.Amazon.to } },
         { platform: 'Walmart', orderedAt: { gte: r.Walmart.from, lt: r.Walmart.to } },
@@ -69,10 +70,10 @@ export async function actionGroupsFor(now: Date, ownerId: number | null): Promis
   // Per order, across all its deposits, and only once 2 business days have passed since the group paid.
   const shortfalls = await loadOpenOrderShortfalls(undefined, now);
   const rows = await prisma.order.findMany({
-    where: mineAnd(ownerId, { cancelled: false, ignoredByRule: false, blockedAddressPattern: null, OR: [{ orderDate: { gte: since } }, { id: { in: [...shortfalls.keys()] } }] }),
+    where: mineAnd(ownerId, { cancelled: false, ignoredByRule: false, paidBy: null, blockedAddressPattern: null, OR: [{ orderDate: { gte: since } }, { id: { in: [...shortfalls.keys()] } }] }),
     select: {
       id: true, userId: true, orderNumber: true, platform: true, buyerId: true, orderDate: true, cost: true, salePrice: true, salePriceSynced: true,
-      bgExpectedPayout: true, bgPaidAmount: true, bgPaidAt: true, bgCredited: true, bfmrStatus: true, buyerMismatch: true, overdueAt: true,
+      bgExpectedPayout: true, bgPaidAmount: true, bgClaimPaidAmount: true, bgPaidAt: true, bgCredited: true, bfmrStatus: true, buyerMismatch: true, overdueAt: true,
       lost: true, locked: true, cancelled: true, trackingNumbers: true, trackingSubmittedToBg: true, blockedAddressPattern: true,
       belowCostAlert: true, bfmrRejectedItems: true, bfmrReceived: true,
       buyer: { select: { name: true } },
@@ -98,7 +99,7 @@ export async function actionGroupsFor(now: Date, ownerId: number | null): Promis
   }
   const orders: ActionOrder[] = rows.map(o => ({
     id: o.id, orderNumber: o.orderNumber, platform: o.platform, buyerId: o.buyerId, buyerName: o.buyer?.name ?? null, orderDate: o.orderDate,
-    cost: o.cost, salePrice: o.salePrice, salePriceSynced: o.salePriceSynced, bgExpectedPayout: o.bgExpectedPayout, bgPaidAmount: o.bgPaidAmount,
+    cost: o.cost, salePrice: o.salePrice, salePriceSynced: o.salePriceSynced, bgExpectedPayout: o.bgExpectedPayout, bgPaidAmount: o.bgPaidAmount, bgClaimPaidAmount: o.bgClaimPaidAmount,
     bgPaidAt: o.bgPaidAt, bgCredited: o.bgCredited, bfmrStatus: o.bfmrStatus, buyerMismatch: o.buyerMismatch, overdueAt: o.overdueAt,
     lost: o.lost, locked: o.locked, cancelled: o.cancelled, trackingNumbers: o.trackingNumbers, trackingSubmittedToBg: o.trackingSubmittedToBg,
     blockedAddressPattern: o.blockedAddressPattern, belowCostAlert: o.belowCostAlert, bfmrRejectedItems: o.bfmrRejectedItems,
