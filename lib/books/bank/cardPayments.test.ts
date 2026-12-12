@@ -292,6 +292,6 @@ test('Personal credit on a card: a store refund goes back to owner draws, a paym
 });
 
 test('saysCardCreditPayment: issuer texts and payment words yes, refunds no', () => {
-  for (const s of ['PAYMENT - THANK YOU', 'AUTOPAY PAYMENT THANK YOU 0302', 'ACH PMT 99', 'Online transfer from checking', 'THANK YOU', 'PYMT RECEIVED']) assert.equal(saysCardCreditPayment(s), true, s);
+  for (const s of ['PAYMENT - THANK YOU', 'EPAYMENT 0302', 'AUTOPAY PAYMENT THANK YOU 0302', 'ACH PMT 99', 'Online transfer from checking', 'THANK YOU', 'PYMT RECEIVED']) assert.equal(saysCardCreditPayment(s), true, s);
   for (const s of ['ACME STORE REFUND', 'WIDGET SHOP RETURN 4411', 'STATEMENT CREDIT', '1234']) assert.equal(saysCardCreditPayment(s), false, s);
 });
