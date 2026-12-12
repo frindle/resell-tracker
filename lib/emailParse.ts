@@ -259,7 +259,7 @@ function emailKindOf(head: string): EmailKind {
   // Only the event part is read (head), never the item title: "Ordered: Delayed Gratification" is an order.
   // Walmart: "Your delivery is delayed"; Amazon: "Delivery estimate update: <category>".
   // "Shipped ... delayed" still carries the shipment's tracking, so it stays 'shipped'.
-  if (/\bdelayed\b|^delivery estimate update\b/.test(head) && !/\bshipped\b|\bhas shipped\b/.test(head)) return 'delayed';
+  if (/\bdelay(?:ed)?\b|^delivery estimate update\b/.test(head) && !/\bshipped\b|\bhas shipped\b/.test(head)) return 'delayed';
   // Walmart's delivered email is subject "Arrived: Your <item>... +N item".
   if (/\bdelivered\b|^arrived\s*:/.test(head)) return 'delivered';
   if (/\bshipped\b|\bon (?:its|the) way\b|\bout for delivery\b|\bshipment\b|\bhas shipped\b|\barriving\b/.test(head)) return 'shipped';
