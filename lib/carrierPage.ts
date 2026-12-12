@@ -10,8 +10,8 @@
 // is deliberately strict about "delivered": a bare "Delivered" with no date is often just a step label in a
 // progress bar, so it counts as unknown rather than as a delivery. Whenever the text does not clearly give a
 // date (relative words like "today", an impossible day, a date in the future) the answer is "no date", never a
-// guess. Numeric dates are read month first, as US pages write them. The FedEx delivered layout further down is
-// the exception: it was checked against fedex.com's live page.
+// guess. Numeric dates are read month first, as US pages write them. The FedEx and UPS delivered layouts further
+// down are the exceptions: they were checked against the carriers' live pages.
 
 /**
  * Words that show a tracking page has finished rendering and says something about the shipment. The tracker
@@ -149,9 +149,33 @@ function fedexDeliveredAt(lines: string[], now: Date, orderDate?: Date | null): 
   return null;
 }
 
+// UPS's delivered page (checked against ups.com's live page) puts the date on its own line well below the
+// "Delivered" heading: "Delivered", the tracking number, copy-button lines, "Wednesday, December 02", "Left at the
+// Front Desk", "at", "10:03 A.M.", "Delivered To", the place, "Received By", the name. The date counts only in that
+// shape: within a few lines before "Left at" / "Delivered To" / "Received By", on a page that says delivered, with
+// nothing around it that reads as an estimate, another event or an exception.
+const UPS_DELIVERED_MARK = /^(?:left at\b|delivered to\b|received by\b)/i;
+const UPS_WINDOW = 4;
+
+function upsDeliveredAt(lines: string[], now: Date, orderDate?: Date | null): Date | null {
+  if (!lines.some(l => /\bdelivered\b/i.test(l) && !NOT_YET.test(l))) return null;
+  for (let i = 1; i < lines.length; i++) {
+    if (!UPS_DELIVERED_MARK.test(lines[i])) continue;
+    for (let k = i - 1; k >= Math.max(0, i - UPS_WINDOW); k--) {
+      if (!findDate(lines[k])) continue;
+      if (lines.slice(Math.max(0, k - 1), i).some(l => NOT_YET.test(l) || OTHER_EVENT.test(l) || EXCEPTION.test(l))) break;
+      // The time follows the date: "Left at ...", "at", "10:03 A.M.".
+      const at = toWallClock(lines.slice(k, i + 3).join(' '), now, orderDate);
+      if (at) return at;
+      break;
+    }
+  }
+  return null;
+}
+
 export function parseCarrierPage(text: string, now: Date = new Date(), orderDate?: Date | null): CarrierPageResult {
   const lines = String(text ?? '').split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
-  const deliveredAt = deliveredAtFrom(lines, now, orderDate) ?? fedexDeliveredAt(lines, now, orderDate);
+  const deliveredAt = deliveredAtFrom(lines, now, orderDate) ?? fedexDeliveredAt(lines, now, orderDate) ?? upsDeliveredAt(lines, now, orderDate);
   if (deliveredAt) return { status: 'delivered', deliveredAt };
   const all = lines.join('\n');
   if (EXCEPTION.test(all)) return { status: 'exception' };
