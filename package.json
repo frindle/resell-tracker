@@ -84,5 +84,9 @@
     "eslint-config-next": "16.5.0",
     "tailwindcss": "^4",
     "typescript": "^5"
+  },
+  "overrides": {
+    "effect": "3.22.1",
+    "qs": "6.16.1"
   }
 }
