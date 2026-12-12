@@ -313,10 +313,10 @@ test('BuyingGroup notices that need a person are recognized as held alerts', asy
 });
 
 test('BuyingGroup newsletter and deal-digest samples are noise; money mail from the same sender is not', () => {
-  for (const name of ['105cefb1a4dc-unparsed-buyinggroup-105cefb1', '830c9abfb445-unparsed-buyinggroup-830c9abf', 'eddce3a24f04-unparsed-buyinggroup-eddce3a2']) {
+  for (const name of ['105cefb1a4dc-unparsed-buyinggroup-105cefb1', '830c9abfb445-unparsed-buyinggroup-830c9abf', 'eddce3a24f04-unparsed-buyinggroup-eddce3a2', 'bbc1059cc9ec-unparsed-buyinggroup-bbc1059c']) {
     assert.equal(classifyNonOrder(['x@buyinggroup.com'], subjectOf(name))?.reason, 'promo', name);
   }
-  for (const s of ['Thank you, your payout was sent', 'Thank you for your payment', 'Payment received: thank you', 'Thank you - your receipt', 'Commitment price change scheduled', 'Your Commitment Has Been Affected - Deal Expired']) {
+  for (const s of ['New commitment price change for your deal', 'New payout for your deal', 'New claim update on your deal', 'Thank you, your payout was sent', 'Thank you for your payment', 'Payment received: thank you', 'Thank you - your receipt', 'Commitment price change scheduled', 'Your Commitment Has Been Affected - Deal Expired']) {
     assert.equal(classifyNonOrder(['x@buyinggroup.com'], s), null, s);
   }
 });

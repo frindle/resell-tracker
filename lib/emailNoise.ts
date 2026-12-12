@@ -39,8 +39,9 @@ export function classifyNonOrder(senders: readonly string[], rawSubject: string)
     return null;
   }
   if (onDomain(senders, 'buyinggroup.com')) {
-    // Newsletter / deal-digest subjects ("... thank you ...", "... return per ...", "... update is live"); a payout, payment or receipt notice never is.
-    if (/^\S*\d\S*\s+\w+\s+thank you\b|\breturn per\b|\bupdate is \w+$/.test(subject) && !PAYMENT_WORDS.test(subject) && !/receipt/.test(subject)) return note('promo');
+    // Newsletter / deal-digest subjects ("... thank you ...", "... return per ...", "... update is live", "new ... deal ...");
+    // a payout, payment, receipt, commitment or claim notice never is.
+    if (/^\S*\d\S*\s+\w+\s+thank you\b|\breturn per\b|\bupdate is \w+$|^new\b.*\bdeals?\b/.test(subject) && !PAYMENT_WORDS.test(subject) && !/receipt|commitment|claim/.test(subject)) return note('promo');
     return null;
   }
   if (onDomain(senders, 'walmart.com') || onDomain(senders, 'medallia.com')) {
