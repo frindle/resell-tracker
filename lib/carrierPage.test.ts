@@ -153,3 +153,25 @@ test('the FedEx delivered lines are status words', () => {
   assert.equal(hasCarrierStatusWord('Signed for by: A.TESTER'), true);
   assert.equal(hasCarrierStatusWord('Your Privacy Choices'), false);
 });
+
+test('UPS delivered page with the date on its own line', () => {
+  const page = [
+    'Tracking No. or Delivery Notice', 'Delivered check_circle', '1Z0000000000000000', 'content_copy', 'Copy Tracking Number',
+    'check', 'close', 'Tracking number copied to clipboard.', 'Wednesday, November 25', 'Left at the Front Desk', 'at',
+    '10:03 A.M.', 'Delivered To', 'SPRINGFIELD, ST US', 'Received By', 'F DOOR', 'Show Details keyboard_arrow_down',
+  ];
+  assert.deepEqual(parseCarrierPage(page.join('\n'), NOW), { status: 'delivered', deliveredAt: new Date('2026-11-25T10:03:00Z') });
+  // Signed for, so no "Left at" line.
+  assert.equal(iso(page.filter(l => !l.startsWith('Left at')).join('\n')), '2026-11-25T10:03:00.000Z');
+});
+
+test('UPS delivered layout only counts in its own shape', () => {
+  // An estimate just before the date.
+  const est = 'Delivered check_circle\nEstimated delivery\nWednesday, November 25\nDelivered To\nSPRINGFIELD, ST US';
+  assert.equal(parseCarrierPage(est, NOW).deliveredAt, undefined);
+  // No "delivered" anywhere on the page.
+  assert.equal(parseCarrierPage('Wednesday, November 25\nReceived By\nF DOOR', NOW).status, 'unknown');
+  // A date more than a few lines above the delivered-only lines.
+  const far = 'Delivered check_circle\n1Z0000000000000000\ncontent_copy\nCopy\nclose\nWednesday, November 25\na\nb\nc\nd\nDelivered To';
+  assert.equal(parseCarrierPage(far, NOW).status, 'unknown');
+});
