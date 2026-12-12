@@ -9,7 +9,8 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A newer main push supersedes an older main run too: merges land in bursts and only main's tip is deployed.
+  cancel-in-progress: true
 
 jobs:
   typecheck:
