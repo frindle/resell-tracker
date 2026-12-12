@@ -306,6 +306,10 @@ model Order {
   expectedDeliveryEnd      DateTime?
   expectedDeliverySource   String?
   expectedDeliverySeenAt   DateTime?
+  // The merchant said it shipped: the date of the first shipping / delivery email for this order. Sticky: only a
+  // shipped email sets it (an order-confirmation or delay email, or a page capture, never does), and nothing
+  // clears it. Null on every row from before it existed, so a deploy flips no order.
+  shippedAt                DateTime?
   bgPayoutDay              String?   // 'YYYY-MM-DD': the day BG paid this order's receipt (the paid receipt's modified_dt day, set once, never overwritten); set by bgSync, read by the Books deposit matcher
   notes            String?
   skipAddressBlock Boolean     @default(false)
@@ -340,6 +344,9 @@ model Order {
   commissions      OrderCommission[]
   overdueAt        DateTime?
   deliveryDeadline DateTime?   // hard deadline the group set for delivery; badge on order card
+  // True only when lib/deliveryDeadlineDb.ts wrote deliveryDeadline from the order's links. Link refresh may change or
+  // clear a deadline only while this is true; every other value (typed, imported, from before this column) is left alone.
+  deadlineFromLinks Boolean    @default(false)
   lost             Boolean     @default(false)
   locked           Boolean     @default(false)
   cancelled        Boolean     @default(false)

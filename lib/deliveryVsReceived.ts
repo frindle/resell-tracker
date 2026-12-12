@@ -220,6 +220,10 @@ export type DeliveryDisplay = {
   expected?: { late: boolean; tooltip: string };
 };
 
+/** The display says nothing but "No tracking": a ship-status chip already says it, so the list shows one tag, not two. */
+export const isNoTrackingOnly = (d: DeliveryDisplay | null | undefined): boolean =>
+  !!d && d.deliveredShort === deliveredShort({ state: 'no_tracking' }) && !d.receivedShort && !d.expected && !d.deliveredOk && !d.receivedOk && !d.late;
+
 /** The expected delivery an order carries, or null for a cancelled order or one with none. */
 export function expectedOf(o: {
   cancelled?: boolean | null;

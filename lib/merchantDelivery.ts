@@ -140,3 +140,13 @@ export function earlierShipDate(a: Date | null | undefined, b: Date | null | und
   if (ok(a) && ok(b)) return a.getTime() <= b.getTime() ? a : b;
   return ok(a) ? a : ok(b) ? b : null;
 }
+
+/**
+ * Stand-in "tracking number" for delivery evidence on an order that has no tracking number (a cancelled order, or one
+ * whose email carried none): a CarrierDelivery row keyed on the order's own id. Not a real number; never looked up.
+ * Keyed per order, not per order number, so a cancelled order and a live one with the same number never share a
+ * row, and the way the number is written (dashes, spacing) cannot split or join rows.
+ */
+export function orderEvidenceKey(orderId: number | null | undefined): string | null {
+  return Number.isInteger(orderId) && (orderId as number) > 0 ? `ORDER:${orderId}` : null;
+}

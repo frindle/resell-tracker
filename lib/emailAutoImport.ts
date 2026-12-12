@@ -40,7 +40,8 @@ import { applyAmazonReturnEvents, deleteUndeliverableReturns, defaultDeps as ret
 import { ingestEgiftEmails, sweepEgiftScrapes } from '@/lib/egiftIngestDb';
 import { recordRemittanceEmails } from '@/lib/remittanceRun';
 import { backfillEgiftFromArchive, egiftBackfillLine, EGIFT_BACKFILL_KEY } from '@/lib/egiftBackfill';
-import { recordExpectedDeliveries, type ExpectedObservation } from '@/lib/expectedDeliveryDb';
+import { recordExpectedDeliveries, recordShippedEmails, type ExpectedObservation } from '@/lib/expectedDeliveryDb';
+import { refreshDeadline } from '@/lib/deliveryDeadlineDb';
 import { runInboxTriage } from '@/lib/inboxTriageRun';
 import { UnparsedTally, reportUnparsed, UNCONFIRMED_CANCEL_SIGNAL } from '@/lib/escalation';
 
@@ -354,6 +355,7 @@ async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, 
     const cur = await tx.order.findUnique({ where: { id: o.id }, select: { notes: true } });
     await tx.order.update({ where: { id: o.id }, data: { notes: addLine(cur?.notes, note) } });
   });
+  if (line.quantity - units <= 0) await refreshDeadline(o.id);
 
   const groupLines: string[] = [];
   if (line.group === 'BuyingGroup') {
@@ -983,6 +985,13 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
         byUser.set(e.userId, [...(byUser.get(e.userId) ?? []), { orderNumber: e.order, start, end, source: 'email', seenAt }]);
       }
       for (const [uid, list] of byUser) await recordExpectedDeliveries(uid, list).catch(err => console.error('[expected-delivery] email failed:', String(err).slice(0, 160)));
+    }
+
+    // Shipping and delivery emails: the merchant shipped. Sticky on the order (Order.shippedAt), after the import so an order the email created exists.
+    if (plan.shipped.length) {
+      const byUser = new Map<number, { order: string; date: string; platform?: string }[]>();
+      for (const x of plan.shipped) byUser.set(x.userId, [...(byUser.get(x.userId) ?? []), { order: x.order, date: x.date, platform: x.platform }]);
+      for (const [uid, list] of byUser) await recordShippedEmails(uid, list).catch(err => console.error('[shipped-mark] failed:', String(err).slice(0, 160)));
     }
 
     // Cancel emails this code already acted on and left held: nothing is read, written or logged for them again.
