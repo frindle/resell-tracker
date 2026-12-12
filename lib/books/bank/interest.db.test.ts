@@ -83,7 +83,8 @@ test('skipped: unmapped account, debit, pending, and an account where the user l
   await svc.applyMatchAction(u, first.id, { action: 'personal' });
   const next = await p.row('p2', 800, 'INTEREST PAID', '2027-03-01');
   await svc.runMatching(u);
-  assert.equal((await links(next.id)).length, 0);
+  // The account's history says Personal, so the interest-mode step (auto:interest) may also mark this one Personal; it is never interest income.
+  assert.deepEqual((await links(next.id)).filter(l => l.kind === 'interest'), []);
 });
 
 test('setAccountBusiness refuses an unmapped account and an unknown business', async () => {
