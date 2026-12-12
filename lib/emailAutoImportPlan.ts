@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { routeEmail, type EmailKind, type EmailRowInput, type RefundReason, type RouteRule } from './emailParse.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
-import { matchShippingRule } from './shippingRuleMatch.ts';
+import { matchShippingRule, type AddressRule } from './shippingRuleMatch.ts';
 import type { BgReceiptEmail } from './bgReceiptEmail.ts';
 import type { BgExpiry } from './emailNoise.ts';
 import type { BgPriceChange } from './bgPriceChange.ts';
@@ -67,6 +67,12 @@ export type DelayEmail = { id: string; userId: number; platform: string; order: 
 
 /** An Amazon "Shipping address updated" email for an order the user has: the order's new ship-to. */
 export type AddressUpdateEmail = { id: string; userId: number; platform: string; order: string; address: string };
+
+/** The buyer for an order whose ship-to changed: the group the new address belongs to, even over a hand-set buyer (a
+ * changed address almost always means a new group). No shipping rule for the new address: the buyer stays. */
+export function addressUpdateBuyer(order: { buyerId: number | null }, address: string, rules: readonly AddressRule[]): number | null {
+  return matchShippingRule(address, rules)?.buyerId ?? order.buyerId;
+}
 
 /** An order / shipping / delay email that gave the merchant's expected delivery (YYYY-MM-DD days). `date` is the email's. */
 export type ExpectedEmail = { userId: number; order: string; start: string; end: string; date: string };
