@@ -50,7 +50,7 @@ export function classifyNonOrder(senders: readonly string[], rawSubject: string,
     // Holiday and closure notices.
     if (/\bnotice for this\b/.test(subject) && !PAYMENT_WORDS.test(subject)) return note('policy');
     // A community letter from the team: thanks and a statement, nothing to import.
-    if (BFMR_LETTER_BODY.test(body) && !BFMR_PAID_BODY.test(body)) return note('policy');
+    if (BFMR_LETTER_BODY.test(body) && !BFMR_PAID_BODY.test(body) && !PAYMENT_WORDS.test(subject)) return note('policy');
     return null;
   }
   if (onDomain(senders, 'buyinggroup.com')) {
