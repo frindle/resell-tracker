@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { recalcSalePrice } from '@/lib/commitmentSalePrice';
 import { NextRequest } from 'next/server';
+import { refreshDeadline } from '@/lib/deliveryDeadlineDb';
 import { syncOrderFromLinks } from '@/lib/linkedItemsSync';
 
 export const dynamic = 'force-dynamic';
@@ -23,8 +24,8 @@ export async function POST(req: NextRequest) {
 
   // Validate that both belong to this user
   const [order, commitment] = await Promise.all([
-    prisma.order.findFirst({ where: { id: body.orderId, userId: uid }, select: { id: true, deliveryDeadline: true } }),
-    prisma.buyingGroupCommitment.findFirst({ where: { id: body.commitmentId, userId: uid }, select: { id: true, expiryDay: true } }),
+    prisma.order.findFirst({ where: { id: body.orderId, userId: uid }, select: { id: true } }),
+    prisma.buyingGroupCommitment.findFirst({ where: { id: body.commitmentId, userId: uid }, select: { id: true } }),
   ]);
   if (!order)      return Response.json({ error: 'order not found' }, { status: 404 });
   if (!commitment) return Response.json({ error: 'commitment not found' }, { status: 404 });
@@ -36,15 +37,8 @@ export async function POST(req: NextRequest) {
       update: { quantity },
     });
 
-    // Buying Group orders: default deliveryDeadline to the commitment's own
-    // expiry date. Only fills a blank deadline -- never overwrites a value
-    // someone already set by hand.
-    if (order.deliveryDeadline == null && commitment.expiryDay != null) {
-      await prisma.order.update({
-        where: { id: body.orderId },
-        data: { deliveryDeadline: commitment.expiryDay },
-      });
-    }
+    // Default a blank deliveryDeadline from the links (earliest wins); never overwrites a hand-set value.
+    await refreshDeadline(body.orderId);
 
     const salePrice = await recalcSalePrice(body.orderId);
     await syncOrderFromLinks(body.orderId);

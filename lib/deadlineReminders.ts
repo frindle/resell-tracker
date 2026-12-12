@@ -4,6 +4,7 @@ import { OPEN_RETURN_STATUSES } from '@/lib/returnStatus';
 import { gated } from './primaryFlag.ts';
 import { loadCommitmentRisks } from './commitmentExpiryRiskDb.ts';
 import { runDeadlineCheckWith } from './deadlineRemindersCore.ts';
+import { stillOwesShipmentWhere } from './deliveryDeadline.ts';
 
 // Daily Pushover digest of orders approaching (or past) their group
 // delivery deadline that still haven't shipped, stale returns and commitments at risk of missing their deadline.
@@ -13,13 +14,12 @@ import { runDeadlineCheckWith } from './deadlineRemindersCore.ts';
 export { PUSHOVER_MAX_MESSAGE } from './deadlineRemindersCore.ts';
 const CHECK_MS = 6 * 60 * 60 * 1000; // evaluate 4×/day; sends at most once/day
 
-export async function runDeadlineCheck(): Promise<void> {
+export async function runDeadlineCheck(now: number = Date.now()): Promise<void> {
   await runDeadlineCheckWith({
     loadOrders: () => prisma.order.findMany({
       where: {
+        ...stillOwesShipmentWhere(),
         deliveryDeadline: { not: null },
-        lost: false,
-        salePriceSynced: false,
         OR: [{ trackingNumbers: null }, { trackingNumbers: '' }],
       },
       select: {
@@ -50,7 +50,7 @@ export async function runDeadlineCheck(): Promise<void> {
     getSetting,
     upsertSetting,
     send: sendPushover,
-    now: () => Date.now(),
+    now: () => now,
   });
 }
 

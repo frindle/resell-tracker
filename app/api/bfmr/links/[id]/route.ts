@@ -4,6 +4,7 @@ import { recalcBfmrSalePrice } from '@/lib/bfmrSalePrice';
 import { dismissOnUnlink } from '@/lib/autoLinkPolicy';
 import { planLinkPatch } from '@/lib/bfmrLinkPatch';
 import { NextRequest } from 'next/server';
+import { refreshDeadline } from '@/lib/deliveryDeadlineDb';
 import { syncOrderFromLinks } from '@/lib/linkedItemsSync';
 
 export const dynamic = 'force-dynamic';
@@ -31,6 +32,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     await prisma.bfmrReservation.update({ where: { id: link.reservationId }, data: { autoLinkDismissedAt: new Date() } });
   }
   const salePrice = await recalcBfmrSalePrice(orderId);
+  await refreshDeadline(orderId);
   await syncOrderFromLinks(orderId);
   return Response.json({ deleted: true, salePrice });
 }

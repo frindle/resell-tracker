@@ -25,8 +25,9 @@ import { merchantUrl } from '@/lib/merchantUrl';
 import PendingLookupBadge from '@/components/PendingLookupBadge';
 import type { PendingLookup } from '@/lib/pendingLookups';
 import DeliveryBadge from '@/components/DeliveryBadge';
-import type { DeliveryDisplay } from '@/lib/deliveryVsReceived';
+import { isNoTrackingOnly, type DeliveryDisplay } from '@/lib/deliveryVsReceived';
 import { commandTarget, commandWorker } from '@/lib/commandWorker';
+import { shipChipFor, orderStage } from '@/lib/shipChip';
 import { summarizeBulk, type BulkItemResult } from '@/lib/bulkResult';
 import BgClaimNote from '@/components/BgClaimNote';
 import { orderTrackingDue } from '@/lib/bgTrackingDue';
@@ -75,6 +76,7 @@ type Order = {
   bfmrStatus: string | null;
   overdueAt: string | null;
   deliveryDeadline: string | null;
+  shippedAt?: string | null;
   lost: boolean;
   locked: boolean;
   cancelled: boolean;
@@ -249,10 +251,52 @@ function pastDelivery(o: Order): boolean {
   return res.length > 0 && res.every(s => s === 'processed' || s === 'paid' || s === 'payment_sent' || s === 'complete' || s === 'completed');
 }
 
+const CHIP_TONE: Record<'normal' | 'near' | 'overdue' | 'neutral' | 'alert', string> = {
+  normal: 'bg-gray-800 text-gray-300',
+  near: 'bg-red-900/50 text-red-300',
+  overdue: 'bg-red-900/50 text-red-300',
+  neutral: 'bg-gray-800 text-gray-400',
+  alert: 'bg-amber-900/50 text-amber-300',
+};
+
+/** The group shows the order received: BFMR flag / status, or the group's own receipt (BG fulfilled, BigSky scans). */
+function groupReceived(o: Order): boolean {
+  const s = o.bfmrStatus;
+  return o.delivery?.receivedOk === true || s === 'received' || s === 'pkg_received' || s === 'pkg received' || (o.bfmrReceived && !s);
+}
+
 function StatusBadges({ o }: { o: Order }) {
+  const hasTracking = !!o.trackingNumbers || (o.bfmrLinks ?? []).some(l => l.trackingNumber != null);
+  const stage = orderStage({
+    cancelled: o.cancelled,
+    processed: o.bfmrStatus === 'processed' || (o.bgCredited && !o.salePriceSynced) || ['paid', 'short', 'partial'].includes(paymentStatus(o)),
+    received: groupReceived(o),
+    delivered: o.delivery?.deliveredOk === true,
+    hasTracking,
+    shippedSignal: !!o.shippedAt,
+  });
+  if (stage === 'cancelled_delivered') return (
+    <div className="flex flex-col gap-0.5 items-center">
+      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Cancelled</span>
+      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-amber-900/50 text-amber-300" title="This order is cancelled but it was delivered or the group has it">Cancelled but delivered</span>
+    </div>
+  );
   if (o.cancelled) return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Cancelled</span>;
   // One status tag per row: until the group has the item the delivery badge is the status, so a plain "Pending" is dropped.
-  const showDelivery = !pastDelivery(o) && (o.delivery != null || showNoTracking(o));
+  // Paid, processed, lost and the like: the group has the item, so a Ships By date is old news (the backfill skips them too).
+  const chip = pastDelivery(o) ? null : shipChipFor({
+    group: showNoTracking(o) && !pastDelivery(o),
+    hasTracking,
+    stage,
+    shippedAt: o.shippedAt,
+    deliveryDeadline: o.deliveryDeadline,
+    orderDate: o.orderDate,
+    expectedLate: o.delivery?.expected?.late === true,
+  });
+  // For a group order the chip below (Pending shipment / Shipped, no tracking # / Ships By) stands in for the old red "No tracking".
+  const groupChip = chip != null && showNoTracking(o) && !pastDelivery(o);
+  // One tag only: when the chip speaks (Pending shipment / Shipped, no tracking # / Ships By), the gray "No tracking" delivery tag is dropped.
+  const showDelivery = !pastDelivery(o) && o.delivery != null && !(groupChip && isNoTrackingOnly(o.delivery));
   return (
     <div className="flex flex-col gap-0.5 items-center">
       {(() => {
@@ -295,36 +339,20 @@ function StatusBadges({ o }: { o: Order }) {
         return <span className="text-gray-600 text-xs">—</span>;
       })()}
       <PendingLookupBadge p={o.pendingLookup} form="short" />
-      {showDelivery && <DeliveryBadge d={o.delivery} form="short" noTracking={showNoTracking(o)} />}
+      {showDelivery && <DeliveryBadge d={o.delivery} form="short" />}
       {o.bfmrRejectedItems && (() => {
         const items = JSON.parse(o.bfmrRejectedItems) as { name: string; reason: string }[];
         if (!items.length) return null;
         return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-red-900/50 text-red-300" title={items.map(i => `${i.name}: ${i.reason}`).join('\n')}>⚠ {items.length} Rejected</span>;
       })()}
-      {o.deliveryDeadline && (() => {
-        const hasShipped = o.trackingNumbers || o.bfmrReceived === true || ((o.bfmrLinks ?? []).some(l => l.trackingNumber != null));
-        if (hasShipped) return null;
-        const dl = new Date(o.deliveryDeadline);
-        const daysLeft = Math.ceil((dl.getTime() - Date.now()) / (24 * 60 * 60 * 1000));
-        const overdue = daysLeft < 0;
-        const near = daysLeft >= 0 && daysLeft <= 3;
-        const cls = overdue
-          ? 'bg-red-900/50 text-red-300'
-          : near
-            ? 'bg-red-900/50 text-red-300'
-            : 'bg-gray-800 text-gray-300';
-        const label = overdue
-          ? `Ships By ${dl.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} · Overdue`
-          : `Ships By ${dl.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
-        return (
-          <span
-            className={`inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap ${cls}`}
-            title={`Group delivery deadline: ${dl.toLocaleDateString()}`}
-          >
-            {label}
-          </span>
-        );
-      })()}
+      {chip && (
+        <span
+          className={`inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap ${CHIP_TONE[chip.tone]}`}
+          title={chip.title}
+        >
+          {chip.label}
+        </span>
+      )}
       {(() => {
         const open = (o.returns ?? []).filter(r => OPEN_RETURN_STATUSES.includes(r.status));
         const openUnits = open.reduce((s, r) => s + r.quantity, 0);
