@@ -1,0 +1,44 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: buyinggroup
+Subject: the <w>+ a <w>+
+
+<n> <w> email
+<n> <w>+
+<n>
+<w>+
+<w>+
+<url>
+more <w>+ and <w> your <w>+
+<w>+ the <w>+ you already <w> from the <w>+ your
+account balance and <w> are <w>+ you <w>+
+<w>+ is <w>+ and <w>
+<w>+ on deals
+see <w> deal and <w> payout on <w>+ below <w> on <w>
+and in store with the <w> and <w>+ on <w> card <w> the <w>
+<w> and <w> you <w> and see the price and payout for that <w>
+<w> in <w>+ and <w>+ the commitment <w> is open the more you
+<w> the <w> your <w>+ your <w> card to see <w>+ back
+or <w> on each deal <w> card to <w> and the total <w>+
+<w>+
+with order <w>+ from <w>+ or <w>+ the <w>
+and your order and tracking are <w>+ it on in
+account <w> tracking in <w>+ by <w> a label <w> or <w> a
+<w>+ deals that need tracking <w> a <w> and commitments <w>
+<w> as <w>+ you <w>+ a deadline
+<w> paid
+your available received and paid balance <w>+ on <w> request a payout
+by <w>+ or check <w>+ or <w> your check <w> a <w> account
+<w> by <w> a check <w>+ and <w>+ as <w>
+and <w> a <w> balance check to <w> or <w>
+<w>+ your <w>+
+<w> is <w>+ the <w> and <w> your account <w> are you <w>+
+and <w>+ the deal with a <w>+ in the <w>+
+<w>+ do <w>+ paid or <w> is <w> package and <w> an <w>
+<w>+ can <w>+ any order payment check claim support <w> or
+<w> by <w> number <w>+ you <w>+ is and <w> date <w>
+are paid <w>+ from <w> our team <w>+ you before a
+commitment expires or a tracking deadline <w> and <w> about <n>
+<w> each with a <w> that <w> you to the <w>+
+<w> to <w> you <w>+ or <w>
+<w>+ and <w>+ an <w>+ you and you
+<w>
