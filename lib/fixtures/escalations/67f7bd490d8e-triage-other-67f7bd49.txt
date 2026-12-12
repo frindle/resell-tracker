@@ -1,0 +1,44 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: other
+Subject: following <w> on <w>
+
+to <email> <w>+ by <w>
+from <email>
+<w>+
+<n> <w> email
+<n> <w>+
+<n>
+removed <n> tracking <w>+
+<n>
+<n>
+<url>
+<w> update request
+<w>+
+the tracking <w> for the orders below have not been submitted we are still
+<w> these items for you <w>+
+we can <w>+ and <w> your <w>
+<n> if you have the tracking number please submit it now to <w>+
+<n> if the order was canceled not <w> or already processed please
+cancel your <w> in <w>+ see <w> here
+<n>
+<n> if your orders are <w>+ the items have not <w> shipped please <w>
+to this email with the following <w>
+the <w> below
+<w> ship <w>
+quantity
+for <w>
+<n> <date> <n> <w>+ submit the tracking for the <w>+
+<n> <date>+ <n> <w>+ canceled the <w>+
+<n> tracking submitted
+if we do not <w> an update by the deadline <w> below your <w>
+will be <w> please <w> this will <w>+ your quantity limit
+<n>
+item order number <w> deadline <n> <w> <n> <w>+ <n>
+<w>+ <n>+ <w> <n>+ at <n> <w>+
+thank you
+dashboard
+<n>
+deals
+<n>
+<w>+
+<n>

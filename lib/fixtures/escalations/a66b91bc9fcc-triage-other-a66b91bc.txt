@@ -1,0 +1,14 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: other
+Subject: your <w>+ receipt
+
+receipt from <w>+
+payment sent on <w> <n>+
+total <money>
+items
+<w>+ <n>+ <w>+ <n> <w>+ <n>+ <w> <n> <w> <n> quantity <n> <money> tracking <n>
+<w>+ <n> <w> <n> <w>+ quantity <n> <money> tracking <n>
+<w>+ <n> <w> quantity <n> <money> tracking <n>
+<w>+ <n> <w> quantity <n> <money> tracking <n>
+please <w> that the <w>+ are still in <w> and should <w>+ is on your dashboard
+we <w>+ your <w> please <w>+ to <w> out <w> our support <w> at any <w>

@@ -1,0 +1,25 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: other
+Subject: <w>+
+
+to <email> <w>+ by <w>
+from <email>
+<w>+
+<n> <w> email
+<n> <w>+
+<n>
+<w>+
+<w>+
+<email> has <w> on this deal
+limit <money> will <w>+ more <w>
+<w>+
+<w>+ in the <w> of <w>
+<w> or <w>+ can be <w> to
+<w>+ or <w>+ new <w>+ a <w>+ to verify
+your address before <w>+ your <w> order
+<w>+ you <w> we <w>+ payment <w>+ deadline <w>+
+<money>+ <n> days <n> days after <w>
+<w>+ submit <w> <n>
+<w>+ <n> <w>+ <n> <w>+ <n>
+<w> or update your notification <w>
+<w>

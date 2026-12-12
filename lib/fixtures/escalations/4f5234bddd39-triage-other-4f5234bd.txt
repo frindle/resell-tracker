@@ -1,0 +1,44 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: other
+Subject: <w> following <w> on <w>
+
+<w> <n> <w>+ did we do
+<w>+
+thanks for <w> with us <w>+ to <w> your <w> please <w> a <w> to <w>+ by <w>+ link below
+<w>+ you <w> the support you received
+you can <w> the following <w>+ your <w> to <w>
+<url>
+<w> a <w> of this <w>
+<w>+ <n>+ <w>+
+<w> there
+thank you for the update <w> the <w>+ canceled we see that we were <w> to <w> and process your shipment of <n> <w>
+<w>+ <n>+ <w>+
+<w> were cancelled
+<w> <n>+ by <email>
+<email>
+<w> <n> has been updated <w>+ to this email will <w> your <w> to the <w> of the <w>
+<w> there
+thank you for the update were you <w> to submit tracking <w> before the deadline or were these canceled
+thank you
+support <w> deals <w>+
+you can <w> out to us in our support <w> or email us <w> at <email>
+<url>
+<n>+ <w>
+<n>
+<w>+ <n>+ <w>+
+<w> there
+thank you for the update were you <w> to submit tracking <w> before the deadline or were these canceled
+<w>+ <n>+ <w>+
+these are <w>+ that was the <w>+ to <w>
+<w> <n>+ by <email>
+<n>
+<w> update request
+<w>+
+the tracking <w> for the orders below have not been submitted we are still <w> these items for you <w>+ we can <w>+ and
+<n> if you have the tracking number please submit it now to <w>+
+<n> if the order was canceled not <w> or already processed please cancel your <w> in <w>+ see <w> here
+<n>
+if your orders are <w>+ the items have not <w> shipped please <w> to this email with the following <w>
+the <w> below
+<w> ship <w>
+quantity
