@@ -1,0 +1,17 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: other
+Subject: payout account updated
+
+to <email> <w>+ by <w>
+from <email>
+<w>+
+<n> <w> email
+<n> <w>+
+<n>
+<w>+
+your <w> payout account was updated
+if this <w> you contact <email>+ <w>
+<w>
+<w>+ <n> <w>+ <n> <w>+ <n>
+<w> or update your notification <w>
+<w>
