@@ -1,0 +1,44 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: walmart
+Subject: delivery items <w> we <w>+ of <w>
+
+to <email> <w>+ by <w>
+from <email>
+<w>+
+<n> <w> email
+<n> <w>+
+<n>
+removed <n> tracking <w>+
+<n>
+review <n> <w> items that can be delivered from <w>+
+<w>+
+<n>
+<url>
+order date <w>+ <n>+
+order number <n>
+we can <w>+ items
+hi <w>
+review your order <w>
+<n> items in your order are <w>+ can now be delivered <w>
+from <w>+
+if you <w> do <w>+ items will be removed from your order
+<w>+ be <w> for the items you <w>
+<w>
+<n>
+delivery
+<n> items are available from <w>+
+<w>
+<n>
+item <w>
+<n>
+<w> <n> <w>+ <n>+ <w> <n> <w>+
+<n> <w> <n> available from <w>+
+<money> from <w>
+<money>+ <w>
+payment <w>
+<w> card <w>
+<n>
+ending in <n>
+<w>+ with the <w>+
+<w> it on <w>+
+<n>

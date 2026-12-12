@@ -809,7 +809,7 @@ const LENOVO_ORDER_CANCELLED_RE = /^your (?:lenovo )?order(?: (?:number |no\.? )
 const TARGET_ORDER_CANCELLED_RE = /^your (?:target(?:\.com)? )?order(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$/;
 const BESTBUY_ORDER_CANCELLED_RE = /^your (?:best buy )?order(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$/;
 const SAMS_ORDER_CANCELLED_RE = /^your (?:(?:sam's club|sams club|club pickup|sam's club pickup) )?order(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$/;
-const ITEMS_CANCELLED_RE = /^(?:\d{1,3} )?item(?:s|\(s\))? cancel+ed(?: successfully)?(?:: [^?]{1,200})?[.!]?$/;
+const ITEMS_CANCELLED_RE = /^(?:\d{1,3} )?item(?:s|\(s\))? cancel+ed(?: successfully)?(?:(?::| -)? [^?]{1,200})?[.!]?$/;
 const ORDER_CANCELLED_RE = /^order cancel+ed[.!]?$/;
 const CANCELED_PREFIX_RE = /^cancel+ed: [^?]{1,290}$/;
 

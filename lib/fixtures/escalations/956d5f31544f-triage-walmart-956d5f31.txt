@@ -1,0 +1,44 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: walmart
+Subject: <w>+ a <money> refund <w>+ <n>+ <w>+ to <w>+
+
+to <email> <w>+ by <w>
+from <email>
+<w>+
+<n> <w> email
+<n> <w>+
+<n>
+removed <n> tracking <w>+
+<n>
+your refund is <w> processed
+<w>+
+<n>
+<url>
+order number <n>
+your refund is on <w>+
+<w>+ a refund of <money> and <w> to provide a <w>+ for
+you if you have any <w>+ please <w> our help <w>
+<n>
+<w> refund details
+<n>
+refund <w>
+item <w>
+<n>
+<w>+ <n>+ <w>+ to
+<w>+ <n>
+<money>+ <w>
+refund <w>
+card <w>
+<n>
+<w> ending in <n>
+<money> we <w> your refund on <w> <n> it can <w>+ to <n> days to <w> the
+<w> back to your card if <w>+ contact your <w> for help
+<w> more
+<n>
+<w>
+<w> <money> <w> <money>
+total <money>
+<w>+ with the <w>+
+<w> it on <w>+
+<n>
+<url>

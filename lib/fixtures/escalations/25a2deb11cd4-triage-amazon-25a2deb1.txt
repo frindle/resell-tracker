@@ -1,0 +1,21 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: amazon
+Subject: item cancelled <w>+
+
+your orders
+<url>
+your account
+<url>
+<w>+
+<url>
+your items were cancelled
+cancelled
+your order was cancelled you have not been <w> for this order
+<w>+
+order
+<n>
+<w> order details
+<url>
+<n> <w>+ or <w>+ and all <w>+ are <w> of <w>+ or <w>+ <n> <w>+ <n>
+<w> notice <url>
+<w>

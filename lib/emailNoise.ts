@@ -129,3 +129,16 @@ export function parseBfmrNotice(senders: readonly string[], rawSubject: string, 
   const subject = String(rawSubject ?? '').replace(/^\s*(?:(?:fwd?|fw)\s*:\s*)+/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
   return /^payment \w+ changed$|^payout account updated$|\bfollowing \w+ on \w+/.test(subject) || /\brejected items\b/i.test(body);
 }
+
+/**
+ * A retailer notice that asks the owner to look (an Amazon delivery notice, a Walmart return-pickup reminder, Walmart items
+ * that can be delivered) but that no consumer reads: held once as an alert, nothing is written. Only a mail the order
+ * parser read as kind 'other' (or the return reminder as a refund), so a receipt, refund, cancel or payment is never taken here.
+ */
+export function parseRetailNotice(platform: string, kind: string, rawSubject: string): boolean {
+  const subject = String(rawSubject ?? '').replace(/^\s*(?:(?:fwd?|fw)\s*:\s*)+/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  // A return reminder mentions the refund to come, so the order parser may read it as a refund with no amount: still no money moved.
+  if (platform === 'Walmart' && /^reminder:? your return will be\b/.test(subject)) return kind === 'other' || kind === 'refund';
+  if (kind !== 'other') return false;
+  return (platform === 'Amazon' && /^delivery\b/.test(subject)) || (platform === 'Walmart' && /^delivery items\b/.test(subject));
+}
