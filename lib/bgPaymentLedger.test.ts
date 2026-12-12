@@ -150,7 +150,7 @@ test('paymentBonusCents: credit above the receipt total (1-10 cents), a bonus-on
 });
 
 test('orderCentsOfReceipts: shared boxes are split over all the payment receipts at once (waterfall), not one receipt at a time', () => {
-  const o = (id: number, orderNumber: string | null, trackingNumbers: string | null) => ({ id, orderNumber, salePrice: 100, bgExpectedPayout: id === 3 ? 140 : 100, trackingNumbers, buyer: null });
+  const o = (id: number, orderNumber: string | null, trackingNumbers: string | null) => ({ id, orderNumber, salePrice: 100, bgExpectedPayout: 100, trackingNumbers, buyer: null });
   const orders = [o(1, null, '1111'), o(2, null, '1111,2222'), o(3, '111-0000003', '2222')];
   const r = (id: string, total: number, extra: Record<string, unknown>) => [id, { receipt_id: id, total, paid: true, status: 'paid', ...extra }] as const;
   const byKey = new Map<string, unknown>([
