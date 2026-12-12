@@ -15,6 +15,7 @@ import { captureDeliveryPhoto } from '@/lib/deliveryPhoto';
 import { loadImportCards } from '@/lib/importCardLoad';
 import { resolveOrderSyncFields, parseUserEditedFields } from '@/lib/orderFieldSync';
 import { isPlaceholderDescription, isReplaceableDescription } from '@/lib/gapFill';
+import { isSkippedDigitalOrder } from '@/lib/digitalOrder';
 import { cancelledOrderMoney } from '@/lib/orderNotes';
 import { cancelOrder, type ReleasedLink } from '@/lib/orderCancel';
 import { planBfmrCancel } from '@/lib/bfmrCancelPlan';
@@ -243,7 +244,7 @@ async function importOrders(req: NextRequest) {
     } else if (r.updateOnly === true) {
       // Update-only row with no match: nothing to fill, do not create
       skippedNoMatch++;
-    } else if (!skipSet.has(norm)) {
+    } else if (!skipSet.has(norm) && !isSkippedDigitalOrder(r.orderNumber, r.itemDescription)) {
       toCreate.push(r);
     } else {
       skipped++;
