@@ -121,7 +121,11 @@ export function attributeReceipts(
     const isReturn = /^(return|returned|refund|refunded)$/.test(receiptStatus);
     const isInBalance = !isReturn && (r.paid === true || receiptStatus === 'verified');
     const isPaid = !isReturn && r.paid === true && !opts.creditedOnly.has(String(r.receipt_id ?? ''));
-    const receiptTotal = parseFloat(String(r.total ?? 0)) || 0;
+    const listedTotal = parseFloat(String(r.total ?? 0)) || 0;
+    // BG's total_paid is what it actually paid out. A paid receipt that paid less than its total (a $6 gap on a $1168 receipt)
+    // counts at what was paid, so the order shows as short paid; otherwise the gap was never seen.
+    const paidOut = parseFloat(String(r.total_paid ?? ''));
+    const receiptTotal = r.paid === true && paidOut > 0 && paidOut < listedTotal - 0.01 ? paidOut : listedTotal;
     const payoutDay = isPaid ? receiptPayoutDay(r.modified_dt) : null;
     const createdRaw = String(r.created_dt ?? '');
     const createdAt = createdRaw ? new Date(createdRaw) : null;
