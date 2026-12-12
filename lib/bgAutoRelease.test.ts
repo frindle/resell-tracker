@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planAutoRelease, parseWindowHours, autoReleaseOn, parseBgDateTime, DEFAULT_WINDOW_HOURS, type AutoReleaseInput } from './bgAutoRelease.ts';
+import { planAutoRelease, poolCuts, type PoolMember, parseWindowHours, autoReleaseOn, parseBgDateTime, DEFAULT_WINDOW_HOURS, type AutoReleaseInput } from './bgAutoRelease.ts';
 
 const CREATED = new Date('2026-11-10T00:00:00Z');
 const at = (hours: number) => new Date(CREATED.getTime() + hours * 3_600_000);
@@ -90,4 +90,44 @@ test('BG date parsing', () => {
   assert.equal(parseBgDateTime('06-22-2026, 08:50:27')?.toISOString(), '2026-06-22T08:50:27.000Z');
   assert.equal(parseBgDateTime('06-22-2026')?.toISOString(), '2026-06-22T00:00:00.000Z');
   assert.equal(parseBgDateTime('nope'), null);
+});
+
+const pm = (key: number, over: Partial<PoolMember> = {}): PoolMember => ({
+  key, open: true, count: 2, fulfilled: 0, price: 10, created: at(key), due: false, ...over,
+});
+
+test('pool: links on a sibling keep a due commitment', () => {
+  const cuts = poolCuts([pm(1, { count: 2, due: true }), pm(2, { count: 1, created: at(5) })], 3);
+  assert.equal(cuts.get(1), 0);
+});
+
+test('pool: a true surplus is cut from the due commitment only', () => {
+  const cuts = poolCuts([pm(1, { count: 3, due: true }), pm(2, { count: 2 })], 2);
+  assert.equal(cuts.get(1), 3);
+  assert.equal(cuts.has(2), false);
+});
+
+test('pool: units a fulfilled sibling already absorbed lower the need', () => {
+  const closed = pm(2, { open: false, count: 2, fulfilled: 2 });
+  assert.equal(poolCuts([pm(1, { count: 3, due: true }), closed], 3).get(1), 2);
+  assert.equal(poolCuts([pm(1, { count: 3, due: true })], 3).get(1), 0);
+});
+
+test('pool: with two due in one run the cheaper is cut first, then the older', () => {
+  const dear = pm(1, { count: 2, price: 12, due: true });
+  const cheap = pm(2, { count: 2, price: 9, due: true, created: at(9) });
+  const cuts = poolCuts([dear, cheap], 2);
+  assert.equal(cuts.get(2), 2);
+  assert.equal(cuts.get(1), 0);
+  const older = pm(3, { count: 2, due: true, created: at(1) });
+  const newer = pm(4, { count: 2, due: true, created: at(8) });
+  const tie = poolCuts([newer, older], 2);
+  assert.equal(tie.get(3), 2);
+  assert.equal(tie.get(4), 0);
+});
+
+test("pool: never cuts below a commitment's own fulfilled", () => {
+  assert.equal(poolCuts([pm(1, { count: 5, fulfilled: 2, due: true })], 0).get(1), 3);
+  const sib = poolCuts([pm(1, { count: 4, fulfilled: 3, due: true }), pm(2, { count: 4, fulfilled: 1 })], 0);
+  assert.equal(sib.get(1), 1);
 });

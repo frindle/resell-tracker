@@ -86,3 +86,37 @@ export function planAutoRelease(i: AutoReleaseInput): AutoReleasePlan {
   if (now >= releaseAt.getTime() - WARN_LEAD_HOURS * HOUR_MS && !i.warnedAt) return { kind: 'warn', from: i.count, to: backed, releaseAt };
   return { kind: 'none' };
 }
+
+export type PoolMember = {
+  key: number;
+  /** ACTIVE / PARTIALLY FULFILLED: still able to take units. Closed ones (FULFILLED, EXPIRED) only count what BG credited. */
+  open: boolean;
+  count: number;
+  fulfilled: number;
+  price: number;
+  created: Date | null;
+  /** Reached its release (or warn) time and passed every other guard. */
+  due: boolean;
+};
+
+/**
+ * BG credits a deal's shipped units to the deal's oldest open commitment, not to the one an order is linked
+ * to, so the deal is judged as one pool. need = live linked units on any commitment of the deal minus what
+ * BG credited on closed ones, never below what the open ones show fulfilled; surplus = open counts - need.
+ * Due commitments give up the surplus lowest price first, then oldest, each by at most count - fulfilled.
+ * Returns the units to cut per due member key.
+ */
+export function poolCuts(members: PoolMember[], linkedLive: number): Map<number, number> {
+  const open = members.filter(m => m.open);
+  const closedCredited = members.filter(m => !m.open).reduce((n, m) => n + m.fulfilled, 0);
+  const need = Math.max(linkedLive - closedCredited, open.reduce((n, m) => n + m.fulfilled, 0));
+  let surplus = open.reduce((n, m) => n + m.count, 0) - need;
+  const cuts = new Map<number, number>();
+  const t = (d: Date | null) => d?.getTime() ?? Infinity;
+  for (const m of open.filter(m => m.due).sort((a, b) => a.price - b.price || t(a.created) - t(b.created))) {
+    const cut = Math.max(0, Math.min(surplus, m.count - m.fulfilled));
+    cuts.set(m.key, cut);
+    surplus -= cut;
+  }
+  return cuts;
+}
