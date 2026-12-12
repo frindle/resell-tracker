@@ -16,7 +16,7 @@ import { isPayPalSender, parsePayPalReceipt, type PayPalReceipt } from './paypal
 export type EmailPlatform = 'Amazon' | 'Walmart' | 'BuyingGroup' | 'Costco' | 'Lenovo' | 'Target' | 'Unknown';
 // 'payment' is a PayPal receipt: it says which card paid, not what was ordered.
 // 'action-needed' is a store asking the owner a question ("keep or cancel your order"): it never changes the order.
-export type EmailKind = 'ordered' | 'shipped' | 'delivered' | 'cancelled' | 'refund' | 'delayed' | 'payment' | 'action-needed' | 'other';
+export type EmailKind = 'ordered' | 'shipped' | 'delivered' | 'cancelled' | 'refund' | 'delayed' | 'address-updated' | 'payment' | 'action-needed' | 'other';
 
 // BFMR mails from buyformeretail.com as well as bfmr.com (its payment emails come from the former).
 export const GROUP_SENDER = /@(?:[a-z0-9-]+\.)*(?:bigskybuyers|buyinggroup|bfmr|buyformeretail)\.com$/i;
@@ -251,6 +251,8 @@ function subjectHead(subject: string): string {
 }
 
 function emailKindOf(head: string): EmailKind {
+  // Amazon's "Shipping address updated: <item>": the item title never decides the kind (it may say "Return" or "Cancel").
+  if (/^shipping address updated\b/.test(head)) return 'address-updated';
   if (/\bcancel(?:l?ed|l?ations?|s)?\b/.test(head)) return 'cancelled';
   // Walmart's pickup notices ("Return pickup confirmation: ...", "Reminder: Your return will be picked up tomorrow")
   // are about a return in progress, not a refund. The label email path (walmartReturnLabel) reads them on its own.
@@ -504,6 +506,11 @@ export function extractShippingAddress(text: string): string {
   return out.join(', ');
 }
 
+/** Amazon's address-update email writes the city in lower case ("Alex - springfield, IL"); the order's stored form title-cases it. */
+export function titleCaseCity(address: string): string {
+  return address.replace(/(\s-\s)([^,\n]+)(,\s*[A-Z]{2})$/, (_m, a: string, city: string, st: string) => a + city.replace(/\b([a-z])([a-z']*)/gi, (_w, f: string, r: string) => f.toUpperCase() + r.toLowerCase()) + st);
+}
+
 // Carrier numbers the import route treats as real tracking (see isRealTracking
 // in app/api/import/route.ts). Bare 12–15 digit FedEx numbers are left out:
 // too many order and phone numbers look the same.
@@ -661,7 +668,7 @@ export function amazonOrderParts(body: string): { orderNumber: string; itemDescr
 
 /** Kinds whose tracking numbers are the order's own shipment (a refund's are a return label). */
 export function carriesOrderTracking(kind: EmailKind): boolean {
-  return kind !== 'cancelled' && kind !== 'refund' && kind !== 'delayed' && kind !== 'action-needed';
+  return kind !== 'cancelled' && kind !== 'refund' && kind !== 'delayed' && kind !== 'address-updated' && kind !== 'action-needed';
 }
 
 /** A delay notice: the new delivery estimate when the email gives one (Amazon's "Now Arriving ..."). */
@@ -1276,7 +1283,7 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
     orderNumber,
     itemDescription: itemFromSubject(subject) || (undeliverable ? itemFromUndeliverableSubject(subject) : '') || itemFromBody(platform, body) || parts[0]?.itemDescription || '',
     cost: payment ? payment.amount : extractCost(body, kind),
-    shippingAddress: payment ? '' : extractShippingAddress(body),
+    shippingAddress: payment ? '' : kind === 'address-updated' ? titleCaseCity(extractShippingAddress(body)) : extractShippingAddress(body),
     // Every email is read for tracking, whatever its subject says (Lenovo's
     // "Your order … is arriving soon" carries the UPS number).
     // Link URLs are skipped here (long ids in promo and pixel links look like

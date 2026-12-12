@@ -263,3 +263,29 @@ test('backfill: an exception in the work also leaves the key unset', async () =>
   assert.equal(done, false);
   assert.equal(state.ran, false);
 });
+
+// Amazon "Shipping address updated" (synthetic fixture shaped like the real email)
+const ADDR_BODY = 'Your Orders\n\n<url>\n\n    Shipping address updated\n\nArriving Tuesday\n\nAlex - springfield, IL\n\nOrder #\n111-2222222-3333333\n\nView or edit order\n<url>\n\nTotal\n208 USD\n';
+const addrMail = () => mime('"Amazon.com" <order-update@amazon.com>', 'Shipping address updated: Wireless Earbuds', ADDR_BODY);
+
+test('an Amazon address-updated email parses to the order number and the title-cased address', async () => {
+  const p = await parseRawOrderEmail(addrMail(), 'm:a1');
+  assert.equal(p?.kind, 'address-updated');
+  assert.equal(p?.platform, 'Amazon');
+  assert.equal(p?.orderNumber.replace(/\D/g, ''), '11122222223333333');
+  assert.equal(p?.shippingAddress, 'Alex - Springfield, IL');
+  assert.equal(emailKind('Shipping address updated: Return Pillow'), 'address-updated');
+  assert.equal(carriesOrderTracking('address-updated'), false);
+});
+
+test('planner: an address update for a known order changes the address only; an unknown order is held and creates nothing', async () => {
+  const p = (await parseRawOrderEmail(addrMail(), 'm:a2'))!;
+  const known = planAutoImport([p], ctx({ knownOrders: () => new Set([p.orderNumber.replace(/\D/g, '')]) }));
+  assert.deepEqual(known.addressUpdates.map(({ order, address }) => ({ order, address })), [{ order: p.orderNumber.replace(/\D/g, ''), address: 'Alex - Springfield, IL' }]);
+  assert.equal(known.users.size, 0);
+  assert.equal(known.held.length, 0);
+  const unknown = planAutoImport([p], ctx());
+  assert.equal(unknown.addressUpdates.length, 0);
+  assert.equal(unknown.users.size, 0);
+  assert.equal(unknown.held.length, 1);
+});
