@@ -69,6 +69,22 @@ export function receiptCreditsOf(rows: BGActivity[]): ReceiptCredit[] {
   return out;
 }
 
+/**
+ * The pre-scan bonus BG paid in a payment: for each receipt it covers, the activity credit above the receipt's own total (1-10
+ * cents). A receipt not on the receipts list (a bonus-only credit, e.g. 5 cents) counts its whole credit. Anything else adds 0.
+ */
+export function paymentBonusCents(receiptIds: string[], receiptByKey: Map<string, unknown>, creditCents: Map<string, number>): number {
+  let sum = 0;
+  for (const rid of receiptIds) {
+    const credit = creditCents.get(rid);
+    if (credit == null) continue;
+    const r = receiptByKey.get(rid) as { total?: unknown } | undefined;
+    const extra = credit - (r ? Math.round((parseFloat(String(r.total ?? 0)) || 0) * 100) : 0);
+    if (extra >= 1 && extra <= 10) sum += extra;
+  }
+  return sum;
+}
+
 const SUBSET_CANDIDATES = 40;
 const MAX_SUBSET_MEMO = 1_000_000;
 

@@ -1,7 +1,7 @@
 // Unit tests for the BG payment -> receipts ledger. Made-up ids and amounts only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, uniqueSubset, receiptCreditsOf, orderCentsOfReceipts, bgTime, type ReceiptCredit } from './bgPaymentLedger.ts';
+import { buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, uniqueSubset, receiptCreditsOf, orderCentsOfReceipts, paymentBonusCents, bgTime, type ReceiptCredit } from './bgPaymentLedger.ts';
 
 const t = (s: string) => bgTime(s)!;
 const cr = (receiptId: string, cents: number, at: string): ReceiptCredit => ({ receiptId, cents, at: t(at) });
@@ -119,4 +119,11 @@ test('a voided payment before its PAID re-request: the PAID one takes the receip
   assert.deepEqual(l.byPayment.get('P'), ['A', 'B']);
   assert.deepEqual([...heldReceiptKeys(l, openPaymentIds(pays))], []);
   assert.deepEqual([...openPaymentIds([{ payment_id: 'R', status: 'REQUESTED' }])], ['R']);
+});
+
+test('paymentBonusCents: credit above the receipt total (1-10 cents), a bonus-only credit counts whole, anything else adds 0', () => {
+  const rec = new Map<string, unknown>([['1', { total: '600.00' }], ['2', { total: '54.00' }], ['4', { total: '10.00' }]]);
+  const credit = new Map([['1', 60005], ['2', 5405], ['3', 5], ['4', 1100]]);
+  assert.equal(paymentBonusCents(['1', '2', '3'], rec, credit), 15);
+  assert.equal(paymentBonusCents(['4', '9'], rec, credit), 0);
 });

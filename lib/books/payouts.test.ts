@@ -386,3 +386,11 @@ test('go-live check window starts 30 days before go-live', () => {
   assert.equal(inGoLiveWindow('2026-12-02', '2027-01-01'), true);
   assert.equal(inGoLiveWindow('2027-02-01', '2027-01-01'), true);
 });
+
+test('bonus: a payment BG reports 15 cents of bonus for takes 15 on two one-tracking orders; without that report it does not', () => {
+  const orders = [po(101, 1, '2027-03-01', 39800), po(102, 1, '2027-03-01', 39800)];
+  const gp = (bonusCents?: number) => [{ id: 1, group: 'bg', ref: 'bg:P-1', buyerId: 1, buyerName: 'Buyerco', paidDay: '2027-03-03', amountCents: 79615, orders: [], ...(bonusCents ? { bonusCents } : {}) }];
+  const run = (g: ReturnType<typeof gp>) => suggestDeposits([dep(79615, '2027-03-03')], DEP, orders, BG, g, new Set([1])).find(s => s.txnId === dep(79615, '2027-03-03').id);
+  assert.deepEqual([run(gp(15))!.options[0].how, run(gp(15))!.options[0].bonusCents], ['bonus', 15]);
+  assert.notEqual(run(gp())?.options[0]?.how, 'bonus');
+});

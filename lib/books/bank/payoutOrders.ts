@@ -53,7 +53,7 @@ export async function loadGroupPayments(userId: number): Promise<MatchGroupPayme
   }));
   // BFMR's own payment email (any other bfmr ref) wins over the same deposit rebuilt from reservations (see dedupBfmrPayments)
   return dedupBfmrPayments([...rows.map(r => ({
-    id: r.id, group: r.group, ref: `${r.group}:${r.externalRef}`, buyerId: r.buyerId, buyerName: r.buyerId != null ? names.get(r.buyerId) ?? null : null, paidDay: r.paidDate, amountCents: r.amountCents,
+    id: r.id, group: r.group, ref: `${r.group}:${r.externalRef}`, buyerId: r.buyerId, buyerName: r.buyerId != null ? names.get(r.buyerId) ?? null : null, paidDay: r.paidDate, amountCents: r.amountCents, ...(r.bonusCents != null ? { bonusCents: r.bonusCents } : {}),
     orders: r.orders.map(o => ({ orderId: o.orderId, cents: o.amountCents })),
   })), ...derived]);
 }

@@ -1034,7 +1034,7 @@ export type DepositOption = {
 export type DepositSuggestion = { txnId: number; buyerId: number | null; aliased: boolean; fromGroup?: boolean; options: DepositOption[] };
 
 /** A payment a buying group made (stored from its sync): total, day, buyer and the orders it paid with their cents. */
-export type MatchGroupPayment = { id: number; group?: string; ref?: string; buyerId: number | null; buyerName: string | null; paidDay: string; amountCents: number; orders: DepositPart[] };
+export type MatchGroupPayment = { id: number; group?: string; ref?: string; buyerId: number | null; buyerName: string | null; paidDay: string; amountCents: number; orders: DepositPart[]; /** BuyingGroup: the bonus cents BG's own activity feed credited in this payment (raises the 5 cents a tracking cap). */ bonusCents?: number };
 /** A deposit may land this many days after the group's payment day. */
 export const GROUP_PAYMENT_DAYS = 7;
 /** ... or this many days before it (payments stored by an older sync carry the received day, one after the send day the bank posts on). */
@@ -1093,7 +1093,8 @@ const optionOf = (how: DepositOption['how'], buyerId: number | null, orders: Mat
 /** BuyingGroup adds up to this many cents per item when tracking is submitted before the carrier's first scan. */
 export const BONUS_MAX_CENTS_PER_ORDER = 5;
 /** The most bonus a set of orders can carry: the reward is per tracking number, each order counting as at least one. */
-export const bonusCap = (ps: { trackings?: number }[]): number => ps.reduce((a, p) => a + BONUS_MAX_CENTS_PER_ORDER * Math.max(1, p.trackings ?? 1), 0);
+/** `bgBonus`: what BuyingGroup itself reported paying in the deposit's payment; it can exceed the tracking count (a bonus scanned earlier rides along). */
+export const bonusCap = (ps: { trackings?: number }[], bgBonus = 0): number => Math.max(bgBonus, ps.reduce((a, p) => a + BONUS_MAX_CENTS_PER_ORDER * Math.max(1, p.trackings ?? 1), 0));
 /** The buyer BuyingGroup deposits come from, by name. */
 export const isBuyingGroupName = (name: string | null | undefined): boolean => !!name && /buying\s*group/i.test(name);
 /** subsetSums stops looking after this many hits. */
@@ -1183,7 +1184,7 @@ function paymentOptions(t: MatchTxn, alias: number | null, groupPayments: MatchG
     // cents above the orders' open amounts. The orders keep their full amounts and the difference is the bonus (a payout_bonus link),
     // the same booking receiptOptions makes. Only when every order's own cents are at least its open amount and the extra is at most 5 each.
     const bonus = g.amountCents - negCents - cappedSum;
-    if (neg.length === 0 && bonus >= 1 && bonus <= bonusCap(pos.map(o => openBy.get(o.orderId)!)) && pos.every(o => o.cents >= openBy.get(o.orderId)!.openCents)) {
+    if (neg.length === 0 && bonus >= 1 && bonus <= bonusCap(pos.map(o => openBy.get(o.orderId)!), g.bonusCents) && pos.every(o => o.cents >= openBy.get(o.orderId)!.openCents)) {
       const sorted = capped.sort((a, b) => a.orderId - b.orderId);
       opts.push({ opt: { how: 'payment', buyerId: g.buyerId, parts: sorted, totalCents: cappedSum, shortfallCents: 0, bonusCents: bonus, ...(g.ref ? { payment: g.ref } : {}) }, day: g.paidDay, id: g.id });
       continue;
@@ -1239,11 +1240,11 @@ function searchLabeled(t: MatchTxn, g: MatchGroupPayment, open: MatchPayout[], b
   const recent = pool.filter(p => dayDiff(p.paidDay, t.postedDate) <= DEPOSIT_DAYS)
     .sort((a, b) => b.paidDay.localeCompare(a.paidDay) || b.orderId - a.orderId).slice(0, DEPOSIT_MAX_ORDERS)
     .sort((a, b) => a.orderId - b.orderId);
-  if (recent.length === 0) return bonusBuyer ? receiptOptions(open.filter(p => p.buyerId === g.buyerId && p.groupPaid), t.postedDate, A, g.buyerId, label) : [];
+  if (recent.length === 0) return bonusBuyer ? receiptOptions(open.filter(p => p.buyerId === g.buyerId && p.groupPaid), t.postedDate, A, g.buyerId, label, g.bonusCents) : [];
   const subs = subsetSums(recent.map(p => searchCents(p)), A, A, 2, DEPOSIT_MAX_OPTIONS).map(h => optionOf('subset', g.buyerId, h.idx.map(i => recent[i]), A, label));
   if (subs.length > 0 || !bonusBuyer) return subs;
-  const byDay = receiptOptions(open.filter(p => p.buyerId === g.buyerId && p.groupPaid), t.postedDate, A, g.buyerId, label);
-  return byDay.length > 0 ? byDay : bonusOptions(recent, A, g.buyerId, label);
+  const byDay = receiptOptions(open.filter(p => p.buyerId === g.buyerId && p.groupPaid), t.postedDate, A, g.buyerId, label, g.bonusCents);
+  return byDay.length > 0 ? byDay : bonusOptions(recent, A, g.buyerId, label, g.bonusCents);
 }
 
 /** Days a BuyingGroup deposit posts after the day its receipts were paid out. */
@@ -1255,15 +1256,15 @@ const payoutGap = (p: MatchPayout, postedDate: string): number | null => (p.payo
  * orders whose receipt was paid out 0-3 days before the deposit (Order.bgPayoutDay); the set whose open amounts plus 5 cents each
  * make the deposit. A bonus of 1-4 cents an order is a fallback when no set carries the full 5 (receipts shared by several orders).
  */
-function receiptOptions(list: MatchPayout[], postedDate: string, A: number, buyerId: number | null, payment?: string): DepositOption[] {
+function receiptOptions(list: MatchPayout[], postedDate: string, A: number, buyerId: number | null, payment?: string, bgBonus = 0): DepositOption[] {
   const recent = list.filter(p => { const g = payoutGap(p, postedDate); return g != null && g >= 0 && g <= RECEIPT_PAYOUT_DAYS; })
     .sort((a, b) => (b.payoutDay ?? '').localeCompare(a.payoutDay ?? '') || b.orderId - a.orderId).slice(0, DEPOSIT_MAX_ORDERS)
     .sort((a, b) => a.orderId - b.orderId);
   if (recent.length === 0) return [];
-  const hits = subsetSums(recent.map(p => searchCents(p)), A - bonusCap(recent), A - 1, 1, SUBSET_HIT_CAP + 1)
+  const hits = subsetSums(recent.map(p => searchCents(p)), A - bonusCap(recent, bgBonus), A - 1, 1, SUBSET_HIT_CAP + 1)
     .map(h => ({ h, b: A - h.sum }))
-    .filter(x => x.b >= 1 && x.b <= bonusCap(x.h.idx.map(i => recent[i])));
-  const full = hits.filter(x => x.b === bonusCap(x.h.idx.map(i => recent[i])));
+    .filter(x => x.b >= 1 && x.b <= bonusCap(x.h.idx.map(i => recent[i]), bgBonus));
+  const full = hits.filter(x => x.b === bonusCap(x.h.idx.map(i => recent[i]), bgBonus));
   return (full.length > 0 ? full : hits)
     .sort((x, y) => x.h.idx.length - y.h.idx.length || x.b - y.b || x.h.key.localeCompare(y.h.key))
     .slice(0, DEPOSIT_MAX_OPTIONS)
@@ -1277,11 +1278,11 @@ function receiptOptions(list: MatchPayout[], postedDate: string, A: number, buye
  * BuyingGroup's pre-scan bonus: the deposit is the orders' amounts plus a few cents (at most 5 per order). Subsets of `recent` whose
  * sum is A - b, 1 <= b <= 5 x orders, each order exact (no shortfall). Smallest bonus first, then fewest orders.
  */
-function bonusOptions(recent: MatchPayout[], A: number, buyerId: number | null, payment?: string): DepositOption[] {
+function bonusOptions(recent: MatchPayout[], A: number, buyerId: number | null, payment?: string, bgBonus = 0): DepositOption[] {
   const vals = recent.map(p => searchCents(p));
-  return subsetSums(vals, A - bonusCap(recent), A - 1, 1, SUBSET_HIT_CAP + 1)
+  return subsetSums(vals, A - bonusCap(recent, bgBonus), A - 1, 1, SUBSET_HIT_CAP + 1)
     .map(h => ({ h, b: A - h.sum }))
-    .filter(x => x.b >= 1 && x.b <= bonusCap(x.h.idx.map(i => recent[i])))
+    .filter(x => x.b >= 1 && x.b <= bonusCap(x.h.idx.map(i => recent[i]), bgBonus))
     .sort((x, y) => x.b - y.b || x.h.idx.length - y.h.idx.length || x.h.key.localeCompare(y.h.key))
     .slice(0, DEPOSIT_MAX_OPTIONS)
     .map(x => {
