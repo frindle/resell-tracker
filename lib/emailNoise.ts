@@ -60,7 +60,7 @@ export function classifyNonOrder(senders: readonly string[], rawSubject: string,
     // Newsletters the subject does not give away, known by their body: the daily "here are our ... deals for today" digest
     // (it only advertises payouts), a "thank you ... from all of us at" note, the how-it-works guide ("... on deals ... request a payout").
     // Never next to a sent-payment table.
-    if (BG_NEWSLETTER_BODY.test(body) && !BFMR_PAID_BODY.test(body)) return note('promo');
+    if (BG_NEWSLETTER_BODY.test(body) && !BFMR_PAID_BODY.test(body) && !PAYMENT_WORDS.test(subject) && !/receipt|commitment|claim/.test(subject)) return note('promo');
     return null;
   }
   if (onDomain(senders, 'walmart.com') || onDomain(senders, 'medallia.com')) {

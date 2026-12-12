@@ -27,6 +27,8 @@ test('a BuyingGroup payout or payment is never noise, even from a digest-looking
   assert.equal(classifyNonOrder(BG, 'Payout sent', 'Payment Sent\nTotal 3 $120.00\n' + digest), null);
   assert.equal(classifyNonOrder(BG, 'Your payout was paid', digest.replace(/here are our/g, 'here we are')), null);
   assert.equal(classifyNonOrder(BG, 'Payment received', ''), null);
+  // A receipt whose footer carries the guide wording but no sent-payment table: the subject alone keeps it out of noise.
+  assert.equal(classifyNonOrder(BG, 'Your receipt from BuyingGroup', 'Earn more on deals, then request a payout.'), null);
   assert.equal(classifyNonOrder(BG, 'Warehouse update', 'Hello Sam'), null);
 });
 
