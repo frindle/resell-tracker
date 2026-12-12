@@ -80,7 +80,9 @@ export type BgUploadDeadline = { commitmentId: string | null };
 
 /** A "Tracking Upload Deadline" reminder: the id is the first CM id in the body, null when it has none. */
 export function parseBgUploadDeadline(subject: string, body: string): BgUploadDeadline | null {
-  if (!/tracking\s+upload\s+deadline/i.test(subject)) return null;
+  // Also the other BuyingGroup notices that only need a person (claim needs more info, claim notification, request approved/rejected,
+  // a message from the support team): same held alert, nothing written. Subject shapes only, no sample bodies were available.
+  if (!/tracking\s+upload\s+deadline|\bclaim\s+\S+\s+needs\s+more\b|^\s*notification of claim\b|\brequest\s+(?:approved|rejected)\s*$|\brequest from our \w+ team\b/i.test(subject)) return null;
   return { commitmentId: String(body ?? '').match(CM_ID)?.[1] ?? null };
 }
 

@@ -298,3 +298,12 @@ test('a BuyingGroup tracking-upload-deadline notice is recognized, with or witho
   // Unrelated BuyingGroup mail is still unparsed.
   assert.equal(await parseRawOrderEmail(groupMail(UNKNOWN_SUBJECT, UNKNOWN_BODY), 'k-other', opts), null);
 });
+
+test('other BuyingGroup notices that need a person are recognized as held alerts, money mail is untouched', async () => {
+  const opts = { shared: true, bgReceipts: true };
+  for (const [i, subject] of ['Claim 1234 needs more information', 'Notification of Claim Update Claim 1234', 'Return Request Approved', 'Cancel Request Rejected', 'A new request from our Support team'].entries()) {
+    const r = await parseRawOrderEmail(groupMail(subject, 'Commitment: CM-1000000001\nPlease review.'), `k-notice${i}`, opts);
+    assert.deepEqual(r?.bgUploadDeadline, { commitmentId: 'CM-1000000001' }, subject);
+  }
+  assert.equal(await parseRawOrderEmail(groupMail(UNKNOWN_SUBJECT, UNKNOWN_BODY), 'k-other2', opts), null);
+});
