@@ -265,7 +265,7 @@ function emailKindOf(head: string): EmailKind {
   if (/\bshipped\b|\bon (?:its|the) way\b|\bout for delivery\b|\bshipment\b|\bhas shipped\b|\barriving\b/.test(head)) return 'shipped';
   // Costco's "Manage Your Order" is a gift-delivery notice with no figures.
   if (/\bmanage your order\b/.test(head)) return 'other';
-  if (/\bordered\b|\border confirm|\bthanks for your order|\bthank you for your order|\byour order\b|\border (?:placed|received)\b|\byour .*order\b/.test(head)) return 'ordered';
+  if (/\bordered\b|\border confirm|\bthanks for your order|\bthank you for your order|\byour order\b|\border (?:placed|received)\b|\byour .*order\b|\border of\b/.test(head)) return 'ordered';
   return 'other';
 }
 
