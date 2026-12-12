@@ -265,7 +265,7 @@ function emailKindOf(head: string): EmailKind {
   if (/\bshipped\b|\bon (?:its|the) way\b|\bout for delivery\b|\bshipment\b|\bhas shipped\b|\barriving\b/.test(head)) return 'shipped';
   // Costco's "Manage Your Order" is a gift-delivery notice with no figures.
   if (/\bmanage your order\b/.test(head)) return 'other';
-  if (/\bordered\b|\border confirm|\bthanks for your order|\bthank you for your order|\byour order\b|\border (?:placed|received)\b|\byour .*order\b|\b\w+ order of \w+ \d+\b/.test(head)) return 'ordered';
+  if (/\bordered\b|\border confirm|\bthanks for your order|\bthank you for your order|\byour order\b|\border (?:placed|received)\b|\byour .*order\b|\border of\b/.test(head)) return 'ordered';
   return 'other';
 }
 
@@ -432,7 +432,7 @@ export function extractCost(text: string, kind: EmailKind): number {
     const m = t.match(re);
     if (m) return money(m[1]);
   }
-  if (kind === 'ordered' || kind === 'other') {
+  if (kind === 'ordered') {
     const m = t.match(/\$\s*([\d,]+\.\d{2})/);
     if (m) return money(m[1]);
   }
