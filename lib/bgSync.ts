@@ -3,7 +3,7 @@ import { getBgAccessToken, isBgConfigured } from '@/lib/bgAuth';
 import { isBgSessionExpired } from '@/lib/bgAuthTokens';
 import { storeBgPaymentRaw, syncBgClaims } from '@/lib/bgClaimsRun';
 import { getAllReceipts, getAllOrders, getPayments, getActivities, getClaims } from '@/lib/buyinggroup';
-import { buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, receiptCreditsOf, bgRefKey, bgTime, toCents, orderCentsOfReceipts, paymentBonusCents, type PaymentLedger, type ReceiptCredit } from '@/lib/bgPaymentLedger';
+import { buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, receiptCreditsOf, bgRefKey, bgTime, toCents, orderCentsOfReceipts, paymentBonusCents, type PaymentLedger } from '@/lib/bgPaymentLedger';
 import { syncBgReturns } from '@/lib/bgReturnsRun';
 import { submitBgTicketLabels } from '@/lib/bgTicketLabelRun';
 import { logApiError } from '@/lib/apiErrorLog';
@@ -59,7 +59,6 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
 
         // The activity feed gives the exact payment -> receipts mapping. A failure never fails the sync: the old heuristic below runs.
         let ledger: PaymentLedger | null = null;
-        let ledgerCredits: ReceiptCredit[] = [];
         try {
           const credits = receiptCreditsOf(await getActivities(token));
           const live = notVoided(payments); // a voided payment never paid: it must not take receipts from its PAID re-request
@@ -69,7 +68,6 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
           });
           if (credits.length > 0 && ledgerPays.length === live.length) {
             ledger = buildPaymentLedger(credits, ledgerPays);
-            ledgerCredits = credits;
             console.log(`[bg/payment-ledger] user ${user.id}: ${credits.length} receipt credits, ${ledger.byPayment.size}/${live.length} payments assigned, unassigned payments=${JSON.stringify(ledger.unassignedPayments.map(u => ({ id: u.id, cents: u.cents })))}, unassigned receipts=${ledger.unassignedReceipts.length}`);
           } else {
             console.warn(`[bg/payment-ledger] user ${user.id}: no usable activity (${credits.length} receipt credits, ${ledgerPays.length}/${live.length} payments readable); using the heuristic`);
@@ -185,12 +183,12 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
           const buyerRows = paidIds.length ? await prisma.order.findMany({ where: { id: { in: paidIds }, userId: user.id }, select: { buyerId: true } }) : [];
           const payBuyer = commonBuyerId(buyerRows.map(b => b.buyerId));
           const receiptByKey = new Map<string, unknown>(allReceipts.map(r => [bgRefKey((r as Record<string, unknown>).receipt_id), r]));
-          const creditCents = new Map(ledgerCredits.map(c => [c.receiptId, c.cents]));
           for (const p of payments) {
             if (String(p.status ?? '').toUpperCase() !== 'PAID') continue;
             const ref = String(p.payment_id ?? p.key ?? '');
             const day = dayOf(p.paid_dt) ?? dayOf(p.processed_dt);
             const amount = parseFloat(p.amount || '0');
+            const creditCents = ledger?.creditsByPayment.get(ref) ?? new Map<string, number>();
             const rids = ledger?.byPayment.get(ref);
             const bonus = rids ? paymentBonusCents(rids, receiptByKey, creditCents) || null : null;
             const byOrder = rids ? orderCentsOfReceipts(rids, receiptByKey, creditCents, orders) : null;
