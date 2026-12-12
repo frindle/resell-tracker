@@ -383,3 +383,24 @@ test('orders 154/155/156: one order spread over two shared boxes resolves exactl
   near(r.paidAmountByOrder.get(155), 876, '155: 3 of box A');
   near(r.paidAmountByOrder.get(156), 584, '156: 2 of box B');
 });
+
+test('a paid receipt that paid out less than its total counts at what was paid (a short pay)', async () => {
+  const { attributeReceipts } = await mod();
+  const o = order({ id: 5, orderNumber: '111-0000000-0000005', bgExpectedPayout: 1168, trackingNumbers: T });
+  const r = attributeReceipts([o], [receipt({ total: '1168.00', total_paid: '1162.00', tracking: { tracking_id: T } })], opts());
+  near(r.paidAmountByOrder.get(5), 1162, 'paid');
+  near(r.inBalanceAmountByOrder.get(5), 1162, 'in balance');
+});
+
+test('total_paid equal to, above or missing from the total leaves the total; an unpaid receipt ignores total_paid', async () => {
+  const { attributeReceipts } = await mod();
+  const pay = (extra: Record<string, unknown>) => {
+    const o = order({ id: 6, trackingNumbers: T });
+    return attributeReceipts([o], [receipt({ total: '100', tracking: { tracking_id: T }, ...extra })], opts()).paidAmountByOrder.get(6);
+  };
+  assert.equal(pay({ total_paid: '100.00' }), 100);
+  assert.equal(pay({ total_paid: '105.00' }), 100);
+  assert.equal(pay({}), 100);
+  assert.equal(pay({ total_paid: '0.00' }), 100);
+  assert.equal(pay({ total_paid: '90', paid: false, status: 'verified' }), undefined);
+});

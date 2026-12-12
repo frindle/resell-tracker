@@ -19,6 +19,7 @@ import { triageDigestLine } from './inboxTriage.ts';
 import { buildActionLines } from './orderActionLines.ts';
 import { actionTotal, type ActionGroups } from './orderActions.ts';
 import { riskDigestLine, type CommitmentRisk } from './commitmentExpiryRisk.ts';
+import { timeSensitiveLines, type TimeSensitiveItem } from './timeSensitive.ts';
 import { buildResetLines, RESET_LINE_BUDGET, type ResetOrder } from './resetLines.ts';
 
 export type DigestCounts = {
@@ -49,6 +50,8 @@ export type DigestCounts = {
   /** Inbox triage: ignore = auto-dismissed that day, ingest = auto-queued for a parser that day, review = all still undecided. found is their sum (lib/inboxTriage.ts). */
   /** BG payout watcher (lib/bgPayoutWatch.ts): alert lines (start "ALERT ") and routine notes. */
   payout?: { lines: string[]; notes?: string[]; alert: boolean };
+  /** Short pays and cheaper-commitment fills still open to dispute (lib/timeSensitive.ts): the first lines of the digest, soonest deadline first. */
+  timeSensitive?: { items: TimeSensitiveItem[]; now: Date };
   /** Bank-link audit (lib/books/bank/audit.ts): open unexplained charges and other problems, counts only. Nothing is said when both are 0. */
   bankAudit?: { unexplained: number; problems: number };
   triage?: { found: number; ignore: number; ingest: number; review: number };
@@ -86,7 +89,7 @@ function packRoutine(parts: string[], maxLines: number): string[] {
 
 export function buildDigestLines(c: DigestCounts): { lines: string[]; needsYou: boolean } {
   // Action lines: each starts with "ALERT " and needs the owner.
-  const alerts: string[] = [];
+  const alerts: string[] = c.timeSensitive ? timeSensitiveLines(c.timeSensitive.items, c.timeSensitive.now) : [];
   const reviewLines: string[] = [];
   for (const l of c.actions ? buildActionLines(c.actions) : []) (l.startsWith(ALERT_PREFIX) ? alerts : reviewLines).push(l);
   const riskLine = c.expiryRisks ? riskDigestLine(c.expiryRisks) : null;

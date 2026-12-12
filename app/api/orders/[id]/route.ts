@@ -16,6 +16,8 @@ import { NextRequest } from 'next/server';
 import { deleteOrdersGuarded } from '@/lib/books/commissionService';
 import { HttpError } from '@/lib/books/bank/service';
 import { matchAfterBuyerChange } from '@/lib/buyerChangeMatch';
+import { loadCheaperFills } from '@/lib/timeSensitiveDb';
+import { cheaperFillLine } from '@/lib/bgCheaperFill';
 
 function parseAmount(v: unknown): number {
   return parseFloat(String(v ?? '').replace(/,/g, '')) || 0;
@@ -35,7 +37,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     include: { buyer: true, card: true },
   });
   if (!order) return Response.json({ error: 'Not found' }, { status: 404 });
-  return Response.json(order);
+  // Flag: BG filled this order on a cheaper commitment than planned (lib/bgCheaperFill.ts). A failed lookup costs only the flag.
+  const fills = await loadCheaperFills(order.userId, order.id).catch(() => []);
+  return Response.json({ ...order, bgCheaperFill: fills.length ? { lower: Math.round(fills.reduce((s, f) => s + f.lower, 0) * 100) / 100, lines: fills.map(f => cheaperFillLine(order.orderNumber || order.id, f)) } : null });
   } catch (e) {
     reportRouteFailure('app/api/orders/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });

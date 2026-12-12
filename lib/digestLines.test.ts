@@ -234,3 +234,11 @@ test('the bank audit adds one alert line with counts only, and nothing when both
   assert.ok(lines.includes('ALERT Bank audit: 2 unexplained charges, 1 link problem.'));
   assert.equal(needsYou, true);
 });
+
+test('time-sensitive short pays lead the digest, ahead of other alerts, and need the owner', () => {
+  const now = new Date('2026-06-20T12:00:00Z');
+  const { lines, needsYou } = buildDigestLines({ ...none, pastShipBy: 2, timeSensitive: { now, items: [{ orderId: 9, kind: 'short_pay', since: new Date('2026-06-18T12:00:00Z') }] } });
+  assert.match(lines[0], /^ALERT Time-sensitive, soonest first: #9 short pay \(12d left to dispute\)\.$/);
+  assert.match(lines[1], /past the ship-by date/);
+  assert.equal(needsYou, true);
+});

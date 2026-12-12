@@ -331,6 +331,12 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
           // so the atomic transition to locked still goes through).
           const { count } = await prisma.order.updateMany({ where: { id: order.id, locked: false }, data: updateData });
           if (count > 0) { totalUpdated++; updated++; }
+          else if ('bgShortPaid' in updateData || 'bgPaidAmount' in updateData) {
+            // A paid order is auto-locked, so a short pay found afterwards (BG's total_paid under the receipt total) would never
+            // be written. What BG paid is derived from receipts, not a hand edit: these two fields go through on a locked order.
+            const { bgShortPaid, bgPaidAmount } = updateData as { bgShortPaid?: number | null; bgPaidAmount?: number };
+            await prisma.order.update({ where: { id: order.id }, data: { ...(bgShortPaid !== undefined ? { bgShortPaid } : {}), ...(bgPaidAmount !== undefined ? { bgPaidAmount } : {}) } });
+          }
         }
 
         // The day BG credited each order, for the Books deposit matcher. Written even on locked orders (a paid order is
