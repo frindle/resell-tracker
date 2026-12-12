@@ -49,7 +49,8 @@ export async function cancelLiveOrder(orderId: number, userId: number | null, op
   scheduleBooksReconcile(userId);
   return prisma.$transaction(async tx => {
     // An order the person set back to not cancelled stays so: its cancel email is read again on every sync.
-    const claimed = await tx.order.updateMany({ where: { id: orderId, cancelled: false, locked: false, NOT: { userEditedFields: { contains: `"${UNCANCELLED_FIELD}"` } } }, data: { cancelled: true } });
+    // A NULL userEditedFields fails a bare NOT contains in SQL, so it is matched on its own.
+    const claimed = await tx.order.updateMany({ where: { id: orderId, cancelled: false, locked: false, OR: [{ userEditedFields: null }, { NOT: { userEditedFields: { contains: `"${UNCANCELLED_FIELD}"` } } }] }, data: { cancelled: true } });
     return claimed.count === 0 ? null : cancelIn(tx, orderId, opts);
   });
 }
