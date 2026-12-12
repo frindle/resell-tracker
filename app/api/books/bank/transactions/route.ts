@@ -5,6 +5,7 @@ import { prisma } from '@/lib/db';
 import { txnListWhere } from '@/lib/books/bank/service';
 import { linksOffAmount } from '@/lib/books/bank/dedupe';
 import { orderIdsOf } from '@/lib/books/bank/orderLinks';
+import { saysCardCreditPayment } from '@/lib/books/bank/cardPayments';
 
 /** ?accountId=&status=unmatched|suggested|matched|ignored&hidePersonal=1&hidePending=1&limit= (default 200, max 1000). Newest first. */
 export async function GET(req: NextRequest) {
