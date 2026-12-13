@@ -273,10 +273,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     // Streamed so bytes flow before Cloudflare's 100 s cut-off, and so the page
     // can show which photo is being read.
     const enc = new TextEncoder();
+    let ping: ReturnType<typeof setInterval> | undefined;
+    let gone = false;
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
-        const send = (text: string) => controller.enqueue(enc.encode(text));
-        const ping = setInterval(() => send(': ping\n\n'), 15_000);
+        // After the page goes away the stream is closed: writing to it would throw (inside a timer, uncaught).
+        const send = (text: string) => { if (!gone) try { controller.enqueue(enc.encode(text)); } catch { gone = true; } };
+        ping = setInterval(() => send(': ping\n\n'), 15_000);
         try {
           const result = await analyseOrder(ctx, p => send(`data: ${JSON.stringify({ progress: p })}\n\n`));
           send(`data: ${JSON.stringify({ result })}\n\n`);
@@ -284,9 +287,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
           send(`data: ${JSON.stringify({ error: String(e), status: 502 })}\n\n`);
         } finally {
           clearInterval(ping);
-          controller.close();
+          if (!gone) try { controller.close(); } catch { /* already closed */ }
         }
       },
+      cancel() { gone = true; clearInterval(ping); },
     });
     return new Response(stream, {
       headers: {
