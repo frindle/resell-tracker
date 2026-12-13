@@ -83,9 +83,9 @@ export async function handleCapturedPage(req: NextRequest, userId: number, url: 
   // for the order's stored number: an overdue order's recheck reads only that page once it has tracking.
   const delivered = parsed.orders.filter(o => o.deliveredText && (o.trackingNumbers.length || kind === 'detail'));
   if (delivered.length) {
-    const stored = kind === 'detail' ? await loadExistingAmazon(userId, delivered.map(o => o.orderNumber)).catch(() => new Map()) : new Map();
+    const stored = kind === 'detail' ? await loadExistingAmazon(userId, delivered.map(o => o.orderNumber)).catch(() => null) : null;
     await recordImportSignals(userId, delivered.map(o => {
-      const e = stored.get(o.orderNumber.replace(/\D/g, ''));
+      const e = stored?.get(o.orderNumber.replace(/\D/g, ''));
       const storedNumbers = (e?.trackingNumbers ?? '').split(',').map(t => t.trim()).filter(Boolean);
       return {
         platform: 'Amazon', orderNumber: o.orderNumber, orderId: e?.id, orderDate: e?.orderDate.toISOString(),
