@@ -1,10 +1,9 @@
 /**
  * Gift-card OCR review screen.
  *
- * DORMANT. `notFound()` fires before anything renders unless
- * GIFTCARD_OCR_ENABLED === 'true', and nothing links here — no nav entry, no
- * button on the order page. With the flag off this URL is a 404, identical to a
- * route that does not exist.
+ * `notFound()` fires before anything renders unless GIFTCARD_OCR_ENABLED ===
+ * 'true'; with the flag off this URL is a 404 and the order page shows no link.
+ * With it on, a gift-card order's page links here ("Read card photos").
  *
  * Reachable, when enabled, at /orders/<id>/giftcard-ocr.
  */

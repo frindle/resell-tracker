@@ -1,4 +1,6 @@
+import Link from 'next/link';
 import { prisma } from '@/lib/db';
+import { isGiftCardOcrEnabled } from '@/lib/giftCardOcr';
 import { notFound } from 'next/navigation';
 import OrderDetailShell from '@/components/OrderDetailShell';
 import OrderAttachments from '@/components/OrderAttachments';
@@ -114,7 +116,12 @@ export default async function EditOrderPage({ params, searchParams }: { params: 
         <CostcoReceiptLinker orderId={order.id} orderDate={order.orderDate.toISOString()} />
       </div>
       {isCardCenter && (
-        <div className="border-t border-gray-800 pt-6">
+        <div className="border-t border-gray-800 pt-6 space-y-3">
+          {isGiftCardOcrEnabled() && (
+            <Link href={`/orders/${order.id}/giftcard-ocr`} className="inline-block text-xs bg-gray-800 hover:bg-gray-700 text-white px-2 py-1 rounded transition-colors">
+              Read card photos
+            </Link>
+          )}
           <GiftCards orderId={order.id} />
         </div>
       )}
