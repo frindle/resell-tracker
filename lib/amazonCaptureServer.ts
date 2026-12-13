@@ -41,8 +41,8 @@ export async function handleCapturedPage(req: NextRequest, userId: number, url: 
   // (package and tracking number) before anything is stored or auto-submitted.
   if (kind !== 'orders' && parsed.orders[0]) {
     const o = parsed.orders[0];
-    const known = (await loadExistingAmazon(userId, [o.orderNumber])).get(o.orderNumber.replace(/\D/g, ''))?.itemDescription;
-    const dropped = dropForeignPackages(o, known);
+    const existing = (await loadExistingAmazon(userId, [o.orderNumber])).get(o.orderNumber.replace(/\D/g, ''));
+    const dropped = dropForeignPackages(o, existing?.itemDescription, existing?.cancelled);
     if (dropped.length) console.error(`[amazon-capture] order ${o.orderNumber}: dropped package(s) ${dropped.join(', ')} whose items are not this order's (other order's shipment on the page)`);
   }
   const apply = await isApplyMode(userId);

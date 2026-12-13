@@ -173,14 +173,16 @@ export function isForeignPackage(description: string | null | undefined, items: 
 /**
  * Drops foreign packages, and their tracking numbers, from a parsed order so
  * they are neither stored as its packages nor filled in as its tracking.
- * Returns the dropped tracking numbers (caller logs them).
+ * Returns the dropped tracking numbers (caller logs them). A cancelled order drops every package.
  */
 export function dropForeignPackages(
   o: { orderNumber: string; itemDescription?: string; trackingNumbers: string[]; packages?: ParsedPackage[] },
   knownDescription?: string | null,
+  cancelled = false,
 ): string[] {
   const desc = o.itemDescription || knownDescription;
-  const bad = (o.packages ?? []).filter(p => isForeignPackage(desc, p.items)).map(p => p.trackingNumber);
+  // A cancelled order never ships: any shipment on its page is another order's.
+  const bad = (o.packages ?? []).filter(p => cancelled || isForeignPackage(desc, p.items)).map(p => p.trackingNumber);
   if (!bad.length) return [];
   o.packages = o.packages!.filter(p => !bad.includes(p.trackingNumber));
   o.trackingNumbers = o.trackingNumbers.filter(t => !bad.includes(t));

@@ -52,3 +52,11 @@ test('a cancel email does not redo an undone cancel', async () => {
   assert.equal(await cancelLiveOrder(o.id, userId), null);
   assert.equal((await prisma.order.findUnique({ where: { id: o.id } }))?.cancelled, false);
 });
+
+test('cancelling clears the order tracking number and its packages', async () => {
+  const o = await mk({ trackingNumbers: 'TBA000000000001' });
+  await prisma.orderPackage.create({ data: { userId, orderId: o.id, trackingNumber: 'TBA000000000001', itemsKnown: true, itemsJson: '[]', source: 'detail', capturedAt: new Date() } as never });
+  const r = await cancelOrder(o.id, userId);
+  assert.equal(r.order.trackingNumbers, null);
+  assert.equal(await prisma.orderPackage.count({ where: { orderId: o.id } }), 0);
+});

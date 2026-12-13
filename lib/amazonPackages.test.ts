@@ -115,3 +115,9 @@ test('dropForeignPackages falls back to the stored description when the page has
   assert.deepEqual(dropForeignPackages(o, 'Smart Watch Series 9'), ['TBA000000000001']);
   assert.deepEqual(o.trackingNumbers, []);
 });
+
+test('dropForeignPackages: a cancelled order drops every package and tracking', () => {
+  const o = { orderNumber: '111-0000000-0000001', itemDescription: 'Smart Watch Series 9', trackingNumbers: ['TBA000000000002'], packages: [{ trackingNumber: 'TBA000000000002', items: [{ title: 'Smart Watch Series 9 GPS', quantity: 1 }], source: 'detail' as const }] };
+  assert.deepEqual(dropForeignPackages(o, undefined, true), ['TBA000000000002']);
+  assert.deepEqual(o.trackingNumbers, []);
+});

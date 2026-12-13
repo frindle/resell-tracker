@@ -97,8 +97,11 @@ async function cancelIn(tx: Db, orderId: number, opts: { total?: number }) {
       memberReward: null,
       cancelled: true,
       locked: true,
+      // A cancelled order ships nothing: a tracking number on it came from another order's shipment.
+      trackingNumbers: null,
     },
   });
+  await tx.orderPackage.deleteMany({ where: { orderId } });
   return { order, released };
 }
 
