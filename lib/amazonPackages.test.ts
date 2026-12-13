@@ -95,6 +95,8 @@ test('foreign package: items sharing no word with the order description are fore
   assert.equal(isForeignPackage('Smart Watch Series 9 - 42mm - Black', [{ title: 'Smart Watch Series 9 GPS 42mm', quantity: 2 }]), false);
   assert.equal(isForeignPackage('Gadgets (2 items)', kvm), false); // summary text says nothing
   assert.equal(isForeignPackage('Smart Watch', null), false); // unknown items
+  // filler words shared by unrelated titles do not count as overlap
+  assert.equal(isForeignPackage('Smart Watch Series 9 with Sport Band', [{ title: 'Quad Port Remote KVM for Home Lab with PoE', quantity: 1 }]), true);
 });
 
 test('dropForeignPackages removes the package and its tracking, keeps the order own shipment', () => {

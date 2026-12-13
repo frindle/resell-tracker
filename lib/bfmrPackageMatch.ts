@@ -90,7 +90,7 @@ const OPEN_STATUSES = new Set(['purchased', 'reserved', 'shipped']);
 const MAX_LINES = 10;
 
 const STOP = new Set(['apple', 'with', 'and', 'the', 'for', 'new', 'usb', 'charging', 'case', 'model', 'inch', 'wireless', 'latest']);
-const tokens = (s: string | null | undefined) =>
+export const tokens = (s: string | null | undefined) =>
   new Set((s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length >= 3 && !STOP.has(w)));
 const ASIN_TOKEN = /^b0[a-z0-9]{8}$/;
 const YEAR_TOKEN = /^(19|20)\d{2}$/;

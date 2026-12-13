@@ -1,3 +1,4 @@
+import { tokens } from './bfmrPackageMatch.ts';
 // Per-package capture from Amazon order detail and tracking pages: which
 // tracking number holds which items, and how many of each. Pure DOM work (no
 // network, no DB); lib/amazonPageParse.ts calls it and attaches the result to
@@ -155,7 +156,6 @@ export function packagesFromTracking(doc: Document, h: PackageHelpers): ParsedPa
   return [{ trackingNumber: nums[0], carrier: carrierOf(nums[0], text), items: itemsIn(doc), source: 'tracking' }];
 }
 
-const wordsOf = (s: string) => new Set((s.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter(w => !/^\d+$/.test(w)));
 
 /**
  * True when a package's items share no word with the order's own description,
@@ -166,8 +166,9 @@ const wordsOf = (s: string) => new Set((s.toLowerCase().match(/[a-z0-9]{3,}/g) ?
 export function isForeignPackage(description: string | null | undefined, items: PackageItem[] | null): boolean {
   const d = squash(description);
   if (!items?.length || !d || /\(\d+ items?\)/i.test(d)) return false;
-  const own = wordsOf(d);
-  return items.every(it => ![...wordsOf(it.title)].some(w => own.has(w)));
+  // The package matcher's words: filler like "with"/"for"/"and" never makes two products look related.
+  const own = tokens(d);
+  return items.every(it => ![...tokens(it.title)].some(w => own.has(w)));
 }
 
 /**
