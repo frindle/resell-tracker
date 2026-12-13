@@ -195,10 +195,8 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
     if (!busy) return;
-    setProgress(null);
-    setElapsed(0);
     const t = setInterval(() => setElapsed(e => e + 1), 1000);
-    return () => clearInterval(t);
+    return () => { clearInterval(t); setElapsed(0); setProgress(null); };
   }, [busy]);
 
   const previewUrl = (attachmentId: number) =>
