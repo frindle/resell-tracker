@@ -335,3 +335,14 @@ test('digest line links the at-risk orders as #id, capped at 8, and the group pa
   assert.equal(riskDigestLine(commitmentRisks([bfmr()!], NOW))!.includes('/bfmr/reservations'), true);
   assert.equal(lineLooksPrivate(l), false);
 });
+
+test('digest line leaves out linked orders that already cover their units (only the missing units are at risk)', () => {
+  const r = commitmentRisks([bg({ committed: 6, fulfilled: 4, linked: [link(1, 2, true), link(2, 2, true)] })], NOW);
+  assert.equal(r[0].cause, 'not_ordered');
+  assert.deepEqual(r[0].orderIds, []);
+  const l = riskDigestLine(r)!;
+  assert.equal(l.includes('Orders #'), false);
+  assert.equal(l.includes('/buyinggroup/commitments'), true);
+  // An untracked link still needs shipping: it stays listed next to the covering one.
+  assert.deepEqual(commitmentRisks([bg({ committed: 6, fulfilled: 2, linked: [link(1, 2, true), link(3, 2, false)] })], NOW)[0].orderIds, [3]);
+});

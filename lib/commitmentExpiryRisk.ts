@@ -79,7 +79,7 @@ export type CommitmentRisk = {
   daysLeft: number;
   overdue: boolean;
   unitsNeeded: number;
-  /** Ids of the live linked orders (internal db ids), for the digest's order links. */
+  /** Ids of the linked orders that still need something (not shipped, late or tracking not at BFMR), for the digest's order links. Orders that already cover their units are left out. */
   orderIds: number[];
 };
 
@@ -165,7 +165,7 @@ export function commitmentRisk(it: RiskInput, now: Date, windowDays: number = DE
 
   return {
     group: it.group, id: it.id, label: it.label, cause, deadlineKind: it.deadlineKind,
-    deadlineDay: day, daysLeft, overdue: daysLeft < 0, unitsNeeded: needed, orderIds: it.linked.map(l => l.orderId),
+    deadlineDay: day, daysLeft, overdue: daysLeft < 0, unitsNeeded: needed, orderIds: it.linked.filter(l => !coveringLinks.includes(l)).map(l => l.orderId),
   };
 }
 
