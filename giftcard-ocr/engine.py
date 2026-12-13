@@ -313,29 +313,34 @@ class EnginePool:
         for e in self.engines:
             e.load()
 
-    def _borrow(self, fn):
-        """Run fn(engine) holding exactly one slot, never waiting for a second."""
+    def _borrow(self, fn, deadline: float | None = None):
+        """Run fn(engine) holding exactly one slot, never waiting for a second.
+        `deadline` (epoch seconds) is when the caller stops waiting: work whose
+        turn comes after it is dropped, not run for nobody."""
         eng = self._free.get()
         try:
+            if deadline is not None and time.time() > deadline:
+                raise TimeoutError("the caller stopped waiting before a slot was free")
             return fn(eng)
         finally:
             self._free.put(eng)
 
-    def orientation(self, data: bytes) -> dict:
+    def orientation(self, data: bytes, deadline: float | None = None) -> dict:
         # Takes a slot like a read does, so predictors running at once never
         # exceed the pool size. Each engine builds its own small orient model
         # on first use.
-        return self._borrow(lambda eng: eng.orientation(data))
+        return self._borrow(lambda eng: eng.orientation(data), deadline)
 
-    def _job(self, base, name: str) -> dict:
-        return self._borrow(lambda eng: eng.run_variant(base, name))
+    def _job(self, base, name: str, deadline: float | None = None) -> dict:
+        return self._borrow(lambda eng: eng.run_variant(base, name), deadline)
 
-    def read(self, data: bytes, variant_names=None, include_windows: bool = False) -> dict:
+    def read(self, data: bytes, variant_names=None, include_windows: bool = False,
+             deadline: float | None = None) -> dict:
         names = list(variant_names or DEFAULT_VARIANTS)
         t0 = time.time()
         base = variants_mod.load_base(data, self.long_edge)
         base.load()  # fully decoded before several threads read it
         with ThreadPoolExecutor(max_workers=len(names)) as ex:
-            futures = [ex.submit(self._job, base, n) for n in names]
+            futures = [ex.submit(self._job, base, n, deadline) for n in names]
             outs = [f.result() for f in futures]  # in `names` order
         return merge_variants(outs, names, self.model_set, self.long_edge, t0, include_windows)

@@ -154,6 +154,15 @@ class EnginePoolTest(unittest.TestCase):
         # The engine went back, so a later read still works.
         self.assertEqual(len(pool.read(png_bytes(), ["slow"])["variants"]), 1)
 
+    def test_work_past_the_deadline_is_dropped_and_the_slot_returned(self):
+        pool, engines, probe = self.pool(1)
+        with self.assertRaises(TimeoutError):
+            pool.read(png_bytes(), ["slow"], deadline=time.time() - 1)
+        with self.assertRaises(TimeoutError):
+            pool.orientation(png_bytes(), deadline=time.time() - 1)
+        # Nothing ran, and the slot went back: a read with time left completes.
+        self.assertEqual(len(pool.read(png_bytes(), ["slow"], deadline=time.time() + 60)["variants"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
