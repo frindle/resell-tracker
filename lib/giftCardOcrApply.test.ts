@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAcceptedCodes, codeShape, codeShapeFit, suggestionStanding, type ApplyDeps } from './giftCardOcrApply.ts';
+import { applyAcceptedCodes, codeShape, codeShapeFit, codeShapes, suggestionStanding, type ApplyDeps } from './giftCardOcrApply.ts';
 
 // Made-up data. Attachments 1 and 2 are on this order; 99 is on another order.
 function setup() {
@@ -69,4 +69,17 @@ test('a read shaped like none of its brands\' saved codes is shown, not pre-sele
   assert.equal(suggestionStanding('6006491234567890123', 2, 2, known, false).strong, false);
   assert.equal(suggestionStanding('ZZ99YY88XX77WW66', 2, 2, known, true).strong, true);
   assert.equal(suggestionStanding('ZZ99YY88XX77WW66', 2, 2, known, null).strong, true);
+});
+
+test('codeShapes: one set of shapes per brand, case and spacing ignored, blank codes skipped', () => {
+  const shapes = codeShapes([
+    { merchant: 'DoorDash', cardNumber: 'ABCD-1234 EFGH-5678' },
+    { merchant: ' doordash ', cardNumber: 'WXYZ9876QRST4321' },
+    { merchant: 'adidas', cardNumber: '1234567890123456789' },
+    { merchant: 'Belk', cardNumber: null },
+    { merchant: null, cardNumber: 'ABCD1234' },
+  ]);
+  assert.deepEqual([...shapes.keys()].sort(), ['adidas', 'doordash']);
+  assert.deepEqual([...shapes.get('doordash')!], ['16a']);
+  assert.deepEqual([...shapes.get('adidas')!], ['19d']);
 });

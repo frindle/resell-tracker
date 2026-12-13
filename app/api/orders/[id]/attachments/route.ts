@@ -11,6 +11,7 @@ import { enqueuePhotoOcr, photoOcrEnabled } from '@/lib/photoOcrRun';
 import { orderCardDefaults } from '@/lib/giftCardDefaults';
 import { normalizeCode } from '@/lib/giftCardOcrVerify';
 import { storedSuggestion } from '@/lib/photoReadState';
+import { codeShapeFit, codeShapes } from '@/lib/giftCardOcrApply';
 
 const FILES_DIR = '/data/files';
 
@@ -66,10 +67,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if (!order) return new Response('Not found', { status: 404 });
 
   const cards = await prisma.giftCard.findMany({ where: { orderId }, select: { merchant: true, value: true, cardNumber: true, pin: true } });
-  const otherBrands = userId
-    ? await prisma.giftCard.findMany({ where: { orderId: { not: orderId }, order: { userId } }, select: { merchant: true }, distinct: ['merchant'] })
+  const otherCards = userId
+    ? await prisma.giftCard.findMany({ where: { orderId: { not: orderId }, order: { userId } }, select: { merchant: true, cardNumber: true } })
     : [];
-  const knownBrands = otherBrands.map(c => c.merchant).filter((m): m is string => !!m);
+  const knownBrands = [...new Set(otherCards.map(c => c.merchant).filter((m): m is string => !!m))];
+  const shapes = codeShapes([...otherCards, ...cards]);
+  const fits = (code: string, brand: string) => codeShapeFit(code, [brand], shapes);
   const defaults = orderCardDefaults(order.itemDescription, cards, knownBrands);
   const entered = new Set(cards.flatMap(c => [normalizeCode(c.cardNumber), normalizeCode(c.pin)]).filter(Boolean));
   const parse = (j: string | null): string[] => { try { const v = JSON.parse(j ?? '[]'); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
@@ -91,7 +94,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     ocrStrength: photoOcr?.strength ?? null,
     ocrError: photoOcr?.status === 'error' ? photoOcr.error : null,
     fillSuggestion: photoOcr?.status === 'done'
-      ? storedSuggestion(a.id, { texts: parse(photoOcr.texts), candidates: parse(photoOcr.candidates) }, entered, defaults, knownBrands)
+      ? storedSuggestion(a.id, { texts: parse(photoOcr.texts), candidates: parse(photoOcr.candidates) }, entered, defaults, knownBrands, fits)
       : null,
   })));
 }

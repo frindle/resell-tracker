@@ -86,8 +86,10 @@ export function fillBody(s: FillSuggestion) {
 
 /**
  * From a stored read (no OCR run): the first code on the photo that no card on
- * the order has yet, with the brand and value the read supports. Null unless
- * both a brand and a positive value are known.
+ * the order has yet and that has a brand, with the value the read supports.
+ * Null unless both a brand and a positive value are known. `fits` (does a code
+ * have the shape of a brand's saved codes; null: nothing saved) lets a second
+ * card of one brand take the brand, and skips card serials and barcode digits.
  */
 export function storedSuggestion(
   attachmentId: number,
@@ -95,11 +97,15 @@ export function storedSuggestion(
   entered: Set<string>,
   defaults: CardDefaults,
   knownBrands: string[],
+  fits?: (code: string, brand: string) => boolean | null,
 ): FillSuggestion | null {
-  const pin = read.candidates.find(c => !entered.has(normalizeCode(c)));
-  if (!pin) return null;
-  const merchant = cardBrand(pin, read.texts.map(text => ({ text })), knownBrands, read.candidates).brand;
   const value = suggestionValue(read.texts, defaults).value;
-  if (!merchant || !(Number(value) > 0)) return null;
-  return { attachmentId, cardNumber: pin, merchant, value: Number(value) };
+  if (!(Number(value) > 0)) return null;
+  const lines = read.texts.map(text => ({ text }));
+  for (const pin of read.candidates) {
+    if (entered.has(normalizeCode(pin))) continue;
+    const merchant = cardBrand(pin, lines, knownBrands, read.candidates, fits).brand;
+    if (merchant && fits?.(pin, merchant) !== false) return { attachmentId, cardNumber: pin, merchant, value: Number(value) };
+  }
+  return null;
 }

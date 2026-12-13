@@ -31,6 +31,18 @@ export function codeShape(code: string): string {
   return `${n.length}${/[A-Z]/i.test(n) ? 'a' : 'd'}`;
 }
 
+/** The shapes of the codes saved under each brand, keyed by lower-case brand. */
+export function codeShapes(cards: readonly { merchant: string | null; cardNumber: string | null }[]): Map<string, Set<string>> {
+  const shapes = new Map<string, Set<string>>();
+  for (const c of cards) {
+    const key = c.merchant?.trim().toLowerCase();
+    if (!key || !normalizeCode(c.cardNumber)) continue;
+    if (!shapes.has(key)) shapes.set(key, new Set());
+    shapes.get(key)!.add(codeShape(c.cardNumber!));
+  }
+  return shapes;
+}
+
 /**
  * Whether a read has the shape of a saved code of any of `brands` (shapes keyed
  * by lower-case brand). null when none of them has a saved code to compare with.

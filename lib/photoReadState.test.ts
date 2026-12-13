@@ -53,6 +53,21 @@ test('storedSuggestion skips codes the order already has and needs brand and val
   assert.equal(none, null);
 });
 
+test('storedSuggestion: the second card of one brand gets the brand; a serial is skipped', () => {
+  // Made-up codes: two 16-character codes and a 19-digit card serial.
+  const A = 'ABCD1234EFGH5678', B = 'WXYZ9876QRST4321', S = '6006491234567890123';
+  const defaults = { merchant: '', merchantFrom: null, value: 25, valueFrom: 'order' as const };
+  const read = { texts: ['DOORDASH', S, A, B], candidates: [S, A, B] };
+  const fits = (code: string) => /^(?=.*[A-Z])[A-Z0-9]{16}$/.test(code);
+  // without shapes, two codes on the photo: no brand for either (unchanged)
+  assert.equal(storedSuggestion(1, read, new Set(), defaults, []), null);
+  assert.deepEqual(storedSuggestion(1, read, new Set(), defaults, [], fits), { attachmentId: 1, cardNumber: A, merchant: 'DoorDash', value: 25 });
+  assert.deepEqual(storedSuggestion(1, read, new Set([A]), defaults, [], fits), { attachmentId: 1, cardNumber: B, merchant: 'DoorDash', value: 25 });
+  assert.equal(storedSuggestion(1, read, new Set([A, B]), defaults, [], fits), null);
+  // a lone serial is not offered under the photo's brand
+  assert.equal(storedSuggestion(1, { texts: ['DOORDASH', S], candidates: [S] }, new Set(), defaults, [], fits), null);
+});
+
 test('pollDecision: pending at the cap gives up', () => {
   assert.equal(pollDecision([{ ocrStatus: 'pending' }], POLL_CAP_MS), 'giveup');
   assert.equal(pollDecision(null, POLL_CAP_MS + 1), 'giveup');
