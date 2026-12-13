@@ -19,11 +19,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Runs on a GitHub-hosted runner (free for public repos, no VM of ours). On pull requests, actions and python
+  # Runs on the self-hosted runner (GitHub-hosted for fork PRs or when CI_HOSTED is true). On pull requests, actions and python
   # are analyzed only when .github/ or *.py files change; javascript-typescript always runs. Other events run all three.
   detect:
     name: Select languages
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_HOSTED != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON(format('["self-hosted","unraid","job-{0}-{1}-detect-{2}"]', github.run_id, github.run_attempt, strategy.job-index)) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
