@@ -24,7 +24,8 @@
  */
 
 import Link from 'next/link';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { parseSse } from '@/lib/sseParse';
 import { mergeRereadImage } from '@/lib/giftCardOcrMerge';
 import { canonicalGiftBrand } from '@/lib/giftBrand';
 
@@ -152,6 +153,33 @@ function ZoomInset({ src, region }: { src: string; region: Region }) {
   );
 }
 
+type Progress = { done: number; total: number; name: string };
+
+// Reads the streamed analysis: progress events while it runs, then the result.
+// A non-stream reply (e.g. Cloudflare's HTML 524 page) is a short error, not a JSON parse failure.
+async function readStream(url: string, onProgress: (p: Progress) => void): Promise<Analysis> {
+  const res = await fetch(url);
+  if (!res.ok || !res.headers.get('content-type')?.includes('text/event-stream')) {
+    const body = res.headers.get('content-type')?.includes('json') ? await res.json().catch(() => null) : null;
+    throw new Error(body?.error || `Read failed (HTTP ${res.status})`);
+  }
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const { events, rest } = parseSse(buf + dec.decode(value, { stream: true }));
+    buf = rest;
+    for (const ev of events as { progress?: Progress; result?: Analysis; error?: string }[]) {
+      if (ev.progress) onProgress(ev.progress);
+      if (ev.error) throw new Error(ev.error);
+      if (ev.result) return ev.result;
+    }
+  }
+  throw new Error('Read failed (connection closed early)');
+}
+
 export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
   const [data, setData] = useState<Analysis | null>(null);
   const [loading, setLoading] = useState(false);
@@ -163,6 +191,13 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
   // The photo being read again on its own, if any.
   const [rereading, setRereading] = useState<number | null>(null);
   const busy = loading || rereading != null;
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!busy) return;
+    const t = setInterval(() => setElapsed(e => e + 1), 1000);
+    return () => { clearInterval(t); setElapsed(0); setProgress(null); };
+  }, [busy]);
 
   const previewUrl = (attachmentId: number) =>
     `/api/giftcard-ocr/orders/${orderId}/preview/${attachmentId}`;
@@ -172,10 +207,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
     setError(null);
     setSaved(null);
     try {
-      const res = await fetch(`/api/giftcard-ocr/orders/${orderId}`);
-      const body = await res.json();
-      if (!res.ok) throw new Error(body?.error || `HTTP ${res.status}`);
-      const analysis = body as Analysis;
+      const analysis = await readStream(`/api/giftcard-ocr/orders/${orderId}?stream=1`, setProgress);
       setData(analysis);
       setRows(analysis.suggestions.map(rowFrom));
     } catch (e) {
@@ -194,10 +226,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
     setError(null);
     setSaved(null);
     try {
-      const res = await fetch(`/api/giftcard-ocr/orders/${orderId}?attachment=${attachmentId}`);
-      const body = await res.json();
-      if (!res.ok) throw new Error(body?.error || `HTTP ${res.status}`);
-      const one = body as Analysis;
+      const one = await readStream(`/api/giftcard-ocr/orders/${orderId}?attachment=${attachmentId}&stream=1`, setProgress);
       const merged = mergeRereadImage(data, one);
       setData(merged);
       setRows(prev => [
@@ -278,6 +307,11 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
         >
           {loading ? 'Reading photos…' : data ? 'Re-read photos' : 'Read photos'}
         </button>
+        {busy && (
+          <p className="w-full text-sm text-gray-600">
+            {progress ? `Reading photo ${progress.done + 1} of ${progress.total} · ${progress.name} · ${elapsed} s` : `Starting · ${elapsed} s`}
+          </p>
+        )}
       </div>
 
       <p className="text-xs text-gray-500 border-l-2 border-gray-300 pl-3">
