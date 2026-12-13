@@ -19,3 +19,22 @@ test('missing or broken raw falls back to the title; non-walmart links are ignor
   assert.equal(walmartLink('{not json', 'T').source, 'title');
   assert.equal(walmartLink(JSON.stringify({ link: 'https://www.example.com/ip/x' }), 'T').source, 'title');
 });
+
+import { withDealStores, storedDealItem } from './bgDealLinks.ts';
+const commitment = { commitment_id: 'CM-1', deal_id: 'DL-1' };
+const deal = { deal_item: [{ name: 'x', item_stores: [{ store_slug: 'WALMART', link: 'https://www.walmart.com/ip/Fake-Thing/999' }] }] };
+test('a commitment merged with its deal stores links to the product page', () => {
+  const raw = JSON.stringify(withDealStores(commitment, deal, null));
+  assert.deepEqual(walmartLink(raw, 'Fake Thing'), { url: 'https://www.walmart.com/ip/Fake-Thing/999', source: 'product' });
+});
+test('a deal missing from the list keeps the links already stored', () => {
+  const prev = JSON.stringify(withDealStores(commitment, deal, null));
+  const next = JSON.stringify(withDealStores(commitment, undefined, prev));
+  assert.equal(walmartLink(next, 'Fake Thing').source, 'product');
+  assert.equal(storedDealItem(next).length, 1);
+});
+test('a deal with only another store leaves the title search', () => {
+  const other = { deal_item: [{ item_stores: [{ store_slug: 'TARGET', link: 'https://www.target.com/p/x' }] }] };
+  assert.equal(walmartLink(JSON.stringify(withDealStores(commitment, other, null)), 'T').source, 'title');
+  assert.equal(walmartLink(JSON.stringify(withDealStores(commitment, undefined, null)), 'T').source, 'title');
+});
