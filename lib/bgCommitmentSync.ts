@@ -1,12 +1,13 @@
 import { prisma, getSetting } from '@/lib/db';
 import { getBgAccessToken } from '@/lib/bgAuth';
-import { getCommitments } from '@/lib/buyinggroup';
+import { getCommitments, getDeals } from '@/lib/buyinggroup';
 import { checkSyncGuard } from '@/lib/bgSyncGuard';
 import { sameTerms, unitPrice, parseCommitmentTerms, commitmentFulfilledAt, type PriceTerms } from '@/lib/bgPriceChange';
 import { repriceCommitmentOrders, notifyPriceChange, worthTelling } from '@/lib/commitmentReprice';
 import { bgPayoutTiers, tierShortText, TIER_GRACE_MS } from '@/lib/bgPayoutTiers';
 import { underpaidByDelivery, paymentCheck, disputeText, PAYMENT_WATCH_DAYS, type PaymentCheck } from '@/lib/bgPriorityWatch';
 import { loadDeliveredAt, commitmentCarrierDelivery } from '@/lib/bgCommitmentDelivery';
+import { withDealStores, storedDealItem } from '@/lib/bgDealLinks';
 import { trackingFromRecord } from '@/lib/bgTrackingDue';
 import { sendPushover } from '@/lib/pushover';
 
@@ -48,12 +49,26 @@ export async function syncBgCommitments(uid: number): Promise<Response> {
   // docker logs whether BG is returning stale data or our upsert is wrong.
   const existing = await prisma.buyingGroupCommitment.findMany({
     where: { userId: uid },
-    select: { id: true, commitmentId: true, count: true, fulfilled: true, status: true, price: true, commission: true, pendingPrice: true, pendingCommission: true, fulfilledAt: true },
+    select: { id: true, commitmentId: true, raw: true, count: true, fulfilled: true, status: true, price: true, commission: true, pendingPrice: true, pendingCommission: true, fulfilledAt: true },
   });
   const guard = checkSyncGuard(commitments.length, existing.length);
   if (guard) return guard;
   const existingByCmId = new Map(existing.map(e => [e.commitmentId, e]));
   const seenCmIds = new Set<string>();
+
+  // Store links live on the deal, not the commitment. One paged pass over BG's deal list, only when an open
+  // commitment has no saved links yet; stops once every wanted deal is found. Failure just leaves links as they are.
+  const wanted = new Set(commitments.filter(c => c.fulfilled < c.count && storedDealItem(existingByCmId.get(c.commitment_id)?.raw).length === 0).map(c => c.deal_id));
+  const dealsById = new Map<string, { deal_item?: unknown }>();
+  try {
+    for (let page = 1; page <= 20 && wanted.size > 0; page++) {
+      const { results } = await getDeals(token, { page, pageSize: 60, dataType: 'active' });
+      for (const d of results) { dealsById.set(d.deal_id, d); wanted.delete(d.deal_id); }
+      if (results.length === 0) break;
+    }
+  } catch (e) {
+    console.error('[bg/sync-commitments] deal links fetch failed:', String(e).slice(0, 160));
+  }
 
   let upserted = 0;
   let changed = 0;
@@ -119,7 +134,7 @@ export async function syncBgCommitments(uid: number): Promise<Response> {
         bgPointsReward: c.bg_points_reward ?? 0,
         status: c.status ?? 'UNKNOWN',
         createdDt,
-        raw: JSON.stringify(c),
+        raw: JSON.stringify(withDealStores(c, dealsById.get(c.deal_id), prev?.raw)),
         ...trackingDue,
       },
       update: {
@@ -134,7 +149,7 @@ export async function syncBgCommitments(uid: number): Promise<Response> {
         total,
         bgPointsReward: c.bg_points_reward ?? 0,
         status: c.status ?? 'UNKNOWN',
-        raw: JSON.stringify(c),
+        raw: JSON.stringify(withDealStores(c, dealsById.get(c.deal_id), prev?.raw)),
         ...trackingDue,
         fulfilledAt,
         lastSyncedAt: new Date(),
