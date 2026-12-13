@@ -21,8 +21,6 @@
  * Pre-selection follows inter-variant agreement, which is free confidence
  * information already in the response: both variants read it identically ->
  * pre-selected; they disagree -> shown, not pre-selected, user decides.
- * A read with no brand of its own (card serials, barcode digits) is shown
- * unselected too: a card photo carries several of those, all agreed on.
  */
 
 import Link from 'next/link';
@@ -103,10 +101,8 @@ function rowFrom(s: Suggestion): Row {
     ...s,
     // Agreement across both variants is the strong signal; only that gets
     // a tick by default. Anything the variants disagreed on is presented
-    // unselected so the user has to make the call. So is a read with no brand
-    // of its own: those are serials and barcode digits, and a ticked row with
-    // no brand blocks Save until it is unticked by hand.
-    selected: s.strong && !!s.merchant,
+    // unselected so the user has to make the call.
+    selected: s.strong,
     code: s.pin,
     pinField: '',
     // This code's own read; the order's brand is only offered as a button.

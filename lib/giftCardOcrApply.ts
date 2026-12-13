@@ -13,13 +13,33 @@ function stripWs(s: string) {
 /**
  * What the review screen needs to know about one suggested code: whether it is
  * already saved on another order (knownCodes) and whether to pre-select it. A
- * code saved elsewhere is never strong, however well it was read.
+ * code saved elsewhere is never strong, however well it was read; nor is one
+ * whose shape fits none of its brands' saved codes (shapeFit false: a card
+ * serial or barcode number read off the same photo).
  */
 export function suggestionStanding(
   pin: string, agreement: number, variantCount: number, knownCodes: Map<string, string>,
+  shapeFit: boolean | null = null,
 ): { savedOn: string | null; strong: boolean } {
   const savedOn = knownCodes.get(normalizeCode(pin)) ?? null;
-  return { savedOn, strong: savedOn == null && agreement >= (variantCount || 2) };
+  return { savedOn, strong: savedOn == null && agreement >= (variantCount || 2) && shapeFit !== false };
+}
+
+/** A code's length and whether it has letters: every saved code of a brand shares one. */
+export function codeShape(code: string): string {
+  const n = normalizeCode(code);
+  return `${n.length}${/[A-Z]/i.test(n) ? 'a' : 'd'}`;
+}
+
+/**
+ * Whether a read has the shape of a saved code of any of `brands` (shapes keyed
+ * by lower-case brand). null when none of them has a saved code to compare with.
+ */
+export function codeShapeFit(
+  pin: string, brands: readonly string[], shapes: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean | null {
+  const known = brands.map(b => shapes.get(b.toLowerCase())).filter((x): x is ReadonlySet<string> => !!x);
+  return known.length ? known.some(x => x.has(codeShape(pin))) : null;
 }
 
 export type AcceptedCode = {

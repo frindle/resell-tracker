@@ -28,7 +28,7 @@ import {
   verifyOrderCards,
   type ExpectedCard,
 } from '@/lib/giftCardOcrVerify';
-import { suggestionStanding } from '@/lib/giftCardOcrApply';
+import { codeShape, codeShapeFit, suggestionStanding } from '@/lib/giftCardOcrApply';
 import { orderCardDefaults, suggestionValue } from '@/lib/giftCardDefaults';
 import { cardBrand } from '@/lib/cardBrand';
 
@@ -166,6 +166,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     // Brands already on this person's other cards, also read off a photo by name.
     const knownBrands = [...new Set(otherCards.map(c => c.merchant).filter((m): m is string => !!m))];
     const defaults = orderCardDefaults(order.itemDescription, cards, knownBrands);
+    // Shapes of the codes saved under each brand, to tell a code from a card
+    // serial or barcode number read off the same photo.
+    const shapes = new Map<string, Set<string>>();
+    for (const c of [...otherCards, ...cards]) {
+      const key = c.merchant?.trim().toLowerCase();
+      if (!key || !normalizeCode(c.cardNumber)) continue;
+      if (!shapes.has(key)) shapes.set(key, new Set());
+      shapes.get(key)!.add(codeShape(c.cardNumber!));
+    }
     // A pin read on two photos is suggested once, from the first.
     const seen = new Set<string>();
     const suggestions = images.flatMap(img => {
@@ -192,7 +201,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
             // Both variants read it identically — the strong signal, and the
             // only case the UI pre-selects. Disagreement means the user chooses.
             // A code already saved on another order is flagged and never pre-selected.
-            ...suggestionStanding(c.pin, c.agreement, img.ocr.variants.length, knownCodes),
+            ...suggestionStanding(c.pin, c.agreement, img.ocr.variants.length, knownCodes,
+              codeShapeFit(c.pin, brand.brand ? [brand.brand]
+                : brand.others.length ? brand.others
+                : defaults.merchant ? [defaults.merchant] : [], shapes)),
             merchant: brand.brand,
             merchantFrom: brand.from,
             otherBrands: brand.others,
