@@ -70,19 +70,24 @@ test('detail: UPS tracking gets a carrier, qty read from "Qty:" text', () => {
 });
 
 test('tracking page: one package with its item', () => {
-  const p = pk(doc(`<div class="pt-delivery-card-trackingId">Tracking ID: TBA000000000001</div><a href="/dp/B000000001">Widget Alpha Long Name</a>`), 'tracking')!;
+  const p = pk(doc(`<div class="pt-delivery-card-trackingId">Tracking ID: TBA000000000001</div>${item('Widget Alpha Long Name')}`), 'tracking')!;
   assert.equal(p.length, 1);
   assert.equal(p[0].trackingNumber, 'TBA000000000001');
   assert.equal(p[0].items?.[0].title, 'Widget Alpha Long Name');
   assert.equal(p[0].source, 'tracking');
 });
 
-test('tracking page: a product in a recommendation carousel is not the package item', () => {
-  const carousel = `<div class="a-carousel-viewport"><ol class="a-carousel"><li class="a-carousel-card"><a href="/dp/B000000009">Quad Port Remote KVM Switch</a><span>2</span></li></ol></div>`;
-  const p = pk(doc(`<div class="pt-delivery-card-trackingId">Tracking ID: TBA000000000001</div><a href="/dp/B000000001">Widget Alpha Long Name</a>${carousel}`), 'tracking')!;
-  assert.deepEqual(p[0].items?.map(i => i.asin), ['B000000001']);
-  const only = pk(doc(`<div class="pt-delivery-card-trackingId">Tracking ID: TBA000000000001</div>${carousel}`), 'tracking')!;
+test('tracking page: bare product links (browsing history, side cart, carousel, ad) are never the package items', () => {
+  const noise = [
+    `<div id="nav-flyout-timeline"><div class="nav-timeline-item"><a href="/dp/B000000007">Desktop Computer Seen Earlier</a></div></div>`,
+    `<ul><li><div id="sc-item-X" class="a-row ewc-item"><a href="/dp/B000000008">Tablet Sitting In The Cart</a></div></li></ul>`,
+    `<ol class="a-carousel"><li class="a-carousel-card"><a href="/dp/B000000009">Quad Port Remote KVM Switch</a><span>2</span></li></ol>`,
+    `<div class="sponsored"><a href="/gp/product/B00000000A">Sponsored Ad</a></div>`,
+  ].join('');
+  const only = pk(doc(`<div class="pt-delivery-card-trackingId">Tracking ID: TBA000000000001</div>${noise}`), 'tracking')!;
   assert.equal(only[0].items, null);
+  const marked = pk(doc(`<div class="pt-delivery-card-trackingId">Tracking ID: TBA000000000001</div>${item('Widget Alpha Long Name')}${noise}`), 'tracking')!;
+  assert.deepEqual(marked[0].items?.map(i => i.asin), ['B000000001']);
 });
 
 test('tracking page: no item links -> items null', () => {

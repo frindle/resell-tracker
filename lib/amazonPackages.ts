@@ -90,12 +90,12 @@ function rowFor(title: Element, root: Element | Document, titleSel: string): Ele
   return row;
 }
 
-/** Items listed under `root`, or null when none could be read. */
-export function itemsIn(root: Element | Document): PackageItem[] | null {
+/** Items listed under `root`, or null when none could be read. `fallback`: read bare product links when there is no itemTitle markup. */
+export function itemsIn(root: Element | Document, fallback = true): PackageItem[] | null {
   let titles = Array.from(root.querySelectorAll(TITLE_SEL));
   let sel = TITLE_SEL;
-  // A tracking page's "Buy it again" / recommendation carousels hold product links too: never package contents.
-  if (!titles.length) { titles = Array.from(root.querySelectorAll(FALLBACK_TITLE_SEL)).filter(a => !a.closest('.a-carousel')); sel = FALLBACK_TITLE_SEL; }
+  // Recommendation carousels hold product links too: never package contents.
+  if (!titles.length && fallback) { titles = Array.from(root.querySelectorAll(FALLBACK_TITLE_SEL)).filter(a => !a.closest('.a-carousel')); sel = FALLBACK_TITLE_SEL; }
   const items: PackageItem[] = [];
   for (const t of titles) {
     const title = squash(t.textContent).slice(0, 160);
@@ -153,5 +153,7 @@ export function packagesFromTracking(doc: Document, h: PackageHelpers): ParsedPa
   if (!nums.length) return [];
   const text = squash(doc.body?.textContent ?? doc.documentElement?.textContent);
   if (nums.length > 1) return nums.map(n => ({ trackingNumber: n, carrier: carrierOf(n, text), items: null, source: 'tracking' as const }));
-  return [{ trackingNumber: nums[0], carrier: carrierOf(nums[0], text), items: itemsIn(doc), source: 'tracking' }];
+  // No bare-link fallback: on 97 saved real tracking pages every product link was the nav browsing history, the side
+  // cart, a carousel or an ad, never the shipment's contents (shown there as images only).
+  return [{ trackingNumber: nums[0], carrier: carrierOf(nums[0], text), items: itemsIn(doc, false), source: 'tracking' }];
 }
