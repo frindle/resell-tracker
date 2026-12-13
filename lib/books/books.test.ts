@@ -712,6 +712,13 @@ test('old cb stamps with a fifth (mr) field still parse and the reward is ignore
   assert.equal(e.filter(x => x.sourceKey.includes(':cashback:')).length, 1); // seq 1 is all-zero, so no entry
 });
 
+test('a BG claim paid before go-live posts nothing, like a payout from then', async () => {
+  const s = new MemoryStore();
+  await rec(s, [mk({ id: 32, bgClaimPaidAmount: 40, bgClaimPaidAt: '2026-12-07' })], T2);
+  assert.equal(live(s).filter(e => e.sourceKey === 'order:32:claim').length, 0);
+  assert.equal(s.balance(U, 'other_income'), 0);
+});
+
 test('a paid BG claim posts claim income once, beside a partial normal payout, and a re-run adds nothing', async () => {
   const s = new MemoryStore();
   const claim = { bgClaimPaidAmount: 40, bgClaimPaidAt: '2027-02-15' };
