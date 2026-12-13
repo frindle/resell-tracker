@@ -335,7 +335,7 @@ function StatusBadges({ o }: { o: Order }) {
         // lib/orderDisplayStatus.ts). Same badge as the other Processed
         // states; the underlying payment status stays 'pending'.
         if (displayPaymentStatus(ps, o) === 'processed') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-blue-900/50 text-blue-300" title="All gift cards submitted to CardCenter">Processed</span>;
-        if (ps === 'pending') return showDelivery ? null : <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-yellow-900/50 text-yellow-300">Pending</span>;
+        if (ps === 'pending') return showDelivery || chip ? null : <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-yellow-900/50 text-yellow-300">Pending</span>;
         return <span className="text-gray-600 text-xs">—</span>;
       })()}
       <PendingLookupBadge p={o.pendingLookup} form="short" />

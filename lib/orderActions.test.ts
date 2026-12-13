@@ -60,6 +60,13 @@ test('a final short pay is a review item for FINAL_SHORT_SHOWN_DAYS after the pa
   assert.deepEqual(g.review.map(i => i.orderId).sort(), [1, 3]);
 });
 
+test('a final short pay is not also a deposit_short dispute, past or inside its review week', () => {
+  const short = { bgPaidAmount: 60, bgExpectedPayout: 102, bgCredited: true, bgShortPaid: 42 };
+  const g = classifyActionOrders([o(1, { ...short, bgPaidAt: daysAgo(FINAL_SHORT_SHOWN_DAYS + 10) }), o(2, { ...short, bgPaidAt: daysAgo(2) })], new Map([[1, 4200], [2, 4200]]), NOW);
+  assert.deepEqual(g.dispute, []);
+  assert.deepEqual(g.review.map(i => [i.orderId, i.code]), [[2, 'paid_below_expected']]);
+});
+
 test('delivered and not credited after the wait is a dispute; a fresh delivery is not', () => {
   const late = { state: 'delivered' as const, daysSinceDelivered: 9, lateReceipt: true };
   const g = classifyActionOrders([o(1, { delivery: late }), o(2, { delivery: { ...late, daysSinceDelivered: 4 } }), o(3, { delivery: late, bgCredited: true })], none, NOW);

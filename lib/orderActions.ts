@@ -156,7 +156,8 @@ export function classifyActionOrders(orders: readonly ActionOrder[], shortfalls:
     if (o.buyerMismatch && !o.lost) add({ group: 'dispute', code: 'buyer_mismatch', amount: owed, since: o.bgPaidAt ?? o.orderDate, reason: 'paid by a different group than assigned', action: 'confirm which group owes this order' });
     // The group says it paid in full and credited it, or settled it with a claim: a bank-side gap (split or misattributed
     // deposit) is a books matter, not a dispute with the group.
-    const groupSettled = (o.bgClaimPaidAmount ?? 0) > 0 || (credited && (o.bgPaidAmount ?? 0) > 0 && short === 0);
+    // A final short pay (bgShortPaid) is settled too: nothing more is coming, and paid_below_expected below covers it.
+    const groupSettled = (o.bgClaimPaidAmount ?? 0) > 0 || (credited && (o.bgPaidAmount ?? 0) > 0 && short === 0) || (o.bgShortPaid ?? 0) > 0;
     if (shortCents > 0 && !groupSettled) add({ group: 'dispute', code: 'deposit_short', amount: round2(shortCents / 100), since: o.bgPaidAt ?? o.orderDate, reason: 'deposit came in short of the payout', action: 'ask the group where the rest is' });
     if (!o.lost && !paidInFull && !credited && o.overdueAt && pastDue(o.overdueAt, now) && (o.buyerId != null || o.buyerName)) {
       // A partly paid order owes only the unpaid remainder.
