@@ -58,13 +58,14 @@ export async function syncBgCommitments(uid: number): Promise<Response> {
 
   // Store links live on the deal, not the commitment. One paged pass over BG's deal list, only when an open
   // commitment has no saved links yet; stops once every wanted deal is found. Failure just leaves links as they are.
-  const wanted = new Set(commitments.filter(c => c.fulfilled < c.count && storedDealItem(existingByCmId.get(c.commitment_id)?.raw).length === 0).map(c => c.deal_id));
+  const wanted = new Set(commitments.filter(c => (c.status === 'ACTIVE' || c.status === 'PARTIALLY FULFILLED') && c.fulfilled < c.count && storedDealItem(existingByCmId.get(c.commitment_id)?.raw).length === 0).map(c => c.deal_id));
   const dealsById = new Map<string, { deal_item?: unknown }>();
   try {
     for (let page = 1; page <= 20 && wanted.size > 0; page++) {
-      const { results } = await getDeals(token, { page, pageSize: 60, dataType: 'active' });
+      const { results, count } = await getDeals(token, { page, pageSize: 60, dataType: 'active' });
       for (const d of results) { dealsById.set(d.deal_id, d); wanted.delete(d.deal_id); }
-      if (results.length === 0) break;
+      // BG may cap the page below pageSize, so judge the last page by what came back (as lib/crossGroupIndex.ts does).
+      if (results.length === 0 || page * results.length >= count) break;
     }
   } catch (e) {
     console.error('[bg/sync-commitments] deal links fetch failed:', String(e).slice(0, 160));
