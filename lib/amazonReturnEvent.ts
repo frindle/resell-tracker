@@ -43,9 +43,10 @@ const money = (s: string | undefined): number | null => {
 };
 
 function refundIn(text: string): number | null {
-  const labelled = /\b(?:refund (?:total|amount|subtotal)|total refund|refund of|refunded)\s*:?\s*\$\s*([\d,]+(?:\.\d{1,2})?)/i.exec(text)?.[1]
+  // The total (tax included) is what reaches the card; the subtotal printed above it is only the items.
+  const total = /\b(?:refund (?:total|amount)|total refund|refund of|refunded)\s*:?\s*\$\s*([\d,]+(?:\.\d{1,2})?)/i.exec(text)?.[1]
     ?? /\$\s*([\d,]+(?:\.\d{1,2})?)\s+(?:has been|will be|was)\s+refunded/i.exec(text)?.[1];
-  return money(labelled);
+  return money(total ?? /\brefund subtotal\s*:?\s*\$\s*([\d,]+(?:\.\d{1,2})?)/i.exec(text)?.[1]);
 }
 
 function itemIn(subject: string): string | null {
