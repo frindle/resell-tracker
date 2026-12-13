@@ -455,7 +455,12 @@ function parseOrderDetail(doc: Document, url: string): ParsedPage {
   const tracking = cleanTracking(extractCarrierTracking(doc));
   const packages = packagesFromDetail(doc, PKG_HELPERS);
   const tax = taxFields(cost, taxAmount);
-  const expectedText = expectedTextOf(Array.from(doc.querySelectorAll('[class*="delivery-box"], [data-component="shipmentStatus"], [data-component="deliveryStatus"], [class*="shipment-status"]')).map(el => squash(el.textContent)).filter(t => t && !/^delivered\b/i.test(t)).join(' \n '));
+  const statusEls = Array.from(doc.querySelectorAll('[class*="delivery-box"], [data-component="shipmentStatus"], [data-component="deliveryStatus"], [class*="shipment-status"]'));
+  const expectedText = expectedTextOf(statusEls.map(el => squash(el.textContent)).filter(t => t && !/^delivered\b/i.test(t)).join(' \n '));
+  // Delivered only when every shipment's (outermost) status box says so: one shipment still on its way keeps the order open.
+  // Line-split: textContent glues "Delivered December 10" to the next span, and the date stops parsing.
+  const shipments = statusEls.filter(b => !statusEls.some(o => o !== b && o.contains(b))).map(el => addressLines(el).join('\n')).filter(Boolean);
+  const deliveredText = shipments.length && shipments.every(t => /^delivered\b/i.test(t)) ? shipments.join('\n').slice(0, 400) : undefined;
 
   return {
     kind: 'detail', blocked: false,
@@ -468,7 +473,7 @@ function parseOrderDetail(doc: Document, url: string): ParsedPage {
       shippingAddress: address || undefined,
       trackingNumbers: tracking,
       paymentLast4, paymentRatePercent, noRushBonusPercent,
-      trackUrls, packages, fromDetail: true, expectedText,
+      trackUrls, packages, fromDetail: true, expectedText, deliveredText,
       detailUrl: url,
     }],
   };
