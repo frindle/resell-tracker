@@ -96,12 +96,14 @@ export type StageInput = {
   processed: boolean;
   received: boolean;
   delivered: boolean;
+  notReceived: boolean; // the group checks receipt and does not have it
   hasTracking: boolean;
   shippedSignal: boolean;
 };
 
 export function orderStage(i: StageInput): OrderStage {
-  if (i.cancelled) return i.delivered || i.received || i.processed ? 'cancelled_delivered' : 'cancelled';
+  // Carrier says delivered but the group never got it: lost and refunded, not an item you kept.
+  if (i.cancelled) return i.received || i.processed || (i.delivered && !i.notReceived) ? 'cancelled_delivered' : 'cancelled';
   if (i.processed) return 'processed';
   if (i.received) return 'received';
   if (i.delivered) return 'delivered';

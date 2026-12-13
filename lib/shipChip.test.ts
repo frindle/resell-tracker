@@ -65,7 +65,7 @@ test('a junk deadline is treated as none', () => {
 
 import { orderStage, type StageInput } from './shipChip.ts';
 
-const none: StageInput = { cancelled: false, processed: false, received: false, delivered: false, hasTracking: false, shippedSignal: false };
+const none: StageInput = { cancelled: false, processed: false, received: false, delivered: false, notReceived: false, hasTracking: false, shippedSignal: false };
 const st = (o: Partial<StageInput>) => orderStage({ ...none, ...o });
 
 test('each stage', () => {
@@ -92,6 +92,7 @@ test('cancelled: plain unless delivery or group evidence exists, then an alert',
   assert.equal(st({ cancelled: true, delivered: true }), 'cancelled_delivered');
   assert.equal(st({ cancelled: true, received: true }), 'cancelled_delivered');
   assert.equal(st({ cancelled: true, processed: true }), 'cancelled_delivered');
+  assert.equal(st({ cancelled: true, delivered: true, notReceived: true }), 'cancelled');
 });
 
 const DAY = 24 * 60 * 60 * 1000;
