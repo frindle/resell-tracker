@@ -63,6 +63,8 @@ type Order = {
   trackingSubmittedToBg: boolean;
   bgExpectedPayout: number | null;
   bgPaidAmount: number | null;
+  /** Someone who pays for this order directly instead of the group: no group reservation or commitment is needed. */
+  paidBy?: string | null;
   bgClaimPaidAmount?: number | null;
   bgShortPaid?: number | null;
   /** Commitment links add up to more units than their commitments hold (lib/commitmentUnits.ts). */
@@ -429,7 +431,7 @@ function GroupWarningChips({ o }: { o: Order }) {
           {o.commitOverLink.linked} units, {o.commitOverLink.committed} committed
         </span>
       )}
-      {!o.cancelled && o.commitmentLinks.length === 0 && !o.salePriceSynced && !o.bgCredited && /buyinggroup/i.test(o.buyer.name) && (
+      {!o.cancelled && !o.paidBy && o.commitmentLinks.length === 0 && !o.salePriceSynced && !o.bgCredited && /buyinggroup/i.test(o.buyer.name) && (
         <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-yellow-900/50 text-yellow-300 w-fit" title="Not linked to a BG commitment">
           No commitment
         </span>
@@ -437,7 +439,7 @@ function GroupWarningChips({ o }: { o: Order }) {
       {/* Suppress when bfmrStatus is set — that means the order came from
           BFMR's sync (so a reservation obviously exists), and the only thing
           missing is the local link row, fixable on the order detail page. */}
-      {!o.cancelled && (o.bfmrLinks ?? []).length === 0 && !o.bfmrStatus && !o.salePriceSynced && /bfmr/i.test(o.buyer.name) && (
+      {!o.cancelled && !o.paidBy && (o.bfmrLinks ?? []).length === 0 && !o.bfmrStatus && !o.salePriceSynced && /bfmr/i.test(o.buyer.name) && (
         <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-yellow-900/50 text-yellow-300 w-fit" title="Not linked to a BFMR reservation">
           No reservation
         </span>
