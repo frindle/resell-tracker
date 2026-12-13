@@ -9,7 +9,7 @@ import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, s
 import type { ParsedEmailOrder } from '@/lib/emailMessage';
 import { carrierKey } from '@/lib/carrierQueue';
 import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
-import { cancelLiveOrder, releaseCancelledOrder } from '@/lib/orderCancel';
+import { cancelLiveOrder, releaseCancelledOrder, UNCANCELLED_FIELD } from '@/lib/orderCancel';
 import { planBfmrCancel, type BfmrCancelPlan } from '@/lib/bfmrCancelPlan';
 import { bfmrLinesFor, cancelOnBfmr } from '@/lib/bfmrCancelRun';
 import { MERCHANTS_KEY, parseLearnedMerchants } from '@/lib/merchants';
@@ -492,9 +492,9 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
           if (!res) {
             // Cancelled or locked since it was read (another run, or by hand): nothing is changed. A cancelled order is
             // done; a locked one waits like any locked order.
-            const now = await prisma.order.findUnique({ where: { id: o.id }, select: { cancelled: true } });
+            const now = await prisma.order.findUnique({ where: { id: o.id }, select: { cancelled: true, userEditedFields: true } });
             console.log(`[email-auto-cancel] platform=${c.platform} action=skipped-${now?.cancelled ? 'already-cancelled' : 'locked'} user=${uid}`);
-            if (now?.cancelled) done.push(c.id);
+            if (now?.cancelled || now?.userEditedFields?.includes(`"${UNCANCELLED_FIELD}"`)) done.push(c.id);
             else held.push({ id: c.id, userId: uid, platform: c.platform, kind: 'cancelled', reason: 'locked-order' });
             continue;
           }

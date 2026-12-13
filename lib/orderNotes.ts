@@ -21,6 +21,19 @@ export function withCancelledTotal(notes: string | null | undefined, total: numb
   return addLine(cur, `${TOTAL_PREFIX}$${total.toFixed(2)}`);
 }
 
+/** The total withCancelledTotal stored, or null when the notes have none. */
+export function parseCancelledTotal(notes: string | null | undefined): number | null {
+  const line = String(notes ?? '').split('\n').map(l => l.trim()).find(l => l.startsWith(TOTAL_PREFIX));
+  const m = line?.slice(TOTAL_PREFIX.length).match(/^\$(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : null;
+}
+
+/** The notes without the stored-total line (null when nothing is left). */
+export function stripCancelledTotal(notes: string | null | undefined): string | null {
+  const rest = String(notes ?? '').split('\n').filter(l => !l.trim().startsWith(TOTAL_PREFIX)).join('\n').trim();
+  return rest || null;
+}
+
 export function hasCancelledTotal(notes: string | null | undefined): boolean {
   return String(notes ?? '').split('\n').some(l => l.trim().startsWith(TOTAL_PREFIX));
 }
