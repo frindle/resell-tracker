@@ -1,8 +1,6 @@
 name: CodeQL
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   schedule:
@@ -15,7 +13,6 @@ permissions:
 # A new push to a PR supersedes its older CodeQL run (the CI, static-checks and Docker workflows already do this).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # A newer main push supersedes an older main run too: merges land in bursts and only main's tip is deployed.
   cancel-in-progress: true
 
 jobs:
