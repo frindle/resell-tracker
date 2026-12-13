@@ -62,11 +62,15 @@ async function readImage(
       filename: att.originalName,
       contentType: att.mimeType,
     });
+    const markers = receiptMarkers(ocr.texts ?? []);
     // Regions come back relative to the OCR-orientation image; the UI shows
     // the photo at the user's chosen rotation, so move them with it.
     const rotated: GiftCardOcrResult = {
       ...ocr,
-      candidates: ocr.candidates.map(c => ({
+      // A receipt's item, member and payment lines join into code-shaped strings
+      // (item number + name, "APPROVED PURCHASE"); none is a code to enter.
+      // shortcut: also drops a card photographed in the same shot as a receipt; filter by row if that comes up.
+      candidates: markers.length >= 2 ? [] : ocr.candidates.map(c => ({
         ...c,
         region: c.region ? rotateRegion(c.region, att.rotation) : c.region,
       })),
@@ -77,7 +81,7 @@ async function readImage(
       mimeType: att.mimeType,
       rotation: att.rotation,
       ocr: rotated,
-      receiptMarkers: receiptMarkers(ocr.texts ?? []),
+      receiptMarkers: markers,
     };
   } catch (e) {
     return {

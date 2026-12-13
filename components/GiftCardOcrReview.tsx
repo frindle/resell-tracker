@@ -126,30 +126,36 @@ const VERDICT_STYLE: Record<Verdict, { label: string; cls: string }> = {
  * Magnified crop of one candidate's region, so verifying a code does not mean
  * opening the file in another tab. Padded by 40% of the region on each axis for
  * context — a bare bounding box around 16 characters is hard to place on a card.
+ * Drawn at the photo's own proportions (a fixed-size box stretched the text out
+ * of shape); a click opens the whole photo.
  */
 function ZoomInset({ src, region }: { src: string; region: Region }) {
+  const [size, setSize] = useState<[number, number] | null>(null);
   const padX = Math.min(0.45, region.w * 0.4);
   const padY = Math.min(0.45, region.h * 1.5);
   const x = Math.max(0, region.x - padX);
   const y = Math.max(0, region.y - padY);
   const w = Math.min(1 - x, region.w + padX * 2);
   const h = Math.min(1 - y, region.h + padY * 2);
-  // Guard the degenerate full-width/height case, where the position formula
-  // divides by zero.
-  const bgW = w > 0 ? (1 / w) * 100 : 100;
-  const bgH = h > 0 ? (1 / h) * 100 : 100;
-  const posX = w < 1 ? (x / (1 - w)) * 100 : 0;
-  const posY = h < 1 ? (y / (1 - h)) * 100 : 0;
+  if (!(w > 0 && h > 0)) return null;
   return (
-    <div
-      className="w-full h-24 rounded border border-gray-300 bg-gray-50"
-      style={{
-        backgroundImage: `url(${src})`,
-        backgroundSize: `${bgW}% ${bgH}%`,
-        backgroundPosition: `${posX}% ${posY}%`,
-        backgroundRepeat: 'no-repeat',
-      }}
-    />
+    <a
+      href={src}
+      target="_blank"
+      rel="noopener noreferrer"
+      title="Open the whole photo"
+      className="block relative w-full overflow-hidden rounded border border-gray-300 bg-gray-50"
+      style={{ aspectRatio: size ? `${w * size[0]} / ${h * size[1]}` : '4 / 1' }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt=""
+        onLoad={e => setSize([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])}
+        className="absolute max-w-none"
+        style={{ width: `${100 / w}%`, height: `${100 / h}%`, left: `${(-x / w) * 100}%`, top: `${(-y / h) * 100}%` }}
+      />
+    </a>
   );
 }
 
