@@ -6,7 +6,7 @@ import { ccApiFetch, ccJson, errCause, CcPayment } from '@/lib/cardcenter';
 import { recordGroupPayment, paymentDay, cardNetPrice } from '@/lib/groupPayments';
 import { NextRequest } from 'next/server';
 import { uniqueSuffixCard } from '@/lib/ccCodeMatch';
-import { RECONCILED_KEY, parseReconciled, planFetches, nextReconciled, payKey } from '@/lib/ccReconciled';
+import { RECONCILED_KEY, parseReconciled, planFetches, nextReconciled, payKey, nextDueAt } from '@/lib/ccReconciled';
 
 const STATUS_SEGMENT: Record<string, string> = {
   Waiting: 'Scheduled',
@@ -446,7 +446,8 @@ export async function POST(req: NextRequest) {
     //     P1056-20260709 case.
     // Skips locked orders. One groupBy per bucket keeps this O(2) round
     // trips instead of O(N).
-    const [sumsAll, sumsPaid] = await Promise.all([
+    const rollupNow = new Date();
+    const [sumsAll, sumsPaid, waitingFuture] = await Promise.all([
       prisma.giftCard.groupBy({
         by: ['orderId'],
         where: { order: { userId: uid, locked: false } },
@@ -459,13 +460,21 @@ export async function POST(req: NextRequest) {
           order: { userId: uid, locked: false },
           OR: [
             { ccPaymentStatus: { in: ['Sent', 'Completed'] } },
-            { ccPaymentStatus: 'Waiting', ccPaymentDueAt: { lte: new Date() } },
+            { ccPaymentStatus: 'Waiting', ccPaymentDueAt: { lte: rollupNow } },
           ],
         },
         _sum: { ccPurchasePrice: true },
         _count: { _all: true },
       }),
+      // Unpaid cards on a scheduled payment: an order paid in batches is due on its next batch, not the paid one's past date.
+      prisma.giftCard.groupBy({
+        by: ['orderId'],
+        where: { order: { userId: uid, locked: false }, ccPaymentStatus: 'Waiting', ccPaymentDueAt: { gt: rollupNow } },
+        _min: { ccPaymentDueAt: true },
+        _count: { _all: true },
+      }),
     ]);
+    const waitingByOrderId = new Map(waitingFuture.map(r => [r.orderId, { count: r._count._all, earliest: r._min.ccPaymentDueAt }]));
     const paidByOrderId = new Map<number, { sum: number; count: number }>();
     for (const row of sumsPaid) paidByOrderId.set(row.orderId, { sum: row._sum.ccPurchasePrice ?? 0, count: row._count._all });
     await Promise.all(sumsAll.map(async row => {
@@ -482,12 +491,14 @@ export async function POST(req: NextRequest) {
       const fullyPaid = paid.count === row._count._all &&
         paid.count > 0 &&
         roundedPaid >= roundedExpected - 0.01;
+      const nextDue = nextDueAt(row._count._all, paid.count, waitingByOrderId.get(row.orderId), fullyPaid);
       const { count } = await prisma.order.updateMany({
         where: { id: row.orderId, locked: false },
         data: {
           ...(roundedExpected > 0 ? { salePrice: roundedExpected } : {}),
           bgPaidAmount: roundedPaid,
           ...(fullyPaid ? { salePriceSynced: true, overdueAt: null } : {}),
+          ...(nextDue ? { overdueAt: nextDue } : {}),
         },
       });
       console.log(`[cc/sync-payments] rollup order ${row.orderId}: salePrice=$${roundedExpected} bgPaidAmount=$${roundedPaid} fullyPaid=${fullyPaid} (count=${count})`);

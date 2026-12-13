@@ -44,3 +44,12 @@ export function nextReconciled(prev: readonly string[], done: readonly string[],
   }
   return out.slice(-cap);
 }
+
+/**
+ * An order not fully paid whose every unpaid card sits on a Waiting payment with a future date is due on the earliest
+ * of those dates. Otherwise null: keep the order's own date (a card on no payment yet may really be overdue).
+ */
+export function nextDueAt(cards: number, paid: number, waiting: { count: number; earliest: Date | null } | undefined, fullyPaid: boolean): Date | null {
+  if (fullyPaid || !waiting?.earliest || waiting.count === 0) return null;
+  return paid + waiting.count === cards ? waiting.earliest : null;
+}
