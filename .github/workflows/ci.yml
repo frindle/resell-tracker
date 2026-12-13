@@ -1,15 +1,12 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # A newer main push supersedes an older main run too: merges land in bursts and only main's tip is deployed.
   cancel-in-progress: true
 
 jobs:
