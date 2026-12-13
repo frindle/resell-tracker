@@ -299,7 +299,8 @@ export function statusFindings(input: GroupChecksInput): Finding[] {
         { units: cancelled.reduce((n, r) => n + r.qty, 0) }));
     }
     const away = rs.filter(r => st(r) === 'returned' || st(r) === 'set_aside');
-    if (away.length && !o.hasReturn) {
+    // Paid in full by the group: the returned reservation was given back unused, not a unit that came back to us.
+    if (away.length && !o.hasReturn && !paidInFull(o)) {
       const what = [...new Set(away.map(st))].join(' / ').replace('_', ' ');
       out.push(make('bfmr_returned', `o${orderId}`, 'check', [orderId],
         `BFMR has ${plural(away.length, 'reservation')} ${what} (${away.reduce((n, r) => n + r.qty, 0)} units) on this order, but the order has no return recorded.`,
