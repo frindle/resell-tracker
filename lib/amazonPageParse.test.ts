@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHTML } from 'linkedom';
 import { parseAmazonPage } from './amazonPageParse.ts';
+import { merchantDeliveredAt } from './merchantDelivery.ts';
 
 // All fixtures are synthetic: fake order numbers, names and addresses.
 const doc = (html: string) => parseHTML(`<!doctype html><html><body>${html}</body></html>`).document as unknown as Document;
@@ -100,6 +101,18 @@ test('detail: absent tax is null, never 0', () => {
   const p = parseAmazonPage(doc(detail({ rate: 'Get 5% back' })), 'detail', DETAIL_URL);
   assert.equal(p.orders[0].taxAmount, null);
   assert.equal(p.orders[0].subtotalAmount, null);
+});
+
+test('detail: Delivered only when every shipment box says so, and the text dates the delivery', () => {
+  const box = (t: string) => `<div class="delivery-box"><span class="delivery-box__primary-text">${t}</span><span class="delivery-box__secondary-text">Left near the front door</span></div>`;
+  const page = (boxes: string[]) => parseAmazonPage(doc(detail({ rate: 'Get 5% back' }).replace('<a href="/progress', boxes.map(box).join('') + '<a href="/progress')), 'detail', DETAIL_URL).orders[0];
+  const all = page(['Delivered December 10']);
+  assert.match(all.deliveredText ?? '', /^Delivered December 10/);
+  assert.equal(merchantDeliveredAt({ pageText: all.deliveredText, now: new Date('2026-12-13T12:00:00Z') })?.toISOString().slice(0, 10), '2026-12-10');
+  const mixed = page(['Delivered December 10', 'Arriving December 16']);
+  assert.equal(mixed.deliveredText, undefined);
+  assert.match(mixed.expectedText ?? '', /Arriving December 16/);
+  assert.equal(page([]).deliveredText, undefined);
 });
 
 const TRACK_URL = 'https://www.amazon.com/progress-tracker/package?orderId=111-2222222-3333331&shipmentId=s1&packageIndex=0';

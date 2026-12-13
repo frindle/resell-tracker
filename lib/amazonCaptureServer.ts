@@ -11,6 +11,7 @@ import { archiveCapturedPage } from '@/lib/amazonPageArchive';
 import { recordPackagesAndDryRun } from '@/lib/bfmrDryRun';
 import { recordCapturedPage } from '@/lib/amazonVisitQueue';
 import { recordImportSignals } from '@/lib/merchantDeliveryDb';
+import { deliveredNumbers } from '@/lib/merchantDelivery';
 import { recordExpectedFromText } from '@/lib/expectedDeliveryDb';
 
 export const APPLY_SETTING = 'amazon_capture_apply';
@@ -78,11 +79,20 @@ export async function handleCapturedPage(req: NextRequest, userId: number, url: 
       .catch(e => console.error('[amazon-backtest] archive failed:', String(e).slice(0, 160)));
   }
   // Amazon's own delivered date for its own deliveries (FedEx / UPS numbers are left to the carrier's page).
-  const delivered = parsed.orders.filter(o => o.deliveredText && o.trackingNumbers.length);
+  // A detail page says Delivered only when every shipment on it is (lib/amazonPageParse.ts), so there it stands
+  // for the order's stored number: an overdue order's recheck reads only that page once it has tracking.
+  const delivered = parsed.orders.filter(o => o.deliveredText && (o.trackingNumbers.length || kind === 'detail'));
   if (delivered.length) {
-    await recordImportSignals(userId, delivered.map(o => ({
-      platform: 'Amazon', orderNumber: o.orderNumber, trackingNumbers: o.trackingNumbers, deliveredText: o.deliveredText,
-    }))).catch(e => console.error('[carrier-delivery] record failed:', String(e).slice(0, 160)));
+    const stored = kind === 'detail' ? await loadExistingAmazon(userId, delivered.map(o => o.orderNumber)).catch(() => new Map()) : new Map();
+    await recordImportSignals(userId, delivered.map(o => {
+      const e = stored.get(o.orderNumber.replace(/\D/g, ''));
+      const storedNumbers = (e?.trackingNumbers ?? '').split(',').map(t => t.trim()).filter(Boolean);
+      return {
+        platform: 'Amazon', orderNumber: o.orderNumber, orderId: e?.id, orderDate: e?.orderDate.toISOString(),
+        trackingNumbers: deliveredNumbers({ hasPageText: true, rowNumbers: o.trackingNumbers, storedNumbers }),
+        deliveredText: o.deliveredText, noTrackingOnOrder: !!e && !o.trackingNumbers.length && !storedNumbers.length,
+      };
+    })).catch(e => console.error('[carrier-delivery] record failed:', String(e).slice(0, 160)));
   }
   // The merchant's expected delivery ("Arriving Nov 30"), read relative to the capture time. Written after the
   // ingest so a newly created order exists; the newest sighting wins (lib/expectedDelivery.ts).
