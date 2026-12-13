@@ -94,7 +94,8 @@ function rowFor(title: Element, root: Element | Document, titleSel: string): Ele
 export function itemsIn(root: Element | Document): PackageItem[] | null {
   let titles = Array.from(root.querySelectorAll(TITLE_SEL));
   let sel = TITLE_SEL;
-  if (!titles.length) { titles = Array.from(root.querySelectorAll(FALLBACK_TITLE_SEL)); sel = FALLBACK_TITLE_SEL; }
+  // A tracking page's "Buy it again" / recommendation carousels hold product links too: never package contents.
+  if (!titles.length) { titles = Array.from(root.querySelectorAll(FALLBACK_TITLE_SEL)).filter(a => !a.closest('.a-carousel')); sel = FALLBACK_TITLE_SEL; }
   const items: PackageItem[] = [];
   for (const t of titles) {
     const title = squash(t.textContent).slice(0, 160);
