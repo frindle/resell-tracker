@@ -131,6 +131,33 @@ function ocrHeaders(timeoutMs: number): Record<string, string> {
 }
 
 /**
+ * POST to the OCR service, through the job queue when `GIFTCARD_OCR_QUEUE_URL` is set (same bodies and status
+ * codes; the queue's `/api/ocr` and `/api/ocr/orient` mirror `/ocr` and `/orient`, token in
+ * `GIFTCARD_OCR_QUEUE_TOKEN`). Only a connection failure to the queue falls back, once, to the local service: a
+ * queue answer of any status, including its 504, is returned as is, and so is a timeout on our side.
+ */
+export async function ocrPost(route: 'ocr' | 'orient', qs: string, body: FormData, timeoutMs: number): Promise<Response> {
+  const queue = (process.env.GIFTCARD_OCR_QUEUE_URL || '').replace(/\/+$/, '');
+  const send = (base: string, path: string, extra: Record<string, string>) =>
+    fetch(`${base}${path}${qs ? `?${qs}` : ''}`, {
+      method: 'POST',
+      headers: { ...ocrHeaders(timeoutMs), ...extra },
+      body,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  if (queue) {
+    const token = process.env.GIFTCARD_OCR_QUEUE_TOKEN;
+    try {
+      // The service's own secret stays with the service: blank it for the queue.
+      return await send(queue, route === 'ocr' ? '/api/ocr' : '/api/ocr/orient', { 'X-OCR-Secret': '', ...(token ? { Authorization: `Bearer ${token}` } : {}) });
+    } catch (e) {
+      if ((e as Error)?.name === 'TimeoutError' || (e as Error)?.name === 'AbortError') throw e;
+    }
+  }
+  return send(giftCardOcrUrl(), `/${route}`, {});
+}
+
+/**
  * OCR one gift-card image.
  *
  * Returns every candidate with the variants that produced it rather than a
@@ -168,12 +195,7 @@ export async function readGiftCardImage(
   // One photo takes about 130 s on the service's two CPUs, and a read that
   // overlaps another takes about twice that, so the wait covers two at once.
   const timeoutMs = opts.timeoutMs ?? 420_000;
-  const res = await fetch(`${giftCardOcrUrl()}/ocr${qs ? `?${qs}` : ''}`, {
-    method: 'POST',
-    headers: ocrHeaders(timeoutMs),
-    body: form,
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  const res = await ocrPost('ocr', qs, form, timeoutMs);
 
   const text = await res.text();
   let body: unknown;
@@ -204,12 +226,7 @@ export async function orientGiftCardImage(
   form.append('file', new Blob([image as BlobPart], { type: opts.contentType || 'application/octet-stream' }), opts.filename || 'card.jpg');
   try {
     const timeoutMs = opts.timeoutMs ?? 60_000;
-    const res = await fetch(`${giftCardOcrUrl()}/orient`, {
-      method: 'POST',
-      headers: ocrHeaders(timeoutMs),
-      body: form,
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const res = await ocrPost('orient', '', form, timeoutMs);
     if (!res.ok) return null;
     const body = (await res.json()) as { ok?: boolean; rotation?: number; score?: number };
     if (!body.ok || ![0, 90, 180, 270].includes(body.rotation as number)) return null;

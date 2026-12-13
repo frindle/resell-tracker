@@ -263,7 +263,7 @@ COPY sidecar/src/ /opt/sidecar/src/
 # The weights and the venv it needs are all in layers above.
 WORKDIR /opt/giftcard-ocr
 COPY giftcard-ocr/variants.py giftcard-ocr/pins.py giftcard-ocr/engine.py \
-     giftcard-ocr/server.py giftcard-ocr/preload.py giftcard-ocr/compare_reads.py /opt/giftcard-ocr/
+     giftcard-ocr/server.py giftcard-ocr/queue_worker.py giftcard-ocr/preload.py giftcard-ocr/compare_reads.py /opt/giftcard-ocr/
 # A real detect+recognise pass against the cached weights, so a broken wheel
 # combination fails `docker build` instead of the first request.
 RUN /opt/ocr-venv/bin/python preload.py

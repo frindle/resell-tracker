@@ -32,7 +32,7 @@ RUN python fetch_models.py
 COPY fetch_orient_model.py ./
 RUN python fetch_orient_model.py
 
-COPY variants.py pins.py engine.py server.py preload.py compare_reads.py ./
+COPY variants.py pins.py engine.py server.py queue_worker.py preload.py compare_reads.py ./
 RUN python preload.py
 
 ENV OCR_THREADS=4 \
