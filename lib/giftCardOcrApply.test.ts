@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAcceptedCodes, suggestionStanding, type ApplyDeps } from './giftCardOcrApply.ts';
+import { applyAcceptedCodes, codeShape, codeShapeFit, suggestionStanding, type ApplyDeps } from './giftCardOcrApply.ts';
 
 // Made-up data. Attachments 1 and 2 are on this order; 99 is on another order.
 function setup() {
@@ -55,4 +55,18 @@ test('no attachmentId behaves as before; a photo yielding two codes links to bot
   const r = await applyAcceptedCodes(deps, [code('1111222233334444'), code('5555666677778888', 2), code('9999000011112222', 2)]);
   assert.equal(r.created.length, 3);
   assert.deepEqual(links, [[2, 11], [2, 12]]);
+});
+
+test('a read shaped like none of its brands\' saved codes is shown, not pre-selected', () => {
+  const shapes = new Map([['acme', new Set([codeShape('AB12CD34EF56GH78')])], ['beta', new Set([codeShape('1234567890123456789')])]]);
+  assert.equal(codeShape('ab12-cd34 ef56-gh78'), '16a');
+  assert.equal(codeShapeFit('ZZ99YY88XX77WW66', ['Acme'], shapes), true);
+  assert.equal(codeShapeFit('6006491234567890123', ['Acme'], shapes), false); // card serial
+  assert.equal(codeShapeFit('6006491234567890123', ['Acme', 'Beta'], shapes), true);
+  assert.equal(codeShapeFit('6006491234567890123', ['Gamma'], shapes), null); // nothing saved to compare
+  assert.equal(codeShapeFit('6006491234567890123', [], shapes), null);
+  const known = new Map<string, string>();
+  assert.equal(suggestionStanding('6006491234567890123', 2, 2, known, false).strong, false);
+  assert.equal(suggestionStanding('ZZ99YY88XX77WW66', 2, 2, known, true).strong, true);
+  assert.equal(suggestionStanding('ZZ99YY88XX77WW66', 2, 2, known, null).strong, true);
 });
