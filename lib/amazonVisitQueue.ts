@@ -4,7 +4,7 @@ import { AMAZON_EXTENSION_TARGET } from '@/lib/amazonSync';
 import { withKeyedLock } from '@/lib/keyedLock';
 import {
   parseState, addVisits, pickAuto, pickClick, completeStage, needsListRead, markListRead, pauseAuto, resumeAuto,
-  markRead, settleAutoRun, reopenOverdue, overdueSince, chargeExtraLoads, plannedLoads, LIST_READ_IDLE_CLICK_MS,
+  markRead, settleAutoRun, reopenOverdue, overdueSince, LIST_READ_IDLE_CLICK_MS,
   planAmazonVisit, pickPayments, paymentsPlanPayload, PAYMENTS_PAYLOAD_MARK, type VisitState, type Visit, type Stage,
 } from '@/lib/amazonVisitPlan';
 
@@ -169,24 +169,21 @@ export async function pickClickVisits(uid: number, now = new Date()): Promise<{ 
  * was queued go back in line after a short wait.
  *
  * opts.refund: the run never reached its orders (another run was going, or a
- * block page stopped it), so they get their try back. opts.pages: the pages
- * the run really opened; any beyond what it was charged come off today's budget.
+ * block page stopped it), so they get their try back.
  */
 export async function settleAutoVisits(
   uid: number,
   visits: readonly { orderNumber: string; stages?: readonly Stage[] }[],
   since: Date,
-  opts: { refund?: boolean; pages?: number } = {},
+  opts: { refund?: boolean } = {},
   now = new Date(),
 ): Promise<number> {
   const orders = visits.map(v => v.orderNumber);
   return locked(uid, async () => {
     const state = await load(uid);
     const settled = settleAutoRun(state, orders, since, now, !!opts.refund);
-    const extra = (opts.pages ?? 0) - plannedLoads(visits.map(v => ({ stages: v.stages ?? [] })));
-    const next = chargeExtraLoads(settled, extra, now);
-    if (next === state) return 0;
-    await save(uid, next);
+    if (settled === state) return 0;
+    await save(uid, settled);
     const unread = settled.entries.filter((e, i) => e !== state.entries[i]).length;
     if (unread) console.log(`[amazon-visits] run ended with ${unread} of ${orders.length} order(s) unread; back in line${opts.refund ? ' (try refunded)' : ''} user=${uid}`);
     return unread;

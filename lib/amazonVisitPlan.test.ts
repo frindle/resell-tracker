@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   planAmazonVisit, addVisits, pickAuto, pickClick, completeStage, parseState, needsListRead, markListRead, pauseAuto, resumeAuto,
-  markRead, settleAutoRun, reopenOverdue, OVERDUE_REVISIT_MS, OVERDUE_WINDOW_MS, overdueSince, failBackoffMs, chargeExtraLoads, plannedLoads,
-  pickPayments, paymentsPlanPayload, PAYMENTS_PAGES, PAYMENTS_EVERY_MS, PAYMENTS_PLAN, PAYMENTS_URL, PAYMENTS_PAYLOAD_MARK,
-  AUTO_MAX_ORDERS_PER_RUN, AUTO_DAILY_PAGE_LOADS, EMAIL_DELAY_MIN_MS, EMAIL_DELAY_MAX_MS, RECENT_VISIT_MS, CLICK_MAX_ORDERS, emptyState,
+  markRead, settleAutoRun, reopenOverdue, OVERDUE_REVISIT_MS, OVERDUE_WINDOW_MS, overdueSince, failBackoffMs,
+  pickPayments, paymentsPlanPayload, PAYMENTS_EVERY_MS, PAYMENTS_PLAN, PAYMENTS_URL, PAYMENTS_PAYLOAD_MARK,
+  AUTO_MAX_ORDERS_PER_RUN, EMAIL_DELAY_MIN_MS, EMAIL_DELAY_MAX_MS, RECENT_VISIT_MS, CLICK_MAX_ORDERS, emptyState,
   AUTO_MAX_RUNS, AUTO_GIVE_UP_MS, FAIL_BACKOFF_MS, FAIL_QUICK_RETRIES, FAIL_SLOW_RETRY_MS, CLICK_RECENT_READ_MS, LIST_READ_IDLE_CLICK_MS,
   type VisitRow, type VisitState,
 } from './amazonVisitPlan.ts';
@@ -139,17 +139,6 @@ test('settle: a page that arrives after its run was settled as unread stops the 
   assert.equal(pickAuto(late, later(FIRST + 33_000 + FAIL_BACKOFF_MS), mid).visits.length, 0);
   assert.equal(pickAuto(late, later(FIRST + 33_000 + RECENT_VISIT_MS), mid).visits.length, 1);
 });
-test('budget: pages a run opened beyond what it was charged come off the day', () => {
-  assert.equal(plannedLoads([{ stages: ['detail'] }, { stages: ['detail', 'track'] }, { stages: ['track'] }]), 5);
-  const a = pickAuto(stateWith(1, ['detail', 'track']), later(FIRST), mid);
-  assert.equal(a.state.auto?.pageLoads, 2);
-  const c = chargeExtraLoads(a.state, 2, later(FIRST + 60_000));
-  assert.equal(c.auto?.pageLoads, 4);
-  assert.equal(chargeExtraLoads(c, 0, later(FIRST)), c);
-  assert.equal(chargeExtraLoads(c, -3, later(FIRST)), c);
-  // The next day starts from zero.
-  assert.equal(chargeExtraLoads(c, 1, later(FIRST + 86_400_000)).auto?.pageLoads, 1);
-});
 test('addVisits: a new email for an order forgets the earlier read', () => {
   const read = markRead(stateWith(1, ['detail']), N(1), later(1000));
   // Read with only details left (compare mode): no automatic visit.
@@ -210,14 +199,12 @@ test('pickAuto: orders saved by the earlier version (tried once, never read) are
   // The never-tried order is first in line (before the shuffle): it has the fewest runs.
   assert.deepEqual(r.state.entries.map(e => e.autoRuns), [2, 2, 1]);
 });
-test('pickAuto: daily page budget, resets next day', () => {
+test('pickAuto: no daily page cap, every due order gets its run', () => {
   let s = stateWith(40, ['detail', 'track']);
   let total = 0;
   let t = EMAIL_DELAY_MIN_MS + 1;
-  for (let i = 0; i < 20; i++) { const r = pickAuto(s, later(t), mid); s = r.state; total += r.visits.length * 2; t += 1000; }
-  assert.equal(total, AUTO_DAILY_PAGE_LOADS);
-  const next = pickAuto(s, later(24 * 3_600_000 + EMAIL_DELAY_MIN_MS), mid);
-  assert.ok(next.visits.length > 0);
+  for (let i = 0; i < 20; i++) { const r = pickAuto(s, later(t), mid); s = r.state; total += r.visits.length; t += 1000; }
+  assert.equal(total, 40);
 });
 test('pickAuto: paused until resumed', () => {
   const s = pauseAuto(stateWith(2), T0);
@@ -302,18 +289,14 @@ test('overdue: an order whose expected date is older than the window is outside 
   assert.ok(end(OVERDUE_WINDOW_MS / 86_400_000 + 1) < overdueSince(T0));
 });
 
-test('payments plan run: once a day, only within the page budget, never while paused', () => {
+test('payments plan run: once a day, never while paused', () => {
   const s0 = emptyState();
   const a = pickPayments(s0, T0);
   assert.equal(a.due, true);
   assert.equal(a.state.paymentsAt, T0.toISOString());
-  assert.equal(a.state.auto?.pageLoads, PAYMENTS_PAGES);
   // Not again within the day, due again after it.
   assert.equal(pickPayments(a.state, new Date(T0.getTime() + PAYMENTS_EVERY_MS - 1)).due, false);
   assert.equal(pickPayments(a.state, new Date(T0.getTime() + PAYMENTS_EVERY_MS)).due, true);
-  // Budget: the order visits left too little of the day's page loads.
-  const spent: VisitState = { ...s0, auto: { day: T0.toISOString().slice(0, 10), pageLoads: AUTO_DAILY_PAGE_LOADS - PAYMENTS_PAGES + 1 } };
-  assert.equal(pickPayments(spent, T0).due, false);
   // A block page paused the automatic runs.
   assert.equal(pickPayments({ ...s0, pausedAt: T0.toISOString() }, T0).due, false);
   // The payload is the plan with its fixed page.

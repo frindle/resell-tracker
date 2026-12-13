@@ -63,12 +63,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           stages: (Array.isArray(v?.stages) ? v.stages : []).filter((s): s is Stage => s === 'detail' || s === 'track'),
         }))
         .filter(v => v.orderNumber);
-      const r = (result ?? {}) as { blocked?: unknown; notStarted?: unknown; pages?: unknown };
+      const r = (result ?? {}) as { blocked?: unknown; notStarted?: unknown };
       if (uid > 0 && visits.length) {
         await settleAutoVisits(uid, visits, command.createdAt, {
           // Not the orders' fault: a block page, or another run was already going.
           refund: r.blocked === true || r.notStarted === true,
-          pages: typeof r.pages === 'number' && Number.isFinite(r.pages) ? r.pages : undefined,
         });
       }
     } catch (e) {

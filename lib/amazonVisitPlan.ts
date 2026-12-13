@@ -27,8 +27,6 @@ export const EMAIL_DELAY_MIN_MS = 5 * 60_000;
 export const EMAIL_DELAY_MAX_MS = 25 * 60_000;
 /** Orders in one automatic run. */
 export const AUTO_MAX_ORDERS_PER_RUN = 3;
-/** Page loads (detail + Track package) the automatic runs may use per day. */
-export const AUTO_DAILY_PAGE_LOADS = 12;
 /** Orders in one clicked run. */
 export const CLICK_MAX_ORDERS = 10;
 /** An order visited this recently that is still unfinished is skipped by the automatic runs. */
@@ -57,7 +55,7 @@ export const overdueSince = (now: Date) => new Date(now.getTime() - OVERDUE_WIND
 /** Finished entries are forgotten after this long. */
 export const KEEP_ENTRY_MS = 60 * 86_400_000;
 export const MAX_ENTRIES = 500;
-/** The "Your Payments" plan (config/plans.json, amazonPayments): at most this many pages, about once a day, charged to the same daily budget. */
+/** The "Your Payments" plan (config/plans.json, amazonPayments): at most this many pages, about once a day. */
 export const PAYMENTS_PLAN = 'amazonPayments';
 export const PAYMENTS_PAGES = 5;
 export const PAYMENTS_EVERY_MS = 24 * 3_600_000;
@@ -143,7 +141,6 @@ export type VisitState = {
   listReadAt?: string;
   /** Set when an automatic run hit a sign-in, CAPTCHA or block page; cleared by a click on Sync. */
   pausedAt?: string;
-  auto?: { day: string; pageLoads: number };
   /** When the daily "Your Payments" plan run was last queued. */
   paymentsAt?: string;
 };
@@ -160,7 +157,6 @@ export function parseState(json: string | null | undefined): VisitState {
 
 const digits = (s: string) => String(s ?? '').replace(/\D/g, '');
 const ORDER_NO = /^\d{3}-\d{7}-\d{7}$/;
-const dayOf = (d: Date) => d.toISOString().slice(0, 10);
 
 export function randomDelayMs(rnd: () => number = Math.random): number {
   return Math.round(EMAIL_DELAY_MIN_MS + rnd() * (EMAIL_DELAY_MAX_MS - EMAIL_DELAY_MIN_MS));
@@ -219,11 +215,6 @@ function prune(entries: VisitEntry[], now: Date): VisitEntry[] {
 
 export type Visit = { orderNumber: string; url: string | null; stages: Stage[] };
 
-const loads = (stages: readonly Stage[]) => (stages.includes('track') ? 2 : 1);
-/** The page loads a run of these visits is charged when it is picked (a detail page, plus one Track package page). */
-export function plannedLoads(visits: readonly { stages: readonly Stage[] }[]): number {
-  return visits.reduce((n, v) => n + loads(v.stages), 0);
-}
 const recent = (e: VisitEntry, now: Date) => !!e.lastVisitAt && now.getTime() - new Date(e.lastVisitAt).getTime() < RECENT_VISIT_MS;
 
 export function shuffle<T>(items: readonly T[], rnd: () => number = Math.random): T[] {
@@ -261,13 +252,11 @@ function autoEligible(e: VisitEntry, now: Date): boolean {
 
 /**
  * The orders an automatic run may visit now: not paused, due, not sent to in
- * the last 6 hours, a few orders, within the day's page budget. Orders never
+ * the last 6 hours, a few orders. Orders never
  * tried go first. Every pending stage of an order is asked for each time.
  */
 export function pickAuto(state: VisitState, now: Date, rnd: () => number = Math.random): { visits: Visit[]; state: VisitState } {
   if (state.pausedAt) return { visits: [], state };
-  const day = dayOf(now);
-  let used = state.auto?.day === day ? state.auto.pageLoads : 0;
   const entries = state.entries.map(e => ({ ...e, autoTried: [...e.autoTried] }));
   const visits: Visit[] = [];
   const due = entries
@@ -276,27 +265,22 @@ export function pickAuto(state: VisitState, now: Date, rnd: () => number = Math.
   for (const e of due) {
     if (visits.length >= AUTO_MAX_ORDERS_PER_RUN) break;
     const stages = [...e.stages];
-    if (used + loads(stages) > AUTO_DAILY_PAGE_LOADS) continue;
-    used += loads(stages);
     e.autoRuns = runsOf(e) + 1;
     e.autoTried = [...new Set([...e.autoTried, ...stages])];
     e.lastVisitAt = now.toISOString();
     visits.push({ orderNumber: e.order, url: e.url ?? null, stages });
   }
-  return { visits: shuffle(visits, rnd), state: visits.length ? { ...state, entries, auto: { day, pageLoads: used } } : state };
+  return { visits: shuffle(visits, rnd), state: visits.length ? { ...state, entries } : state };
 }
 
 /**
- * Whether the daily Your Payments plan run is due: not paused, the last one queued over a day ago, and the
- * day's page budget still holds its pages. When due, the run's pages are charged and the time noted.
+ * Whether the daily Your Payments plan run is due: not paused and the last one queued over a day ago.
+ * When due, the time is noted.
  */
 export function pickPayments(state: VisitState, now: Date): { due: boolean; state: VisitState } {
   if (state.pausedAt) return { due: false, state };
   if (state.paymentsAt && now.getTime() - ms(state.paymentsAt) < PAYMENTS_EVERY_MS) return { due: false, state };
-  const day = dayOf(now);
-  const used = state.auto?.day === day ? state.auto.pageLoads : 0;
-  if (used + PAYMENTS_PAGES > AUTO_DAILY_PAGE_LOADS) return { due: false, state };
-  return { due: true, state: { ...state, paymentsAt: now.toISOString(), auto: { day, pageLoads: used + PAYMENTS_PAGES } } };
+  return { due: true, state: { ...state, paymentsAt: now.toISOString() } };
 }
 
 /** The RUN_PLAN payload for the daily run. The key order is fixed: the queue finds these commands by their text. */
@@ -310,8 +294,7 @@ export function failBackoffMs(fails: number): number {
 /**
  * An automatic run has ended. An order it was sent to whose pages were not
  * read since the run was queued goes back in line: it waits a short while
- * (longer each time), then an automatic run may try it again. The page loads
- * stay counted against the day's budget.
+ * (longer each time), then an automatic run may try it again.
  *
  * refund: the run never got to its orders for a reason that is not theirs
  * (another run was going, or a sign-in or block page stopped it). Those orders
@@ -332,14 +315,6 @@ export function settleAutoRun(state: VisitState, orders: readonly string[], sinc
     return next;
   });
   return changed ? { ...state, entries } : state;
-}
-
-/** A run opened more pages than it was charged for when picked: the rest comes off today's budget. */
-export function chargeExtraLoads(state: VisitState, extra: number, now: Date): VisitState {
-  if (!(extra > 0)) return state;
-  const day = dayOf(now);
-  const used = state.auto?.day === day ? state.auto.pageLoads : 0;
-  return { ...state, auto: { day, pageLoads: used + Math.floor(extra) } };
 }
 
 /**
