@@ -116,6 +116,16 @@ test('bg: a stored payment total is kept once, and a deposit of it is linked to 
   assert.ok(x.id > 0);
 });
 
+test('a payment saved as a total after it was saved with orders keeps no order rows', async () => {
+  const { buyer, order } = await setup();
+  const a = await order('T-1', 350);
+  await gpay.recordGroupPayment(u, 'bg', 'PAY-T', 1168.05, '2027-03-01', new Map([[a.id, 3504.15]]));
+  assert.equal(await prisma.groupPaymentOrder.count({ where: { payment: { userId: u, externalRef: 'PAY-T' } } }), 1);
+  await gpay.recordGroupPaymentTotal(u, 'bg', 'PAY-T', 1168.05, '2027-03-01', buyer.id);
+  assert.equal(await prisma.groupPaymentOrder.count({ where: { payment: { userId: u, externalRef: 'PAY-T' } } }), 0);
+  assert.equal(await prisma.groupPayment.count({ where: { userId: u, externalRef: 'PAY-T' } }), 1);
+});
+
 test('stored payment with a fee line: A +160 and the earlier order -2 link to the deposit, clearing the earlier order back to its net', async () => {
   const { buyer, row, order } = await setup();
   const a = await order('C-1', 160, '2027-03-01');

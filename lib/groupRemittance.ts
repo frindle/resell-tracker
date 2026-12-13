@@ -26,8 +26,6 @@ export async function recordRemittance(userId: number, input: RemittanceInput): 
   } else {
     const buyerBy = new Map(orders.map(o => [o.id, o.buyerId]));
     await recordGroupPaymentTotal(userId, group, ref, totalCents / 100, paidDay, commonBuyerId(plan.orderIds.map(id => buyerBy.get(id) ?? null)));
-    // an earlier exact version of this payment must not keep stale order rows
-    await prisma.groupPaymentOrder.deleteMany({ where: { payment: { userId, group, externalRef: ref } } });
   }
   return { exact: plan.exact, resolved: plan.resolved, unresolved: plan.unresolved, recorded: true };
 }

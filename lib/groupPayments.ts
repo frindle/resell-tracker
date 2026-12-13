@@ -30,14 +30,18 @@ export async function recordGroupPayment(
 
 /**
  * Save (or refresh) a payment a group reports only as a total and a day (BuyingGroup's payment list names no orders). The
- * matcher uses it to label a deposit and to search only the orders that group has paid. No order rows.
+ * matcher uses it to label a deposit and to search only the orders that group has paid. No order rows: any from before are removed.
  */
 export async function recordGroupPaymentTotal(userId: number, group: string, ref: string, totalDollars: number, day: string | null, buyerId: number | null, bonusCents: number | null = null): Promise<void> {
   const amountCents = Math.round(totalDollars * 100);
   if (!ref || !day || !(amountCents > 0)) return;
-  await prisma.groupPayment.upsert({
-    where: { userId_group_externalRef: { userId, group, externalRef: ref } },
-    update: { buyerId, amountCents, paidDate: day, bonusCents },
-    create: { userId, group, externalRef: ref, buyerId, amountCents, paidDate: day, bonusCents },
+  await prisma.$transaction(async tx => {
+    const pay = await tx.groupPayment.upsert({
+      where: { userId_group_externalRef: { userId, group, externalRef: ref } },
+      update: { buyerId, amountCents, paidDate: day, bonusCents },
+      create: { userId, group, externalRef: ref, buyerId, amountCents, paidDate: day, bonusCents },
+    });
+    // a version of this payment saved with orders before must not keep its order rows: the paid check would still read them
+    await tx.groupPaymentOrder.deleteMany({ where: { paymentId: pay.id } });
   });
 }
