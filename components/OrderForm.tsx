@@ -96,6 +96,7 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
   type PendingCard = { merchant: string; value: string; cardNumber: string; pin: string };
   const [pendingCards, setPendingCards] = useState<PendingCard[]>([]);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [paymentSaved, setPaymentSaved] = useState(false);
   // Set once POST /api/orders succeeded, so a retry after a partial failure
   // (gift cards that did not save) never creates a second order.
   const createdIdRef = useRef<number | null>(null);
@@ -669,16 +670,18 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
             {initialData && initialData.paidBy && form.paidBy && (
               <div className="flex gap-2 mt-1.5 items-end">
                 <div className="flex-1"><label className="label">Payment received</label>
-                  <input type="number" step="0.01" value={form.paidAmount} onChange={e => set('paidAmount', e.target.value)} className="input" /></div>
+                  <input type="number" step="0.01" value={form.paidAmount} onChange={e => { set('paidAmount', e.target.value); setPaymentSaved(false); }} className="input" /></div>
                 <div className="flex-1"><label className="label">Received on</label>
-                  <input type="date" value={form.paidOn} onChange={e => set('paidOn', e.target.value)} className="input" /></div>
+                  <input type="date" value={form.paidOn} onChange={e => { set('paidOn', e.target.value); setPaymentSaved(false); }} className="input" /></div>
                 <button type="button" className="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-2 rounded transition-colors" onClick={async () => {
                   const res = await fetch(`/api/orders/${initialData.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
                     bgPaidAmount: form.paidAmount === '' ? null : form.paidAmount,
                     bgPaidAt: form.paidOn ? `${form.paidOn}T12:00:00Z` : null,
                   }) });
                   setSaveError(res.ok ? null : ((await res.json().catch(() => ({}))).error ?? 'Could not save the payment'));
+                  setPaymentSaved(res.ok);
                 }}>Save payment</button>
+                {paymentSaved && <span className="text-xs text-green-400 self-center" role="status">Saved</span>}
               </div>
             )}
           </div>
