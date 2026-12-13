@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseReconciled, planFetches, nextReconciled, payKey } from './ccReconciled.ts';
+import { parseReconciled, planFetches, nextReconciled, payKey, nextDueAt } from './ccReconciled.ts';
 
 type P = { id: number; name: string; status: string };
 // Two payments never share an id, and a payment name is not its key.
@@ -92,4 +92,14 @@ test('a payment dropped from the list (a card was edited, deleted or added) is f
   assert.ok(!run(listed(), first.stored, c).fetched.includes('P1-20990101'));
   // dropReconciled empties the stored list; the next run fetches every payment.
   assert.deepEqual(run(listed(), [], c).fetched, ['P1-20990101', 'P2-20990102', 'P3-20990103']);
+});
+
+test('nextDueAt: half paid, the rest on a later payment: due on that payment', () => {
+  const jan = new Date('2027-01-28T12:00:00Z'), feb = new Date('2027-02-10T12:00:00Z');
+  assert.equal(nextDueAt(8, 4, { count: 4, earliest: jan }, false), jan);
+  assert.equal(nextDueAt(8, 2, { count: 6, earliest: jan }, false), jan);
+  // A card on no payment yet: keep the order's own date.
+  assert.equal(nextDueAt(8, 4, { count: 3, earliest: feb }, false), null);
+  assert.equal(nextDueAt(8, 4, undefined, false), null);
+  assert.equal(nextDueAt(8, 8, { count: 0, earliest: null }, true), null);
 });
