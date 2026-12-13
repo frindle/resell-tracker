@@ -28,7 +28,7 @@ import {
   verifyOrderCards,
   type ExpectedCard,
 } from '@/lib/giftCardOcrVerify';
-import { codeShape, codeShapeFit, suggestionStanding } from '@/lib/giftCardOcrApply';
+import { codeShapeFit, codeShapes, suggestionStanding } from '@/lib/giftCardOcrApply';
 import { orderCardDefaults, suggestionValue } from '@/lib/giftCardDefaults';
 import { cardBrand } from '@/lib/cardBrand';
 
@@ -168,13 +168,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const defaults = orderCardDefaults(order.itemDescription, cards, knownBrands);
     // Shapes of the codes saved under each brand, to tell a code from a card
     // serial or barcode number read off the same photo.
-    const shapes = new Map<string, Set<string>>();
-    for (const c of [...otherCards, ...cards]) {
-      const key = c.merchant?.trim().toLowerCase();
-      if (!key || !normalizeCode(c.cardNumber)) continue;
-      if (!shapes.has(key)) shapes.set(key, new Set());
-      shapes.get(key)!.add(codeShape(c.cardNumber!));
-    }
+    const shapes = codeShapes([...otherCards, ...cards]);
     // A pin read on two photos is suggested once, from the first.
     const seen = new Set<string>();
     const suggestions = images.flatMap(img => {
