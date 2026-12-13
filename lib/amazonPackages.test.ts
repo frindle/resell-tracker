@@ -77,6 +77,14 @@ test('tracking page: one package with its item', () => {
   assert.equal(p[0].source, 'tracking');
 });
 
+test('tracking page: a product in a recommendation carousel is not the package item', () => {
+  const carousel = `<div class="a-carousel-viewport"><ol class="a-carousel"><li class="a-carousel-card"><a href="/dp/B000000009">Quad Port Remote KVM Switch</a><span>2</span></li></ol></div>`;
+  const p = pk(doc(`<div class="pt-delivery-card-trackingId">Tracking ID: TBA000000000001</div><a href="/dp/B000000001">Widget Alpha Long Name</a>${carousel}`), 'tracking')!;
+  assert.deepEqual(p[0].items?.map(i => i.asin), ['B000000001']);
+  const only = pk(doc(`<div class="pt-delivery-card-trackingId">Tracking ID: TBA000000000001</div>${carousel}`), 'tracking')!;
+  assert.equal(only[0].items, null);
+});
+
 test('tracking page: no item links -> items null', () => {
   const p = pk(doc(`<div class="pt-delivery-card-trackingId">Tracking ID: TBA000000000001</div>`), 'tracking')!;
   assert.equal(p[0].items, null);
