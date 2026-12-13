@@ -86,3 +86,32 @@ test('existing trackingNumbers field is unchanged by package capture', () => {
   const page = parseAmazonPage(detail(shipment('TBA000000000001', item('Widget Alpha Long Name', 2))), 'detail', DETAIL_URL);
   assert.deepEqual(page.orders[0].trackingNumbers, ['TBA000000000001']);
 });
+
+import { dropForeignPackages, isForeignPackage } from './amazonPackages.ts';
+
+test('foreign package: items sharing no word with the order description are foreign', () => {
+  const kvm = [{ title: 'Quad Port Remote KVM Rack Unit', quantity: 1 }];
+  assert.equal(isForeignPackage('Smart Watch Series 9 - 42mm - Black', kvm), true);
+  assert.equal(isForeignPackage('Smart Watch Series 9 - 42mm - Black', [{ title: 'Smart Watch Series 9 GPS 42mm', quantity: 2 }]), false);
+  assert.equal(isForeignPackage('Gadgets (2 items)', kvm), false); // summary text says nothing
+  assert.equal(isForeignPackage('Smart Watch', null), false); // unknown items
+});
+
+test('dropForeignPackages removes the package and its tracking, keeps the order own shipment', () => {
+  const o = {
+    orderNumber: '111-0000000-0000001', itemDescription: 'Smart Watch Series 9', trackingNumbers: ['TBA000000000001', 'TBA000000000002'],
+    packages: [
+      { trackingNumber: 'TBA000000000001', items: [{ title: 'Quad Port Remote KVM Rack', quantity: 1 }], source: 'detail' as const },
+      { trackingNumber: 'TBA000000000002', items: [{ title: 'Smart Watch Series 9 GPS', quantity: 1 }], source: 'detail' as const },
+    ],
+  };
+  assert.deepEqual(dropForeignPackages(o), ['TBA000000000001']);
+  assert.deepEqual(o.trackingNumbers, ['TBA000000000002']);
+  assert.equal(o.packages.length, 1);
+});
+
+test('dropForeignPackages falls back to the stored description when the page has none (tracking page)', () => {
+  const o = { orderNumber: '111-0000000-0000001', trackingNumbers: ['TBA000000000001'], packages: [{ trackingNumber: 'TBA000000000001', items: [{ title: 'Quad Port Remote KVM Rack', quantity: 1 }], source: 'tracking' as const }] };
+  assert.deepEqual(dropForeignPackages(o, 'Smart Watch Series 9'), ['TBA000000000001']);
+  assert.deepEqual(o.trackingNumbers, []);
+});

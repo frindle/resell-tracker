@@ -5,6 +5,7 @@ import { parseHTML } from 'linkedom';
 import { prisma, getSetting } from '@/lib/db';
 import { parseAmazonPage, type AmazonPageKind } from '@/lib/amazonPageParse';
 import { ingestPage, type IngestDeps, type ImportRowLike, type PageSummary } from '@/lib/amazonIngest';
+import { dropForeignPackages } from '@/lib/amazonPackages';
 import { loadExistingAmazon, loadSavedCardLast4s } from '@/lib/amazonExisting';
 import { encodeChecks, type OrderCheck } from '@/lib/amazonBacktest';
 import { archiveCapturedPage } from '@/lib/amazonPageArchive';
@@ -36,6 +37,14 @@ export function isPageKind(k: unknown): k is AmazonPageKind {
 export async function handleCapturedPage(req: NextRequest, userId: number, url: URL, kind: AmazonPageKind, html: string, opts: { fillTracking?: boolean } = {}): Promise<PageSummary> {
   const { document } = parseHTML(html);
   const parsed = parseAmazonPage(document as unknown as Document, kind, url.toString());
+  // A shipment whose items share nothing with this order's own description belongs to another order: drop it
+  // (package and tracking number) before anything is stored or auto-submitted.
+  if (kind !== 'orders' && parsed.orders[0]) {
+    const o = parsed.orders[0];
+    const known = (await loadExistingAmazon(userId, [o.orderNumber])).get(o.orderNumber.replace(/\D/g, ''))?.itemDescription;
+    const dropped = dropForeignPackages(o, known);
+    if (dropped.length) console.error(`[amazon-capture] order ${o.orderNumber}: dropped package(s) ${dropped.join(', ')} whose items are not this order's (other order's shipment on the page)`);
+  }
   const apply = await isApplyMode(userId);
   let recorded: OrderCheck[] = [];
   const deps: IngestDeps = {

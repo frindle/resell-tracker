@@ -154,3 +154,35 @@ export function packagesFromTracking(doc: Document, h: PackageHelpers): ParsedPa
   if (nums.length > 1) return nums.map(n => ({ trackingNumber: n, carrier: carrierOf(n, text), items: null, source: 'tracking' as const }));
   return [{ trackingNumber: nums[0], carrier: carrierOf(nums[0], text), items: itemsIn(doc), source: 'tracking' }];
 }
+
+const wordsOf = (s: string) => new Set((s.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter(w => !/^\d+$/.test(w)));
+
+/**
+ * True when a package's items share no word with the order's own description,
+ * i.e. the shipment on the page belongs to another order (an account-wide
+ * "latest package" panel, a tracker page that fell back to another shipment).
+ * Unknown items, or a blank / "(N items)" summary description, are never foreign.
+ */
+export function isForeignPackage(description: string | null | undefined, items: PackageItem[] | null): boolean {
+  const d = squash(description);
+  if (!items?.length || !d || /\(\d+ items?\)/i.test(d)) return false;
+  const own = wordsOf(d);
+  return items.every(it => ![...wordsOf(it.title)].some(w => own.has(w)));
+}
+
+/**
+ * Drops foreign packages, and their tracking numbers, from a parsed order so
+ * they are neither stored as its packages nor filled in as its tracking.
+ * Returns the dropped tracking numbers (caller logs them).
+ */
+export function dropForeignPackages(
+  o: { orderNumber: string; itemDescription?: string; trackingNumbers: string[]; packages?: ParsedPackage[] },
+  knownDescription?: string | null,
+): string[] {
+  const desc = o.itemDescription || knownDescription;
+  const bad = (o.packages ?? []).filter(p => isForeignPackage(desc, p.items)).map(p => p.trackingNumber);
+  if (!bad.length) return [];
+  o.packages = o.packages!.filter(p => !bad.includes(p.trackingNumber));
+  o.trackingNumbers = o.trackingNumbers.filter(t => !bad.includes(t));
+  return bad;
+}
