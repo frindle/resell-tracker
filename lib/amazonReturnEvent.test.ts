@@ -35,6 +35,14 @@ test('refund email: amount, no RMA; one that never mentions a return is not read
   assert.equal(parseAmazonReturnEvent({ subject: 'Your refund for Example Headset', messageId: 'a', receivedAt: at('2026-12-05'), body: `Price adjustment. Order # ${ORDER} Refund total: $2.00` }), null);
 });
 
+test('refund email with a subtotal above the total: the total, tax included, is the refund', () => {
+  const ev = parseAmazonReturnEvent({
+    subject: 'Your refund for Example Headset', messageId: '<m3@x.test>', receivedAt: at('2026-12-10'),
+    body: `Your return has been received. Order # ${ORDER} Refund subtotal $12.99 Tax refund $1.09 Refund total $14.08`,
+  });
+  assert.equal(ev?.refundAmount, 14.08);
+});
+
 test('an email without an order number is not an event', () => {
   assert.equal(parseAmazonReturnEvent({ subject: 'Return request confirmed for X', messageId: 'a', receivedAt: at('2026-12-05'), body: 'hello' }), null);
 });
