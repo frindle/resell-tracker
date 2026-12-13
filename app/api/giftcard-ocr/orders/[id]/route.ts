@@ -189,7 +189,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         .filter(c => !entered.has(c.pin))
         .filter(c => (seen.has(c.pin) ? false : (seen.add(c.pin), true)))
         .map(c => {
-          const brand = cardBrand(c.pin, brandLines, knownBrands, imageCodes);
+          const brand = cardBrand(c.pin, brandLines, knownBrands, imageCodes, (code, b) => codeShapeFit(code, [b], shapes));
           return {
             // Value fields first: they must never overwrite the per-photo brand below.
             ...suggestionValue(img.ocr.texts ?? [], defaults),

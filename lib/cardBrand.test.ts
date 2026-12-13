@@ -199,3 +199,34 @@ test('two real packs still list each other', () => {
   ];
   assert.deepEqual(cardBrand(B, lines, []), { brand: 'Uber Eats', from: 'card', others: ['DoorDash'] });
 });
+
+test('two cards of one brand: a code with the brand\'s saved shape gets the photo\'s brand', () => {
+  const lines = [
+    { text: 'DOORDASH', box: [0.1, 0.2, 0.3, 0.25] as Bx },
+    { text: 'ABCD 1234 EFGH 5678', box: [0.1, 0.5, 0.3, 0.55] as Bx },
+    { text: 'WXYZ 9876 QRST 4321', box: [0.7, 0.5, 0.9, 0.55] as Bx },
+  ];
+  const fits = (code: string) => /^(?=.*[A-Z])[A-Z0-9]{16}$/.test(code);
+  assert.deepEqual(cardBrand(A, lines, [], [A, B], fits), { brand: 'DoorDash', from: 'card', others: [] });
+  assert.deepEqual(cardBrand(B, lines, [], [A, B], fits), { brand: 'DoorDash', from: 'photo', others: [] });
+  // nothing saved to compare with: unchanged, not carried
+  assert.equal(cardBrand(B, lines, [], [A, B], () => null).brand, null);
+  // two photo brands with the same code shape: still none
+  const both = [...lines, { text: 'Uber Eats', box: [0.4, 0.9, 0.6, 0.95] as Bx }];
+  assert.equal(cardBrand(B, both, [], [A, B], fits).brand, null);
+  // only one of them has the code's shape: that one
+  const shaped = (code: string, brand: string) => brand === 'DoorDash' ? fits(code) : false;
+  assert.deepEqual(cardBrand(B, both, [], [A, B], shaped), { brand: 'DoorDash', from: 'photo', others: ['Uber Eats'] });
+});
+
+test('a card serial nearer the brand than the code does not take the brand from it', () => {
+  const S = '6006491234567890123';
+  const lines = [
+    { text: 'DOORDASH', box: [0.1, 0.2, 0.3, 0.25] as Bx },
+    { text: '6006 4912 3456 7890 123', box: [0.1, 0.3, 0.3, 0.35] as Bx },
+    { text: 'ABCD 1234 EFGH 5678', box: [0.1, 0.7, 0.3, 0.75] as Bx },
+  ];
+  const fits = (code: string) => /^(?=.*[A-Z])[A-Z0-9]{16}$/.test(code);
+  assert.equal(cardBrand(A, lines, [], [A, S]).brand, null);
+  assert.deepEqual(cardBrand(A, lines, [], [A, S], fits), { brand: 'DoorDash', from: 'card', others: [] });
+});

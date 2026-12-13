@@ -122,6 +122,8 @@ export function cardBrand(
   lines: readonly BrandLine[],
   known: readonly string[],
   codes?: readonly string[],
+  // Does a code have the shape of `brand`'s saved codes? null: nothing saved to compare.
+  fits?: (code: string, brand: string) => boolean | null,
 ): CardBrand {
   const mentions = brandMentions(lines.filter(l => !isReceiptLine(l, lines)), known);
   const distinct = new Map<string, string>();
@@ -130,7 +132,11 @@ export function cardBrand(
     [...distinct.entries()].filter(([k]) => k !== brand?.toLowerCase()).map(([, v]) => v).sort();
 
   const c = normCode(code);
-  const all = [...new Set([c, ...(codes ?? []).map(normCode)])].filter(Boolean);
+  // A read shaped like no photo brand's saved codes (a card serial, barcode
+  // digits) is not another card: it must not take a brand from a real code.
+  const notACode = (o: string) =>
+    !!fits && distinct.size > 0 && [...distinct.values()].every(b => fits(o, b) === false);
+  const all = [...new Set([c, ...(codes ?? []).map(normCode)])].filter(o => o && (o === c || !notACode(o)));
   const own = ownLine(c, lines, all);
   const placed = mentions.filter((m): m is { brand: string; box: Box } => m.box != null);
 
@@ -173,5 +179,8 @@ export function cardBrand(
   }
   const oneLine = boxes.length ? boxes.length === 1 && !!own?.box : all.length === 1;
   if (distinct.size === 1 && oneLine) return { brand: [...distinct.values()][0], from: 'photo', others: [] };
+  // Two cards of one brand, or one photo brand whose saved codes share this code's shape.
+  const fitting = fits ? [...distinct.values()].filter(b => fits(c, b) === true) : [];
+  if (fitting.length === 1) return { brand: fitting[0], from: 'photo', others: othersOf(fitting[0]) };
   return { brand: null, from: null, others: othersOf(null) };
 }
