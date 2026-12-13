@@ -458,7 +458,8 @@ function parseOrderDetail(doc: Document, url: string): ParsedPage {
   const statusEls = Array.from(doc.querySelectorAll('[class*="delivery-box"], [data-component="shipmentStatus"], [data-component="deliveryStatus"], [class*="shipment-status"]'));
   const expectedText = expectedTextOf(statusEls.map(el => squash(el.textContent)).filter(t => t && !/^delivered\b/i.test(t)).join(' \n '));
   // Delivered only when every shipment's (outermost) status box says so: one shipment still on its way keeps the order open.
-  const shipments = statusEls.filter(b => !statusEls.some(o => o !== b && o.contains(b))).map(el => squash(el.textContent)).filter(Boolean);
+  // Line-split: textContent glues "Delivered December 10" to the next span, and the date stops parsing.
+  const shipments = statusEls.filter(b => !statusEls.some(o => o !== b && o.contains(b))).map(el => addressLines(el).join('\n')).filter(Boolean);
   const deliveredText = shipments.length && shipments.every(t => /^delivered\b/i.test(t)) ? shipments.join('\n').slice(0, 400) : undefined;
 
   return {
