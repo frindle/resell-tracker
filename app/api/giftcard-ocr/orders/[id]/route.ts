@@ -95,6 +95,144 @@ async function readImage(
   }
 }
 
+type Attachment = Parameters<typeof readImage>[1];
+type Ctx = {
+  orderId: number;
+  userId: number;
+  order: { id: number; orderNumber: string | null; platform: string; itemDescription: string | null };
+  cards: Awaited<ReturnType<typeof prisma.giftCard.findMany>>;
+  attachments: Attachment[];
+  selected: Attachment[];
+  single: boolean;
+};
+
+// The read itself, shared by the plain JSON response and the streamed one.
+async function analyseOrder(
+  { orderId, userId, order, cards, attachments, selected, single }: Ctx,
+  onProgress?: (p: { done: number; total: number; name: string }) => void,
+) {
+  // Codes belonging to OTHER orders, so a read can be identified as "this
+  // photo is on the wrong record" rather than reported as a typo.
+  const otherCards = await prisma.giftCard.findMany({
+    where: { orderId: { not: orderId }, order: { userId } },
+    select: { id: true, orderId: true, merchant: true, cardNumber: true, pin: true },
+  });
+  const knownCodes = new Map<string, string>();
+  for (const c of otherCards) {
+    const owner = `order #${c.orderId} (${c.merchant})`;
+    for (const code of [c.cardNumber, c.pin]) {
+      const n = normalizeCode(code);
+      if (n) knownCodes.set(n, owner);
+    }
+  }
+
+  const images: ImageRead[] = [];
+  for (const [k, att] of selected.entries()) {
+    onProgress?.({ done: k, total: selected.length, name: att.originalName });
+    images.push(await readImage(orderId, att));
+  }
+
+  // ---- flow A: cross-check the codes already entered --------------------
+  const expected: ExpectedCard[] = cards.map(c => ({
+    id: c.id,
+    cardNumber: c.cardNumber,
+    pin: c.pin,
+    label: `${c.merchant} $${c.value}`,
+  }));
+  const verification = verifyOrderCards(
+    expected,
+    images.map(i => ({ id: i.attachmentId, name: i.originalName, ocr: i.ocr })),
+    knownCodes,
+  );
+
+  // ---- flow B: codes read that this order does not already have ---------
+  const entered = new Set(
+    cards.flatMap(c => [normalizeCode(c.cardNumber), normalizeCode(c.pin)]).filter(Boolean),
+  );
+  // Brand and face value to start each row with (a person checks them before saving).
+  // Brands already on this person's other cards, also read off a photo by name.
+  const knownBrands = [...new Set(otherCards.map(c => c.merchant).filter((m): m is string => !!m))];
+  const defaults = orderCardDefaults(order.itemDescription, cards, knownBrands);
+  // Shapes of the codes saved under each brand, to tell a code from a card
+  // serial or barcode number read off the same photo.
+  const shapes = codeShapes([...otherCards, ...cards]);
+  // A pin read on two photos is suggested once, from the first.
+  const seen = new Set<string>();
+  const suggestions = images.flatMap(img => {
+    // This image's own lines (with boxes when the read has them), so a brand
+    // is never taken from another photo or the order.
+    const brandLines = img.ocr.boxes?.length
+      ? img.ocr.boxes.map(b => ({ text: b.text, box: b.box }))
+      : (img.ocr.texts ?? []).map(text => ({ text }));
+    // Every code read on this image, so a brand is not given to all of them.
+    const imageCodes = img.ocr.candidates.map(c => c.pin);
+    return img.ocr.candidates
+      .filter(c => !entered.has(c.pin))
+      .filter(c => (seen.has(c.pin) ? false : (seen.add(c.pin), true)))
+      .map(c => {
+        const brand = cardBrand(c.pin, brandLines, knownBrands, imageCodes, (code, b) => codeShapeFit(code, [b], shapes));
+        return {
+          // Value fields first: they must never overwrite the per-photo brand below.
+          ...suggestionValue(img.ocr.texts ?? [], defaults),
+          pin: c.pin,
+          agreement: c.agreement,
+          variants: c.variants,
+          region: c.region ?? null,
+          attachmentId: img.attachmentId,
+          // Both variants read it identically — the strong signal, and the
+          // only case the UI pre-selects. Disagreement means the user chooses.
+          // A code already saved on another order is flagged and never pre-selected.
+          ...suggestionStanding(c.pin, c.agreement, img.ocr.variants.length, knownCodes,
+            codeShapeFit(c.pin, brand.brand ? [brand.brand]
+              : brand.others.length ? brand.others
+              : defaults.merchant ? [defaults.merchant] : [], shapes)),
+          merchant: brand.brand,
+          merchantFrom: brand.from,
+          otherBrands: brand.others,
+        };
+      });
+  });
+
+  return {
+    order: {
+      id: order.id,
+      orderNumber: order.orderNumber,
+      platform: order.platform,
+      // Only a hint now: each suggestion carries the brand read off its own photo.
+      // The gift-card BRAND, which is not the order's platform (an Amazon
+      // order carries DoorDash cards): a brand already on this order's cards,
+      // else the one brand a gift card item description names ("$50
+      // DoorDash GC"), else blank rather than a plausible-looking guess.
+      defaultMerchant: defaults.merchant,
+      merchantFrom: defaults.merchantFrom,
+    },
+    cards: cards.map(c => ({
+      id: c.id, merchant: c.merchant, value: c.value,
+      cardNumber: c.cardNumber, pin: c.pin,
+    })),
+    images: images.map(i => ({
+      attachmentId: i.attachmentId,
+      originalName: i.originalName,
+      mimeType: i.mimeType,
+      rotation: i.rotation,
+      candidates: i.ocr.candidates,
+      variants: i.ocr.variants.map(v => ({
+        variant: v.variant, candidates: v.candidates, n_boxes: v.n_boxes, elapsed_s: v.elapsed_s,
+      })),
+      receiptMarkers: i.receiptMarkers,
+      // Two independent markers, matching looksLikeReceipt() — one is too
+      // easy to hit on a real card.
+      looksLikeReceipt: i.receiptMarkers.length >= 2,
+      error: i.error,
+    })),
+    verification,
+    suggestions,
+    truncated: !single && attachments.length > selected.length
+      ? { total: attachments.length, analysed: selected.length }
+      : null,
+  };
+}
+
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const gate = giftCardOcrGate();
   if (gate) return gate;
@@ -127,122 +265,35 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     if (only != null && !one) return Response.json({ error: 'Not found' }, { status: 404 });
     const selected = one ? [one] : attachments.slice(0, MAX_IMAGES);
 
-    // Codes belonging to OTHER orders, so a read can be identified as "this
-    // photo is on the wrong record" rather than reported as a typo.
-    const otherCards = await prisma.giftCard.findMany({
-      where: { orderId: { not: orderId }, order: { userId } },
-      select: { id: true, orderId: true, merchant: true, cardNumber: true, pin: true },
-    });
-    const knownCodes = new Map<string, string>();
-    for (const c of otherCards) {
-      const owner = `order #${c.orderId} (${c.merchant})`;
-      for (const code of [c.cardNumber, c.pin]) {
-        const n = normalizeCode(code);
-        if (n) knownCodes.set(n, owner);
-      }
+    const ctx = { orderId, userId, order, cards, attachments, selected, single: !!one };
+    if (req.nextUrl.searchParams.get('stream') !== '1') {
+      return Response.json(await analyseOrder(ctx));
     }
 
-    const images: ImageRead[] = [];
-    for (const att of selected) images.push(await readImage(orderId, att));
-
-    // ---- flow A: cross-check the codes already entered --------------------
-    const expected: ExpectedCard[] = cards.map(c => ({
-      id: c.id,
-      cardNumber: c.cardNumber,
-      pin: c.pin,
-      label: `${c.merchant} $${c.value}`,
-    }));
-    const verification = verifyOrderCards(
-      expected,
-      images.map(i => ({ id: i.attachmentId, name: i.originalName, ocr: i.ocr })),
-      knownCodes,
-    );
-
-    // ---- flow B: codes read that this order does not already have ---------
-    const entered = new Set(
-      cards.flatMap(c => [normalizeCode(c.cardNumber), normalizeCode(c.pin)]).filter(Boolean),
-    );
-    // Brand and face value to start each row with (a person checks them before saving).
-    // Brands already on this person's other cards, also read off a photo by name.
-    const knownBrands = [...new Set(otherCards.map(c => c.merchant).filter((m): m is string => !!m))];
-    const defaults = orderCardDefaults(order.itemDescription, cards, knownBrands);
-    // Shapes of the codes saved under each brand, to tell a code from a card
-    // serial or barcode number read off the same photo.
-    const shapes = codeShapes([...otherCards, ...cards]);
-    // A pin read on two photos is suggested once, from the first.
-    const seen = new Set<string>();
-    const suggestions = images.flatMap(img => {
-      // This image's own lines (with boxes when the read has them), so a brand
-      // is never taken from another photo or the order.
-      const brandLines = img.ocr.boxes?.length
-        ? img.ocr.boxes.map(b => ({ text: b.text, box: b.box }))
-        : (img.ocr.texts ?? []).map(text => ({ text }));
-      // Every code read on this image, so a brand is not given to all of them.
-      const imageCodes = img.ocr.candidates.map(c => c.pin);
-      return img.ocr.candidates
-        .filter(c => !entered.has(c.pin))
-        .filter(c => (seen.has(c.pin) ? false : (seen.add(c.pin), true)))
-        .map(c => {
-          const brand = cardBrand(c.pin, brandLines, knownBrands, imageCodes, (code, b) => codeShapeFit(code, [b], shapes));
-          return {
-            // Value fields first: they must never overwrite the per-photo brand below.
-            ...suggestionValue(img.ocr.texts ?? [], defaults),
-            pin: c.pin,
-            agreement: c.agreement,
-            variants: c.variants,
-            region: c.region ?? null,
-            attachmentId: img.attachmentId,
-            // Both variants read it identically — the strong signal, and the
-            // only case the UI pre-selects. Disagreement means the user chooses.
-            // A code already saved on another order is flagged and never pre-selected.
-            ...suggestionStanding(c.pin, c.agreement, img.ocr.variants.length, knownCodes,
-              codeShapeFit(c.pin, brand.brand ? [brand.brand]
-                : brand.others.length ? brand.others
-                : defaults.merchant ? [defaults.merchant] : [], shapes)),
-            merchant: brand.brand,
-            merchantFrom: brand.from,
-            otherBrands: brand.others,
-          };
-        });
-    });
-
-    return Response.json({
-      order: {
-        id: order.id,
-        orderNumber: order.orderNumber,
-        platform: order.platform,
-        // Only a hint now: each suggestion carries the brand read off its own photo.
-        // The gift-card BRAND, which is not the order's platform (an Amazon
-        // order carries DoorDash cards): a brand already on this order's cards,
-        // else the one brand a gift card item description names ("$50
-        // DoorDash GC"), else blank rather than a plausible-looking guess.
-        defaultMerchant: defaults.merchant,
-        merchantFrom: defaults.merchantFrom,
+    // Streamed so bytes flow before Cloudflare's 100 s cut-off, and so the page
+    // can show which photo is being read.
+    const enc = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (text: string) => controller.enqueue(enc.encode(text));
+        const ping = setInterval(() => send(': ping\n\n'), 15_000);
+        try {
+          const result = await analyseOrder(ctx, p => send(`data: ${JSON.stringify({ progress: p })}\n\n`));
+          send(`data: ${JSON.stringify({ result })}\n\n`);
+        } catch (e) {
+          send(`data: ${JSON.stringify({ error: String(e), status: 502 })}\n\n`);
+        } finally {
+          clearInterval(ping);
+          controller.close();
+        }
       },
-      cards: cards.map(c => ({
-        id: c.id, merchant: c.merchant, value: c.value,
-        cardNumber: c.cardNumber, pin: c.pin,
-      })),
-      images: images.map(i => ({
-        attachmentId: i.attachmentId,
-        originalName: i.originalName,
-        mimeType: i.mimeType,
-        rotation: i.rotation,
-        candidates: i.ocr.candidates,
-        variants: i.ocr.variants.map(v => ({
-          variant: v.variant, candidates: v.candidates, n_boxes: v.n_boxes, elapsed_s: v.elapsed_s,
-        })),
-        receiptMarkers: i.receiptMarkers,
-        // Two independent markers, matching looksLikeReceipt() — one is too
-        // easy to hit on a real card.
-        looksLikeReceipt: i.receiptMarkers.length >= 2,
-        error: i.error,
-      })),
-      verification,
-      suggestions,
-      truncated: !one && attachments.length > selected.length
-        ? { total: attachments.length, analysed: selected.length }
-        : null,
+    });
+    return new Response(stream, {
+      headers: {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache, no-transform',
+        'X-Accel-Buffering': 'no',
+      },
     });
   } catch (e) {
     return Response.json({ error: String(e) }, { status: 502 });
