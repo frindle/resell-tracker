@@ -423,13 +423,13 @@ export function desiredOrderEntries(o: OrderForBooks, ctx: OrderCtx): DesiredEnt
   }
 
   // 4b. Claim payout: its own income line, posted once on the day BG paid it (key order:N:claim). A normal payout on the same order
-  // stays its own entry above, so the two add up and a re-run replaces, never adds.
+  // stays its own entry above, so the two add up and a re-run replaces, never adds. Like a payout, one paid before go-live
+  // is not posted: undeposited money from then is in the opening entry.
   const claimC = o.bgClaimPaidAmount != null ? cents(o.bgClaimPaidAmount) : 0;
   const claimDay = o.bgClaimPaidAt?.slice(0, 10) ?? null;
-  if (claimC > 0 && claimDay) {
-    const date = claimDay < ctx.goLive ? ctx.goLive : claimDay;
+  if (claimC > 0 && claimDay && claimDay >= ctx.goLive) {
     out.push({
-      sourceKey: `order:${id}:claim`, date, memo: `BuyingGroup claim payout, ${label}`, source: 'order',
+      sourceKey: `order:${id}:claim`, date: claimDay, memo: `BuyingGroup claim payout, ${label}`, source: 'order',
       lines: [line('undeposited_payouts', claimC, id), line('other_income', -claimC, id)],
     });
   }
