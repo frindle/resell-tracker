@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pendingLookupsFor, pendingLookupLabel } from './pendingLookups.ts';
-import { AUTO_GIVE_UP_MS, AUTO_MAX_RUNS } from './amazonVisitPlan.ts';
+import { AUTO_GIVE_UP_MS, AUTO_MAX_RUNS, AUTO_DAILY_PAGE_LOADS } from './amazonVisitPlan.ts';
 
 const NOW = new Date('2026-01-10T12:00:00Z');
 const NO = '111-0000000-0000001';
@@ -60,4 +60,16 @@ test('labels', () => {
   assert.equal(pendingLookupLabel({ ...base, paused: true }, 'long', NOW), 'Shipping Scrape Paused: click Sync Amazon');
   assert.equal(pendingLookupLabel({ ...base, paused: true }, 'short', NOW), 'Scrape Paused');
   assert.equal(pendingLookupLabel({ ...base, gaveUp: true }, 'short', NOW), 'Scrape Gave Up');
+});
+
+test('today\'s automatic page budget spent: the scrape waits for the next UTC day', () => {
+  const due = entry({ dueAt: '2026-01-10T11:30:00Z' });
+  const spent = { auto: { day: '2026-01-10', pageLoads: AUTO_DAILY_PAGE_LOADS } };
+  assert.equal(get(st([due], spent))?.dueAt, '2026-01-11T00:00:00.000Z');
+  assert.equal(pendingLookupLabel(get(st([due], spent))!, 'long', NOW).includes('Due'), false);
+  // A shipping scrape needs 2 pages; 1 left is not enough, 2 left is.
+  assert.equal(get(st([due], { auto: { day: '2026-01-10', pageLoads: AUTO_DAILY_PAGE_LOADS - 1 } }))?.dueAt, '2026-01-11T00:00:00.000Z');
+  assert.equal(get(st([due], { auto: { day: '2026-01-10', pageLoads: AUTO_DAILY_PAGE_LOADS - 2 } }))?.dueAt, '2026-01-10T11:30:00.000Z');
+  // Yesterday's count does not apply today.
+  assert.equal(get(st([due], { auto: { day: '2026-01-09', pageLoads: AUTO_DAILY_PAGE_LOADS } }))?.dueAt, '2026-01-10T11:30:00.000Z');
 });

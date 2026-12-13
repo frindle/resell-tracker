@@ -1,4 +1,4 @@
-import { parseState, autoGaveUp, autoWillLook, autoNextAt } from './amazonVisitPlan.ts';
+import { parseState, autoGaveUp, autoWillLook, autoNextAt, plannedLoads, AUTO_DAILY_PAGE_LOADS } from './amazonVisitPlan.ts';
 
 // Which orders are waiting on an automatic page scrape, so the order says so
 // instead of looking like the import failed. Pure: lib/pendingLookupsDb.ts
@@ -28,13 +28,20 @@ export function pendingLookupsFor(
   const state = parseState(stateJson);
   const wanted = new Map(orders.filter(o => digits(o.orderNumber)).map(o => [digits(o.orderNumber), o]));
   const out = new Map<string, PendingLookup>();
+  // The automatic runs' page budget is per UTC day: an order that no longer fits today's waits for the next day's.
+  // shortcut: ignores other orders ahead of it in tomorrow's line, upgrade if the badge time proves too early.
+  const today = now.toISOString().slice(0, 10);
+  const used = state.auto?.day === today ? state.auto.pageLoads : 0;
+  const nextDay = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString();
   for (const e of state.entries) {
     const key = digits(e.order);
     const o = wanted.get(key);
     if (!o || o.cancelled || !autoWillLook(e)) continue;
     const kind = e.stages.includes('track') ? 'shipping' : 'order';
     if (kind === 'shipping' && String(o.trackingNumbers ?? '').trim()) continue;
-    out.set(key, { kind, dueAt: e.dueAt ? autoNextAt(e) : null, paused: !!state.pausedAt, gaveUp: autoGaveUp(e, now) });
+    let dueAt = e.dueAt ? autoNextAt(e) : null;
+    if (dueAt && dueAt < nextDay && used + plannedLoads([e]) > AUTO_DAILY_PAGE_LOADS) dueAt = nextDay;
+    out.set(key, { kind, dueAt, paused: !!state.pausedAt, gaveUp: autoGaveUp(e, now) });
   }
   for (const n of storeLookupOrders) {
     const key = digits(n);
