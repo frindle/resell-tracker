@@ -60,6 +60,7 @@ test('no attachmentId behaves as before; a photo yielding two codes links to bot
 test('a read shaped like none of its brands\' saved codes is shown, not pre-selected', () => {
   const shapes = new Map([['acme', new Set([codeShape('AB12CD34EF56GH78')])], ['beta', new Set([codeShape('1234567890123456789')])]]);
   assert.equal(codeShape('ab12-cd34 ef56-gh78'), '16a');
+  assert.equal(codeShapeFit('DOORDASHGIFTCARD', ['Acme'], shapes), false); // card wording, no digits
   assert.equal(codeShapeFit('ZZ99YY88XX77WW66', ['Acme'], shapes), true);
   assert.equal(codeShapeFit('6006491234567890123', ['Acme'], shapes), false); // card serial
   assert.equal(codeShapeFit('6006491234567890123', ['Acme', 'Beta'], shapes), true);
