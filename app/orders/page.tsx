@@ -272,13 +272,14 @@ function StatusBadges({ o }: { o: Order }) {
     processed: o.bfmrStatus === 'processed' || (o.bgCredited && !o.salePriceSynced) || ['paid', 'short', 'partial'].includes(paymentStatus(o)),
     received: groupReceived(o),
     delivered: o.delivery?.deliveredOk === true,
+    notReceived: o.delivery?.receivedOk === false,
     hasTracking,
     shippedSignal: !!o.shippedAt,
   });
   if (stage === 'cancelled_delivered') return (
     <div className="flex flex-col gap-0.5 items-center">
       <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Cancelled</span>
-      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-amber-900/50 text-amber-300" title="This order is cancelled but it was delivered or the group has it">Cancelled but delivered</span>
+      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium text-center bg-amber-900/50 text-amber-300" title="This order is cancelled but it was delivered or the group has it">Delivered anyway</span>
     </div>
   );
   if (o.cancelled) return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-800 text-gray-400">Cancelled</span>;

@@ -46,7 +46,7 @@ export async function recordMerchantDelivery(
 /**
  * A merchant delivered email for an order with no tracking number: kept as a delivered row keyed on the order
  * (lib/merchantDelivery.ts orderEvidenceKey), so the order list can show Delivered. It never changes the order
- * itself: a cancelled order stays cancelled and shows "Cancelled but delivered".
+ * itself: a cancelled order stays cancelled and shows "Delivered anyway".
  */
 export async function recordOrderDelivery(
   userId: number,
