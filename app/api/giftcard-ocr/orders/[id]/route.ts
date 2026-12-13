@@ -145,7 +145,7 @@ async function analyseOrder(
   }));
   const verification = verifyOrderCards(
     expected,
-    images.map(i => ({ id: i.attachmentId, name: i.originalName, ocr: i.ocr })),
+    images.map(i => ({ id: i.attachmentId, name: i.originalName, ocr: i.ocr, error: i.error })),
     knownCodes,
   );
 

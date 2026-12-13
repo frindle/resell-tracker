@@ -169,3 +169,18 @@ test('the audit payload carries what each variant read', () => {
   assert.ok(audit.checkedAt);
   assert.equal(audit.modelSet, 'medium');
 });
+
+test('order roll-up does not call a card missing or mismatched when a photo could not be read', () => {
+  const cards = [
+    { id: 1, cardNumber: 'AAAAAAAAAAAAAAA1', pin: null },
+    { id: 2, cardNumber: 'CCCCCCCCCCCCCCC3', pin: null },
+  ];
+  const out = verifyOrderCards(cards, [
+    { id: 10, name: 'a.heic', ocr: ocr([['AAAAAAAAAAAAAAA1', 2]]) },
+    { id: 11, name: 'b.heic', ocr: ocr([]), error: 'TimeoutError' },
+  ]);
+  assert.equal(out.flagged, 0);
+  assert.equal(out.imageCount, 2);
+  assert.deepEqual(out.results.map(r => r.verdict), ['CONFIRMED', 'NO_READ']);
+  assert.match(out.results[1].reason, /1 photo could not be read/);
+});
