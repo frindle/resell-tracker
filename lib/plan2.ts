@@ -12,18 +12,25 @@
 // imports nothing from stepPlan.ts (stepPlan.ts imports it).
 
 /** Bumped when a step, condition or rule is added. A plan says what it needs; an older extension marks it unavailable. */
-export const INTERPRETER_VERSION = 4;
+export const INTERPRETER_VERSION = 5;
+/**
+ * Interpreter 5 adds: `wait.show` (bring the page to the person for a hand-cleared check), `click.follow` (carry on in the
+ * tab the click opened), `click.text` (a leaf element by its text), the `shoot` step (a photo from the page top down to
+ * an element) and the click-only deny words (redeem, apply to balance). A plan that uses any of them must say
+ * `minInterpreter: 5`; an older extension then marks it unavailable and never runs it.
+ */
+export const SHOW_FOLLOW_SHOOT_INTERPRETER = 5;
 
 /** Every step this interpreter runs. Sent to the tracker with each plan fetch. */
 export const STEP_NAMES = [
   'open', 'navigate', 'wait', 'click', 'fill', 'select', 'key', 'scroll', 'read', 'image', 'pdf', 'fetch', 'download',
-  'set', 'if', 'each', 'break', 'stop', 'post', 'fail', 'pause',
+  'set', 'if', 'each', 'break', 'stop', 'post', 'fail', 'pause', 'shoot',
 ] as const;
 export type StepName = typeof STEP_NAMES[number];
 
 /** Browser abilities a plan may list in `needs` (a plan can also name steps a newer interpreter adds). */
 /** `pageWindow`: every page a plan opens is in a minimized, unfocused window (a background tab where that fails), and a window left by a cut-short run is closed on worker start. */
-export const CAPABILITIES = ['debugger', 'downloads', 'allFrames', 'pageWindow'] as const;
+export const CAPABILITIES = ['debugger', 'downloads', 'allFrames', 'pageWindow', 'showPage', 'followTab'] as const;
 
 export const PLAN2_CAPS = {
   steps: 800, each: 200, runMs: 1_200_000, tabs: 4, files: 8,
@@ -38,6 +45,8 @@ export const PLAN2_CAPS = {
   /** The JSON body of a fetch step. */
   fetchBody: 64 * 1024,
 } as const;
+/** The longest a wait that shows the page to a person may run. */
+export const SHOW_WAIT_MAX_MS = 600_000;
 export const DEFAULT_IMAGE_BYTES = 5 * 1024 * 1024;
 
 // ---- tracker endpoints: named by the plan, the path is fixed here ----
@@ -91,8 +100,17 @@ export function textDenied(text: string, extra: readonly string[] = []): boolean
   t = t.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_/.=&?:;,{}[\]"'%]+/g, ' ');
   return new RegExp(denySource(extra), 'i').test(t);
 }
+/**
+ * Words refused on a click or a fill, but not in a URL (an eGift link path can be /redeem): a plan must never click
+ * Redeem or add a gift card to a balance. Bundled; a plan can add words, never remove these.
+ */
+export const CLICK_DENY_WORDS: readonly string[] = ['redeem', 'apply to your balance', 'apply to balance'];
+/** The deny regex source for clicks and fills: the URL words plus the click-only words plus the plan's own. */
+export function clickDenySource(extra: readonly string[] = []): string {
+  return denySource([...CLICK_DENY_WORDS, ...extra]);
+}
 export function clickDenied2(text: string, extra: readonly string[] = []): boolean {
-  return new RegExp(denySource(extra), 'i').test(text);
+  return new RegExp(clickDenySource(extra), 'i').test(text);
 }
 /** A form control a plan may never fill: passwords and payment-card fields. Pure mirror of the check in plan2Page.ts. */
 export function fillDenied(attrs: { type?: string; autocomplete?: string; name?: string; id?: string }): boolean {
@@ -209,7 +227,11 @@ export interface ReadSpec2 {
   url?: true;
   allFrames?: boolean;
 }
-export interface ClickSpec2 { selector?: string; clickable?: string; orText?: string; allFrames?: boolean }
+/** `text`: a regex over the text of leaf elements (no child elements) of any tag, for controls that are not buttons or links. */
+export interface ClickSpec2 { selector?: string; clickable?: string; orText?: string; text?: string; allFrames?: boolean }
+/** Where a `shoot` photo ends: the bottom of the lowest element found (by selector, by label text, or by an exact value). */
+export interface ShootEnd { selector?: string; label?: string; text?: string }
+export interface ShootSpec { selector: string; to: ShootEnd[] }
 export interface ImageSpec { selector?: string; alt?: string; altRx?: string; srcRx?: string }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -348,7 +370,7 @@ function name(v: unknown, where: string): string {
   return s;
 }
 
-interface Ctx { ids: Set<string>; inputs: Set<string>; vars: Set<string>; hosts: string[]; used: Set<string>; count: number; posts: Set<string> }
+interface Ctx { ids: Set<string>; inputs: Set<string>; vars: Set<string>; hosts: string[]; used: Set<string>; count: number; posts: Set<string>; v5: Set<string> }
 
 /** Template: every {ref} must name an input or a variable an earlier step set. `onlyInputs`: a page read may not feed it. */
 function tpl(v: unknown, where: string, ctx: Ctx, onlyInputs = false, max = MAX_STR): string {
@@ -442,16 +464,24 @@ function step(raw: unknown, ctx: Ctx, depth: { each: number; loop: number }): vo
       urlTpl(raw.url, `${w}.url`, ctx);
       return;
     case 'wait':
-      onlyKeys(raw, ['id', 'do', 'until', 'timeoutMs', 'pollMs', 'optional', 'else'], w);
+      onlyKeys(raw, ['id', 'do', 'until', 'timeoutMs', 'pollMs', 'optional', 'show', 'showAfterMs', 'else'], w);
       cond(raw.until, `${w}.until`, ctx);
       optional();
-      if ('timeoutMs' in raw) int(raw.timeoutMs, `${w}.timeoutMs`, 100, 300_000);
+      if ('show' in raw) { bool(raw.show, `${w}.show`); ctx.v5.add('wait.show'); }
+      if ('showAfterMs' in raw) {
+        if (raw.show !== true) bad(`${w}.showAfterMs needs show: true`);
+        int(raw.showAfterMs, `${w}.showAfterMs`, 0, 120_000);
+      }
+      // A wait that shows the page to a person may run up to ten minutes; any other wait up to five.
+      if ('timeoutMs' in raw) int(raw.timeoutMs, `${w}.timeoutMs`, 100, raw.show === true ? SHOW_WAIT_MAX_MS : 300_000);
       if ('pollMs' in raw) int(raw.pollMs, `${w}.pollMs`, 100, 30_000);
       elseCode();
       return;
     case 'click':
-      onlyKeys(raw, ['id', 'do', 'selector', 'clickable', 'orText', 'allFrames', 'delayMs', 'optional', 'else'], w);
-      if (!('selector' in raw || 'clickable' in raw || 'orText' in raw)) bad(`${w} needs selector, clickable or orText`);
+      onlyKeys(raw, ['id', 'do', 'selector', 'clickable', 'orText', 'text', 'follow', 'allFrames', 'delayMs', 'optional', 'else'], w);
+      if (!('selector' in raw || 'clickable' in raw || 'orText' in raw || 'text' in raw)) bad(`${w} needs selector, clickable, orText or text`);
+      if ('text' in raw) { rx(raw.text, `${w}.text`); ctx.v5.add('click.text'); }
+      if ('follow' in raw) { bool(raw.follow, `${w}.follow`); ctx.v5.add('click.follow'); }
       if ('selector' in raw) str(raw.selector, `${w}.selector`);
       if ('clickable' in raw) str(raw.clickable, `${w}.clickable`);
       if ('orText' in raw) rx(raw.orText, `${w}.orText`);
@@ -620,6 +650,26 @@ function step(raw: unknown, ctx: Ctx, depth: { each: number; loop: number }): vo
       onlyKeys(raw, ['id', 'do', 'code'], w);
       code(raw.code, `${w}.code`);
       return;
+    case 'shoot': {
+      // A JPEG of the page from the top of `selector` (default the whole page) down to the bottom of the lowest `to` element.
+      onlyKeys(raw, ['id', 'do', 'selector', 'to', 'maxBytes', 'optional', 'into', 'else'], w);
+      ctx.v5.add('shoot');
+      if ('selector' in raw) str(raw.selector, `${w}.selector`);
+      if ('to' in raw) {
+        if (!Array.isArray(raw.to) || !raw.to.length || raw.to.length > 4) bad(`${w}.to must be 1..4 ends`);
+        for (const [i, e] of (raw.to as unknown[]).entries()) {
+          if (!isObj(e)) return bad(`${w}.to[${i}] must be an object`);
+          onlyKeys(e, ['selector', 'label', 'text'], `${w}.to[${i}]`);
+          if (Object.keys(e).length !== 1) bad(`${w}.to[${i}] needs exactly one of selector, label, text`);
+          if ('selector' in e) str(e.selector, `${w}.to[${i}].selector`);
+          if ('label' in e) str(e.label, `${w}.to[${i}].label`, 200);
+          if ('text' in e) tpl(e.text, `${w}.to[${i}].text`, ctx, false, 200);
+        }
+      }
+      if ('maxBytes' in raw) int(raw.maxBytes, `${w}.maxBytes`, 1, PLAN2_CAPS.fileBytes);
+      optional(); elseCode(); into();
+      return;
+    }
     case 'pause': {
       // A random delay between minMs and maxMs, to space out runs that visit the same site.
       onlyKeys(raw, ['id', 'do', 'minMs', 'maxMs'], w);
@@ -741,8 +791,11 @@ function checkPlan2(raw: unknown): void {
     for (const k of ['steps', 'runMs', 'tabs'] as const) if (k in l) int(l[k], `limits.${k}`, 1, PLAN2_CAPS[k]);
   }
   if (!Array.isArray(raw.steps) || !raw.steps.length) return bad('steps must be a non-empty list');
-  const ctx: Ctx = { ids: new Set(), inputs, vars: new Set(), hosts, used: new Set(), count: 0, posts: new Set() };
+  const ctx: Ctx = { ids: new Set(), inputs, vars: new Set(), hosts, used: new Set(), count: 0, posts: new Set(), v5: new Set() };
   for (const s of raw.steps as unknown[]) step(s, ctx, { each: 0, loop: 0 });
+  if (ctx.v5.size && !(typeof raw.minInterpreter === 'number' && raw.minInterpreter >= SHOW_FOLLOW_SHOOT_INTERPRETER)) {
+    bad(`${[...ctx.v5].join(', ')} need minInterpreter ${SHOW_FOLLOW_SHOOT_INTERPRETER} or higher`);
+  }
   // An older extension knows only the legacy names: with minInterpreter it reports "extension too old", not "invalid".
   const named = [...ctx.posts].find(e => !LEGACY_ENDPOINTS.includes(e));
   if (named && !(typeof raw.minInterpreter === 'number' && raw.minInterpreter >= NAMED_ENDPOINTS_INTERPRETER)) bad(`a post to "${named}" needs minInterpreter ${NAMED_ENDPOINTS_INTERPRETER} or higher`);

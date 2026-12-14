@@ -48,7 +48,7 @@ export type EgiftDeps = {
   findLink: (orderId: number, linkId: number) => Promise<{ status: string; giftCardId: number | null } | null>;
   saveFile: (orderId: number, bytes: Uint8Array, ext: string) => Promise<string>;
   commitCapture: (a: {
-    orderId: number; linkId: number; merchant: string; value: number; giftCardId: number;
+    orderId: number; linkId: number; merchant: string; value: number; giftCardId: number | null;
     cardNumber: string; pin: string | null; files: { filename: string; originalName: string; mimeType: string }[];
   }) => Promise<number>;
 };

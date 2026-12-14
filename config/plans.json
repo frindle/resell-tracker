@@ -1085,7 +1085,7 @@
     },
     "amazonEgift": {
       "format": 2,
-      "minInterpreter": 2,
+      "minInterpreter": 5,
       "hosts": [
         "www.amazon.com",
         "activationspot.com",
@@ -1179,9 +1179,56 @@
           }
         },
         {
-          "id": "page",
-          "do": "pdf",
-          "into": "pagePdf"
+          "id": "pinShot",
+          "do": "if",
+          "when": {
+            "var": "codes.pin"
+          },
+          "then": [
+            {
+              "id": "shotBoth",
+              "do": "shoot",
+              "to": [
+                {
+                  "text": "{codes.cardNumber}"
+                },
+                {
+                  "text": "{codes.pin}"
+                }
+              ],
+              "optional": true,
+              "into": "pageShot"
+            }
+          ],
+          "else": [
+            {
+              "id": "shotNum",
+              "do": "shoot",
+              "to": [
+                {
+                  "text": "{codes.cardNumber}"
+                }
+              ],
+              "optional": true,
+              "into": "pageShot"
+            }
+          ]
+        },
+        {
+          "id": "pageFallback",
+          "do": "if",
+          "when": {
+            "not": {
+              "var": "pageShot"
+            }
+          },
+          "then": [
+            {
+              "id": "page",
+              "do": "pdf",
+              "into": "pageShot"
+            }
+          ]
         },
         {
           "id": "post",
@@ -1196,7 +1243,160 @@
           "files": [
             {
               "role": "page",
-              "from": "pagePdf"
+              "from": "pageShot"
+            }
+          ]
+        }
+      ]
+    },
+    "uberEgift": {
+      "format": 2,
+      "minInterpreter": 5,
+      "hosts": [
+        "www.uber.com",
+        "uber.com",
+        "gifts.uber.com",
+        "egift.activationspot.com"
+      ],
+      "inputs": {
+        "orderId": {
+          "type": "number",
+          "min": 1,
+          "max": 2147483647
+        },
+        "linkId": {
+          "type": "number",
+          "min": 1,
+          "max": 2147483647
+        },
+        "link": {
+          "type": "url",
+          "path": "^/gifts/redeem$"
+        }
+      },
+      "limits": {
+        "runMs": 900000
+      },
+      "steps": [
+        {
+          "id": "open",
+          "do": "open",
+          "url": "{link}"
+        },
+        {
+          "id": "ready",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "text": "Open Gift Card|View my eGift"
+              },
+              {
+                "exists": "#cardNumber2"
+              }
+            ]
+          },
+          "show": true,
+          "showAfterMs": 20000,
+          "timeoutMs": 600000,
+          "else": "no-open-button"
+        },
+        {
+          "id": "landing",
+          "do": "if",
+          "when": {
+            "not": {
+              "exists": "#cardNumber2"
+            }
+          },
+          "then": [
+            {
+              "id": "openCard",
+              "do": "click",
+              "text": "^\\s*(?:Open Gift Card|View my eGift)\\s*$",
+              "follow": true,
+              "else": "no-open-button"
+            }
+          ]
+        },
+        {
+          "id": "card",
+          "do": "wait",
+          "until": {
+            "exists": "#cardNumber2"
+          },
+          "show": true,
+          "showAfterMs": 20000,
+          "timeoutMs": 600000,
+          "else": "page-timeout"
+        },
+        {
+          "id": "codes",
+          "do": "read",
+          "into": "codes",
+          "required": true,
+          "else": "card-unparsed",
+          "fields": {
+            "cardNumber": {
+              "selector": "#cardNumber2"
+            },
+            "pin": {
+              "selector": "#pinContainer"
+            },
+            "value": {
+              "selector": "#value"
+            },
+            "title": {
+              "selector": "title"
+            }
+          }
+        },
+        {
+          "id": "shot",
+          "do": "shoot",
+          "to": [
+            {
+              "selector": "#cardNumber2"
+            },
+            {
+              "selector": "#pinContainer"
+            }
+          ],
+          "optional": true,
+          "into": "cardShot"
+        },
+        {
+          "id": "shotFallback",
+          "do": "if",
+          "when": {
+            "not": {
+              "var": "cardShot"
+            }
+          },
+          "then": [
+            {
+              "id": "page",
+              "do": "pdf",
+              "into": "cardShot"
+            }
+          ]
+        },
+        {
+          "id": "post",
+          "do": "post",
+          "to": "result",
+          "data": {
+            "orderId": "{orderId}",
+            "linkId": "{linkId}",
+            "cardNumber": "{codes.cardNumber}",
+            "pin": "{codes.pin}",
+            "value": "{codes.value}",
+            "title": "{codes.title}"
+          },
+          "files": [
+            {
+              "role": "page",
+              "from": "cardShot"
             }
           ]
         }
@@ -1205,6 +1405,7 @@
   },
   "commands": {
     "FETCH_RETURN_LABEL": "amazonReturnLabel",
-    "FETCH_AMAZON_EGIFT": "amazonEgift"
+    "FETCH_AMAZON_EGIFT": "amazonEgift",
+    "FETCH_UBER_EGIFT": "uberEgift"
   }
 }
