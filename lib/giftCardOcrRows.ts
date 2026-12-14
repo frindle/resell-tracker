@@ -1,0 +1,61 @@
+// One list of every distinct code read in the photos, each with a single status,
+// so the review page never shows three overlapping lists. Pure: no React, no fetch.
+import { nearSavedCode } from './giftCardOcrApply.ts';
+import { editDistance, normalizeCode } from './giftCardOcrVerify.ts';
+
+type Region = { x: number; y: number; w: number; h: number; variant: string };
+type Card = { id: number; merchant: string; value: number; cardNumber: string; pin: string | null };
+type Read = { pin: string; attachmentId: number; agreement: number; variants: string[]; region?: Region | null; leftOut?: 'receipt' | 'shape' | null };
+
+export type CodeRow<S extends Read> = {
+  /** 1-based; drawn on the code's box. */
+  n: number;
+  key: string;
+  pin: string;
+  attachmentId: number;
+  agreement: number;
+  variants: string[];
+  region: Region | null;
+  /** saved: on this order already; new: an editable suggestion; other: shown only on request. */
+  status: 'saved' | 'new' | 'other';
+  card: Card | null;
+  /** Characters this read differs from its saved card by. */
+  diff: number;
+  suggestion: S | null;
+  reason: 'receipt' | 'shape' | null;
+};
+
+export function buildCodeRows<S extends Read>(a: {
+  cards: Card[];
+  images: { attachmentId: number; candidates: Omit<Read, 'attachmentId'>[] }[];
+  suggestions: S[];
+  leftOut?: S[];
+}): { rows: CodeRow<S>[]; unseen: Card[] } {
+  const savedCodes = a.cards.flatMap(c => [c.cardNumber, c.pin]);
+  const sug = new Map(a.suggestions.map(s => [normalizeCode(s.pin), s]));
+  const out = new Map((a.leftOut ?? []).map(s => [normalizeCode(s.pin), s]));
+  // Every read, photo by photo, then any suggestion that has no box (a receipt photo's reads).
+  const reads: Read[] = [
+    ...a.images.flatMap(i => i.candidates.map(c => ({ ...c, attachmentId: i.attachmentId }))),
+    ...a.suggestions, ...(a.leftOut ?? []),
+  ];
+  const rows: CodeRow<S>[] = [];
+  const seen = new Set<string>();
+  for (const r of reads) {
+    const key = normalizeCode(r.pin);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const near = nearSavedCode(r.pin, savedCodes);
+    const card = near == null ? null : a.cards.find(c => normalizeCode(c.cardNumber) === near || normalizeCode(c.pin) === near) ?? null;
+    const suggestion = sug.get(key) ?? out.get(key) ?? null;
+    rows.push({
+      n: rows.length + 1, key, pin: r.pin, attachmentId: r.attachmentId, agreement: r.agreement, variants: r.variants,
+      region: r.region ?? null,
+      status: card ? 'saved' : sug.has(key) ? 'new' : 'other',
+      card, diff: card ? editDistance(normalizeCode(r.pin), near!) : 0,
+      suggestion, reason: suggestion?.leftOut ?? null,
+    });
+  }
+  const matched = new Set(rows.flatMap(r => (r.card ? [r.card.id] : [])));
+  return { rows, unseen: a.cards.filter(c => !matched.has(c.id)) };
+}
