@@ -23,7 +23,9 @@ type Row = {
   answeredBy?: 'local' | 'paid' | null;
 };
 type Rule = { id: number; fromDomain: string; subjectContains: string | null; hits: number; lastHitAt: string | null };
-type Data = { enabled: boolean; autoEnabled: boolean; configured: boolean; rows: Row[]; rules: Rule[] };
+type CrossRow = { id: number; subject: string; fromDomain: string; fields: Record<string, string>; model: string | null; answeredBy: string | null; latencyMs: number | null; escalatedAt: string | null; updatedAt: string };
+type CrossCheck = { enabled: boolean; escalate: boolean; counts: { status: string; verdict: string | null; n: number }[]; mismatches: CrossRow[] };
+type Data = { crosscheck: CrossCheck; enabled: boolean; autoEnabled: boolean; configured: boolean; rows: Row[]; rules: Rule[] };
 
 const RECOMMEND_BADGE: Record<string, string> = {
   ingest: 'bg-emerald-900/40 text-emerald-300',
@@ -100,6 +102,46 @@ export default function InboxTriage() {
         </p>
         {!data.configured && (
           <p className="text-yellow-500 text-sm">The queue is not configured: set DIGEST_QUEUE_URL and QUEUE_PROMPT_TOKEN, or nothing will be sent.</p>
+        )}
+      </div>
+
+      <div className="bg-gray-900 border border-gray-800 rounded-lg p-4 space-y-2">
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="font-semibold text-base">Import cross-check</h2>
+          <button
+            onClick={() => post({ action: 'toggle_crosscheck', on: !data.crosscheck.enabled })}
+            disabled={busy}
+            className={`text-sm px-4 py-2 rounded-md transition-colors disabled:opacity-40 ${data.crosscheck.enabled ? 'bg-blue-600 hover:bg-blue-500 text-white' : 'bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-300'}`}
+          >
+            {data.crosscheck.enabled ? 'On' : 'Off'}
+          </button>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-sm text-gray-300">Report mismatches to the escalation queue (off: record only)</span>
+          <button
+            onClick={() => post({ action: 'toggle_crosscheck_escalate', on: !data.crosscheck.escalate })}
+            disabled={busy}
+            className={`text-sm px-4 py-2 rounded-md transition-colors disabled:opacity-40 ${data.crosscheck.escalate ? 'bg-blue-600 hover:bg-blue-500 text-white' : 'bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-300'}`}
+          >
+            {data.crosscheck.escalate ? 'On' : 'Off'}
+          </button>
+        </div>
+        <p className="text-gray-400 text-sm">
+          A local model reads each imported email and a check compares what it found with what was imported. Nothing is changed.
+          {' '}Checked: {data.crosscheck.counts.filter(c => c.status === 'done').reduce((a, c) => a + c.n, 0)}, mismatches: {data.crosscheck.counts.filter(c => c.verdict === 'mismatch').reduce((a, c) => a + c.n, 0)}, waiting: {data.crosscheck.counts.filter(c => c.status === 'pending' || c.status === 'retry').reduce((a, c) => a + c.n, 0)}.
+        </p>
+        <button onClick={() => post({ action: 'crosscheck_backfill' })} disabled={busy} className={btn}>Check the last 7 days of mail</button>
+        {data.crosscheck.mismatches.length > 0 && (
+          <ul className="text-sm divide-y divide-gray-800">
+            {data.crosscheck.mismatches.map(m => (
+              <li key={m.id} className="py-1.5 flex items-center justify-between gap-3">
+                <span className="truncate" title={m.subject}>{m.subject || '—'}</span>
+                <span className="text-xs text-gray-400 whitespace-nowrap">
+                  {Object.entries(m.fields).filter(([, v]) => v === 'mismatch').map(([k]) => k).join(', ')} · {m.answeredBy ?? '—'}{m.latencyMs != null ? ` · ${Math.round(m.latencyMs / 1000)}s` : ''} · {when(m.updatedAt)}
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
 

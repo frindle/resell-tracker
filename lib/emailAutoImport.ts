@@ -46,6 +46,8 @@ import { backfillEgiftFromArchive, egiftBackfillLine, EGIFT_BACKFILL_KEY } from 
 import { recordExpectedDeliveries, recordShippedEmails, type ExpectedObservation } from '@/lib/expectedDeliveryDb';
 import { refreshDeadline } from '@/lib/deliveryDeadlineDb';
 import { runInboxTriage } from '@/lib/inboxTriageRun';
+import { crossCheckOn, enqueueCrossChecks, runEmailCrossCheck } from '@/lib/emailCrossCheckRun';
+import { ACTED_KINDS, snapshotOf } from '@/lib/emailCrossCheck';
 import { UnparsedTally, reportUnparsed, UNCONFIRMED_CANCEL_SIGNAL } from '@/lib/escalation';
 
 // Automatic order-email import. Every 5 minutes it reads the Cloudflare order
@@ -841,6 +843,8 @@ async function triageUnknown(cf: CloudflareCreds): Promise<void> {
   for (const line of await reportUnparsed(unparsed, 'order-email').catch(() => [])) console.log(line);
   for (const line of await reportUnparsed(unconfirmedCancel, 'order-email').catch(() => [])) console.log(line);
   await runInboxTriage(cf, cache, { maxSubmit: 10, maxPoll: 20, budgetMs: 60_000 }).catch(e => console.error('[inbox-triage] failed:', String(e).slice(0, 160)));
+  // Mail the importer acted on is checked by a local model afterwards: records only, its own time budget.
+  await runEmailCrossCheck(cf, { maxSubmit: 10, maxPoll: 20, budgetMs: 30_000 }).catch(e => console.error('[email-crosscheck] failed:', String(e).slice(0, 160)));
 }
 
 export type AutoImportResult = { pulled: number; imported: Record<number, Record<string, number>>; held: number; removed: number };
@@ -991,6 +995,14 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
         // Leave the emails in the inbox; the next run tries again.
         console.error(`[email-auto-import] import failed for user ${uid}:`, String(e).slice(0, 200));
         continue;
+      }
+      // Every message the import just acted on is a cross-check candidate (shadow check, off unless email_crosscheck is on).
+      if (await crossCheckOn().catch(() => false)) {
+        const byId = new Map(emails.map(e => [String(e.uid), e]));
+        await enqueueCrossChecks(batch.ids.flatMap(id => {
+          const e = byId.get(id);
+          return e && ACTED_KINDS.has(e.kind) && e.orderNumber ? [{ id, snapshot: snapshotOf(e), subject: e.subject, fromDomain: '' }] : [];
+        }));
       }
       try {
         await deleteCloudflareMessages(cf, batch.ids);
