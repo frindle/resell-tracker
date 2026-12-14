@@ -52,7 +52,7 @@ export type ActionOrder = {
   /** BuyingGroup claim money; counts as paid (see lib/paymentStatus.ts). */
   bgClaimPaidAmount?: number | null;
   /** Set by bgSync once the group credited and paid all it will, short of the expected payout (final short pay). */
-  bgShortPaid?: number | null;
+  bgShortPaid: number | null;
   bgPaidAt: Date | null;
   bgCredited: boolean;
   bfmrStatus: string | null;
