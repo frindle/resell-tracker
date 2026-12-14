@@ -1,5 +1,4 @@
 import { writeFile, mkdir } from 'fs/promises';
-import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { prisma } from '@/lib/db';
 import { canonicalGiftBrand } from '@/lib/giftBrand';
@@ -11,9 +10,10 @@ const FILES_DIR = '/data/files';
 /** Stores bytes under the order's folder and returns the stored name. */
 export async function saveOrderFile(orderId: number, bytes: Uint8Array, ext: string): Promise<string> {
   const filename = `${randomUUID()}${ext}`;
-  const dir = join(FILES_DIR, String(orderId));
+  if (!Number.isInteger(orderId) || orderId <= 0) throw new Error('bad order id');
+  const dir = `${FILES_DIR}/${orderId}`;
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, filename), bytes);
+  await writeFile(`${dir}/${filename}`, bytes);
   return filename;
 }
 
