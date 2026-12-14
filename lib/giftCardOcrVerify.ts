@@ -276,9 +276,11 @@ export function auditFor(check: GiftCardOcrCheck, ocr: GiftCardOcrResult): GiftC
  */
 export function verifyOrderCards(
   cards: ExpectedCard[],
-  images: { id: number | string; name: string; ocr: GiftCardOcrResult }[],
+  all: { id: number | string; name: string; ocr: GiftCardOcrResult; error?: string }[],
   knownCodes: Map<string, string> = new Map(),
 ) {
+  const images = all.filter(i => !i.error);
+  const failed = all.length - images.length;
   const pooled: GiftCardOcrResult = {
     ok: true,
     model_set: images[0]?.ocr.model_set ?? 'unknown',
@@ -295,11 +297,15 @@ export function verifyOrderCards(
 
   const results = cards.map(card => {
     const check = checkCardAgainstOcr(card, pooled, knownCodes);
-    return { card, ...auditFor(check, pooled) };
+    const r = { card, ...auditFor(check, pooled) };
+    // A photo that could not be read may hold this card: unknown, not "no code" or a mismatch.
+    return failed && r.expected.length && (r.verdict === 'MISMATCH' || r.verdict === 'NO_READ')
+      ? { ...r, verdict: 'NO_READ' as const, reason: `${failed} photo${failed > 1 ? 's' : ''} could not be read, so this card was not checked. Read again.` }
+      : r;
   });
 
   return {
-    imageCount: images.length,
+    imageCount: all.length,
     cardCount: cards.length,
     flagged: results.filter(r => ACTIONABLE_VERDICTS.includes(r.verdict)).length,
     results,

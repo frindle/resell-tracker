@@ -123,9 +123,11 @@ export function giftCardOcrUrl(): string {
   return (process.env.GIFTCARD_OCR_URL || 'http://localhost:8080').replace(/\/+$/, '');
 }
 
-function ocrHeaders(): Record<string, string> {
+/** `timeoutMs` also goes to the service as a deadline: a read still queued when
+ *  the app stops waiting is dropped there instead of run for nobody. */
+function ocrHeaders(timeoutMs: number): Record<string, string> {
   const secret = process.env.GIFTCARD_OCR_SECRET;
-  return secret ? { 'X-OCR-Secret': secret } : {};
+  return { ...(secret ? { 'X-OCR-Secret': secret } : {}), 'X-OCR-Deadline': String(Date.now() + timeoutMs) };
 }
 
 /**
@@ -163,13 +165,14 @@ export async function readGiftCardImage(
   const form = new FormData();
   form.append('file', blob, opts.filename || 'card.jpg');
 
-  // OCR is CPU-bound and runs several preprocessing variants per image; a
-  // default fetch timeout would cut a legitimate read short.
+  // One photo takes about 130 s on the service's two CPUs, and a read that
+  // overlaps another takes about twice that, so the wait covers two at once.
+  const timeoutMs = opts.timeoutMs ?? 420_000;
   const res = await fetch(`${giftCardOcrUrl()}/ocr${qs ? `?${qs}` : ''}`, {
     method: 'POST',
-    headers: ocrHeaders(),
+    headers: ocrHeaders(timeoutMs),
     body: form,
-    signal: AbortSignal.timeout(opts.timeoutMs ?? 180_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   const text = await res.text();
@@ -200,11 +203,12 @@ export async function orientGiftCardImage(
   const form = new FormData();
   form.append('file', new Blob([image as BlobPart], { type: opts.contentType || 'application/octet-stream' }), opts.filename || 'card.jpg');
   try {
+    const timeoutMs = opts.timeoutMs ?? 60_000;
     const res = await fetch(`${giftCardOcrUrl()}/orient`, {
       method: 'POST',
-      headers: ocrHeaders(),
+      headers: ocrHeaders(timeoutMs),
       body: form,
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 60_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return null;
     const body = (await res.json()) as { ok?: boolean; rotation?: number; score?: number };
@@ -219,7 +223,7 @@ export async function orientGiftCardImage(
 export async function giftCardOcrHealth(timeoutMs = 10_000): Promise<GiftCardOcrHealth> {
   if (!isGiftCardOcrEnabled()) throw new GiftCardOcrDisabledError();
   const res = await fetch(`${giftCardOcrUrl()}/health`, {
-    headers: ocrHeaders(),
+    headers: ocrHeaders(timeoutMs),
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw new Error(`OCR service health check failed: HTTP ${res.status}`);

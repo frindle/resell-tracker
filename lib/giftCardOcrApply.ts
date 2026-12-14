@@ -25,10 +25,12 @@ export function suggestionStanding(
   return { savedOn, strong: savedOn == null && agreement >= (variantCount || 2) && shapeFit !== false };
 }
 
-/** A code's length and whether it has letters: every saved code of a brand shares one. */
+/** A code's length and character mix (a: letters and digits, l: letters only,
+ *  d: digits only): every saved code of a brand shares one. Letters-only is its own
+ *  shape because card wording joins into it ("DOORDASH GIFT CARD" is 16 letters). */
 export function codeShape(code: string): string {
   const n = normalizeCode(code);
-  return `${n.length}${/[A-Z]/i.test(n) ? 'a' : 'd'}`;
+  return `${n.length}${!/[A-Z]/i.test(n) ? 'd' : /[0-9]/.test(n) ? 'a' : 'l'}`;
 }
 
 /** The shapes of the codes saved under each brand, keyed by lower-case brand. */

@@ -123,6 +123,14 @@ def health():
     })
 
 
+def _deadline():
+    """X-OCR-Deadline: epoch ms when the app stops waiting (None if absent or bad)."""
+    try:
+        return int(request.headers["X-OCR-Deadline"]) / 1000
+    except (KeyError, ValueError):
+        return None
+
+
 @app.post("/ocr")
 def ocr():
     if not _authorised():
@@ -148,7 +156,10 @@ def ocr():
             data,
             variant_names=names,
             include_windows=_truthy(request.args.get("include_windows")),
+            deadline=_deadline(),
         )
+    except TimeoutError as exc:
+        return jsonify({"ok": False, "error": f"TimeoutError: {exc}"}), 504
     except Exception as exc:  # noqa: BLE001 - surface the failure to the caller
         traceback.print_exc()
         return jsonify({"ok": False, "error": f"{type(exc).__name__}: {exc}"}), 500
@@ -164,7 +175,9 @@ def orient():
     if err:
         return jsonify({"ok": False, "error": err}), 400
     try:
-        return jsonify(ENGINE.orientation(data))
+        return jsonify(ENGINE.orientation(data, deadline=_deadline()))
+    except TimeoutError as exc:
+        return jsonify({"ok": False, "error": f"TimeoutError: {exc}"}), 504
     except Exception as exc:  # noqa: BLE001
         traceback.print_exc()
         return jsonify({"ok": False, "error": f"{type(exc).__name__}: {exc}"}), 500

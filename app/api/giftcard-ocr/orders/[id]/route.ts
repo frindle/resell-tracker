@@ -62,11 +62,15 @@ async function readImage(
       filename: att.originalName,
       contentType: att.mimeType,
     });
+    const markers = receiptMarkers(ocr.texts ?? []);
     // Regions come back relative to the OCR-orientation image; the UI shows
     // the photo at the user's chosen rotation, so move them with it.
     const rotated: GiftCardOcrResult = {
       ...ocr,
-      candidates: ocr.candidates.map(c => ({
+      // A receipt's item, member and payment lines join into code-shaped strings
+      // (item number + name, "APPROVED PURCHASE"); none is a code to enter.
+      // shortcut: also drops a card photographed in the same shot as a receipt; filter by row if that comes up.
+      candidates: markers.length >= 2 ? [] : ocr.candidates.map(c => ({
         ...c,
         region: c.region ? rotateRegion(c.region, att.rotation) : c.region,
       })),
@@ -77,7 +81,7 @@ async function readImage(
       mimeType: att.mimeType,
       rotation: att.rotation,
       ocr: rotated,
-      receiptMarkers: receiptMarkers(ocr.texts ?? []),
+      receiptMarkers: markers,
     };
   } catch (e) {
     return {
@@ -141,7 +145,7 @@ async function analyseOrder(
   }));
   const verification = verifyOrderCards(
     expected,
-    images.map(i => ({ id: i.attachmentId, name: i.originalName, ocr: i.ocr })),
+    images.map(i => ({ id: i.attachmentId, name: i.originalName, ocr: i.ocr, error: i.error })),
     knownCodes,
   );
 
@@ -156,6 +160,9 @@ async function analyseOrder(
   // Shapes of the codes saved under each brand, to tell a code from a card
   // serial or barcode number read off the same photo.
   const shapes = codeShapes([...otherCards, ...cards]);
+  // With no brand on a read, it must still look like one of this order's own codes
+  // (a card's 19-digit serial is not one when every saved code is 16 characters).
+  const orderBrands = [...new Set(cards.map(c => c.merchant).filter((m): m is string => !!m))];
   // A pin read on two photos is suggested once, from the first.
   const seen = new Set<string>();
   const suggestions = images.flatMap(img => {
@@ -185,7 +192,7 @@ async function analyseOrder(
           ...suggestionStanding(c.pin, c.agreement, img.ocr.variants.length, knownCodes,
             codeShapeFit(c.pin, brand.brand ? [brand.brand]
               : brand.others.length ? brand.others
-              : defaults.merchant ? [defaults.merchant] : [], shapes)),
+              : defaults.merchant ? [defaults.merchant] : orderBrands, shapes)),
           merchant: brand.brand,
           merchantFrom: brand.from,
           otherBrands: brand.others,
