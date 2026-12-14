@@ -220,8 +220,11 @@ async function handleMgcpCommand(cmd, cfg, payload) {
       await patchCommand(cmd.id, 'failed', { error: `${e.message} -- try again when the login window is closed` });
       return;
     }
-    const { links } = await fetchMgcpLinks(orderId);
-    if (!links || links.length === 0) {
+    const all = (await fetchMgcpLinks(orderId)).links || [];
+    // Amazon eGift pages sit behind the owner's Amazon login: only the Chrome extension reads them.
+    const links = all.filter(l => !/^https:\/\/www\.amazon\.com\//.test(l.link));
+    if (links.length < all.length) await queueMgcpForExtension(orderId);
+    if (links.length === 0) {
       await patchCommand(cmd.id, 'done', { saved: 0, failed: 0, total: 0, note: 'no uncaptured links' });
       return;
     }

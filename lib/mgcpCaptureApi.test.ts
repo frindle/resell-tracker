@@ -76,3 +76,12 @@ test('capture refuses a file whose bytes are not pdf/image, whatever the client 
   assert.equal(res.status, 400);
   assert.equal(commits.length, 0);
 });
+
+test('a pending card (Amazon eGift): list shows brand and value, capture fills that card', async () => {
+  const { deps, commits, links } = make();
+  links[0].giftCardId = 3;
+  links[0].card = { merchant: 'Chipotle', value: 50 };
+  assert.deepEqual(await (await handleList(deps, new Request('http://x/?orderId=42'))).json(), { links: [{ id: 1, status: 'pending', link: 'AAA', merchant: 'Chipotle', value: 50 }] });
+  assert.equal((await handleCapture(deps, form(base))).status, 200);
+  assert.equal(commits[0].giftCardId, 3);
+});

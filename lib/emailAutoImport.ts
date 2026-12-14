@@ -39,6 +39,7 @@ import { queueAmazonReturnLabelFetches } from '@/lib/amazonReturnLabelDb';
 import { applyAmazonReturnEvents, deleteUndeliverableReturns, defaultDeps as returnDeps } from '@/lib/amazonReturnEventDb';
 import { ingestEgiftEmails, sweepEgiftScrapes } from '@/lib/egiftIngestDb';
 import { ingestUberGiftEmails } from '@/lib/uberGiftIngestDb';
+import { ingestAmazonGiftEmails } from '@/lib/amazonGiftIngestDb';
 import { recordRemittanceEmails } from '@/lib/remittanceRun';
 import { backfillEgiftFromArchive, egiftBackfillLine, EGIFT_BACKFILL_KEY } from '@/lib/egiftBackfill';
 import { recordExpectedDeliveries, recordShippedEmails, type ExpectedObservation } from '@/lib/expectedDeliveryDb';
@@ -1122,6 +1123,7 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     await ingestEgiftEmails(emails);
     // Uber gift-card receipts: save the redeem link, then queue the sidecar card capture (counts only in the log).
     await ingestUberGiftEmails(emails);
+    await ingestAmazonGiftEmails(emails);
     // The label PDF is not in the cached rows: re-read the raw message for it, only when it is not saved yet.
     await applyWalmartReturnLabels(emails, {
       loadPdf: async (email, filename) => {
