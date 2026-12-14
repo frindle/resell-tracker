@@ -41,7 +41,7 @@ const deps: CaptureDeps = {
     const id = await prisma.$transaction(async (tx) => {
       // A pending card (Amazon eGift) keeps the brand and face value from the email; only the code is filled in.
       const card = a.giftCardId != null
-        ? await tx.giftCard.update({ where: { id: a.giftCardId }, data: { cardNumber: a.cardNumber, pin: a.pin } })
+        ? await tx.giftCard.update({ where: { id: a.giftCardId }, data: { cardNumber: a.cardNumber, pin: a.pin, codeSource: null } })
         : await tx.giftCard.create({
           data: { orderId: a.orderId, merchant: canonicalGiftBrand(a.merchant), value: a.value, cardNumber: a.cardNumber, pin: a.pin },
         });

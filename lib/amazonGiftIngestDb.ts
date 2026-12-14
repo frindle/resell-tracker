@@ -4,6 +4,7 @@ import { hashMgcpLink } from '@/lib/mgcpLinkApi';
 import { withKeyedLock } from '@/lib/keyedLock';
 import { planCardCenterSale } from '@/lib/cardCenterDefaultDb';
 import { canonicalGiftBrand } from '@/lib/giftBrand';
+import { AWAITING_CODE_SOURCE } from '@/lib/giftCardReview';
 import { ingestAmazonGifts, type AmazonGiftDeps, type AmazonGiftMail } from '@/lib/amazonGiftIngest';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -29,7 +30,7 @@ const deps: AmazonGiftDeps = {
     // The card exists from now on, with its brand and face value; the extension fills in number and PIN.
     await planCardCenterSale(order.id);
     return prisma.$transaction(async (tx) => {
-      const card = await tx.giftCard.create({ data: { orderId: order.id, merchant: canonicalGiftBrand(brand), value: amount, cardNumber: '' } });
+      const card = await tx.giftCard.create({ data: { orderId: order.id, merchant: canonicalGiftBrand(brand), value: amount, cardNumber: '', codeSource: AWAITING_CODE_SOURCE } });
       return tx.orderMgcpLink.create({ data: { orderId: order.id, linkEnc: encryptSetting(link), linkHash, giftCardId: card.id }, select: { status: true } });
     });
   },
