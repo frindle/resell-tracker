@@ -581,6 +581,12 @@ async function setMgcpLinkStatus(orderId, linkId, status) {
   return fetchJson('/api/extension/mgcp', { method: 'PATCH', headers: authHeaders(), body: JSON.stringify({ orderId, linkId, status }) });
 }
 
+// Bot check on a card page: queue the same SCRAPE_MGCP for the Chrome extension
+// (the server drops it if one is already pending for this order).
+async function queueMgcpForExtension(orderId) {
+  return fetchJson('/api/extension/commands', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ type: 'SCRAPE_MGCP', targetBrowser: 'chrome', payload: { orderId } }) });
+}
+
 // eGift scrape input (app/api/extension/egift/route.ts): { link, email }. Both
 // are secrets/personal data: callers must never log them.
 async function fetchEgiftInput(orderId) {
@@ -589,7 +595,7 @@ async function fetchEgiftInput(orderId) {
 
 module.exports = {
   fetchEgiftInput,
-  fetchMgcpLinks, saveMgcpCapture, setMgcpLinkStatus,
+  fetchMgcpLinks, saveMgcpCapture, setMgcpLinkStatus, queueMgcpForExtension,
   DATA_DIR, TRACKER_URL, TRACKER_USER_ID,
   sessionPath, hasSession, captureFailure,
   getSettings, setSettings, fetchWalmartCode, fetchSiteEmail, fetchCommands, patchCommand, pushOrders,

@@ -149,6 +149,15 @@ const mk = (id) => ({ id, link: 'https://www.mygiftcardsplus.com/card?c=SECRET' 
   assert.deepStrictEqual(hintsFor('Gift Card Number 1234 PIN 99'), ['card-words']);
   assert.deepStrictEqual(hintsFor(''), []);
 
+  // 6b. captchaHandoff: stop at the first bot check, no waiting, links untouched
+  {
+    const d = fakeDriver({ states: ['landing', 'captcha'] });
+    const cap = [];
+    const r = await runMgcpCapture({ driver: d, links: [mk(1), mk(2)], save: async c => saved.push(c), markFailed: async (i) => failed.push(i), onCaptcha: async v => cap.push(v), sleep: async () => {}, log, delayMs: 0, captchaHandoff: true });
+    assert.strictEqual(r.stopped, 'captcha-handoff');
+    assert.deepStrictEqual([r.saved, r.failed, cap.length], [0, 0, 0]);
+  }
+
   // 7. secrets never reach logs
   const all = logs.join('\n');
   assert(!all.includes(SECRET_NUM) && !all.includes(SECRET_PIN) && !/SECRET\d/.test(all), 'secrets leaked into logs');
@@ -164,7 +173,7 @@ const mk = (id) => ({ id, link: 'https://www.mygiftcardsplus.com/card?c=SECRET' 
       close: async () => { closed = true; },
       url: () => url,
       locator: (sel) => ({
-        count: async () => (sel === '.gift-card-number > div' ? (has.card ? 1 : 0) : sel === 'iframe#main-iframe' ? (has.captcha ? 1 : 0) : 0),
+        count: async () => (sel === '.gift-card-number > div' ? (has.card ? 1 : 0) : /captcha-delivery\.com/.test(sel) ? (has.captcha ? 1 : 0) : 0),
         innerText: async () => (sel === 'body' ? (kind === 'card' ? 'Gift Card Number' : '') : ''),
         first() { return this; },
       }),
