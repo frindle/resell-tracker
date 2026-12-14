@@ -1151,6 +1151,10 @@
           "id": "getCard",
           "do": "click",
           "clickable": "Get your gift card",
+          "follow": "new-tab-or-same",
+          "landed": {
+            "exists": "#cardNumber2"
+          },
           "delayMs": 1000,
           "else": "egift-not-found"
         },
