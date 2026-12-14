@@ -78,8 +78,17 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(set(FakeQueue.auth), {"Bearer test-token-not-real"})
 
     def test_no_work(self):
+        os.environ.pop("OCR_QUEUE_TOKEN", None)
         self.assertFalse(queue_worker.work_one(self.base, "", lambda *a: (200, b"")))
         self.assertEqual(FakeQueue.auth, [None])
+
+    def test_token_from_env_when_no_file(self):
+        os.environ["OCR_QUEUE_TOKEN"] = "test-env-token-not-real"
+        try:
+            self.assertFalse(queue_worker.work_one(self.base, "", lambda *a: (200, b"")))
+        finally:
+            os.environ.pop("OCR_QUEUE_TOKEN", None)
+        self.assertEqual(FakeQueue.auth, ["Bearer test-env-token-not-real"])
 
     def test_handler_error_status_is_relayed(self):
         FakeQueue.jobs.append(("orient", ""))

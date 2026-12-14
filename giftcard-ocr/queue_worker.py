@@ -8,10 +8,12 @@ Privacy: the photo and the codes read from it stay in this process's memory. Not
 logs them; the log line has the job kind, status, size and time only.
 
   OCR_QUEUE_URL         base URL of the queue, e.g. http://queue:8765
-  OCR_QUEUE_TOKEN_FILE  file holding the queue's bearer token (read at every claim; unset = no Authorization header)
+  OCR_QUEUE_TOKEN_FILE  file holding the queue's OCR-lane token (read at every claim)
+  OCR_QUEUE_TOKEN       the token itself, used when no file is named (the all-in-one container gets it from .env)
 """
 from __future__ import annotations
 
+import os
 import sys
 import threading
 import time
@@ -23,7 +25,7 @@ CLAIM_TIMEOUT_S = 40        # the queue's long-poll holds 25 s
 
 def _token(token_file):
     if not token_file:
-        return ""
+        return os.environ.get("OCR_QUEUE_TOKEN", "").strip()
     try:
         with open(token_file, encoding="utf-8") as f:
             return f.readline().strip()
