@@ -30,7 +30,8 @@ def main():
     for name in engine_mod.MODEL_SETS:
         # The pool exactly as the server builds it, so a bad cpu_threads value
         # or a pool bug fails the image build here, not on the first request.
-        pool = engine_mod.EnginePool(size=engine_mod.POOL_SIZE, model_set=name,
+        # Two engines (one read) keep the build's memory as it was; the server builds the rest on demand.
+        pool = engine_mod.EnginePool(size=min(2, engine_mod.POOL_SIZE), model_set=name,
                                      cpu_threads=engine_mod.THREADS)
         pool.load()
         base = variants_mod.load_base(data, pool.long_edge)

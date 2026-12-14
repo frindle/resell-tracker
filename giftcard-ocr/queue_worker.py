@@ -22,6 +22,77 @@ import urllib.request
 
 CLAIM_TIMEOUT_S = 40        # the queue's long-poll holds 25 s
 
+# Admission for reads beyond the first, the way the CI runner admits VMs: one more starts only while the
+# container has the cores for it and the host is calm. The first worker always takes work.
+NEED_CORES = 3.0            # one read: two passes at ~1.5 cores each (measured cpu/wall)
+CPU_PSI_MAX = 20.0          # host CPU pressure (some avg10, %) above which nothing extra starts (CI's cpu_psi_max)
+MEM_PSI_MAX = 5.0           # same for memory (CI's mem_psi_max)
+MIN_FREE_GB = 4             # host memory left for an extra read's two engines (built on first use)
+SETTLE_S = 10               # a read that just started does not show in the CPU numbers yet
+
+
+def _read(path):
+    try:
+        with open(path, encoding="ascii") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+class Admission:
+    """may_start(rank): may worker `rank` (1 = the second) take a job now? Inputs injected for tests
+    (read(path) -> text or None). started()/finished() count the reads running in this process."""
+
+    def __init__(self, read=_read, clock=time.monotonic):
+        self._read, self._clock = read, clock
+        self._last = None           # (time, container CPU usage in s) at the previous check
+        self._last_start = float("-inf")
+        self.running = 0
+        self._lock = threading.Lock()
+
+    def started(self):
+        with self._lock:
+            self.running += 1
+            self._last_start = self._clock()
+
+    def finished(self):
+        with self._lock:
+            self.running -= 1
+
+    def _field(self, path, key, scale=1.0):
+        for line in (self._read(path) or "").splitlines():
+            parts = line.replace("=", " ").split()
+            if key in parts[:-1]:
+                try:
+                    return float(parts[parts.index(key) + 1]) * scale
+                except ValueError:
+                    return None
+        return None
+
+    def _quota_cores(self):
+        q = (self._read("/sys/fs/cgroup/cpu.max") or "").split()
+        if len(q) == 2 and q[0].isdigit() and q[1].isdigit() and int(q[1]):
+            return int(q[0]) / int(q[1])
+        return float(os.cpu_count() or 1)
+
+    def may_start(self, rank: int) -> bool:
+        with self._lock:
+            # Only while every lower-ranked worker is busy, so an idle host does not park three claims at once.
+            if self.running < rank:
+                return False
+            now, used = self._clock(), self._field("/sys/fs/cgroup/cpu.stat", "usage_usec", 1e-6)
+            prev, self._last = self._last, (now, used)
+            if prev is None or used is None or prev[1] is None or now <= prev[0] or now - self._last_start < SETTLE_S:
+                return False
+            if self._quota_cores() - (used - prev[1]) / (now - prev[0]) < NEED_CORES:
+                return False
+            cpu_psi = self._field("/proc/pressure/cpu", "avg10")       # first line is "some"
+            mem_psi = self._field("/proc/pressure/memory", "avg10")
+            if (cpu_psi or 0) > CPU_PSI_MAX or (mem_psi or 0) > MEM_PSI_MAX:
+                return False
+            # shortcut: no meminfo (not Linux) reads as no memory, so nothing extra starts; fine for the container.
+            return (self._field("/proc/meminfo", "MemAvailable:", 1 / 2**20) or 0) >= MIN_FREE_GB
+
 
 def _token(token_file):
     if not token_file:
@@ -67,8 +138,11 @@ def work_one(base, token_file, post):
     return True
 
 
-def run_forever(base, token_file, post, stop=threading.Event(), pause_s=5.0):
+def run_forever(base, token_file, post, stop=threading.Event(), pause_s=5.0, admit=None):
     while not stop.is_set():
+        if admit is not None and not admit():
+            stop.wait(pause_s)
+            continue
         try:
             work_one(base, token_file, post)
         except Exception as e:  # noqa: BLE001 - queue down, draining (503), restarting: wait and ask again
@@ -76,6 +150,17 @@ def run_forever(base, token_file, post, stop=threading.Event(), pause_s=5.0):
             stop.wait(pause_s)
 
 
-def start(base, token_file, post, n):
-    for _ in range(n):
-        threading.Thread(target=run_forever, args=(base, token_file, post), daemon=True).start()
+def start(base, token_file, post, n, admission=None):
+    """n workers: the first always takes work, the others only when `admission` (default Admission()) lets them."""
+    admission = admission or Admission()
+
+    def counted(*a):
+        admission.started()
+        try:
+            return post(*a)
+        finally:
+            admission.finished()
+
+    for i in range(n):
+        threading.Thread(target=run_forever, args=(base, token_file, counted),
+                         kwargs={"admit": None if i == 0 else (lambda i=i: admission.may_start(i))}, daemon=True).start()

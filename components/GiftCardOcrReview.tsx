@@ -317,7 +317,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
         </button>
         {busy && (
           <p className="w-full text-sm text-gray-600">
-            {progress ? `Reading photo ${progress.done + 1} of ${progress.total} · ${progress.name} · ${elapsed} s` : `Starting · ${elapsed} s`}
+            {progress ? `${progress.done} of ${progress.total} photos read · ${elapsed} s` : `Starting · ${elapsed} s`}
           </p>
         )}
       </div>
