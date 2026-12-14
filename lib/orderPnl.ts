@@ -32,6 +32,8 @@ export type OrderMoney = {
   amexOfferDollars?: number | null;
   /** Costco Executive reward (lib/costcoReward.ts). Counted like points: reported as `reward`, never in profit. */
   memberReward?: number | null;
+  /** Retailer promo credit (Amazon Gift Card Reward): offsets cost like cashback. */
+  retailerReward?: number | null;
   giftCards?: readonly CardForShare[] | null;
   /** Commissions owed on this order, in cents each (OrderCommission rows). */
   commissions?: readonly { amountCents: number }[] | null;
@@ -43,7 +45,7 @@ export type OrderPnl = {
   sale: number;
   /** Cost after returns, scaled to the share. */
   cost: number;
-  /** Cashback, portal and Amex dollars, scaled to the share. */
+  /** Cashback, portal, Amex and retailer-reward dollars, scaled to the share. */
   credits: number;
   /** Costco cash (member reward) dollars, scaled to the share. Not part of credits or profit. */
   reward: number;
@@ -58,7 +60,7 @@ export function orderPnl(o: OrderMoney): OrderPnl {
   const share = submittedShare(o.giftCards);
   const sale = Math.max(0, (o.salePrice ?? 0) - (o.salePrice != null && o.bgShortPaid ? o.bgShortPaid : 0));
   const cost = (o.cost + o.shippingCost + (o.insuranceCost ?? 0) - (o.returnedCost ?? 0)) * share;
-  const credits = (o.cashbackAmount + (o.portalCashback ?? 0) + (o.amexOfferDollars ?? 0)) * share;
+  const credits = (o.cashbackAmount + (o.portalCashback ?? 0) + (o.amexOfferDollars ?? 0) + (o.retailerReward ?? 0)) * share;
   const reward = (o.memberReward ?? 0) * share;
   const commission = (o.commissions ?? []).reduce((n, c) => n + c.amountCents, 0) / 100;
   return { share, sale, cost, credits, reward, commission, effCost: cost - credits + commission, profit: sale - cost + credits - commission };

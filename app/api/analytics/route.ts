@@ -10,7 +10,7 @@ import { bloomPossible } from '@/lib/bloomInvoiceService';
 import { ANALYTICS_PERIODS as PERIODS } from '@/lib/analyticsBloom';
 
 const SELECT = {
-  salePrice: true, bgShortPaid: true, cost: true, shippingCost: true, insuranceCost: true, returnedCost: true, cashbackAmount: true, portalCashback: true, amexOfferDollars: true, memberReward: true, amexOfferPoints: true, orderDate: true, platform: true,
+  salePrice: true, bgShortPaid: true, cost: true, shippingCost: true, insuranceCost: true, returnedCost: true, cashbackAmount: true, portalCashback: true, amexOfferDollars: true, memberReward: true, retailerReward: true, amexOfferPoints: true, orderDate: true, platform: true,
   ...STATS_MILES_SELECT,
   giftCards: true,
   commissions: { select: { amountCents: true } },

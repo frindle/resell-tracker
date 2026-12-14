@@ -361,6 +361,8 @@ model Order {
   merchandiseSubtotal Float?
   // Costco Executive membership reward earned on this order, in dollars (a credit like cashbackAmount).
   memberReward     Float?
+  // A retailer's promo credit on this order, in dollars (Amazon "Gift Card Reward": $10 back on a gift card purchase). Reduces net cost in profit like cashbackAmount; null = none.
+  retailerReward   Float?
   attachments      OrderAttachment[]
   giftCards        GiftCard[]
   costcoReceipts   CostcoReceipt[]

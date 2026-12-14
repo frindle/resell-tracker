@@ -109,6 +109,7 @@ export type OrderForStats = {
   amexOfferDollars: number | null;
   // Costco Executive reward (Costco cash, lib/costcoReward.ts); counted like points, not in profit.
   memberReward?: number | null;
+  retailerReward?: number | null;
   amexOfferPoints: number | null;
   platform: string;
   noRushBonusPercent?: number | null; // Amazon No-Rush bonus; stacks on the store card record only (lib/storeCard.ts)
