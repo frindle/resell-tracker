@@ -71,7 +71,7 @@ function mk(o: Opts = {}) {
     orderVisibleTo: async () => o.visible ?? true,
     findLink: async () => (o.link === undefined ? { status: 'pending', giftCardId: 77 } : o.link),
     saveFile: async (_id, _b, ext) => { saved.push(ext); return `stored${ext}`; },
-    commitCapture: async a => { commits.push(a); return a.giftCardId; },
+    commitCapture: async a => { commits.push(a); return a.giftCardId ?? 1; },
   };
   return { deps, commits, saved };
 }
