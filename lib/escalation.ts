@@ -248,3 +248,6 @@ export async function reportTriageNeedsParser(items: readonly TriageMail[], comp
   const { lines, settled } = await reportDue(tally, component, env, fetchFn);
   return { lines, doneRowIds: [...fps].filter(([, fp]) => settled.has(fp)).map(([id]) => id) };
 }
+
+/** An imported email the local cross-check read differently from the importer (kind, order number or amount). Shapes only, like the triage signals. */
+export const CROSSCHECK_SIGNAL = 'email-crosscheck-mismatch';
