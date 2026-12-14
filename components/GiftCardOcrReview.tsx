@@ -4,19 +4,10 @@
  * The gift-card OCR review screen (see app/orders/[id]/giftcard-ocr/page.tsx,
  * which gates it behind the feature flag).
  *
- * Two panes because there are two questions, and they have different answers:
- *
- *  - VERIFICATION (top): cards that already have a code. OCR is a cross-check
- *    here. CONFIRMED is quiet, MISMATCH/WRONG_CARD are the flag, and NO_READ /
- *    NOT_APPLICABLE are deliberately NOT flags — 12 of 28 images in the
- *    measured set produced no DB match, and some of those were Costco receipts
- *    rather than cards. Styling them like errors is how a flag gets ignored.
- *
- *  - ENTRY (below): codes read that this order does not have. Editable, opt-in
- *    per code, and never saved without the user pressing the button. Several
- *    codes on one image is the normal case, not an edge case — one image in
- *    the measured set carries two distinct 16-digit codes — so every code gets
- *    its own row rather than there being one input per image.
+ * One list of codes ("Codes in photos"), one row per distinct code with one status
+ * (already saved, new, other read), numbered to match the box on its photo. Several
+ * codes on one image is the normal case, so every code gets its own row. New rows
+ * are editable, opt-in per code, and never saved without the user pressing the button.
  *
  * Pre-selection follows inter-variant agreement, which is free confidence
  * information already in the response: both variants read it identically ->
@@ -29,6 +20,8 @@ import { parseSse } from '@/lib/sseParse';
 import { mergeRereadImage } from '@/lib/giftCardOcrMerge';
 import { canonicalGiftBrand } from '@/lib/giftBrand';
 import { nearSavedCode } from '@/lib/giftCardOcrApply';
+import { buildCodeRows, offeredReads } from '@/lib/giftCardOcrRows';
+import { normalizeCode } from '@/lib/giftCardOcrVerify';
 
 type Region = { x: number; y: number; w: number; h: number; variant: string };
 type Candidate = { pin: string; agreement: number; variants: string[]; region?: Region | null };
@@ -43,21 +36,6 @@ type ImageResult = {
   receiptMarkers: string[];
   looksLikeReceipt: boolean;
   error?: string;
-};
-
-type Verdict = 'CONFIRMED' | 'MISMATCH' | 'WRONG_CARD' | 'NO_READ' | 'NOT_APPLICABLE';
-
-type VerificationResult = {
-  card: { id: number | string; label?: string };
-  verdict: Verdict;
-  reason: string;
-  expected: string[];
-  matched?: string;
-  matchedAgreement?: number;
-  foundElsewhere?: { pin: string; owner: string };
-  nearest?: { pin: string; distance: number };
-  receiptMarkers: string[];
-  variants: { variant: string; candidates: string[]; nBoxes: number; elapsedS: number }[];
 };
 
 type Suggestion = {
@@ -83,7 +61,6 @@ type Analysis = {
   order: { id: number; orderNumber: string | null; platform: string; defaultMerchant: string; merchantFrom?: 'cards' | 'order' | null };
   cards: { id: number; merchant: string; value: number; cardNumber: string; pin: string | null }[];
   images: ImageResult[];
-  verification: { imageCount: number; cardCount: number; flagged: number; results: VerificationResult[] };
   suggestions: Suggestion[];
   leftOut?: Suggestion[];
   truncated: { total: number; analysed: number } | null;
@@ -121,14 +98,6 @@ function rowFrom(s: Suggestion, cards: Analysis['cards']): Row {
     prefilledValue: s.value != null ? String(s.value) : '',
   };
 }
-
-const VERDICT_STYLE: Record<Verdict, { label: string; cls: string }> = {
-  CONFIRMED: { label: 'Confirmed', cls: 'bg-green-100 text-green-800 border-green-300' },
-  MISMATCH: { label: 'Mismatch', cls: 'bg-red-100 text-red-800 border-red-300' },
-  WRONG_CARD: { label: 'Wrong record?', cls: 'bg-amber-100 text-amber-900 border-amber-300' },
-  NO_READ: { label: 'No read', cls: 'bg-gray-100 text-gray-600 border-gray-300' },
-  NOT_APPLICABLE: { label: 'Not a gift card', cls: 'bg-gray-100 text-gray-600 border-gray-300' },
-};
 
 /**
  * Magnified crop of one candidate's region, so verifying a code does not mean
@@ -232,7 +201,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
     try {
       const analysis = await readStream(`/api/giftcard-ocr/orders/${orderId}?stream=1`, setProgress);
       setData(analysis);
-      setRows(analysis.suggestions.map(s => rowFrom(s, analysis.cards)));
+      setRows(offeredReads(analysis).map(s => rowFrom(s, analysis.cards)));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -254,7 +223,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
       setData(merged);
       setRows(prev => [
         ...prev.filter(r => r.attachmentId !== attachmentId),
-        ...merged.suggestions.filter(s => s.attachmentId === attachmentId).map(s => rowFrom(s, merged.cards)),
+        ...offeredReads(merged).filter(s => s.attachmentId === attachmentId).map(s => rowFrom(s, merged.cards)),
       ]);
     } catch (e) {
       setError(String(e));
@@ -303,6 +272,9 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
         + (skipped.length ? ` — skipped ${skipped.length}: ${skipped.map(s => `${s.cardNumber} (${s.reason})`).join(', ')}` : ''),
       );
       // Not analyse(): that reads every photo again, minutes through the queue.
+      const skip = new Set(skipped.map(k => k.cardNumber));
+      const done = rows.filter(r => r.selected && !skip.has(r.code));
+      setData(d => d && { ...d, cards: [...d.cards, ...done.map((r, i) => ({ id: -(d.cards.length + i + 1), merchant: r.merchant, value: Number(r.value), cardNumber: r.code, pin: r.pinField || null }))] });
       setRows(prev => prev.filter(r => !r.selected));
     } catch (e) {
       setError(String(e));
@@ -312,7 +284,18 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
   }
 
   const selectedCount = rows.filter(r => r.selected).length;
-  const unshown = (data?.leftOut ?? []).filter(s => !rows.some(r => r.pin === s.pin));
+  const view = data && buildCodeRows({ cards: data.cards, images: data.images, suggestions: rows, leftOut: data.leftOut });
+  const byKey = new Map((view?.rows ?? []).map(r => [r.key, r]));
+  const count = (st: string) => view?.rows.filter(r => r.status === st).length ?? 0;
+  const others = view?.rows.filter(r => r.status === 'other') ?? [];
+  const [hot, setHot] = useState<string | null>(null);
+  const BOX = { saved: 'border-green-500 bg-green-400/20', new: 'border-blue-500 bg-blue-400/20', other: 'border-gray-400 bg-gray-400/20' };
+  const TAG = { saved: 'bg-green-600', new: 'bg-blue-600', other: 'bg-gray-500' };
+  // Turns an other read into an editable new row.
+  const addRow = (o: NonNullable<typeof view>['rows'][number]) => setRows(prev => [...prev, rowFrom(data?.leftOut?.find(s => normalizeCode(s.pin) === o.key) ?? {
+    pin: o.pin, agreement: o.agreement, variants: o.variants, region: o.region, attachmentId: o.attachmentId,
+    strong: false, merchant: null, merchantFrom: null, value: null, valueFrom: null,
+  }, data?.cards ?? [])]);
   const incomplete = rows.some(r => r.selected && (!r.code.trim() || !r.merchant.trim() || !(Number(r.value) > 0)));
 
   return (
@@ -379,56 +362,19 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
 
       {data && (
         <>
-          {/* ---- flow A: cross-check entered codes ------------------------ */}
-          <section className="space-y-2">
-            <h2 className="text-lg font-medium">
-              Entered codes ({data.verification.cardCount})
-              {data.verification.flagged > 0 && (
-                <span className="ml-2 text-sm text-red-700">{data.verification.flagged} to look at</span>
-              )}
-            </h2>
-            {!data.verification.results.length && (
-              <p className="text-sm text-gray-500">No cards on this order yet.</p>
+          <section className="space-y-1 text-sm">
+            <p className="font-medium">
+              Photos show {view!.rows.length - others.length} code{view!.rows.length - others.length === 1 ? '' : 's'} · {count('saved')} already on this order · {count('new')} new
+              {others.length > 0 && ` · ${others.length} other read${others.length === 1 ? '' : 's'}`}
+            </p>
+            {!!view!.unseen.length && (
+              <div>
+                <p className="text-amber-800">Saved cards not seen in any photo:</p>
+                <ul className="list-disc pl-5">
+                  {view!.unseen.map(c => <li key={c.id}>{c.merchant} ending {normalizeCode(c.cardNumber).slice(-4)}</li>)}
+                </ul>
+              </div>
             )}
-            <div className="space-y-2">
-              {data.verification.results.map(r => {
-                const style = VERDICT_STYLE[r.verdict];
-                return (
-                  <details key={String(r.card.id)} className={`rounded border p-3 text-sm ${style.cls}`}>
-                    <summary className="cursor-pointer flex items-center gap-3 flex-wrap">
-                      <span className="font-medium">{style.label}</span>
-                      <span className="font-mono">{r.expected[0] ?? '—'}</span>
-                      <span className="opacity-80">{r.card.label}</span>
-                      <span className="opacity-70">{r.reason}</span>
-                    </summary>
-                    <div className="mt-3 space-y-1 text-xs opacity-90">
-                      {r.foundElsewhere && (
-                        <p>Read <span className="font-mono">{r.foundElsewhere.pin}</span>, which belongs to {r.foundElsewhere.owner}.</p>
-                      )}
-                      {r.nearest && (
-                        <p>
-                          Closest read: <span className="font-mono">{r.nearest.pin}</span>{' '}
-                          ({r.nearest.distance} character{r.nearest.distance === 1 ? '' : 's'} different).
-                          {' '}Shown for context only — it did not affect the verdict.
-                        </p>
-                      )}
-                      {r.receiptMarkers.length > 0 && (
-                        <p>Receipt wording found: {r.receiptMarkers.join(', ')}</p>
-                      )}
-                      <div>
-                        <p className="font-medium mt-2">What each variant read</p>
-                        {r.variants.map((v, i) => (
-                          <p key={`${v.variant}-${i}`} className="font-mono">
-                            {v.variant}: {v.candidates.length ? v.candidates.join(', ') : '(nothing code-shaped)'}
-                            {' '}· {v.nBoxes} boxes · {v.elapsedS}s
-                          </p>
-                        ))}
-                      </div>
-                    </div>
-                  </details>
-                );
-              })}
-            </div>
           </section>
 
           {/* ---- the photos ---------------------------------------------- */}
@@ -475,21 +421,26 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
                     alt={img.originalName}
                     className="max-w-full rounded"
                   />
-                  {img.candidates.map(c => c.region && (
-                    <button
-                      key={c.pin}
-                      type="button"
-                      onClick={() => setFocus({ attachmentId: img.attachmentId, region: c.region! })}
-                      title={c.pin}
-                      className="absolute border-2 border-yellow-400 bg-yellow-300/20 hover:bg-yellow-300/40"
-                      style={{
-                        left: `${c.region.x * 100}%`,
-                        top: `${c.region.y * 100}%`,
-                        width: `${c.region.w * 100}%`,
-                        height: `${c.region.h * 100}%`,
-                      }}
-                    />
-                  ))}
+                  {img.candidates.map(c => {
+                    const r = byKey.get(normalizeCode(c.pin));
+                    return c.region && r && (
+                      <button
+                        key={c.pin}
+                        type="button"
+                        onClick={() => setFocus({ attachmentId: img.attachmentId, region: c.region! })}
+                        title={c.pin}
+                        className={`absolute border-2 ${BOX[r.status]} ${hot === r.key ? 'ring-4 ring-yellow-400' : ''}`}
+                        style={{
+                          left: `${c.region.x * 100}%`,
+                          top: `${c.region.y * 100}%`,
+                          width: `${c.region.w * 100}%`,
+                          height: `${c.region.h * 100}%`,
+                        }}
+                      >
+                        <span className={`absolute -top-2 -left-2 text-[10px] leading-none text-white rounded px-1 py-0.5 ${TAG[r.status]}`}>{r.n}</span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {focus?.attachmentId === img.attachmentId && (
@@ -502,25 +453,34 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
             ))}
           </section>
 
-          {/* ---- flow B: assisted entry ---------------------------------- */}
+          {/* ---- one list of codes ---------------------------------------- */}
           <section className="space-y-2">
-            <h2 className="text-lg font-medium">New codes read ({rows.length})</h2>
-            {!rows.length && (
-              <p className="text-sm text-gray-500">
-                Nothing read that is not already on this order.
-              </p>
-            )}
-            {!!unshown.length && (
-              <p className="text-sm text-gray-600">
-                Left out {unshown.length} read{unshown.length === 1 ? '' : 's'} that look{unshown.length === 1 ? 's' : ''} like card wording, receipt numbers, or a shape unlike this brand&apos;s saved codes.{' '}
-                <button type="button" className="underline" onClick={() => setRows(prev => [...prev, ...unshown.map(s => rowFrom(s, data?.cards ?? []))])}>
-                  Show {unshown.length === 1 ? 'it' : 'them'}
-                </button>
-              </p>
-            )}
-            {rows.map((r, i) => (
-              <div key={`${r.attachmentId}-${r.pin}`} className="border rounded p-3 space-y-2">
+            <h2 className="text-lg font-medium">Codes in photos ({view!.rows.length})</h2>
+            {!view!.rows.length && <p className="text-sm text-gray-500">No codes read.</p>}
+            {view!.rows.filter(o => o.status === 'saved').map(o => (
+              <div
+                key={o.key}
+                tabIndex={0}
+                onMouseEnter={() => setHot(o.key)} onMouseLeave={() => setHot(null)} onFocus={() => setHot(o.key)} onBlur={() => setHot(null)}
+                className="border border-green-300 rounded p-2 text-sm flex items-center gap-3 flex-wrap"
+              >
+                <span className="font-medium">{o.n}</span>
+                <span className="font-mono">{o.pin}</span>
+                <span className="text-green-700">
+                  Already saved: {o.card!.merchant} ending {normalizeCode(o.card!.cardNumber).slice(-4)}
+                  {o.diff > 0 && ` · read ${o.diff} character${o.diff === 1 ? '' : 's'} differently`}
+                </span>
+              </div>
+            ))}
+            {rows.map((r, i) => byKey.get(normalizeCode(r.pin))?.status === 'new' && (
+              <div
+                key={`${r.attachmentId}-${r.pin}`}
+                tabIndex={0}
+                onMouseEnter={() => setHot(normalizeCode(r.pin))} onMouseLeave={() => setHot(null)} onFocus={() => setHot(normalizeCode(r.pin))} onBlur={() => setHot(null)}
+                className="border border-blue-300 rounded p-3 space-y-2"
+              >
                 <div className="flex items-start gap-3 flex-wrap">
+                  <span className="font-medium mt-1">{byKey.get(normalizeCode(r.pin))?.n}</span>
                   <input
                     type="checkbox"
                     checked={r.selected}
@@ -539,8 +499,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
                       {r.strong
                         ? `Both variants read this identically (${r.variants.join(', ')})`
                         : `Only ${r.variants.join(', ')} read this — check it before saving`}
-                      {r.leftOut && ` · left out at first: ${r.leftOut === 'receipt' ? 'the photo looks like a receipt' : 'not shaped like this brand\'s saved codes'}`}
-                      {r.nearSaved && <span className="text-amber-700">{` · likely a misread of the saved code ending ${r.nearSaved.slice(-4)}`}</span>}
+                      {r.leftOut === 'shape' && <span className="text-amber-700">{' · not the length of the saved codes, so a character is likely misread'}</span>}
                       {r.code !== r.pin && ' · edited'}
                     </p>
                   </div>
@@ -607,6 +566,31 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
                 )}
               </div>
             ))}
+
+            {!!others.length && (
+              <details className="text-sm">
+                <summary className="cursor-pointer text-gray-600">Other reads ({others.length})</summary>
+                <div className="mt-2 space-y-1">
+                  {others.map(o => (
+                    <div
+                      key={o.key}
+                      tabIndex={0}
+                      onMouseEnter={() => setHot(o.key)} onMouseLeave={() => setHot(null)} onFocus={() => setHot(o.key)} onBlur={() => setHot(null)}
+                      className="border rounded p-2 flex items-center gap-3 flex-wrap"
+                    >
+                      <span className="font-medium">{o.n}</span>
+                      <span className="font-mono">{o.pin}</span>
+                      <span className="text-gray-500 flex-1">
+                        {o.reason === 'receipt' ? 'the photo looks like a receipt'
+                          : o.reason === 'shape' ? 'card wording or unlike saved codes'
+                          : 'unlike saved codes'}
+                      </span>
+                      <button type="button" onClick={() => addRow(o)} className="px-2 py-1 rounded border border-gray-500 text-xs">Add</button>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
 
             {rows.length > 0 && (
               <div className="flex items-center gap-3 pt-2">
