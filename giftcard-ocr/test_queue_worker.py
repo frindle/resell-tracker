@@ -106,6 +106,12 @@ class WorkerTests(unittest.TestCase):
         self.assertFalse(t.is_alive())
 
 
+class SchemeTests(unittest.TestCase):
+    def test_a_non_http_queue_url_is_refused(self):
+        with self.assertRaises(ValueError):
+            queue_worker._call("file:///etc", "/passwd", "", {}, b"", 1)
+
+
 class FakeEngine:
     size = 1
     seen = []

@@ -34,12 +34,14 @@ def _token(token_file):
 
 
 def _call(base, path, token, headers, body, timeout):
+    if not base.startswith(("http://", "https://")):  # urllib would also open file:// and ftp://
+        raise ValueError("OCR_QUEUE_URL must be http(s)")
     req = urllib.request.Request(base.rstrip("/") + path, data=body, method="POST")
     for k, v in headers.items():
         req.add_header(k, v)
     if token:
         req.add_header("Authorization", "Bearer " + token)
-    return urllib.request.urlopen(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- base comes from OCR_QUEUE_URL (operator config), scheme checked above
 
 
 def work_one(base, token_file, post):
