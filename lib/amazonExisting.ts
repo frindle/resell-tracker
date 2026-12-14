@@ -20,7 +20,7 @@ export async function loadExistingAmazon(userId: number, nums: string[]): Promis
       trackingNumbers: o.trackingNumbers, taxAmount: o.taxAmount, cardId: o.cardId,
       cardLast4s: o.card ? [o.card.last4, ...o.card.lastFours.map(l => l.last4)].filter((x): x is string => !!x) : [],
       noRushBonusPercent: o.noRushBonusPercent, locked: o.locked, cancelled: o.cancelled,
-      userEditedFields: o.userEditedFields, hasPhoto: o._count.attachments > 0,
+      userEditedFields: o.userEditedFields, hasPhoto: o._count.attachments > 0, sourceUrl: o.sourceUrl,
     });
   }
   return out;

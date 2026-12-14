@@ -12,6 +12,7 @@ import { recordPackagesAndDryRun } from '@/lib/bfmrDryRun';
 import { recordCapturedPage } from '@/lib/amazonVisitQueue';
 import { recordImportSignals } from '@/lib/merchantDeliveryDb';
 import { deliveredNumbers } from '@/lib/merchantDelivery';
+import { reportAmazonMoneyMismatch } from '@/lib/escalationFailures';
 import { recordExpectedFromText } from '@/lib/expectedDeliveryDb';
 
 export const APPLY_SETTING = 'amazon_capture_apply';
@@ -66,6 +67,7 @@ export async function handleCapturedPage(req: NextRequest, userId: number, url: 
       });
     },
     recordChecks: async checks => { recorded = checks; },
+    reportMoneyMismatch: reportAmazonMoneyMismatch,
     saveFailure: async (pageKind, reason) => {
       await prisma.amazonCaptureFailure.create({ data: { userId, pageKind, url: url.toString().slice(0, 300), reason, html } });
       const old = await prisma.amazonCaptureFailure.findMany({ where: { userId }, orderBy: { id: 'desc' }, skip: MAX_FAILURES, select: { id: true } });
