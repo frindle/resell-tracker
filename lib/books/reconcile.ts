@@ -43,8 +43,10 @@ export async function applyDesired(
         // Re-read inside the transaction: an overlapping run may have reversed / re-posted this key since the snapshot.
         const posted = (await tx.livePosted(userId, key)).filter(e => e.sourceKey === key);
         if (d && posted.length === 1 && posted[0].contentHash === hash) return { rev, pst };
-        // An entry nothing wants any more (deleted or cancelled order): reverse it today, never inside a past period.
-        for (const e of posted) { await reverseEntry(tx, userId, e, now, 'reversal', d ? undefined : laDay(now)); rev++; }
+        // An entry nothing wants any more (deleted or cancelled order): reverse it today, never inside a past period,
+        // and never before the entry itself (one dated ahead, e.g. on go-live, reverses on its own date).
+        const today = laDay(now);
+        for (const e of posted) { await reverseEntry(tx, userId, e, now, 'reversal', d ? undefined : (e.date > today ? e.date : today)); rev++; }
         if (d) {
           await postEntry(tx, userId, {
             date: d.date, memo: d.memo, source: d.source, sourceKey: d.sourceKey, contentHash: hash!, lines: d.lines,
