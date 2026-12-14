@@ -2,9 +2,11 @@ import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { trackingUserId } from '@/lib/amazonTracking';
 import { AMAZON_EXTENSION_TARGET } from '@/lib/amazonSync';
 import { withKeyedLock } from '@/lib/keyedLock';
+import { paymentStatus } from '@/lib/paymentStatus';
+import { displayPaymentStatus } from '@/lib/orderDisplayStatus';
 import {
-  parseState, addVisits, pickAuto, pickClick, completeStage, needsListRead, markListRead, pauseAuto, resumeAuto,
-  markRead, settleAutoRun, reopenOverdue, overdueSince, LIST_READ_IDLE_CLICK_MS,
+  parseState, addVisits, pickAuto, pickClick, completeStage, markListRead, pauseAuto, resumeAuto,
+  markRead, settleAutoRun, reopenOverdue, reopenOrders, overdueSince, CLICK_RECENT_READ_MS,
   planAmazonVisit, pickPayments, paymentsPlanPayload, PAYMENTS_PAYLOAD_MARK, type VisitState, type Visit, type Stage,
 } from '@/lib/amazonVisitPlan';
 
@@ -117,6 +119,32 @@ async function overdueOrders(uid: number, now: Date): Promise<string[]> {
     .map(r => r.orderNumber!);
 }
 
+/** How far back a Sync click looks for orders still waiting on payment. */
+const OPEN_ORDER_DAYS = 60;
+
+/** Amazon orders from the last OPEN_ORDER_DAYS that are not paid or processed (every gift card submitted). */
+async function openOrders(uid: number, now: Date): Promise<string[]> {
+  const rows = await prisma.order.findMany({
+    // shortcut: an order unpaid past OPEN_ORDER_DAYS is no longer read on a click; raise the limit if those turn up.
+    where: {
+      userId: uid, platform: 'Amazon', cancelled: false, lost: false, ignoredByRule: false, salePriceSynced: false,
+      orderNumber: { not: null }, orderDate: { gte: new Date(now.getTime() - OPEN_ORDER_DAYS * 86_400_000) },
+    },
+    select: {
+      orderNumber: true, lost: true, cancelled: true, salePriceSynced: true, salePrice: true, bgPaidAmount: true, bgClaimPaidAmount: true,
+      bgExpectedPayout: true, bgCredited: true, bgShortPaid: true, bfmrStatus: true, overdueAt: true,
+      buyer: { select: { name: true } },
+      returns: { select: { status: true, quantity: true } },
+      commitmentLinks: { select: { quantity: true } },
+      bfmrLinks: { select: { quantity: true } },
+      giftCards: { select: { ccSubmittedAt: true, ccGiftCardId: true } },
+    },
+  });
+  return rows
+    .filter(o => !['paid', 'processed'].includes(displayPaymentStatus(paymentStatus({ ...o, overdueAt: o.overdueAt?.toISOString() ?? null }), o)))
+    .map(o => o.orderNumber!);
+}
+
 /**
  * Called when the extension polls for commands: when an email's random delay
  * has passed, hands it a VISIT_AMAZON command (a few orders, within the day's
@@ -150,16 +178,18 @@ export async function materializeAutoVisits(now = new Date()): Promise<number> {
   });
 }
 
-/** "Sync Amazon" was clicked: resumes email-triggered visits and returns this run's pending visits. */
+/**
+ * "Sync Amazon" was clicked: resumes email-triggered visits, queues every unpaid order's page again (tracking page too
+ * while it has no tracking), and returns this run's visits. A click always reads the order list, back to the first
+ * order the tracker already has, so new orders come in. Orders past the click's cap stay queued for the next runs.
+ */
 export async function pickClickVisits(uid: number, now = new Date()): Promise<{ visits: Visit[]; listDue: boolean }> {
   return locked(uid, async () => {
-    const state = resumeAuto(await refresh(uid, await load(uid)));
+    const reopened = reopenOrders(await load(uid), await openOrders(uid, now), ['detail', 'track'], CLICK_RECENT_READ_MS, now);
+    const state = resumeAuto(await refresh(uid, reopened));
     const { visits, state: next } = pickClick(state, now);
     await save(uid, next);
-    // With no order to visit, a click reads the order list (unless it was read in the last hour),
-    // so a click is never a run that opens nothing while orders may be missing.
-    const listDue = needsListRead(next, now) || (!visits.length && needsListRead(next, now, LIST_READ_IDLE_CLICK_MS));
-    return { visits, listDue };
+    return { visits, listDue: true };
   });
 }
 

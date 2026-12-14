@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  planAmazonVisit, addVisits, pickAuto, pickClick, completeStage, parseState, needsListRead, markListRead, pauseAuto, resumeAuto,
-  markRead, settleAutoRun, reopenOverdue, OVERDUE_REVISIT_MS, OVERDUE_WINDOW_MS, overdueSince, failBackoffMs,
+  planAmazonVisit, addVisits, pickAuto, pickClick, completeStage, parseState, pauseAuto, resumeAuto,
+  markRead, settleAutoRun, reopenOverdue, reopenOrders, OVERDUE_REVISIT_MS, OVERDUE_WINDOW_MS, overdueSince, failBackoffMs,
   pickPayments, paymentsPlanPayload, PAYMENTS_EVERY_MS, PAYMENTS_PLAN, PAYMENTS_URL, PAYMENTS_PAYLOAD_MARK,
   AUTO_MAX_ORDERS_PER_RUN, EMAIL_DELAY_MIN_MS, EMAIL_DELAY_MAX_MS, RECENT_VISIT_MS, CLICK_MAX_ORDERS, emptyState,
-  AUTO_MAX_RUNS, AUTO_GIVE_UP_MS, FAIL_BACKOFF_MS, FAIL_QUICK_RETRIES, FAIL_SLOW_RETRY_MS, CLICK_RECENT_READ_MS, LIST_READ_IDLE_CLICK_MS,
+  AUTO_MAX_RUNS, AUTO_GIVE_UP_MS, FAIL_BACKOFF_MS, FAIL_QUICK_RETRIES, FAIL_SLOW_RETRY_MS, CLICK_RECENT_READ_MS,
   type VisitRow, type VisitState,
 } from './amazonVisitPlan.ts';
 import { safeAmazonOrderLink } from './amazonOrderLink.ts';
@@ -236,14 +236,16 @@ test('pickClick: finished orders are not offered', () => {
   assert.equal(pickClick(s, T0, 10, mid).visits.length, 0);
 });
 
-test('list read: due once a day', () => {
-  assert.equal(needsListRead(emptyState(), T0), true);
-  const s = markListRead(emptyState(), T0);
-  assert.equal(needsListRead(s, later(23 * 3_600_000)), false);
-  assert.equal(needsListRead(s, later(24 * 3_600_000)), true);
-  // A click with no order to visit asks with the shorter limit.
-  assert.equal(needsListRead(s, later(LIST_READ_IDLE_CLICK_MS - 1000), LIST_READ_IDLE_CLICK_MS), false);
-  assert.equal(needsListRead(s, later(LIST_READ_IDLE_CLICK_MS), LIST_READ_IDLE_CLICK_MS), true);
+test('reopenOrders: a click queues a finished order again, but not one read in the last half hour', () => {
+  const o = N(1);
+  const read = markRead(completeStage(addVisits(emptyState(), [{ order: o, stages: ['detail', 'track'] }], T0, mid), o, ['detail', 'track']), o, T0);
+  assert.equal(pickClick(read, later(CLICK_RECENT_READ_MS + 1000), 10, mid).visits.length, 0);
+  assert.equal(reopenOrders(read, [o], ['detail', 'track'], CLICK_RECENT_READ_MS, later(CLICK_RECENT_READ_MS - 1000), mid), read);
+  const again = reopenOrders(read, [o], ['detail', 'track'], CLICK_RECENT_READ_MS, later(CLICK_RECENT_READ_MS + 1000), mid);
+  assert.deepEqual(again.entries[0].stages, ['detail', 'track']);
+  assert.deepEqual(pickClick(again, later(CLICK_RECENT_READ_MS + 2000), 10, mid).visits.map(v => v.stages), [['detail', 'track']]);
+  // An order with no entry yet gets one.
+  assert.deepEqual(reopenOrders(read, [N(2)], ['detail'], CLICK_RECENT_READ_MS, T0, mid).entries.map(e => e.stages), [[], ['detail']]);
 });
 test('parseState: junk gives an empty state', () => {
   assert.deepEqual(parseState('not json').entries, []);

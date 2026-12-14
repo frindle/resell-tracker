@@ -42,10 +42,6 @@ export const FAIL_QUICK_RETRIES = 3;
 export const FAIL_SLOW_RETRY_MS = 24 * 3_600_000;
 /** A clicked run skips an order whose page was read this recently. */
 export const CLICK_RECENT_READ_MS = 30 * 60_000;
-/** The order-list page 1 safety net runs at most this often. */
-export const LIST_READ_EVERY_MS = 24 * 3_600_000;
-/** A click that has no order to visit reads the order list when the last read is older than this. */
-export const LIST_READ_IDLE_CLICK_MS = 3_600_000;
 /** An order past its expected delivery with no delivered signal is looked at again at most this often. */
 export const OVERDUE_REVISIT_MS = 12 * 3_600_000;
 /** Only orders whose expected delivery ended within this long ago are re-read: older ones would fill the batch and be re-read forever. */
@@ -197,13 +193,23 @@ export function addVisits(
  * line is read there) unless the entry was queued, sent to or read within OVERDUE_REVISIT_MS.
  */
 export function reopenOverdue(state: VisitState, orders: readonly string[], now: Date, rnd: () => number = Math.random): VisitState {
+  return reopenOrders(state, orders, ['detail'], OVERDUE_REVISIT_MS, now, rnd);
+}
+
+/**
+ * Queue `stages` again for each order, even ones an earlier read finished, unless its entry was queued, sent to or read
+ * within `withinMs`.
+ */
+export function reopenOrders(
+  state: VisitState, orders: readonly string[], stages: Stage[], withinMs: number, now: Date, rnd: () => number = Math.random,
+): VisitState {
   const adds: { order: string; stages: Stage[] }[] = [];
   let entries = state.entries;
   for (const order of orders) {
     const e = entries.find(x => digits(x.order) === digits(order));
-    if (e && [e.queuedAt, e.lastVisitAt, e.lastReadAt].some(t => t && now.getTime() - ms(t) < OVERDUE_REVISIT_MS)) continue;
-    if (e) entries = entries.map(x => (x === e ? { ...x, done: x.done.filter(st => st !== 'detail') } : x));
-    adds.push({ order, stages: ['detail'] });
+    if (e && [e.queuedAt, e.lastVisitAt, e.lastReadAt].some(t => t && now.getTime() - ms(t) < withinMs)) continue;
+    if (e) entries = entries.map(x => (x === e ? { ...x, done: x.done.filter(st => !stages.includes(st)) } : x));
+    adds.push({ order, stages });
   }
   return adds.length ? addVisits({ ...state, entries }, adds, now, rnd) : state;
 }
@@ -360,8 +366,6 @@ export function completeStage(state: VisitState, order: string, stages: readonly
   };
 }
 
-export const needsListRead = (state: VisitState, now: Date, everyMs = LIST_READ_EVERY_MS) =>
-  !state.listReadAt || now.getTime() - new Date(state.listReadAt).getTime() >= everyMs;
 export const markListRead = (state: VisitState, now: Date): VisitState => ({ ...state, listReadAt: now.toISOString() });
 export const pauseAuto = (state: VisitState, now: Date): VisitState => ({ ...state, pausedAt: now.toISOString() });
 export const resumeAuto = (state: VisitState): VisitState => { const { pausedAt: _p, ...rest } = state; return rest; };
