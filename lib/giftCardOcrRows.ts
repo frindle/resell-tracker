@@ -1,6 +1,6 @@
 // One list of every distinct code read in the photos, each with a single status,
 // so the review page never shows three overlapping lists. Pure: no React, no fetch.
-import { codeShape, nearSavedCode } from './giftCardOcrApply.ts';
+import { codeLikeLetters, codeShape, nearSavedCode } from './giftCardOcrApply.ts';
 import { editDistance, normalizeCode } from './giftCardOcrVerify.ts';
 
 type Region = { x: number; y: number; w: number; h: number; variant: string };
@@ -76,7 +76,7 @@ export function offeredReads<S extends Read>(a: {
   const shapes = new Set(saved.map(normalizeCode).filter(Boolean).map(codeShape));
   const cardPhotos = new Set(a.images.filter(i => i.candidates.some(c => nearSavedCode(c.pin, saved))).map(i => i.attachmentId));
   return [...a.suggestions, ...(a.leftOut ?? []).filter(s => {
-    const len = normalizeCode(s.pin).length, kind = codeShape(s.pin).slice(-1);
+    const len = normalizeCode(s.pin).length, kind = codeLikeLetters(s.pin) ? 'a' : codeShape(s.pin).slice(-1);
     return cardPhotos.has(s.attachmentId) && !nearSavedCode(s.pin, saved) && [len - 1, len, len + 1].some(l => shapes.has(`${l}${kind}`));
   })];
 }
