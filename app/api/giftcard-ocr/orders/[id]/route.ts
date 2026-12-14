@@ -28,7 +28,7 @@ import {
   verifyOrderCards,
   type ExpectedCard,
 } from '@/lib/giftCardOcrVerify';
-import { codeShapeFit, codeShapes, suggestionStanding } from '@/lib/giftCardOcrApply';
+import { codeShapeFit, codeShapes, suggestionStanding, worthShowing } from '@/lib/giftCardOcrApply';
 import { orderCardDefaults, suggestionValue } from '@/lib/giftCardDefaults';
 import { cardBrand } from '@/lib/cardBrand';
 
@@ -136,6 +136,13 @@ async function analyseOrder(
     images.push(await readImage(orderId, att));
   }
 
+  // Shapes of the codes saved under each brand, to tell a code from a card
+  // serial or barcode number read off the same photo.
+  const shapes = codeShapes([...otherCards, ...cards]);
+  // With no brand on a read, it must still look like one of this order's own codes
+  // (a card's 19-digit serial is not one when every saved code is 16 characters).
+  const orderBrands = [...new Set(cards.map(c => c.merchant).filter((m): m is string => !!m))];
+
   // ---- flow A: cross-check the codes already entered --------------------
   const expected: ExpectedCard[] = cards.map(c => ({
     id: c.id,
@@ -145,7 +152,9 @@ async function analyseOrder(
   }));
   const verification = verifyOrderCards(
     expected,
-    images.map(i => ({ id: i.attachmentId, name: i.originalName, ocr: i.ocr, error: i.error })),
+    // Only reads that could be codes: receipt lines and barcode digits are no mismatch.
+    images.map(i => ({ id: i.attachmentId, name: i.originalName, error: i.error, ocr: { ...i.ocr,
+      candidates: i.ocr.candidates.filter(c => worthShowing(c.pin, codeShapeFit(c.pin, orderBrands, shapes))) } })),
     knownCodes,
   );
 
@@ -157,14 +166,9 @@ async function analyseOrder(
   // Brands already on this person's other cards, also read off a photo by name.
   const knownBrands = [...new Set(otherCards.map(c => c.merchant).filter((m): m is string => !!m))];
   const defaults = orderCardDefaults(order.itemDescription, cards, knownBrands);
-  // Shapes of the codes saved under each brand, to tell a code from a card
-  // serial or barcode number read off the same photo.
-  const shapes = codeShapes([...otherCards, ...cards]);
-  // With no brand on a read, it must still look like one of this order's own codes
-  // (a card's 19-digit serial is not one when every saved code is 16 characters).
-  const orderBrands = [...new Set(cards.map(c => c.merchant).filter((m): m is string => !!m))];
   // A pin read on two photos is suggested once, from the first.
   const seen = new Set<string>();
+  let hidden = 0;
   const suggestions = images.flatMap(img => {
     // This image's own lines (with boxes when the read has them), so a brand
     // is never taken from another photo or the order.
@@ -176,9 +180,13 @@ async function analyseOrder(
     return img.ocr.candidates
       .filter(c => !entered.has(c.pin))
       .filter(c => (seen.has(c.pin) ? false : (seen.add(c.pin), true)))
-      .map(c => {
+      .flatMap(c => {
         const brand = cardBrand(c.pin, brandLines, knownBrands, imageCodes, (code, b) => codeShapeFit(code, [b], shapes));
-        return {
+        const fit = codeShapeFit(c.pin, brand.brand ? [brand.brand]
+          : brand.others.length ? brand.others
+          : defaults.merchant ? [defaults.merchant] : orderBrands, shapes);
+        if (!worthShowing(c.pin, fit)) { hidden++; return []; }
+        return [{
           // Value fields first: they must never overwrite the per-photo brand below.
           ...suggestionValue(img.ocr.texts ?? [], defaults),
           pin: c.pin,
@@ -189,14 +197,11 @@ async function analyseOrder(
           // Both variants read it identically — the strong signal, and the
           // only case the UI pre-selects. Disagreement means the user chooses.
           // A code already saved on another order is flagged and never pre-selected.
-          ...suggestionStanding(c.pin, c.agreement, img.ocr.variants.length, knownCodes,
-            codeShapeFit(c.pin, brand.brand ? [brand.brand]
-              : brand.others.length ? brand.others
-              : defaults.merchant ? [defaults.merchant] : orderBrands, shapes)),
+          ...suggestionStanding(c.pin, c.agreement, img.ocr.variants.length, knownCodes, fit),
           merchant: brand.brand,
           merchantFrom: brand.from,
           otherBrands: brand.others,
-        };
+        }];
       });
   });
 
@@ -234,6 +239,8 @@ async function analyseOrder(
     })),
     verification,
     suggestions,
+    // Reads left out by worthShowing(), counted so a person knows some were.
+    hidden,
     truncated: !single && attachments.length > selected.length
       ? { total: attachments.length, analysed: selected.length }
       : null,

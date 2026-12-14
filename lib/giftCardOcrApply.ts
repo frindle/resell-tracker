@@ -33,6 +33,16 @@ export function codeShape(code: string): string {
   return `${n.length}${!/[A-Z]/i.test(n) ? 'd' : /[0-9]/.test(n) ? 'a' : 'l'}`;
 }
 
+/**
+ * Whether a read is worth showing at all. Card wording joined into one string
+ * (no digits), zero-padded activation-receipt numbers, and reads shaped unlike
+ * every saved code of their brand (barcode digits, serials) are never codes.
+ */
+export function worthShowing(pin: string, shapeFit: boolean | null): boolean {
+  const n = normalizeCode(pin);
+  return /[0-9]/.test(n) && !/^0{4}/.test(n) && shapeFit !== false;
+}
+
 /** The shapes of the codes saved under each brand, keyed by lower-case brand. */
 export function codeShapes(cards: readonly { merchant: string | null; cardNumber: string | null }[]): Map<string, Set<string>> {
   const shapes = new Map<string, Set<string>>();

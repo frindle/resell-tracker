@@ -82,6 +82,7 @@ type Analysis = {
   images: ImageResult[];
   verification: { imageCount: number; cardCount: number; flagged: number; results: VerificationResult[] };
   suggestions: Suggestion[];
+  hidden?: number;
   truncated: { total: number; analysed: number } | null;
 };
 
@@ -294,7 +295,8 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
         `Saved ${body.created?.length ?? 0} card(s)`
         + (skipped.length ? ` — skipped ${skipped.length}: ${skipped.map(s => `${s.cardNumber} (${s.reason})`).join(', ')}` : ''),
       );
-      await analyse();
+      // Not analyse(): that reads every photo again, minutes through the queue.
+      setRows(prev => prev.filter(r => !r.selected));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -361,6 +363,11 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
         </section>
       )}
 
+      {!!data?.hidden && (
+        <p className="text-xs text-gray-500">
+          Left out {data.hidden} read{data.hidden === 1 ? '' : 's'} that {data.hidden === 1 ? 'is' : 'are'} not codes: card wording, receipt numbers, or a shape unlike this brand&apos;s saved codes.
+        </p>
+      )}
       {data?.truncated && (
         <div className="p-3 rounded bg-amber-50 text-amber-900 text-sm">
           This order has {data.truncated.total} photos; only the first {data.truncated.analysed} were read.
