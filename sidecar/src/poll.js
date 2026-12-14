@@ -21,7 +21,7 @@ const {
   logApiError, captureFailure, launchBrowser, newContextForSite,
   SessionExpiredError, hasSession, refreshVncPasswordFile, sessionPath,
   acquireBrowserLock, BrowserBusyError,
-  fetchMgcpLinks, saveMgcpCapture, setMgcpLinkStatus,
+  fetchMgcpLinks, saveMgcpCapture, setMgcpLinkStatus, queueMgcpForExtension,
 } = require('./lib');
 const { runMgcpCapture, makePlaywrightDriver: makeMgcpDriver } = require('./mgcpFlow');
   const loginCooldown = require('./loginCooldown');
@@ -237,10 +237,15 @@ async function handleMgcpCommand(cmd, cfg, payload) {
         await patchCommand(cmd.id, 'running', { note }).catch(() => {});
         await setSettings({ mgcp_captcha_waiting: waiting ? String(Date.now()) : '' }).catch(() => {});
       },
+      captchaHandoff: true,
       log: m => console.log(`[mgcp] #${cmd.id} ${m}`),
     });
     console.log(`[poll] ${cmd.type} done: saved=${result.saved} failed=${result.failed} total=${result.total} stopped=${result.stopped}`);
-    if (result.stopped === 'captcha-timeout') {
+    if (result.stopped === 'captcha-handoff') {
+      // Links stay pending so the extension can capture them.
+      await queueMgcpForExtension(orderId);
+      await patchCommand(cmd.id, 'failed', { ...result, handoff: 'extension', error: 'bot check: moved to the Chrome extension' });
+    } else if (result.stopped === 'captcha-timeout') {
       await patchCommand(cmd.id, 'failed', { ...result, error: 'captcha was not completed in time -- re-run to continue with the remaining cards' });
     } else {
       await patchCommand(cmd.id, 'done', result);

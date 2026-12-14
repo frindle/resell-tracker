@@ -5,6 +5,8 @@
 //      (number, PIN, barcode). That last hop is sometimes fronted by an
 //      Imperva/Incapsula captcha.
 //
+// (The sidecar now sets captchaHandoff: it stops at the first captcha and the
+// order goes to the Chrome extension instead of waiting in VNC.)
 // The captcha is NEVER solved or bypassed here. When it appears the flow just
 // reports it (onCaptcha) and keeps polling while a person clears it in the
 // sidecar's visible browser (VNC); it resumes by itself. Past captchaTimeoutMs
@@ -80,7 +82,7 @@ async function runMgcpCapture({
   driver, links, save, markFailed = async () => {}, onCaptcha = async () => {},
   sleep = realSleep, now = Date.now, log = () => {},
   delayMs = 4000, pollMs = 1000, readyTimeoutMs = 45000, captchaTimeoutMs = 15 * 60 * 1000,
-  maxClicks = 3, reclickMs = 8000,
+  maxClicks = 3, reclickMs = 8000, captchaHandoff = false,
 } = {}) {
   const out = { saved: 0, failed: 0, total: links ? links.length : 0, stopped: null };
   if (!driver || !Array.isArray(links) || typeof save !== 'function') return { ...out, stopped: 'invalid-input' };
@@ -109,6 +111,8 @@ async function runMgcpCapture({
         state = await driver.state();
         if (state === 'card') break;
         if (state === 'captcha') {
+          // Any bot check: stop at once, the caller hands the order to a person's own browser.
+          if (captchaHandoff) return { ...out, stopped: 'captcha-handoff' };
           if (captchaSince == null) { captchaSince = now(); await onCaptcha(true); log('captcha: waiting for a person'); }
           if (now() - captchaSince > captchaTimeoutMs) {
             await onCaptcha(false);
@@ -185,7 +189,7 @@ function makePlaywrightDriver(context) {
   async function pageState(p) {
     if (await p.locator(cardNumberSel).count().catch(() => 0)) return 'card';
     if (await p.locator(uberNumberSel).count().catch(() => 0)) return 'card';
-    if (await p.locator('iframe#main-iframe').count().catch(() => 0)) return 'captcha';
+    if (await p.locator('iframe#main-iframe, iframe[src*="captcha-delivery.com"]').count().catch(() => 0)) return 'captcha';
     const body = await p.locator('body').innerText({ timeout: 2000 }).catch(() => '');
     if (/complete this quick check|incapsula|imperva/i.test(body)) return 'captcha';
     if (await p.getByText(CLICK_TEXT).count().catch(() => 0)) return 'landing';
