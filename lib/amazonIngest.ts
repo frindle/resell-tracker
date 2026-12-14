@@ -2,7 +2,7 @@
 // the existing /api/import path) -> log. All side effects go through `deps`,
 // so the compare-only guarantee ("writes nothing but the log") is testable.
 import type { ParsedPage, ParsedOrder } from './amazonPageParse.ts';
-import { compareOrder, type ExistingOrder, type OrderAction } from './amazonCompare.ts';
+import { compareOrder, type Discrepancy, type ExistingOrder, type OrderAction } from './amazonCompare.ts';
 import { checkOrderFields, type OrderCheck } from './amazonBacktest.ts';
 
 export const WINDOW_DAYS = 14;
@@ -53,6 +53,8 @@ export interface IngestDeps {
   /** Backtest measurement (lib/amazonBacktest.ts): per-field match/mismatch for every compared order. Measurement only; never alters what is applied. */
   recordChecks?(checks: OrderCheck[]): Promise<void>;
   saveFailure(pageKind: string, reason: string): Promise<void>;
+  /** Called for each stored order whose money field differs from the page. Never alters what is applied; must not throw. */
+  reportMoneyMismatch?(existing: ExistingOrder, discrepancies: Discrepancy[]): void;
 }
 
 export interface NeedItem { orderNumber: string; detailUrl?: string | null; trackUrls?: string[] }
@@ -121,6 +123,7 @@ export async function ingestPage(parsed: ParsedPage, deps: IngestDeps): Promise<
     else if (action.action === 'fill') sum.updated++;
     else sum.unchanged++;
     if (action.discrepancies.length) sum.discrepancies++;
+    if (existing && action.discrepancies.length) deps.reportMoneyMismatch?.(existing, action.discrepancies);
 
     const check = checkOrderFields(page, existing, { savedCardLast4s: cardSet }, action);
     if (check && Object.keys(check.fields).length) checks.push(check);

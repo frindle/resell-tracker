@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import {
-  FailureTally, classifyApiError, classifyCarrierPage, classifyCommandFailure, classifyThrown, fixtureFor, isHumanClass,
+  AMAZON_MONEY_SIGNAL, FailureTally, classifyAmazonMoneyMismatch, classifyApiError, classifyCarrierPage, classifyCommandFailure, classifyThrown, fixtureFor, isHumanClass,
   renderDiag, reportFailures, shapeFailureLine, shapeHost, shapePath,
 } from './escalationFailures.ts';
 import { COMPONENTS, EXTENSION_REPO, TRACKER_REPO, pointerFor, repoFor } from './escalationPointers.ts';
@@ -138,4 +138,29 @@ test('the fixture holds the expected result and the diagnostic, with no digits f
   assert.match(text, /What failed: command-failed/);
   assert.match(text, /print label/);
   assert.ok(!/Sam|9912/.test(text));
+});
+
+test('an Amazon money mismatch is one logic report per order and field, with both amounts and the source, and nothing private', () => {
+  const order = { id: 41, userEditedFields: null, sourceUrl: null };
+  const f = classifyAmazonMoneyMismatch(order, { field: 'cost', stored: 10, page: 50 })!;
+  assert.equal(f.signal, AMAZON_MONEY_SIGNAL);
+  assert.equal(f.errorClass, 'logic');
+  assert.deepEqual(f.fields, { platform: 'Amazon', field: 'cost', stored_value: '10.00', page_value: '50.00', stored_from: 'no-amazon-page-url (email or other import)', user_edited: 'no' });
+  const t = new FailureTally();
+  t.add(f, '2026-12-01');
+  t.add(classifyAmazonMoneyMismatch(order, { field: 'cost', stored: 10, page: 50 })!, '2026-12-02'); // same order and field again
+  t.add(classifyAmazonMoneyMismatch(order, { field: 'taxAmount', stored: 1, page: 4 })!, '2026-12-01');
+  t.add(classifyAmazonMoneyMismatch({ ...order, id: 42 }, { field: 'cost', stored: 10, page: 50 })!, '2026-12-01');
+  const due = t.due();
+  assert.equal(due.length, 3);
+  assert.ok(due.every(r => r.count === 1 && r.pointer?.files.includes('lib/amazonCompare.ts')));
+  assert.ok(!JSON.stringify(due).includes('"id"') && !/41|42/.test(due[0].fixture!.text));
+});
+
+test('an Amazon money mismatch is not reported for other fields, odd values or a hand-edited field', () => {
+  const d = (field: string, stored: unknown = 10, page: unknown = 50) => ({ field, stored, page });
+  assert.equal(classifyAmazonMoneyMismatch({ id: 1 }, d('shippingAddress', '1 A St', '2 B St')), null);
+  assert.equal(classifyAmazonMoneyMismatch({ id: 1 }, d('cost', 'x', 50)), null);
+  assert.equal(classifyAmazonMoneyMismatch({ id: 1, userEditedFields: '["cost"]' }, d('cost')), null);
+  assert.ok(classifyAmazonMoneyMismatch({ id: 1, userEditedFields: '["cardId"]', sourceUrl: 'https://www.amazon.com/gp/your-account/order-details?orderID=1' }, d('cost'))!.fields.stored_from === 'amazon-page-url');
 });
