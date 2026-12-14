@@ -156,6 +156,7 @@ async function analyseOrder(
     images.map(i => ({ id: i.attachmentId, name: i.originalName, error: i.error, ocr: { ...i.ocr,
       candidates: i.ocr.candidates.filter(c => worthShowing(c.pin, codeShapeFit(c.pin, orderBrands, shapes))) } })),
     knownCodes,
+    selected.length < attachments.length, // a one-photo re-read, or past MAX_IMAGES
   );
 
   // ---- flow B: codes read that this order does not already have ---------

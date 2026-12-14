@@ -278,6 +278,8 @@ export function verifyOrderCards(
   cards: ExpectedCard[],
   all: { id: number | string; name: string; ocr: GiftCardOcrResult; error?: string }[],
   knownCodes: Map<string, string> = new Map(),
+  // Only some of the order's photos were read (a one-photo re-read): a card not on them is unknown, not a mismatch.
+  partial = false,
 ) {
   const images = all.filter(i => !i.error);
   const failed = all.length - images.length;
@@ -301,7 +303,9 @@ export function verifyOrderCards(
     // A photo that could not be read may hold this card: unknown, not "no code" or a mismatch.
     return failed && r.expected.length && (r.verdict === 'MISMATCH' || r.verdict === 'NO_READ')
       ? { ...r, verdict: 'NO_READ' as const, reason: `${failed} photo${failed > 1 ? 's' : ''} could not be read, so this card was not checked. Read again.` }
-      : r;
+      : partial && r.verdict === 'MISMATCH'
+        ? { ...r, verdict: 'NO_READ' as const, reason: 'Not on this photo. Read all photos to check this card.' }
+        : r;
   });
 
   return {

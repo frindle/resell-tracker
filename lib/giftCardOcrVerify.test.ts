@@ -159,6 +159,17 @@ test('order roll-up counts only MISMATCH/WRONG_CARD as flagged', () => {
   assert.deepEqual(out.results.map(r => r.verdict), ['CONFIRMED', 'MISMATCH']);
 });
 
+test('a one-photo re-read does not call cards on the other photos mismatched', () => {
+  const cards = [
+    { id: 1, cardNumber: 'AAAAAAAAAAAAAAA1', pin: null },
+    { id: 2, cardNumber: 'CCCCCCCCCCCCCCC3', pin: null },
+  ];
+  const out = verifyOrderCards(cards, [{ id: 10, name: 'a.heic', ocr: ocr([['AAAAAAAAAAAAAAA1', 2]]) }], new Map(), true);
+  assert.equal(out.flagged, 0);
+  assert.deepEqual(out.results.map(r => r.verdict), ['CONFIRMED', 'NO_READ']);
+  assert.match(out.results[1].reason, /Read all photos/);
+});
+
 test('the audit payload carries what each variant read', () => {
   const out = verifyOrderCards([CARD], [
     { id: 10, name: 'a.heic', ocr: ocr([['NAAWGLYUYCN382DZ', 1]]) },
