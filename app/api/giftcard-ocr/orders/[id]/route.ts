@@ -38,6 +38,9 @@ const FILES_DIR = '/data/files';
 // a bulk photo dump exist. Cap it and say so rather than letting one request
 // occupy the service for minutes.
 const MAX_IMAGES = 12;
+// Matches the OCR service's most reads at once (OCR_POOL_SIZE 6 / 2 passes). shortcut: a photo waiting
+// behind two slow reads can pass its 420 s deadline on a very busy host; give queued reads their own deadline if that bites.
+const IN_FLIGHT = 3;
 
 type ImageRead = {
   attachmentId: number;
@@ -133,11 +136,18 @@ async function analyseOrder(
     }
   }
 
-  const images: ImageRead[] = [];
-  for (const [k, att] of selected.entries()) {
-    onProgress?.({ done: k, total: selected.length, name: att.originalName });
-    images.push(await readImage(orderId, att));
-  }
+  // Up to IN_FLIGHT photos at once: the OCR service starts the 2nd and 3rd only while it has idle cores,
+  // and holds the rest in its queue. Results stay in photo order.
+  const images: ImageRead[] = new Array(selected.length);
+  let next = 0, done = 0;
+  onProgress?.({ done: 0, total: selected.length, name: selected[0]?.originalName ?? '' });
+  await Promise.all(Array.from({ length: Math.min(IN_FLIGHT, selected.length) }, async () => {
+    while (next < selected.length) {
+      const k = next++;
+      images[k] = await readImage(orderId, selected[k]);
+      onProgress?.({ done: ++done, total: selected.length, name: selected[k].originalName });
+    }
+  }));
 
   // Shapes of the codes saved under each brand, to tell a code from a card
   // serial or barcode number read off the same photo.

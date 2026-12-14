@@ -324,7 +324,7 @@ ENV CHROME_PATH=/usr/bin/google-chrome-stable \
 # giftcard-ocr. 4 threads per engine instance, 2 instances (8 cores in all,
 # pinned and niced by docker/start-ocr.sh). OMP/MKL follow OCR_THREADS.
 ENV OCR_THREADS=4 \
-    OCR_POOL_SIZE=2 \
+    OCR_POOL_SIZE=6 \
     OMP_NUM_THREADS=4 \
     MKL_NUM_THREADS=4 \
     FLAGS_use_mkldnn=0 \

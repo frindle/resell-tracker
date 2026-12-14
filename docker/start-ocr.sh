@@ -86,8 +86,10 @@ esac
 # Leave at least 2 cores for the web app and the browser sharing this container.
 BUDGET=$((USABLE - 2))
 [ "$BUDGET" -lt 1 ] && BUDGET=1
-if [ $((OCR_THREADS * OCR_POOL_SIZE)) -gt "$BUDGET" ]; then
-  NEW_THREADS=$((BUDGET / OCR_POOL_SIZE))
+# Sized for one read (two engines, one per pass). A second or third read starts only when queue_worker's
+# admission sees the idle cores for it, as CI VMs are admitted.
+if [ $((OCR_THREADS * 2)) -gt "$BUDGET" ]; then
+  NEW_THREADS=$((BUDGET / 2))
   [ "$NEW_THREADS" -lt 1 ] && NEW_THREADS=1
   log "OCR threads reduced ${OCR_THREADS} -> ${NEW_THREADS} (pool=${OCR_POOL_SIZE}, usable cores=${USABLE}, keeping 2 free)"
   OCR_THREADS="$NEW_THREADS"

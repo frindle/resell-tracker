@@ -220,11 +220,11 @@ if __name__ == "__main__":
 
     port = int(os.environ.get("PORT", "8080"))
     if _truthy(os.environ.get("OCR_PRELOAD", "true")):
-        ENGINE.load()  # pay the model-build cost (every instance) at boot, not on the first request
+        ENGINE.load(len(CONFIGURED_VARIANTS))  # one read's engines at boot; the rest when reads overlap
     if os.environ.get("OCR_QUEUE_URL"):  # optional: also take jobs from the job queue's OCR lane (queue_worker.py)
         import queue_worker
         queue_worker.start(os.environ["OCR_QUEUE_URL"], os.environ.get("OCR_QUEUE_TOKEN_FILE", ""), _local_post,
-                           ENGINE.size)
+                           max(1, ENGINE.size // len(CONFIGURED_VARIANTS)))
     print(f"[giftcard-ocr] listening on 0.0.0.0:{port} "
           f"model_set={ENGINE.model_set} variants={CONFIGURED_VARIANTS} "
           f"pool={ENGINE.size} threads={ENGINE.cpu_threads}", flush=True)

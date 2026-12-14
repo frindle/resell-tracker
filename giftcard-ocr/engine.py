@@ -296,8 +296,9 @@ class EnginePool:
         self.model_set = model_set
         self.long_edge = long_edge
         self.cpu_threads = cpu_threads
-        self._free: "queue.Queue[Engine]" = queue.Queue()
-        for e in self.engines:
+        # Last in, first out: a lone read reuses the engines already built; the rest are built only when reads overlap.
+        self._free: "queue.LifoQueue[Engine]" = queue.LifoQueue()
+        for e in reversed(self.engines):
             self._free.put(e)
 
     @property
@@ -306,11 +307,11 @@ class EnginePool:
 
     @property
     def loaded(self) -> bool:
-        return all(e.loaded for e in self.engines)
+        return self.engines[0].loaded  # ready for a read; engines past the first read's are built when reads overlap
 
-    def load(self):
-        """Build every instance now, one after another, so no request pays for it."""
-        for e in self.engines:
+    def load(self, n: int | None = None):
+        """Build the first n instances (all by default) now, one after another, so no request pays for them."""
+        for e in self.engines[:n]:
             e.load()
 
     def _borrow(self, fn, deadline: float | None = None):
