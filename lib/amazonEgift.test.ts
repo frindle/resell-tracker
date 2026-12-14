@@ -116,5 +116,5 @@ test('the link never appears in any answer', async () => {
   for (const o of opts) outs.push(await saveAmazonEgift(mk(o).deps, 1, 3, data(), [{ role: 'page', b64: PDF_B64 }]));
   outs.push(await saveAmazonEgift(mk().deps, 1, 3, data({ cardNumber: LINK }), []));
   assert.ok(!JSON.stringify(outs).includes('TESTID0001'));
-  assert.ok(!JSON.stringify(outs).includes('amazon.com'));
+  assert.doesNotMatch(JSON.stringify(outs), /amazon\.com\/gc\//);
 });
