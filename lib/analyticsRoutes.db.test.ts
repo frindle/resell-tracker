@@ -16,7 +16,7 @@ execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 
 
 const { prisma } = await import('./db.ts');
 const { loadOwedByGroup } = await import('./owedByGroupDb.ts');
-const { loadInvoiceMoneyWithStatus } = await import('./bloomInvoiceService.ts');
+const { loadInvoiceMoneyWithStatus, recentMonths } = await import('./bloomInvoiceService.ts');
 const { loadBloomPart } = await import('./analyticsBloom.ts');
 
 let a = 0, b = 0;
@@ -66,6 +66,33 @@ test('bloom: each user sees only their own invoices', async () => {
     assert.deepEqual(pb2.months.map(m => m.month), ['2026-09', '2026-10']);
     assert.equal(pb2.months[0].bloomGross, 770);
   } finally { process.env.OWNER_USER_ID = String(a); }
+});
+
+test('bloom: a good live read is saved, and a saved figure is served at once when the process has none', async () => {
+  const [prev, cur] = recentMonths();
+  const money = (month: string, net: number) => ({ month, grossCents: net, otherIncomeCents: 0, feesCents: 0, costsCents: 0, netCents: net, toDate: true });
+  // What an earlier process saved for this month, an hour ago.
+  await prisma.setting.create({ data: { userId: a, key: `bloom.toDate.${cur}`, value: JSON.stringify({ good: money(cur, 4200), goodAt: Date.now() - 3_600_000 }) } });
+  const body = { month: prev, invoice_id: 'BL-1', issue_date: `${prev}-01`, currency: 'USD', final: false, hash: 'h-1', gross_cents: 2000,
+    other_income_cents: 0, fees_cents: 0, lines: [], costs: [], costs_unknown: [], net_cents: 2000, usage: {}, machine_count: 1 };
+  const realFetch = globalThis.fetch;
+  // The ledger answers last month and fails this month.
+  globalThis.fetch = (async (url: string) => new URL(url).searchParams.get('month') === prev
+    ? new Response(JSON.stringify(body)) : new Response('busy', { status: 503 })) as typeof fetch;
+  process.env.BLOOM_LEDGER_URL = 'http://ledger.test';
+  try {
+    const r = await loadInvoiceMoneyWithStatus(a);
+    assert.equal(r.money.find(m => m.month === cur)?.netCents, 4200);   // served from the saved row, not waited on
+    assert.ok(r.money.some(m => m.month === prev));
+    const saved = await prisma.setting.findUnique({ where: { userId_key: { userId: a, key: `bloom.toDate.${prev}` } } });
+    assert.equal(JSON.parse(saved!.value).good.month, prev);
+    // A failed read never overwrites the saved figure.
+    const curRow = await prisma.setting.findUnique({ where: { userId_key: { userId: a, key: `bloom.toDate.${cur}` } } });
+    assert.equal(JSON.parse(curRow!.value).good.netCents, 4200);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.BLOOM_LEDGER_URL;
+  }
 });
 
 test('owed: a failed delivery lookup is reported and the orders stay counted', async () => {
