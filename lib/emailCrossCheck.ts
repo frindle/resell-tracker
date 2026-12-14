@@ -31,9 +31,22 @@ export const ORDER_PLACEHOLDER = 'ORDER-A';
 
 /** Replaces the importer's order number (written with any dashes or spaces) by ORDER-A. Unchanged when it has fewer than 4 characters. */
 export function maskOrderNumber(text: string, orderNumber: string): string {
-  const chars = [...orderNumber.replace(/[^A-Za-z0-9]/g, '')];
-  if (chars.length < 4) return text;
-  return text.replace(new RegExp(chars.join('[-\\s]?'), 'gi'), ORDER_PLACEHOLDER);
+  const want = orderNumber.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+  if (want.length < 4) return text;
+  const low = text.toLowerCase();
+  const sep = (c: string) => c === '-' || /\s/.test(c);
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    // Literal scan (no RegExp built from the order number): one optional dash or space between the characters.
+    let j = i, k = 0;
+    while (k < want.length && j < text.length) {
+      if (low[j] === want[k]) { j++; k++; } else if (k > 0 && sep(low[j]) && low[j + 1] === want[k]) j++;
+      else break;
+    }
+    if (k === want.length) { out += ORDER_PLACEHOLDER; i = j; } else { out += text[i]; i++; }
+  }
+  return out;
 }
 
 export const CROSSCHECK_SYSTEM = `You read one email from a reseller's order inbox and extract facts from it. You do not judge anything. The email was redacted: [number], [code], [name], [address], [email] and [link ...] are placeholders for removed data. The placeholder ORDER-A stands for the order number the app already has; when the email names that order, write "ORDER-A" as the order number.
