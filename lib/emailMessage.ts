@@ -76,6 +76,7 @@ export type ParsedEmailOrder = {
   payment?: PayPalReceipt; // PayPal payment receipts (kind 'payment'): merchant, amount, card, transaction id
   orderLink?: string; // Amazon order/shipping emails: a safe link to the order's detail page (lib/amazonOrderLink.ts)
   merchandiseSubtotal?: number; // Costco order emails: merchandise after discounts, before tax and shipping
+  paymentLast4?: string; // the paying card's last 4 (Uber gift-card receipts)
   returnLabel?: WalmartReturnLabel & { labelPdfs?: LabelPdfMeta[] }; // a Walmart return-label email: the return's FedEx tracking (lib/walmartReturnLabelDb.ts)
   amazonReturn?: AmazonReturn; // an Amazon "Return request confirmed" email: the ids the extension needs to fetch the label (lib/amazonReturnLabelDb.ts)
   amazonReturnEvent?: AmazonReturnEvent; // an Amazon return started / drop-off / refund email: becomes an OrderReturn row (lib/amazonReturnEventDb.ts)
@@ -276,6 +277,7 @@ export async function parseRawOrderEmail(
     ...(p.payment ? { payment: p.payment } : {}),
     ...(p.orderLink ? { orderLink: p.orderLink } : {}),
     ...(p.merchandiseSubtotal != null ? { merchandiseSubtotal: p.merchandiseSubtotal } : {}),
+    ...(p.paymentLast4 ? { paymentLast4: p.paymentLast4 } : {}),
     ...(returnLabel ? { returnLabel } : {}),
     ...(amazonReturn ? { amazonReturn } : {}),
     ...(amazonReturnEvent ? { amazonReturnEvent } : {}),

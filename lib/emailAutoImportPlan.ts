@@ -476,6 +476,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
       shippingAddress: email.shippingAddress || '',
       trackingNumbers: email.trackingNumbers,
       ...(email.merchandiseSubtotal != null ? { merchandiseSubtotal: email.merchandiseSubtotal } : {}),
+      ...(email.paymentLast4 ? { paymentLast4: email.paymentLast4 } : {}),
     });
     batch.ids.push(id);
     if (platform === 'Amazon' && (email.kind === 'ordered' || email.kind === 'shipped')) {
