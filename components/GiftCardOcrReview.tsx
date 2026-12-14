@@ -28,6 +28,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { parseSse } from '@/lib/sseParse';
 import { mergeRereadImage } from '@/lib/giftCardOcrMerge';
 import { canonicalGiftBrand } from '@/lib/giftBrand';
+import { nearSavedCode } from '@/lib/giftCardOcrApply';
 
 type Region = { x: number; y: number; w: number; h: number; variant: string };
 type Candidate = { pin: string; agreement: number; variants: string[]; region?: Region | null };
@@ -98,15 +99,19 @@ type Row = Omit<Suggestion, 'value' | 'merchant'> & {
   readBrand: string | null;
   code: string;
   pinField: string;
+  /** The saved code on this order this read is a near miss of, if any. */
+  nearSaved: string | null;
 };
 
-function rowFrom(s: Suggestion): Row {
+function rowFrom(s: Suggestion, cards: Analysis['cards']): Row {
+  const nearSaved = nearSavedCode(s.pin, cards.flatMap(c => [c.cardNumber, c.pin]));
   return {
     ...s,
     // Agreement across both variants is the strong signal; only that gets
     // a tick by default. Anything the variants disagreed on is presented
     // unselected so the user has to make the call.
-    selected: s.strong,
+    selected: s.strong && !nearSaved,
+    nearSaved,
     code: s.pin,
     pinField: '',
     // This code's own read; the order's brand is only offered as a button.
@@ -227,7 +232,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
     try {
       const analysis = await readStream(`/api/giftcard-ocr/orders/${orderId}?stream=1`, setProgress);
       setData(analysis);
-      setRows(analysis.suggestions.map(rowFrom));
+      setRows(analysis.suggestions.map(s => rowFrom(s, analysis.cards)));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -249,7 +254,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
       setData(merged);
       setRows(prev => [
         ...prev.filter(r => r.attachmentId !== attachmentId),
-        ...merged.suggestions.filter(s => s.attachmentId === attachmentId).map(rowFrom),
+        ...merged.suggestions.filter(s => s.attachmentId === attachmentId).map(s => rowFrom(s, merged.cards)),
       ]);
     } catch (e) {
       setError(String(e));
@@ -508,7 +513,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
             {!!unshown.length && (
               <p className="text-sm text-gray-600">
                 Left out {unshown.length} read{unshown.length === 1 ? '' : 's'} that look{unshown.length === 1 ? 's' : ''} like card wording, receipt numbers, or a shape unlike this brand&apos;s saved codes.{' '}
-                <button type="button" className="underline" onClick={() => setRows(prev => [...prev, ...unshown.map(rowFrom)])}>
+                <button type="button" className="underline" onClick={() => setRows(prev => [...prev, ...unshown.map(s => rowFrom(s, data?.cards ?? []))])}>
                   Show {unshown.length === 1 ? 'it' : 'them'}
                 </button>
               </p>
@@ -535,6 +540,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
                         ? `Both variants read this identically (${r.variants.join(', ')})`
                         : `Only ${r.variants.join(', ')} read this — check it before saving`}
                       {r.leftOut && ` · left out at first: ${r.leftOut === 'receipt' ? 'the photo looks like a receipt' : 'not shaped like this brand\'s saved codes'}`}
+                      {r.nearSaved && <span className="text-amber-700">{` · likely a misread of the saved code ending ${r.nearSaved.slice(-4)}`}</span>}
                       {r.code !== r.pin && ' · edited'}
                     </p>
                   </div>

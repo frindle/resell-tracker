@@ -2,7 +2,7 @@
 // can be tested without a database. OCR never writes a code on its own: this
 // only persists what the user submitted from the review screen.
 import { canonicalGiftBrand } from './giftBrand.ts';
-import { normalizeCode } from './giftCardOcrVerify.ts';
+import { editDistance, normalizeCode } from './giftCardOcrVerify.ts';
 
 // Matches the whitespace stripping the ordinary gift-card route applies, so a
 // code entered here and the same code entered on the form land identically.
@@ -23,6 +23,17 @@ export function suggestionStanding(
 ): { savedOn: string | null; strong: boolean } {
   const savedOn = knownCodes.get(normalizeCode(pin)) ?? null;
   return { savedOn, strong: savedOn == null && agreement >= (variantCount || 2) && shapeFit !== false };
+}
+
+/** The saved code a read is a near miss of (the same card read a few characters wrong), if any.
+ *  Allows one wrong character per five, so two different random codes never qualify. */
+export function nearSavedCode(pin: string, saved: readonly (string | null | undefined)[]): string | null {
+  const n = normalizeCode(pin);
+  for (const s of saved) {
+    const c = normalizeCode(s);
+    if (c && n && editDistance(c, n) <= Math.floor(Math.min(c.length, n.length) / 5)) return c;
+  }
+  return null;
 }
 
 /** A code's length and character mix (a: letters and digits, l: letters only,
