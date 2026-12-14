@@ -39,7 +39,7 @@ import { loadCancelledCharges, returnOrderIds } from './cancelRefundLoad.ts';
 import { cancelRefundKind } from './cancelRefund.ts';
 import { parseOfx, looksLikeOfx, MAX_OFX_BYTES } from './ofx.ts';
 import {
-  suggestAll, bonusCap, cancelRefundAutoPicks, uniqueTransferPairs, dayDiff, TRANSFER_DAYS, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName,
+  suggestAll, bonusCap, cancelRefundAutoPicks, refundAutoPicks, closedSpreadPairs, uniqueTransferPairs, dayDiff, TRANSFER_DAYS, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName,
   type MatchPayout, type MatchGroupPayment, type DepositPart, type DepositOption, type MatchTxn, type MatchAccount, type MatchOrder, type MatchReturn, type MatchRecv, type CardLastFours, type CashbackOption, type MatchReceipt, type Suggestion,
 } from '../match.ts';
 import { closedOnRefusal, isPostClose, leftoverCents, leftoverMessage } from './closed.ts';
@@ -669,12 +669,28 @@ async function runMatchingInner(userId: number) {
       try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: cancelRefundKind(pick.darkbloom), refId: pick.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:cancel_refund'); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
     }
   }
+  // A credit that is to the cent one return's refund, and the only one offered it, links (autoMatch on).
+  if ((await getSetting(userId, 'accounting.autoMatch'))?.value === 'true') {
+    for (const [id, returnId] of refundAutoPicks(sug)) {
+      const t = hitTxn.get(id);
+      if (!t || ruled.has(id) || noRule.has(id)) continue;
+      try { await assertReturnRoom(userId, returnId, Math.abs(t.amountCents)); await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_refund', refId: returnId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:refund'); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
+    }
+  }
   // A closed set of interchangeable twins (N charges, N identical orders, nothing else in play) links one-to-one.
   if ((await getSetting(userId, 'accounting.autoMatch'))?.value === 'true') {
     for (const p of closedTwinPairs(txns, accts as MatchAccount[], orders, lastFours, taken)) {
       const sg = sug.get(p.txnId), t = hitTxn.get(p.txnId);
       if (!t || ruled.has(p.txnId) || noRule.has(p.txnId) || sg?.kind !== 'order' || sg.orderIds.length !== 1 || sg.orderIds[0] !== p.orderId) continue;
       try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_charge', refId: p.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, p.single ? 'auto:single_order' : 'auto:twin'); sug.delete(p.txnId); ruled.add(p.txnId); } catch { /* stays suggested */ }
+    }
+  }
+  // N same-amount charges and N identical orders posted days apart (closedSpreadPairs) link oldest to oldest.
+  if ((await getSetting(userId, 'accounting.autoMatch'))?.value === 'true') {
+    for (const p of closedSpreadPairs(txns, accts as MatchAccount[], orders, lastFours, taken)) {
+      const sg = sug.get(p.txnId), t = hitTxn.get(p.txnId);
+      if (!t || ruled.has(p.txnId) || noRule.has(p.txnId) || (sg && (sg.kind !== 'order' || !sg.orderIds.includes(p.orderId)))) continue;
+      try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_charge', refId: p.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:twin'); sug.delete(p.txnId); ruled.add(p.txnId); } catch { /* stays suggested */ }
     }
   }
   // Deposits auto-accept with a known payee (or a group's own payment of that amount) and one exact answer; the orders are
