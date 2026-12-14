@@ -9,7 +9,7 @@ const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86400000);
 
 const base: ActionOrder = {
   id: 1, orderNumber: 'X-1', platform: 'Acme', buyerId: 7, buyerName: 'Group A', orderDate: daysAgo(10), cost: 50, salePrice: 80,
-  salePriceSynced: false, bgExpectedPayout: null, bgPaidAmount: null, bgPaidAt: null, bgCredited: false, bfmrStatus: null,
+  salePriceSynced: false, bgExpectedPayout: null, bgPaidAmount: null, bgShortPaid: null, bgPaidAt: null, bgCredited: false, bfmrStatus: null,
   buyerMismatch: false, overdueAt: null, lost: false, locked: false, cancelled: false, trackingNumbers: null,
   trackingSubmittedToBg: false, blockedAddressPattern: null, belowCostAlert: null, bfmrRejectedItems: null, staleOpenReturn: false, delivery: null,
 };
