@@ -149,7 +149,7 @@ export default function BankPage() {
   const startCost = (t: Txn) => setCostFor({ id: t.id, category: cats[0] ?? '', business: 'resell', row: t });
   const startSplit = (t: Txn) => setSplitFor(t);
   const startDarkbloom = (t: Txn) => setDbFor(t);
-  const rowHandlers = { act, startPick, startRule, startCost, startSplit, startDarkbloom };
+  const rowHandlers = { act, startPick, startRule, startCost, startSplit, startDarkbloom, cardAccts: ov?.accounts.filter(a => a.creditCardId != null && !a.closedOn).map(a => ({ id: a.id, name: a.name })) };
   const toggle = (id: number) => setSel(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   async function upload(file: File | null) {
