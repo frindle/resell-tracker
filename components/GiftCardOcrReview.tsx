@@ -292,7 +292,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
   const BOX = { saved: 'border-green-500 bg-green-400/20', new: 'border-blue-500 bg-blue-400/20', other: 'border-gray-400 bg-gray-400/20' };
   const TAG = { saved: 'bg-green-600', new: 'bg-blue-600', other: 'bg-gray-500' };
   // Turns an other read into an editable new row.
-  const addRow = (o: NonNullable<typeof view>['rows'][number]) => setRows(prev => [...prev, rowFrom(o.suggestion ?? {
+  const addRow = (o: NonNullable<typeof view>['rows'][number]) => setRows(prev => [...prev, rowFrom(data?.leftOut?.find(s => normalizeCode(s.pin) === o.key) ?? {
     pin: o.pin, agreement: o.agreement, variants: o.variants, region: o.region, attachmentId: o.attachmentId,
     strong: false, merchant: null, merchantFrom: null, value: null, valueFrom: null,
   }, data?.cards ?? [])]);

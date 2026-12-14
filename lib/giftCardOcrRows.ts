@@ -7,7 +7,7 @@ type Region = { x: number; y: number; w: number; h: number; variant: string };
 type Card = { id: number; merchant: string; value: number; cardNumber: string; pin: string | null };
 type Read = { pin: string; attachmentId: number; agreement: number; variants: string[]; region?: Region | null; leftOut?: 'receipt' | 'shape' | null };
 
-export type CodeRow<S extends Read> = {
+export type CodeRow<S extends Read, L extends Read = S> = {
   /** 1-based; drawn on the code's box. */
   n: number;
   key: string;
@@ -21,16 +21,16 @@ export type CodeRow<S extends Read> = {
   card: Card | null;
   /** Characters this read differs from its saved card by. */
   diff: number;
-  suggestion: S | null;
+  suggestion: S | L | null;
   reason: 'receipt' | 'shape' | null;
 };
 
-export function buildCodeRows<S extends Read>(a: {
+export function buildCodeRows<S extends Read, L extends Read = S>(a: {
   cards: Card[];
   images: { attachmentId: number; candidates: Omit<Read, 'attachmentId'>[] }[];
   suggestions: S[];
-  leftOut?: S[];
-}): { rows: CodeRow<S>[]; unseen: Card[] } {
+  leftOut?: L[];
+}): { rows: CodeRow<S, L>[]; unseen: Card[] } {
   const savedCodes = a.cards.flatMap(c => [c.cardNumber, c.pin]);
   const sug = new Map(a.suggestions.map(s => [normalizeCode(s.pin), s]));
   const out = new Map((a.leftOut ?? []).map(s => [normalizeCode(s.pin), s]));
@@ -39,7 +39,7 @@ export function buildCodeRows<S extends Read>(a: {
     ...a.images.flatMap(i => i.candidates.map(c => ({ ...c, attachmentId: i.attachmentId }))),
     ...a.suggestions, ...(a.leftOut ?? []),
   ];
-  const rows: CodeRow<S>[] = [];
+  const rows: CodeRow<S, L>[] = [];
   const seen = new Set<string>();
   for (const r of reads) {
     const key = normalizeCode(r.pin);
