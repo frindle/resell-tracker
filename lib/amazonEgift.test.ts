@@ -100,6 +100,9 @@ test('refusals save nothing', async () => {
     ['no number', {}, data({ cardNumber: '' }), []],
     ['junk number', {}, data({ cardNumber: '<b>x</b>' }), []],
     ['junk pin', {}, data({ pin: 'a b!' }), []],
+    ['terms sentence as number', {}, data({ cardNumber: 'andtheePINlocatedonthebackofthiscard', pin: 'located' }), []],
+    ['too few digits', {}, data({ cardNumber: 'ab123cd' }), []],
+    ['pin without a digit', {}, data({ pin: 'located' }), []],
     ['page is not a pdf or image', {}, data(), html],
   ];
   for (const [name, o, d, f] of cases) {

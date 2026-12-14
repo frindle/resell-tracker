@@ -2,6 +2,7 @@ import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { requireOrderUnlocked } from '@/lib/orderLock';
 import { encryptSetting } from '@/lib/secrets';
+import { AWAITING_CODE_SOURCE } from '@/lib/giftCardReview';
 import { handleGet, handlePost, handleDelete, type MgcpDeps } from '@/lib/mgcpLinkApi';
 
 // Thin wiring: request logic and tests live in lib/mgcpLinkApi.ts.
@@ -32,6 +33,17 @@ const deps: MgcpDeps = {
   },
   deleteLink: (orderId, linkId) => prisma.orderMgcpLink.deleteMany({ where: { id: linkId, orderId } }),
   encrypt: encryptSetting,
+  retryLink: (orderId, linkId) =>
+    prisma.$transaction(async (tx) => {
+      const l = await tx.orderMgcpLink.findFirst({
+        where: { id: linkId, orderId, status: { in: ['failed', 'captured'] }, giftCardId: { not: null } },
+        select: { giftCardId: true },
+      });
+      if (!l?.giftCardId) return false;
+      await tx.giftCard.update({ where: { id: l.giftCardId }, data: { cardNumber: '', pin: null, codeSource: AWAITING_CODE_SOURCE } });
+      await tx.orderMgcpLink.update({ where: { id: linkId }, data: { status: 'pending' } });
+      return true;
+    }),
 };
 
 type Ctx = { params: Promise<{ id: string }> };

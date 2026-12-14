@@ -22,6 +22,12 @@ function makeDeps(opts: { owner?: number | null; locked?: boolean } = {}) {
     },
     deleteLink: async (_o, id) => { const i = rows.findIndex((r) => r.id === id); if (i >= 0) rows.splice(i, 1); },
     encrypt: (s) => 'enc:' + Buffer.from(s).toString('base64'),
+    retryLink: async (_o, id) => {
+      const r = rows.find((x) => x.id === id);
+      if (!r || r.giftCardId == null || (r.status !== 'failed' && r.status !== 'captured')) return false;
+      r.status = 'pending';
+      return true;
+    },
   };
   return { deps, rows };
 }
@@ -97,4 +103,18 @@ test('DELETE removes one link by id', async () => {
   assert.equal(res.status, 200);
   assert.equal(rows.length, 1);
   assert.equal((await handleDelete(deps, new Request('http://x/', { method: 'DELETE' }), '42')).status, 400);
+});
+
+test('POST retry puts a failed or captured link with a card back to pending; others are refused', async () => {
+  const { deps, rows } = makeDeps();
+  const mk = (status: string, giftCardId: number | null) => { rows.push({ id: rows.length + 1, status, giftCardId, updatedAt: null, hash: 'h' + rows.length, enc: 'e' }); return rows.length; };
+  const failed = mk('failed', 5), captured = mk('captured', 6), pending = mk('pending', 7), noCard = mk('failed', null);
+  for (const id of [failed, captured]) {
+    const res = await handlePost(deps, post({ action: 'retry', linkId: id }), '42');
+    assert.equal(res.status, 200);
+    assert.equal(rows.find((r) => r.id === id)!.status, 'pending');
+  }
+  for (const id of [pending, noCard, 999]) assert.equal((await handlePost(deps, post({ action: 'retry', linkId: id }), '42')).status, 409);
+  assert.equal((await handlePost(deps, post({ action: 'retry' }), '42')).status, 400);
+  assert.equal((await handlePost(makeDeps({ locked: true }).deps, post({ action: 'retry', linkId: 1 }), '42')).status, 409);
 });
