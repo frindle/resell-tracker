@@ -60,6 +60,8 @@ type OrderFormProps = {
     amexOfferPoints: number | null;
     /** Costco Executive reward (lib/costcoReward.ts); a typed one is listed in userEditedFields. */
     memberReward?: number | null;
+    /** Retailer promo credit (Amazon Gift Card Reward), dollars. Info only, not in profit. */
+    retailerReward?: number | null;
     merchandiseSubtotal?: number | null;
     taxAmount?: number | null;
     cancelled?: boolean;
@@ -150,6 +152,7 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
     portalCashback: initialData?.portalCashback?.toString() ?? '',
     amexOfferDollars: initialData?.amexOfferDollars?.toString() ?? '',
     amexOfferPoints: initialData?.amexOfferPoints?.toString() ?? '',
+    retailerReward: initialData?.retailerReward?.toString() ?? '',
     merchandiseSubtotal: initialData?.merchandiseSubtotal?.toString() ?? '',
     // Only a reward the user typed shows here; empty means the computed one.
     memberReward: rewardTyped ? (initialData?.memberReward?.toString() ?? '') : '',
@@ -886,6 +889,11 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
               <p className="text-xs text-gray-500 mt-1">Amex offer credit in points</p>
             </div>
           </div>
+        </div>
+        <div>
+          <label className="label">Retailer Reward</label>
+          <input type="text" inputMode="decimal" value={form.retailerReward} onChange={e => set('retailerReward', e.target.value.replace(/[^0-9.,]/g, ''))} className="input" placeholder="0.00" />
+          <p className="text-xs text-gray-500 mt-1">Promo credit from the store (Amazon Gift Card Reward), in dollars. Reference only: counted when spent on a later order</p>
         </div>
         {(costco || form.memberReward !== '' || (initialData?.memberReward ?? 0) > 0) && (
           <div>

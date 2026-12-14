@@ -7,6 +7,7 @@ import { routeEmail } from '@/lib/emailParse';
 import { ingestEgiftEmails, sweepEgiftScrapes } from '@/lib/egiftIngestDb';
 import { ingestUberGiftEmails } from '@/lib/uberGiftIngestDb';
 import { ingestAmazonGiftEmails } from '@/lib/amazonGiftIngestDb';
+import { applyAmazonRewardEmails } from '@/lib/amazonRewardDb';
 import { NextRequest } from 'next/server';
 import { matchShippingRule } from '@/lib/shippingRuleMatch';
 import { MERCHANTS_KEY, parseLearnedMerchants, resolveMerchant } from '@/lib/merchants';
@@ -48,6 +49,7 @@ export async function GET(req: NextRequest) {
       await ingestEgiftEmails(emails, { userId: uid });
       await ingestUberGiftEmails(emails, { userId: uid });
       await ingestAmazonGiftEmails(emails, { userId: uid });
+      await applyAmazonRewardEmails(emails);
       egiftWaiting = (await sweepEgiftScrapes({ userId: uid })).waiting;
     }
     const learned = parseLearnedMerchants(merchants?.value);

@@ -148,7 +148,7 @@ export const ORDER_PATCHABLE_FIELDS = new Set<string>([
   'trackingValues', 'notes', 'bgExpectedPayout', 'lost', 'salePrice',
   'bfmrStatus', 'cost', 'shippingCost', 'insuranceCost', 'cashbackAmount',
   'portalCashback', 'itemDescription', 'shippingAddress', 'cardId', 'buyerId',
-  'paidBy', 'bgPaidAmount', 'bgPaidAt', 'memberReward', 'merchandiseSubtotal',
+  'paidBy', 'bgPaidAmount', 'bgPaidAt', 'memberReward', 'retailerReward', 'merchandiseSubtotal',
 ]);
 
 /**

@@ -150,6 +150,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       portalCashback: parseAmountNullable(body.portalCashback),
       amexOfferDollars: parseAmountNullable(body.amexOfferDollars),
       amexOfferPoints: parseAmountNullable(body.amexOfferPoints),
+      ...('retailerReward' in body ? { retailerReward: parseAmountNullable(body.retailerReward) } : {}),
       ...('merchandiseSubtotal' in body ? { merchandiseSubtotal: cleanSubtotal(parseAmountNullable(body.merchandiseSubtotal)) } : {}),
       ...rewardFields,
       shippingAddress: body.shippingAddress || null,
@@ -326,6 +327,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       data.userEditedFields = JSON.stringify(parseUserEditedFields(data.userEditedFields as string).filter(f => f !== 'memberReward'));
     }
   }
+  if ('retailerReward' in data) data.retailerReward = parseAmountNullable(data.retailerReward);
   if ('merchandiseSubtotal' in data) data.merchandiseSubtotal = cleanSubtotal(parseAmountNullable(data.merchandiseSubtotal));
 
   try {

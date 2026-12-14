@@ -13,6 +13,7 @@ import { pickLabelPdfs, labelPdfMeta, type LabelPdfMeta } from './walmartLabelPd
 import { parseExpectedDelivery } from './expectedDelivery.ts';
 import { chooseEmailDate, emailDeliveredAt, type DateSource } from './orderedAt.ts';
 import { extractUberRedeemLink, UBER_URL_RE } from './uberGiftIngest.ts';
+import type { AmazonReward } from './amazonReward.ts';
 import { parseAmazonGiftMail, AMAZON_GC_URL_RE, type AmazonGiftMail } from './amazonGiftIngest.ts';
 import { deliveryRecipient, extractEgiftDelivery, type EgiftDelivery } from './egiftDelivery.ts';
 import { parseOrderEmail, isOrderEmail, isGroupSender, GROUP_SENDER, type ActionInfo, htmlToText, plainTextWithMarkup, emailAddresses, parseHeaderDate, orderNumberFromLinks, trackingFromLinks, carriesOrderTracking, itemFromImageAlts, type ExtraOrder, type CancelInfo, type RefundInfo, type DelayInfo, type EmailKind, type EmailPlatform, type ParsedOrderFields } from './emailParse.ts';
@@ -80,6 +81,7 @@ export type ParsedEmailOrder = {
   merchandiseSubtotal?: number; // Costco order emails: merchandise after discounts, before tax and shipping
   paymentLast4?: string; // the paying card's last 4 (Uber gift-card receipts)
   returnLabel?: WalmartReturnLabel & { labelPdfs?: LabelPdfMeta[] }; // a Walmart return-label email: the return's FedEx tracking (lib/walmartReturnLabelDb.ts)
+  amazonReward?: AmazonReward; // an Amazon "Gift Card Reward" email: the credit its order gets (lib/amazonRewardDb.ts); never an order
   amazonReturn?: AmazonReturn; // an Amazon "Return request confirmed" email: the ids the extension needs to fetch the label (lib/amazonReturnLabelDb.ts)
   amazonReturnEvent?: AmazonReturnEvent; // an Amazon return started / drop-off / refund email: becomes an OrderReturn row (lib/amazonReturnEventDb.ts)
   // Costco eGift delivery emails: the secret delivery link. NON-ENUMERABLE on purpose, so it never
@@ -198,7 +200,7 @@ export async function parseRawOrderEmail(
   // Mail the parser positively knows is not an order. Nothing of its body is kept.
   if (opts.shared && opts.noise) {
     const noise = classifyNonOrder(p.senders, p.subject, p.body);
-    if (noise && !uberLink && !amazonGift) return { ...bare(p.platform), noise };
+    if (noise && !uberLink && !amazonGift && !p.amazonReward) return { ...bare(p.platform), noise };
   }
   if (opts.shared && isGroupSender(p.senders)) {
     const date0 = parsed.date ?? null;
@@ -294,6 +296,7 @@ export async function parseRawOrderEmail(
     ...(p.orderLink ? { orderLink: p.orderLink } : {}),
     ...(p.merchandiseSubtotal != null ? { merchandiseSubtotal: p.merchandiseSubtotal } : {}),
     ...(p.paymentLast4 ? { paymentLast4: p.paymentLast4 } : {}),
+    ...(p.amazonReward ? { amazonReward: p.amazonReward } : {}),
     ...(returnLabel ? { returnLabel } : {}),
     ...(amazonReturn ? { amazonReturn } : {}),
     ...(amazonReturnEvent ? { amazonReturnEvent } : {}),
