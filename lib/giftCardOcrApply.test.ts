@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAcceptedCodes, codeShape, codeShapeFit, codeShapes, suggestionStanding, type ApplyDeps } from './giftCardOcrApply.ts';
+import { applyAcceptedCodes, codeShape, codeShapeFit, codeShapes, suggestionStanding, worthShowing, type ApplyDeps } from './giftCardOcrApply.ts';
 
 // Made-up data. Attachments 1 and 2 are on this order; 99 is on another order.
 function setup() {
@@ -83,4 +83,12 @@ test('codeShapes: one set of shapes per brand, case and spacing ignored, blank c
   assert.deepEqual([...shapes.keys()].sort(), ['adidas', 'doordash']);
   assert.deepEqual([...shapes.get('doordash')!], ['16a']);
   assert.deepEqual([...shapes.get('adidas')!], ['19d']);
+});
+
+test('worthShowing: card wording, zero-padded receipt numbers and off-shape reads are not codes', () => {
+  assert.equal(worthShowing('TOREDEEMSCANTHEQ', null), false); // words joined, no digits
+  assert.equal(worthShowing('0000000012345678901', null), false); // activation receipt line
+  assert.equal(worthShowing('3124000011112222', false), false); // barcode digits, unlike saved codes
+  assert.equal(worthShowing('AB12CD34EF56GH78', true), true);
+  assert.equal(worthShowing('AB12CD34EF56GH78', null), true); // nothing saved to compare: shown
 });

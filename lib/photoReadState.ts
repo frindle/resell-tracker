@@ -4,6 +4,7 @@ import { ocrStillRunning } from './fileDrop.ts';
 import { normalizeCode } from './giftCardOcrVerify.ts';
 import { suggestionValue, type CardDefaults } from './giftCardDefaults.ts';
 import { cardBrand } from './cardBrand.ts';
+import { worthShowing } from './giftCardOcrApply.ts';
 
 export type FillSuggestion = {
   attachmentId: number; cardNumber: string; merchant: string; value: number;
@@ -105,7 +106,7 @@ export function storedSuggestion(
   for (const pin of read.candidates) {
     if (entered.has(normalizeCode(pin))) continue;
     const merchant = cardBrand(pin, lines, knownBrands, read.candidates, fits).brand;
-    if (merchant && fits?.(pin, merchant) !== false) return { attachmentId, cardNumber: pin, merchant, value: Number(value) };
+    if (merchant && worthShowing(pin, fits?.(pin, merchant) ?? null)) return { attachmentId, cardNumber: pin, merchant, value: Number(value) };
   }
   return null;
 }
