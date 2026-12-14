@@ -17,7 +17,7 @@ import { htmlToText, plainTextWithMarkup } from '@/lib/emailParse';
 // importer acted on once (a row per message), has a local model extract what the email says, and records how that compares to
 // what the importer read. It never changes an order and never uses the paid fallback. Logs row ids and statuses only.
 
-const log = (m: string) => console.log(`[email-crosscheck] ${m}`);
+const log = (m: string) => console.log('[email-crosscheck] %s', m);
 const parseJson = <T>(s: string | null): T | null => { try { return s ? (JSON.parse(s) as T) : null; } catch { return null; } };
 
 export type Candidate = { id: string; snapshot: ImporterSnapshot; subject: string; fromDomain: string };
@@ -113,7 +113,7 @@ export async function runEmailCrossCheck(cf: CloudflareCreds, opts: Opts = { max
       try {
         raw = await fetchRaw(cf, row.messageId);
       } catch (e) {
-        console.error(`[email-crosscheck] ${row.id} fetch failed:`, String((e as { status?: unknown } | null)?.status ?? e).slice(0, 80));
+        console.error('[email-crosscheck] %s fetch failed:', row.id, String((e as { status?: unknown } | null)?.status ?? e).slice(0, 80));
         break; // a busy worker says nothing about this message
       }
       if (!raw) { await park('not found', 'failed'); log(`${row.id} failed`); continue; }
@@ -134,7 +134,7 @@ export async function runEmailCrossCheck(cf: CloudflareCreds, opts: Opts = { max
       } catch (e) {
         const out = submitFailure(row, e, Date.now());
         await prisma.emailCrossCheck.update({ where: { id: row.id }, data: { status: out.status, error: out.error, attempts: out.attempts } });
-        console.error(`[email-crosscheck] ${row.id} submit ${out.status}:`, out.error);
+        console.error('[email-crosscheck] %s submit %s:', row.id, out.status, out.error);
         if (out.stop) break;
       }
     }
@@ -202,7 +202,7 @@ async function reportMismatches(cf: CloudflareCreds, spent: () => boolean): Prom
           body = plainTextWithMarkup(p.text ?? '') || (html ? htmlToText(html) : '');
         }
       } catch (e) {
-        console.error(`[email-crosscheck] ${row.id} report fetch failed:`, String((e as { status?: unknown } | null)?.status ?? e).slice(0, 80));
+        console.error('[email-crosscheck] %s report fetch failed:', row.id, String((e as { status?: unknown } | null)?.status ?? e).slice(0, 80));
         break;
       }
       const snap = parseJson<ImporterSnapshot>(row.snapshot);
