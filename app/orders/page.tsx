@@ -51,6 +51,7 @@ type Order = {
   cashbackAmount: number;
   portalCashback: number | null;
   amexOfferDollars: number | null;
+  retailerReward?: number | null;
   memberReward?: number | null;
   amexOfferPoints: number | null;
   salePrice: number | null;
@@ -939,7 +940,7 @@ function OrdersPageInner() {
       const s = v == null ? '' : String(v);
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
-    const header = ['Date', 'Platform', 'Order #', 'Item', 'Group', 'Status', 'Cost', 'Shipping', 'Insurance', 'Cashback', 'Portal Cashback', 'Costco Reward', 'Sale', 'P&L', 'Tracking', 'Notes'];
+    const header = ['Date', 'Platform', 'Order #', 'Item', 'Group', 'Status', 'Cost', 'Shipping', 'Insurance', 'Cashback', 'Portal Cashback', 'Costco Reward', 'Retailer Reward', 'Sale', 'P&L', 'Tracking', 'Notes'];
     const lines = [header.join(',')];
     for (const o of sorted) {
       lines.push([
@@ -956,6 +957,7 @@ function OrdersPageInner() {
         o.cashbackAmount.toFixed(2),
         (o.portalCashback ?? 0).toFixed(2),
         (o.memberReward ?? 0).toFixed(2),
+        (o.retailerReward ?? 0).toFixed(2),
         o.salePrice != null ? o.salePrice.toFixed(2) : '',
         o.salePrice != null ? profit(o).toFixed(2) : '',
         esc(o.trackingNumbers),
@@ -1408,6 +1410,7 @@ function OrdersPageInner() {
                     {/* A flex column centers the Exec line even when it is wider than this fixed-width column: it spills evenly into both paddings instead of off to the right. */}
                     <td className="hidden lg:table-cell px-4 py-2 text-center text-green-400/70">{o.cancelled ? <span className="text-gray-600">—</span> : <div className="flex flex-col items-center">
                       <span>{o.cashbackAmount > 0 ? fmt(o.cashbackAmount) : '—'}</span>
+                      {(o.retailerReward ?? 0) > 0 && <div className="text-[11px] text-green-400/50 whitespace-nowrap" title="Retailer promo credit: info only, counted when spent on a later order">+{fmt(o.retailerReward!)} reward</div>}
                     </div>}</td>
                     <td className="hidden lg:table-cell px-4 py-2 text-center text-green-400/70">{o.cancelled ? <span className="text-gray-600">—</span> : (o.portalCashback ?? 0) > 0 ? fmt(o.portalCashback!) : '—'}</td>
                     <td className="hidden lg:table-cell px-4 py-2 text-center text-blue-400/70"><div className="flex flex-col items-center">

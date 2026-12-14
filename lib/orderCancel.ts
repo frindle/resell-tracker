@@ -95,6 +95,7 @@ async function cancelIn(tx: Db, orderId: number, opts: { total?: number }) {
       salePrice: 0,
       cashbackAmount: 0,
       memberReward: null,
+      retailerReward: null,
       cancelled: true,
       locked: true,
     },

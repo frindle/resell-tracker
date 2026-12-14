@@ -11,6 +11,7 @@
 
 import { firstSafeOrderLink } from './amazonOrderLink.ts';
 import { isFedExNumber } from './carrier.ts';
+import { parseAmazonReward, type AmazonReward } from './amazonReward.ts';
 import { isPayPalSender, parsePayPalReceipt, type PayPalReceipt } from './paypalReceipt.ts';
 
 export type EmailPlatform = 'Amazon' | 'Walmart' | 'BuyingGroup' | 'Costco' | 'Lenovo' | 'Target' | 'Uber' | 'Unknown';
@@ -1204,6 +1205,7 @@ export type ParsedOrderFields = {
   orderLink?: string; // Amazon order/shipping emails: a safe link to the order's detail page
   merchandiseSubtotal?: number; // Costco order emails: merchandise after discounts, before tax and shipping
   paymentLast4?: string; // the paying card's last 4 when the email names it (Uber gift-card receipts): the import picks the card by it
+  amazonReward?: AmazonReward; // Amazon "Gift Card Reward" email: a credit on the named order (lib/amazonRewardDb.ts), never an order
 };
 
 // Headers that name where a message was delivered or forwarded to.
@@ -1224,13 +1226,14 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
   const platform = payment ? 'Unknown' : detectPlatform(from, subject);
   const uber = platform === 'Uber' ? parseUberGiftReceipt(body) : null;
   const undeliverable = platform === 'Amazon' && isAmazonUndeliverable(subject, body);
+  const amazonReward = platform === 'Amazon' ? parseAmazonReward(subject, body) : null;
   // Buying-group mail has its own path (lib/escalation.ts): it never becomes 'action-needed'.
   // Uber: only its gift-card receipt is an order; ride and Eats mail is not, and never asks anything of an order.
   const store = platform !== 'BuyingGroup' && platform !== 'Uber' && !isGroupSender(emailAddresses(from));
-  let kind: EmailKind = payment ? 'payment' : platform === 'Uber' ? (uber ? 'ordered' : 'other') : undeliverable ? 'cancelled' : emailKind(subject, store);
+  let kind: EmailKind = payment ? 'payment' : amazonReward ? 'other' : platform === 'Uber' ? (uber ? 'ordered' : 'other') : undeliverable ? 'cancelled' : emailKind(subject, store);
   // Applied as a cancel only when the store's own stated-cancel email says so and nothing in it holds the cancel.
   let applies = undeliverable;
-  if (!payment && !undeliverable && store) {
+  if (!payment && !undeliverable && !amazonReward && store) {
     const cues = cancelCues(subject, body);
     if (kind === 'cancelled') {
       const replyOrForward = !!fwd || REPLY_OR_FORWARD_RE.test(outerSubject) || REPLY_OR_FORWARD_RE.test(subject);
@@ -1286,7 +1289,7 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
     date: fwd?.date ?? '',
     orderNumber,
     itemDescription: uber?.item || itemFromSubject(subject) || (undeliverable ? itemFromUndeliverableSubject(subject) : '') || itemFromBody(platform, body) || parts[0]?.itemDescription || '',
-    cost: payment ? payment.amount : uber ? uber.cost : extractCost(body, kind),
+    cost: payment ? payment.amount : uber ? uber.cost : amazonReward ? 0 : extractCost(body, kind),
     shippingAddress: payment ? '' : kind === 'address-updated' ? titleCaseCity(extractShippingAddress(body)) : extractShippingAddress(body),
     // Every email is read for tracking, whatever its subject says (Lenovo's
     // "Your order … is arriving soon" carries the UPS number).
@@ -1307,6 +1310,7 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
     ...(platform === 'Amazon' && (kind === 'ordered' || kind === 'shipped') && !parts.length && amazonOrderLink(body, orderNumber) ? { orderLink: amazonOrderLink(body, orderNumber) } : {}),
     ...costcoSubtotalField(platform, kind, body),
     ...(uber?.last4 ? { paymentLast4: uber.last4 } : {}),
+    ...(amazonReward ? { amazonReward } : {}),
   };
 }
 
