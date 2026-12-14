@@ -12,7 +12,7 @@ for (const [file, write] of [
   ['app/api/cardcenter/submit/route.ts', 'ccPurchasePrice: match.purchasePrice'],
   ['app/api/cardcenter/reserve/route.ts', 'ccGiftCardId: String(match.giftCard.id)'],
   ['app/api/cardcenter/fulfill-reservation/route.ts', 'ccGiftCardId: String(match.giftCard.id)'],
-  ['app/api/extension/mgcp/route.ts', 'tx.giftCard.create'],
+  ['lib/mgcpCaptureDb.ts', 'tx.giftCard.create'],
   ['app/api/extension/egift/route.ts', 'await prisma.giftCard.update({ where: { id: existing.id }'],
   ['app/api/cardcenter/waitlist/route.ts', 'await runWaitlistForUser(userId'],
 ] as const) {
