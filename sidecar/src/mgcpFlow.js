@@ -31,7 +31,7 @@ function parseTitle(title) {
 
 // Uber's card page: title "One4all Retail Therapy eGift Card", #value "$500.00".
 function uberCardMeta(title, valueText) {
-  const merchant = String(title || '').replace(/one\s*4\s*all/i, '').replace(/e-?gift\s*card/i, '').replace(/\s+/g, ' ').trim();
+  const merchant = String(title || '').replace(/one\s*4\s*all/gi, '').replace(/e-?gift\s*card/gi, '').replace(/\s+/g, ' ').trim();
   const value = Number(String(valueText || '').replace(/[^0-9.]/g, ''));
   return merchant && Number.isFinite(value) && value > 0 ? { merchant, value } : null;
 }
