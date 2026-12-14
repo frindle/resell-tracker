@@ -60,7 +60,7 @@ type OrderFormProps = {
     amexOfferPoints: number | null;
     /** Costco Executive reward (lib/costcoReward.ts); a typed one is listed in userEditedFields. */
     memberReward?: number | null;
-    /** Retailer promo credit (Amazon Gift Card Reward), dollars. */
+    /** Retailer promo credit (Amazon Gift Card Reward), dollars. Info only, not in profit. */
     retailerReward?: number | null;
     merchandiseSubtotal?: number | null;
     taxAmount?: number | null;
@@ -520,7 +520,6 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
     salePrice: parseAmt(form.salePrice), cost: parseAmt(form.cost), shippingCost: parseAmt(form.shippingCost),
     insuranceCost: parseAmt(form.insuranceCost), returnedCost, cashbackAmount: parseAmt(form.cashbackAmount),
     portalCashback: parseAmt(form.portalCashback), amexOfferDollars: parseAmt(form.amexOfferDollars),
-    retailerReward: parseAmt(form.retailerReward),
     memberReward, giftCards: initialData?.giftCards, bgShortPaid: initialData?.bgShortPaid, commissions: initialData?.commissions,
   });
   const fmt = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
@@ -894,7 +893,7 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
         <div>
           <label className="label">Retailer Reward</label>
           <input type="text" inputMode="decimal" value={form.retailerReward} onChange={e => set('retailerReward', e.target.value.replace(/[^0-9.,]/g, ''))} className="input" placeholder="0.00" />
-          <p className="text-xs text-gray-500 mt-1">Promo credit from the store (Amazon Gift Card Reward), in dollars. Offsets cost in profit</p>
+          <p className="text-xs text-gray-500 mt-1">Promo credit from the store (Amazon Gift Card Reward), in dollars. Reference only: counted when spent on a later order</p>
         </div>
         {(costco || form.memberReward !== '' || (initialData?.memberReward ?? 0) > 0) && (
           <div>

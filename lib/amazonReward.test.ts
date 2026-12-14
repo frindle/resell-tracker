@@ -63,9 +63,8 @@ test('the credit lands once the order exists, later poll or same poll, and never
   assert.equal(orders.get(ORDER)!.retailerReward, 10);
 });
 
-test('the credit offsets cost in profit', () => {
-  const o = { salePrice: 60, cost: 50, shippingCost: 0, cashbackAmount: 0, retailerReward: 10 };
-  assert.equal(orderPnl(o).credits, 10);
-  assert.equal(orderPnl(o).profit, 20);
-  assert.equal(orderPnl({ ...o, retailerReward: null }).profit, 10);
+test('the credit is reference only: profit is unchanged by it', () => {
+  const o = { salePrice: 60, cost: 50, shippingCost: 0, cashbackAmount: 0 };
+  assert.equal(orderPnl({ ...o, retailerReward: 10 } as typeof o).profit, orderPnl(o).profit);
+  assert.equal(orderPnl({ ...o, retailerReward: 10 } as typeof o).credits, 0);
 });

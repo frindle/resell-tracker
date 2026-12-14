@@ -18,7 +18,7 @@ function fmt(n: number) {
 }
 
 const SELECT = {
-  salePrice: true, cost: true, shippingCost: true, insuranceCost: true, returnedCost: true, cashbackAmount: true, portalCashback: true, amexOfferDollars: true, memberReward: true, retailerReward: true, amexOfferPoints: true, orderDate: true, platform: true,
+  salePrice: true, cost: true, shippingCost: true, insuranceCost: true, returnedCost: true, cashbackAmount: true, portalCashback: true, amexOfferDollars: true, memberReward: true, amexOfferPoints: true, orderDate: true, platform: true,
   ...STATS_MILES_SELECT,
   giftCards: { select: { value: true, ccSubmittedAt: true } },
   commissions: { select: { amountCents: true } },

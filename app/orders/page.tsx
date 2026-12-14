@@ -1410,7 +1410,7 @@ function OrdersPageInner() {
                     {/* A flex column centers the Exec line even when it is wider than this fixed-width column: it spills evenly into both paddings instead of off to the right. */}
                     <td className="hidden lg:table-cell px-4 py-2 text-center text-green-400/70">{o.cancelled ? <span className="text-gray-600">—</span> : <div className="flex flex-col items-center">
                       <span>{o.cashbackAmount > 0 ? fmt(o.cashbackAmount) : '—'}</span>
-                      {(o.retailerReward ?? 0) > 0 && <div className="text-[11px] text-green-400/50 whitespace-nowrap" title="Retailer promo credit (offsets cost in profit)">+{fmt(o.retailerReward!)} reward</div>}
+                      {(o.retailerReward ?? 0) > 0 && <div className="text-[11px] text-green-400/50 whitespace-nowrap" title="Retailer promo credit: info only, counted when spent on a later order">+{fmt(o.retailerReward!)} reward</div>}
                     </div>}</td>
                     <td className="hidden lg:table-cell px-4 py-2 text-center text-green-400/70">{o.cancelled ? <span className="text-gray-600">—</span> : (o.portalCashback ?? 0) > 0 ? fmt(o.portalCashback!) : '—'}</td>
                     <td className="hidden lg:table-cell px-4 py-2 text-center text-blue-400/70"><div className="flex flex-col items-center">
