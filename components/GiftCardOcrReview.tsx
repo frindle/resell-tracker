@@ -354,7 +354,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
                 type="button"
                 onClick={() => rereadOne(p.id)}
                 disabled={busy}
-                className="px-2 py-1 rounded border border-gray-300 text-xs text-gray-700 disabled:opacity-50"
+                className="px-2 py-1 rounded border border-gray-500 text-xs text-gray-100 hover:bg-gray-800 disabled:opacity-50"
               >
                 {rereading === p.id ? 'Reading…' : 'Read this photo'}
               </button>
@@ -443,7 +443,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
                     type="button"
                     onClick={() => rereadOne(img.attachmentId)}
                     disabled={busy || saving}
-                    className="px-2 py-1 rounded border border-gray-300 text-xs text-gray-700 disabled:opacity-50"
+                    className="px-2 py-1 rounded border border-gray-500 text-xs text-gray-100 hover:bg-gray-800 disabled:opacity-50"
                   >
                     {rereading === img.attachmentId ? 'Reading…' : 'Re-read'}
                   </button>
