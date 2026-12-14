@@ -20,7 +20,7 @@ import { parseSse } from '@/lib/sseParse';
 import { mergeRereadImage } from '@/lib/giftCardOcrMerge';
 import { canonicalGiftBrand } from '@/lib/giftBrand';
 import { nearSavedCode } from '@/lib/giftCardOcrApply';
-import { buildCodeRows } from '@/lib/giftCardOcrRows';
+import { buildCodeRows, offeredReads } from '@/lib/giftCardOcrRows';
 import { normalizeCode } from '@/lib/giftCardOcrVerify';
 
 type Region = { x: number; y: number; w: number; h: number; variant: string };
@@ -201,7 +201,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
     try {
       const analysis = await readStream(`/api/giftcard-ocr/orders/${orderId}?stream=1`, setProgress);
       setData(analysis);
-      setRows(analysis.suggestions.map(s => rowFrom(s, analysis.cards)));
+      setRows(offeredReads(analysis).map(s => rowFrom(s, analysis.cards)));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -223,7 +223,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
       setData(merged);
       setRows(prev => [
         ...prev.filter(r => r.attachmentId !== attachmentId),
-        ...merged.suggestions.filter(s => s.attachmentId === attachmentId).map(s => rowFrom(s, merged.cards)),
+        ...offeredReads(merged).filter(s => s.attachmentId === attachmentId).map(s => rowFrom(s, merged.cards)),
       ]);
     } catch (e) {
       setError(String(e));
@@ -499,6 +499,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
                       {r.strong
                         ? `Both variants read this identically (${r.variants.join(', ')})`
                         : `Only ${r.variants.join(', ')} read this — check it before saving`}
+                      {r.leftOut === 'shape' && <span className="text-amber-700">{' · not the length of the saved codes, so a character is likely misread'}</span>}
                       {r.code !== r.pin && ' · edited'}
                     </p>
                   </div>

@@ -59,3 +59,23 @@ export function buildCodeRows<S extends Read, L extends Read = S>(a: {
   const matched = new Set(rows.flatMap(r => (r.card ? [r.card.id] : [])));
   return { rows, unseen: a.cards.filter(c => !matched.has(c.id)) };
 }
+
+/**
+ * The reads the page offers as editable rows: the suggestions, plus left-out reads on a photo that
+ * also shows a saved card. That photo is a card photo, so a read there one character longer or
+ * shorter than a saved code is a misread code, not card wording; it is offered unticked.
+ */
+export function offeredReads<S extends Read>(a: {
+  cards: Card[];
+  images: { attachmentId: number; candidates: { pin: string }[] }[];
+  suggestions: S[];
+  leftOut?: S[];
+}): S[] {
+  const saved = a.cards.flatMap(c => [c.cardNumber, c.pin]);
+  const lens = new Set(saved.map(s => normalizeCode(s).length).filter(Boolean));
+  const cardPhotos = new Set(a.images.filter(i => i.candidates.some(c => nearSavedCode(c.pin, saved))).map(i => i.attachmentId));
+  return [...a.suggestions, ...(a.leftOut ?? []).filter(s => {
+    const len = normalizeCode(s.pin).length;
+    return cardPhotos.has(s.attachmentId) && !nearSavedCode(s.pin, saved) && [len - 1, len, len + 1].some(l => lens.has(l));
+  })];
+}
