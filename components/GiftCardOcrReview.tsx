@@ -74,6 +74,8 @@ type Suggestion = {
   /** Pre-filled face value and where it came from (the code's own photo, the order's cards or its description). */
   value: number | null;
   valueFrom: 'photo' | 'cards' | 'order' | null;
+  /** Why this read was left out of the list until a person asked to see it. */
+  leftOut?: 'receipt' | 'shape' | null;
 };
 
 type Analysis = {
@@ -82,7 +84,7 @@ type Analysis = {
   images: ImageResult[];
   verification: { imageCount: number; cardCount: number; flagged: number; results: VerificationResult[] };
   suggestions: Suggestion[];
-  hidden?: number;
+  leftOut?: Suggestion[];
   truncated: { total: number; analysed: number } | null;
 };
 
@@ -305,6 +307,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
   }
 
   const selectedCount = rows.filter(r => r.selected).length;
+  const unshown = (data?.leftOut ?? []).filter(s => !rows.some(r => r.pin === s.pin));
   const incomplete = rows.some(r => r.selected && (!r.code.trim() || !r.merchant.trim() || !(Number(r.value) > 0)));
 
   return (
@@ -363,11 +366,6 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
         </section>
       )}
 
-      {!!data?.hidden && (
-        <p className="text-xs text-gray-500">
-          Left out {data.hidden} read{data.hidden === 1 ? '' : 's'} that {data.hidden === 1 ? 'is' : 'are'} not codes: card wording, receipt numbers, or a shape unlike this brand&apos;s saved codes.
-        </p>
-      )}
       {data?.truncated && (
         <div className="p-3 rounded bg-amber-50 text-amber-900 text-sm">
           This order has {data.truncated.total} photos; only the first {data.truncated.analysed} were read.
@@ -507,6 +505,14 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
                 Nothing read that is not already on this order.
               </p>
             )}
+            {!!unshown.length && (
+              <p className="text-sm text-gray-600">
+                Left out {unshown.length} read{unshown.length === 1 ? '' : 's'} that look{unshown.length === 1 ? 's' : ''} like card wording, receipt numbers, or a shape unlike this brand&apos;s saved codes.{' '}
+                <button type="button" className="underline" onClick={() => setRows(prev => [...prev, ...unshown.map(rowFrom)])}>
+                  Show {unshown.length === 1 ? 'it' : 'them'}
+                </button>
+              </p>
+            )}
             {rows.map((r, i) => (
               <div key={`${r.attachmentId}-${r.pin}`} className="border rounded p-3 space-y-2">
                 <div className="flex items-start gap-3 flex-wrap">
@@ -528,6 +534,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
                       {r.strong
                         ? `Both variants read this identically (${r.variants.join(', ')})`
                         : `Only ${r.variants.join(', ')} read this — check it before saving`}
+                      {r.leftOut && ` · left out at first: ${r.leftOut === 'receipt' ? 'the photo looks like a receipt' : 'not shaped like this brand\'s saved codes'}`}
                       {r.code !== r.pin && ' · edited'}
                     </p>
                   </div>
