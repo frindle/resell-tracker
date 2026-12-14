@@ -40,6 +40,7 @@ export function buildCodeRows<S extends Read, L extends Read = S>(a: {
     ...a.suggestions, ...(a.leftOut ?? []),
   ];
   const rows: CodeRow<S, L>[] = [];
+  const byCard = new Map<number, CodeRow<S, L>>();
   const seen = new Set<string>();
   for (const r of reads) {
     const key = normalizeCode(r.pin);
@@ -48,13 +49,14 @@ export function buildCodeRows<S extends Read, L extends Read = S>(a: {
     const near = nearSavedCode(r.pin, savedCodes);
     const card = near == null ? null : a.cards.find(c => normalizeCode(c.cardNumber) === near || normalizeCode(c.pin) === near) ?? null;
     const suggestion = sug.get(key) ?? out.get(key) ?? null;
-    rows.push({
-      n: rows.length + 1, key, pin: r.pin, attachmentId: r.attachmentId, agreement: r.agreement, variants: r.variants,
-      region: r.region ?? null,
-      status: card ? 'saved' : sug.has(key) ? 'new' : 'other',
-      card, diff: card ? editDistance(normalizeCode(r.pin), near!) : 0,
-      suggestion, reason: suggestion?.leftOut ?? null,
-    });
+    const diff = card ? editDistance(key, near!) : 0;
+    const read = { key, pin: r.pin, attachmentId: r.attachmentId, agreement: r.agreement, variants: r.variants, region: r.region ?? null, diff, suggestion, reason: suggestion?.leftOut ?? null };
+    // Two reads of one saved card (the variants differ by a character) are one code: keep the closer read.
+    const prev = card ? byCard.get(card.id) : undefined;
+    if (prev) { if (diff < prev.diff) Object.assign(prev, read); continue; }
+    const row: CodeRow<S, L> = { n: rows.length + 1, ...read, status: card ? 'saved' : sug.has(key) ? 'new' : 'other', card };
+    rows.push(row);
+    if (card) byCard.set(card.id, row);
   }
   const matched = new Set(rows.flatMap(r => (r.card ? [r.card.id] : [])));
   return { rows, unseen: a.cards.filter(c => !matched.has(c.id)) };

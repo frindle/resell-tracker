@@ -21,6 +21,16 @@ def norm(s) -> str:
     return re.sub(r"[^A-Z0-9]", "", str(s or "").upper())
 
 
+# The word PIN printed beside a code. Joined in, it turns a 16-character code into a 19-character
+# "candidate" (PIN + code, code + PIN). shortcut: PIN only; add other label words if they show up glued on.
+_LABEL = re.compile(r"\bPIN\b", re.I)
+
+
+def code_text(s) -> str:
+    """A box's text as code characters, with any PIN label left out."""
+    return norm(_LABEL.sub(" ", str(s or "")))
+
+
 def _rect(poly):
     """poly: list of (x, y). Return (cx, cy, ux, uy, length, height)."""
     pts = [(float(x), float(y)) for x, y in poly]
@@ -113,7 +123,7 @@ def extract_candidates_with_regions(items, max_join: int = 6):
         return (min(xs), min(ys), max(xs), max(ys))
 
     for it in items:
-        s = norm(it.get("text"))
+        s = code_text(it.get("text"))
         if len(s) in PIN_LENS and s not in regions:
             try:
                 regions[s] = bbox([it])
@@ -121,10 +131,12 @@ def extract_candidates_with_regions(items, max_join: int = 6):
                 pass
 
     for line in group_lines(items):
-        toks = [norm(b.get("text")) for b in line]
+        toks = [code_text(b.get("text")) for b in line]
         for i in range(len(toks)):
             acc = ""
             for j in range(i, min(i + max_join, len(toks))):
+                if not toks[j]:
+                    break  # a box that was only a label: the next field starts after it
                 acc += toks[j]
                 if len(acc) > max(PIN_LENS):
                     break

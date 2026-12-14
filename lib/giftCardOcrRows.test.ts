@@ -27,6 +27,15 @@ test('exact and near-miss saved codes are saved; new, left-out and unseen are to
   assert.deepEqual(unseen.map(c => c.id), [3]);
 });
 
+test('two reads of one saved card are one row, keeping the closer read', () => {
+  const { rows } = buildCodeRows({
+    cards,
+    images: [{ attachmentId: 10, candidates: [cand('A812CD34EF56GH7B'), cand('AB12CD34EF56GH78'), cand('A812CD34EF56GH78')] }],
+    suggestions: [],
+  });
+  assert.deepEqual(rows.map(r => [r.n, r.status, r.card?.id, r.diff, r.key]), [[1, 'saved', 1, 0, 'AB12CD34EF56GH78']]);
+});
+
 test('offeredReads: a left-out read on a photo showing a saved card is offered; wording, the card number and other photos are not', () => {
   const offered = offeredReads({
     cards: [card(1, 'AB12CD34EF56GH78')],
