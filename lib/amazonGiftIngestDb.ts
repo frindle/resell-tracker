@@ -5,6 +5,8 @@ import { withKeyedLock } from '@/lib/keyedLock';
 import { planCardCenterSale } from '@/lib/cardCenterDefaultDb';
 import { canonicalGiftBrand } from '@/lib/giftBrand';
 import { AWAITING_CODE_SOURCE } from '@/lib/giftCardReview';
+import { decryptSetting } from '@/lib/secrets';
+import { amazonEgiftCommand, amazonEgiftPayloadPrefix, FETCH_AMAZON_EGIFT } from '@/lib/amazonEgift';
 import { ingestAmazonGifts, type AmazonGiftDeps, type AmazonGiftMail } from '@/lib/amazonGiftIngest';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -35,9 +37,14 @@ const deps: AmazonGiftDeps = {
     });
   },
   hasPendingScrape: async (orderId) =>
-    !!(await prisma.extensionCommand.findFirst({ where: { type: 'SCRAPE_MGCP', payload: JSON.stringify({ orderId }), status: 'pending' }, select: { id: true } })),
+    !!(await prisma.extensionCommand.findFirst({
+      where: { type: FETCH_AMAZON_EGIFT, payload: { startsWith: amazonEgiftPayloadPrefix(orderId) }, status: { in: ['pending', 'running'] } }, select: { id: true },
+    })),
+  // One command per order: the first link still waiting. The plan reads it; a later link is queued by the next import run.
   queueScrape: async (orderId) => {
-    await prisma.extensionCommand.create({ data: { type: 'SCRAPE_MGCP', targetBrowser: 'chrome', payload: JSON.stringify({ orderId }) } });
+    const link = await prisma.orderMgcpLink.findFirst({ where: { orderId, status: 'pending', giftCardId: { not: null } }, orderBy: { id: 'asc' }, select: { id: true, linkEnc: true } });
+    if (!link) return;
+    await prisma.extensionCommand.create({ data: amazonEgiftCommand(orderId, link.id, decryptSetting(link.linkEnc)) });
   },
 };
 
