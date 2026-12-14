@@ -213,8 +213,9 @@ services:
       # Threads per OCR engine instance, and how many instances split a
       # photo's variants between them. Same pixels and models either way.
       OCR_THREADS: ${OCR_THREADS:-4}
-      # 6 engines = up to 3 photos read at once, the 2nd and 3rd only while cores are idle.
-      OCR_POOL_SIZE: ${OCR_POOL_SIZE:-6}
+      # 2 engines = one photo at a time. 6 (3 at once) was measured slower: three overlapping reads took
+      # 160-290 s each against 50 s alone, so total time for 5 photos went up. Raise only after a benchmark.
+      OCR_POOL_SIZE: ${OCR_POOL_SIZE:-2}
       GIFTCARD_OCR_NICE: ${GIFTCARD_OCR_NICE:-15}
 
       # --- supervision -------------------------------------------------
