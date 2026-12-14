@@ -31,7 +31,9 @@ function parseTitle(title) {
 
 // Uber's card page: title "One4all Retail Therapy eGift Card", #value "$500.00".
 function uberCardMeta(title, valueText) {
-  const merchant = String(title || '').replace(/one\s*4\s*all/gi, '').replace(/e-?gift\s*card/gi, '').replace(/\s+/g, ' ').trim();
+  // one match, not chained replaces: CodeQL flags removing a multi-character word with replace()
+  const m = /^\s*(?:one\s*4\s*all\s+)?(.+?)\s+e-?gift\s*card\s*$/i.exec(String(title || ''));
+  const merchant = m ? m[1].replace(/\s+/g, ' ').trim() : '';
   const value = Number(String(valueText || '').replace(/[^0-9.]/g, ''));
   return merchant && Number.isFinite(value) && value > 0 ? { merchant, value } : null;
 }

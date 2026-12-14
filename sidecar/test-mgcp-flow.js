@@ -34,6 +34,8 @@ const mk = (id) => ({ id, link: 'https://www.mygiftcardsplus.com/card?c=SECRET' 
   assert.deepStrictEqual(uberCardMeta('One4all Retail Therapy eGift Card', '$500.00'), { merchant: 'Retail Therapy', value: 500 });
   assert.strictEqual(uberCardMeta('One4all Retail Therapy eGift Card', ''), null);
   assert.strictEqual(uberCardMeta('', '$5.00'), null);
+  assert.deepStrictEqual(uberCardMeta('Retail Therapy eGift Card', '$25'), { merchant: 'Retail Therapy', value: 25 });
+  assert.strictEqual(uberCardMeta('Uber gift', '$25'), null);
 
   // Uber: the landing title does not parse, so the card page's merchant and value are used
   {
