@@ -1318,13 +1318,13 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
 export function parseUberGiftReceipt(body: string): { orderNumber: string; cost: number; item: string; last4?: string } | null {
   const t = String(body ?? '').split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean).join('\n');
   if (!/\bgift card purchase\b/i.test(t)) return null;
-  const money = (label: string) => {
-    const m = t.match(new RegExp(`(?:^|\\n)${label}\\s*\\$([\\d,]+\\.\\d{2})`, 'i'));
+  const money = (re: RegExp) => {
+    const m = t.match(re);
     return m ? parseFloat(m[1].replace(/,/g, '')) : null;
   };
-  const cost = money('total');
+  const cost = money(/(?:^|\n)total\s*\$([\d,]+\.\d{2})/i);
   if (cost == null) return null;
-  const face = money('gift card amount');
+  const face = money(/(?:^|\n)gift card amount\s*\$([\d,]+\.\d{2})/i);
   const when = t.match(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{1,2}), (\d{4})\s*,?\s*(\d{1,2}):(\d{2})\s*([AP]M)\b/i);
   let orderNumber = '';
   if (when) {
