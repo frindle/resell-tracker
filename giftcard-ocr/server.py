@@ -56,9 +56,24 @@ CONFIGURED_VARIANTS = [
 SECRET = os.environ.get("GIFTCARD_OCR_SECRET", "")
 
 
+def _throttled_s() -> float | None:
+    # Time the container's CPU cap held this process back (cgroup v2); None where the file is missing.
+    try:
+        with open("/sys/fs/cgroup/cpu.stat") as f:
+            for line in f:
+                key, _, value = line.partition(" ")
+                if key == "throttled_usec":
+                    return int(value) / 1e6
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 @app.before_request
 def _start_timer():
     request.environ["ocr.t0"] = time.monotonic()
+    request.environ["ocr.cpu0"] = time.process_time()
+    request.environ["ocr.thr0"] = _throttled_s()
 
 
 @app.after_request
@@ -69,8 +84,13 @@ def _log_request(resp):
         took = time.monotonic() - request.environ.get("ocr.t0", time.monotonic())
         size = request.content_length or 0
         variants = request.args.get("variants") or request.form.get("variants") or "default"
+        # cpu = this process's CPU over the read (all threads). Near pool x wall = it got its cores, so the
+        # read itself is slow; well under = starved, by the container cap (throttled) or busier neighbours.
+        cpu = time.process_time() - request.environ.get("ocr.cpu0", time.process_time())
+        thr0, thr1 = request.environ.get("ocr.thr0"), _throttled_s()
+        throttled = f" throttled={thr1 - thr0:.1f}s" if thr0 is not None and thr1 is not None else ""
         print(f"[giftcard-ocr] {request.path} {resp.status_code} {took:.1f}s "
-              f"{size // 1024}KB variants={variants}", file=sys.stderr, flush=True)
+              f"{size // 1024}KB variants={variants} cpu={cpu:.1f}s{throttled}", file=sys.stderr, flush=True)
     return resp
 
 
