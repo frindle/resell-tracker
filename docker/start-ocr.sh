@@ -11,17 +11,15 @@
 # unprivileged container. What replaces it, in order of how much it actually
 # buys:
 #
-#   1. CPU AFFINITY (taskset). This is the real substitute. Pinning the OCR
-#      process to a fixed subset of CPUs is a hard ceiling: 2 CPUs of affinity
-#      is an absolute cap of 2 cores' worth of work, the same practical
-#      ceiling `cpus: 2.0` gave. It is not identical -- a quota lets a process
-#      float across all cores and take 2 cores' worth in aggregate, while
-#      affinity nails it to two specific cores -- but the protection that
-#      mattered (everything else keeps at least the other cores) is preserved.
-#      The set is derived from sched_getaffinity, so it degrades correctly if
-#      the container itself is later given a restricted cpuset.
+#   1. CPU AFFINITY (taskset): OFF by default since 2026-12. Pinned to the
+#      container's last two cores, OCR sat on cores the VMs also use and, at
+#      nice 15, got almost no time there (7+ minutes a photo, against about a
+#      minute on a free core in the README benchmark). Unpinned, the kernel
+#      runs it on whatever cores are idle and nice still makes it yield, so it
+#      grows and shrinks with the box's other work, like the CI VMs do.
+#      GIFTCARD_OCR_CPUS=N pins it to N cores again.
 #
-#   2. nice. Even within its two pinned CPUs, OCR yields to the app and to
+#   2. nice. OCR yields to the app and to
 #      Chrome. A quota could not do this; the old setup had no equivalent.
 #
 #   3. Threads. The OCR now runs OCR_POOL_SIZE engine instances (default 2),
@@ -36,9 +34,8 @@
 # either, and now a container-level `cpus:` in docker-compose.yml caps the
 # WHOLE stack rather than just OCR. See the comment on that key.
 #
-# Escape hatch if this is ever not enough: GIFTCARD_OCR_CPUS controls the
-# affinity width (0 disables pinning entirely), GIFTCARD_OCR_NICE the
-# priority.
+# Knobs: GIFTCARD_OCR_CPUS=N pins OCR to N cores (unset or 0: not pinned),
+# GIFTCARD_OCR_NICE sets the priority.
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -100,7 +97,7 @@ export OCR_THREADS OCR_POOL_SIZE OMP_NUM_THREADS="$OCR_THREADS" MKL_NUM_THREADS=
 # container's cores; the default never exceeds usable-2.
 DEFAULT_WIDTH=$((OCR_THREADS * OCR_POOL_SIZE))
 [ "$DEFAULT_WIDTH" -gt "$BUDGET" ] && DEFAULT_WIDTH="$BUDGET"
-WIDTH="${GIFTCARD_OCR_CPUS:-$DEFAULT_WIDTH}"
+WIDTH="${GIFTCARD_OCR_CPUS:-0}"  # unpinned unless asked, see 1. above
 case "$WIDTH" in ''|*[!0-9]*) WIDTH="$DEFAULT_WIDTH" ;; esac
 [ "$WIDTH" -gt "$USABLE" ] && WIDTH="$USABLE"
 

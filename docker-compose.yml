@@ -86,8 +86,8 @@ services:
     # long comment at the top of docker/start-ocr.sh). Net effect:
     #   * the array and every other container are still protected, by this
     #     cap, and now from the app and Chrome too, which they were not before
-    #   * OCR is still held to ~2 cores, by taskset affinity rather than by a
-    #     quota, and now also yields to the app and Chrome via nice
+    #   * OCR is not pinned (GIFTCARD_OCR_CPUS=N pins it); it runs on idle
+    #     cores inside this cap and yields to the app and Chrome via nice
     #   * what is genuinely GONE is the hard guarantee that OCR cannot take
     #     CPU away from the app/Chrome *inside this container* --- affinity
     #     plus nice makes that very unlikely, not impossible
