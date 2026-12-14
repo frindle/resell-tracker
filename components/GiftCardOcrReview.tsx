@@ -197,6 +197,15 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
   // The photo being read again on its own, if any.
   const [rereading, setRereading] = useState<number | null>(null);
   const busy = loading || rereading != null;
+  // The order's photos, listed before any read so one photo can be read on its own (a full read takes minutes per photo).
+  const [photos, setPhotos] = useState<{ id: number; originalName: string }[]>([]);
+  useEffect(() => {
+    fetch(`/api/orders/${orderId}/attachments`)
+      .then(r => (r.ok ? r.json() : []))
+      .then((list: { id: number; originalName: string; mimeType: string }[]) =>
+        setPhotos(list.filter(a => a.mimeType.startsWith('image/')).map(({ id, originalName }) => ({ id, originalName }))))
+      .catch(() => setPhotos([]));
+  }, [orderId]);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
@@ -223,17 +232,17 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
     }
   }, [orderId]);
 
-  // Reads one photo again and folds the answer into what is on screen. Rows
+  // Reads one photo (again) and folds the answer into what is on screen. Rows
   // for the other photos are left as the person has them; the verification is
-  // kept, since it came from all the photos.
+  // kept, since it came from all the photos. With nothing read yet, that photo's
+  // read is the whole screen.
   async function rereadOne(attachmentId: number) {
-    if (!data) return;
     setRereading(attachmentId);
     setError(null);
     setSaved(null);
     try {
       const one = await readStream(`/api/giftcard-ocr/orders/${orderId}?attachment=${attachmentId}&stream=1`, setProgress);
-      const merged = mergeRereadImage(data, one);
+      const merged = data ? mergeRereadImage(data, one) : one;
       setData(merged);
       setRows(prev => [
         ...prev.filter(r => r.attachmentId !== attachmentId),
@@ -330,7 +339,26 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
       {saved && <div className="p-3 rounded bg-green-50 text-green-800 text-sm">{saved}</div>}
 
       {!data && !loading && (
-        <p className="text-sm text-gray-500">Nothing read yet.</p>
+        <section className="space-y-2">
+          <p className="text-sm text-gray-500">
+            Nothing read yet. Read all photos above, or read one photo below.
+          </p>
+          {photos.map(p => (
+            <div key={p.id} className="flex items-center gap-3 border rounded p-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={previewUrl(p.id)} alt="" loading="lazy" className="h-16 w-16 object-cover rounded" />
+              <span className="text-sm flex-1">{p.originalName}</span>
+              <button
+                type="button"
+                onClick={() => rereadOne(p.id)}
+                disabled={busy}
+                className="px-2 py-1 rounded border border-gray-300 text-xs text-gray-700 disabled:opacity-50"
+              >
+                {rereading === p.id ? 'Reading…' : 'Read this photo'}
+              </button>
+            </div>
+          ))}
+        </section>
       )}
 
       {data?.truncated && (
