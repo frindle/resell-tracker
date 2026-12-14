@@ -365,3 +365,14 @@ test('the separate Uber gift email is kept for its redeem link when the inbox dr
   assert.equal(r?.date, '2026-12-14T16:46:56.000Z');
   assert.ok(!JSON.stringify(r).includes(id), 'link not in JSON');
 });
+
+test('Amazon eGift mail keeps its gc/n link non-enumerably and masks it in the snippet', async () => {
+  const id = 'TESTID0001';
+  const raw = ['From: Amazon Gift Cards <gc@gift-cards.amazon.com>', 'To: sam@orders.example.test', 'Subject: Alex Sent You a Gift Card for Chipotle',
+    'Date: Mon, 14 Dec 2026 18:00:00 +0000', 'Message-ID: <a1@amazon.example.test>', 'Content-Type: text/plain; charset=utf-8', '',
+    `Great News! Alex sent you a $50.00 gift card for Chipotle https://www.amazon.com/gc/n/${id}`, ''].join('\r\n');
+  const r = await parseRawOrderEmail(raw, 'a1', { shared: true, noise: true });
+  assert.deepEqual(r?.amazonGift, { kind: 'gift', brand: 'Chipotle', amount: 50, link: `https://www.amazon.com/gc/n/${id}`, at: '2026-12-14T18:00:00.000Z' });
+  assert.ok(!JSON.stringify(r).includes(id), 'link not in JSON');
+  assert.ok(!r?.rawSnippet.includes(id), 'link not in snippet');
+});

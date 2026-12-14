@@ -8,7 +8,8 @@
 
 import { sniffUpload, uploadProblem } from './uploadSniff.ts';
 
-export type CaptureLink = { id: number; linkEnc: string; status: string };
+// giftCardId/card: a link that already has its pending card (Amazon eGift: brand and face value come from the email).
+export type CaptureLink = { id: number; linkEnc: string; status: string; giftCardId?: number | null; card?: { merchant: string; value: number } | null };
 
 export type CaptureDeps = {
   authorize: (req: Request) => number | null; // acting userId, or null if unauthorised
@@ -20,7 +21,7 @@ export type CaptureDeps = {
   saveFile: (orderId: number, file: File) => Promise<string>;
   // One atomic write: gift card + attachments + link->captured. Returns giftCardId.
   commitCapture: (a: {
-    orderId: number; linkId: number; merchant: string; value: number;
+    orderId: number; linkId: number; merchant: string; value: number; giftCardId?: number | null; // set: fill that card, do not create one
     cardNumber: string; pin: string | null;
     files: Array<{ filename: string; originalName: string; mimeType: string }>;
   }) => Promise<number>;
@@ -46,7 +47,7 @@ export async function handleList(deps: CaptureDeps, req: Request): Promise<Respo
     const g = await guard(deps, req, new URL(req.url).searchParams.get('orderId'));
     if (g instanceof Response) return g;
     const rows = await deps.listOpenLinks(g.orderId);
-    return json({ links: rows.map((r) => ({ id: r.id, status: r.status, link: deps.decrypt(r.linkEnc) })) });
+    return json({ links: rows.map((r) => ({ id: r.id, status: r.status, link: deps.decrypt(r.linkEnc), ...(r.card ? { merchant: r.card.merchant, value: r.card.value } : {}) })) });
   } catch { return fail(); }
 }
 
@@ -85,7 +86,7 @@ export async function handleCapture(deps: CaptureDeps, req: Request): Promise<Re
       const filename = await deps.saveFile(g.orderId, t.file);
       files.push({ filename, originalName: t.originalName, mimeType: t.mime });
     }
-    const giftCardId = await deps.commitCapture({ orderId: g.orderId, linkId, merchant, value, cardNumber, pin, files });
+    const giftCardId = await deps.commitCapture({ orderId: g.orderId, linkId, merchant, value, giftCardId: link.giftCardId, cardNumber, pin, files });
     return json({ ok: true, giftCardId, files: files.length });
   } catch { return fail(); }
 }

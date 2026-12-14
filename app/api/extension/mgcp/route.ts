@@ -16,14 +16,18 @@ const deps: CaptureDeps = {
   authorize: (req) => resolveExtensionUserId(req, null),
   orderVisibleTo: async (orderId, userId) =>
     !!(await prisma.order.findFirst({ where: { id: orderId, userId }, select: { id: true } })),
-  listOpenLinks: (orderId) =>
-    prisma.orderMgcpLink.findMany({
+  listOpenLinks: async (orderId) => {
+    const links = await prisma.orderMgcpLink.findMany({
       where: { orderId, status: { not: 'captured' } },
       orderBy: { id: 'asc' },
-      select: { id: true, linkEnc: true, status: true },
-    }),
+      select: { id: true, linkEnc: true, status: true, giftCardId: true },
+    });
+    const ids = links.flatMap(l => (l.giftCardId != null ? [l.giftCardId] : []));
+    const cards = ids.length ? await prisma.giftCard.findMany({ where: { id: { in: ids } }, select: { id: true, merchant: true, value: true } }) : [];
+    return links.map(l => ({ ...l, card: cards.find(c => c.id === l.giftCardId) ?? null }));
+  },
   findLink: (orderId, linkId) =>
-    prisma.orderMgcpLink.findFirst({ where: { id: linkId, orderId }, select: { id: true, linkEnc: true, status: true } }),
+    prisma.orderMgcpLink.findFirst({ where: { id: linkId, orderId }, select: { id: true, linkEnc: true, status: true, giftCardId: true } }),
   setLinkStatus: (orderId, linkId, status) =>
     prisma.orderMgcpLink.updateMany({ where: { id: linkId, orderId }, data: { status } }),
   saveFile: async (orderId, file) => {
@@ -35,9 +39,12 @@ const deps: CaptureDeps = {
   },
   commitCapture: async (a) => {
     const id = await prisma.$transaction(async (tx) => {
-      const card = await tx.giftCard.create({
-        data: { orderId: a.orderId, merchant: canonicalGiftBrand(a.merchant), value: a.value, cardNumber: a.cardNumber, pin: a.pin },
-      });
+      // A pending card (Amazon eGift) keeps the brand and face value from the email; only the code is filled in.
+      const card = a.giftCardId != null
+        ? await tx.giftCard.update({ where: { id: a.giftCardId }, data: { cardNumber: a.cardNumber, pin: a.pin, codeSource: null } })
+        : await tx.giftCard.create({
+          data: { orderId: a.orderId, merchant: canonicalGiftBrand(a.merchant), value: a.value, cardNumber: a.cardNumber, pin: a.pin },
+        });
       for (const f of a.files) {
         await tx.orderAttachment.create({
           data: { orderId: a.orderId, giftCardId: card.id, filename: f.filename, originalName: f.originalName, mimeType: f.mimeType },

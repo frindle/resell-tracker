@@ -50,6 +50,16 @@ test('parseMgcpLink accepts Uber redeem links and normalises', () => {
   }
 });
 
+test('parseMgcpLink accepts Amazon gc/n links and normalises', () => {
+  const p = parseMgcpLink('https://www.amazon.com/gc/n/TESTID0001?ref=x');
+  assert.ok(p.ok);
+  assert.equal(p.ok && p.normalized, 'https://www.amazon.com/gc/n/TESTID0001');
+  assert.equal(maskMgcpLink(p.ok ? p.normalized : ''), 'Amazon gift card •••');
+  for (const bad of ['https://www.amazon.com/gc/n/', 'https://www.amazon.com/gc/n/a/b', 'https://www.amazon.com/dp/TESTID0001', 'https://amazon.com/gc/n/TESTID0001', 'https://www.amazon.com.example.test/gc/n/TESTID0001']) {
+    assert.equal(parseMgcpLink(bad).ok, false, bad);
+  }
+});
+
 test('splitMgcpLinks splits on whitespace and commas', () => {
   assert.deepEqual(splitMgcpLinks(`${A}\n${B}, ${A}`), [A, B, A]);
 });

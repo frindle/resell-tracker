@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/db';
 import { encryptSetting } from '@/lib/secrets';
 import { hashMgcpLink } from '@/lib/mgcpLinkApi';
+import { planCardCenterSale } from '@/lib/cardCenterDefaultDb';
 import { withKeyedLock } from '@/lib/keyedLock';
 import { ingestUberLinks, uberOrderNumbersBefore, type UberIngestDeps } from '@/lib/uberGiftIngest';
 
@@ -12,7 +13,9 @@ const deps: UberIngestDeps = {
     const linkHash = hashMgcpLink(link);
     const where = { orderId_linkHash: { orderId: order.id, linkHash } };
     const row = await prisma.orderMgcpLink.findUnique({ where, select: { id: true, status: true } });
-    return row ?? prisma.orderMgcpLink.create({ data: { orderId: order.id, linkEnc: encryptSetting(link), linkHash }, select: { id: true, status: true } });
+    if (row) return row;
+    await planCardCenterSale(order.id);
+    return prisma.orderMgcpLink.create({ data: { orderId: order.id, linkEnc: encryptSetting(link), linkHash }, select: { id: true, status: true } });
   },
   hasOpenScrape: async (orderId) =>
     !!(await prisma.extensionCommand.findFirst({
