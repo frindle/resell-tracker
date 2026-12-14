@@ -340,7 +340,7 @@ function StatusBadges({ o }: { o: Order }) {
         if (displayPaymentStatus(ps, o) === 'processed') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-blue-900/50 text-blue-300" title="All gift cards submitted to CardCenter">Processed</span>;
         if (displayPaymentStatus(ps, o) === 'partially_processed') {
           const n = submittedGiftCards(o.giftCards), m = (o.giftCards ?? []).length;
-          return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-amber-900/50 text-amber-300" title={`${n} of ${m} gift cards submitted to CardCenter`}>Partially processed {n}/{m}</span>;
+          return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium text-center leading-tight bg-amber-900/50 text-amber-300" title={`${n} of ${m} gift cards submitted to CardCenter`}>Partially processed {n}/{m}</span>;
         }
         if (ps === 'pending') return showDelivery || chip ? null : <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-yellow-900/50 text-yellow-300">Pending</span>;
         return <span className="text-gray-600 text-xs">—</span>;
