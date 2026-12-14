@@ -11,7 +11,7 @@ import {
 
 // Synthetic values only.
 const LINK = 'https://www.amazon.com/gc/n/TESTID0001';
-const CARD = 'TEST-AAAA-BBBB-CCCC';
+const CARD = 'TEST-1111-2222-3333';
 const PIN = 'TP1234';
 const PDF_B64 = Buffer.from('%PDF-1.4 test').toString('base64');
 const planText = readFileSync(new URL('../config/plans.json', import.meta.url), 'utf8');
