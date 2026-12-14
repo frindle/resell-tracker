@@ -19,6 +19,7 @@ import { materializePortalRateRefresh } from '@/lib/portalRefreshQueue';
 import { materializeCarrierChecks } from '@/lib/carrierQueue';
 import { materializeWalmartDeliveryRechecks } from '@/lib/walmartDeliveryRecheckDb';
 import { reapStuckReturnLabelFetches } from '@/lib/amazonReturnLabelDb';
+import { FETCH_AMAZON_EGIFT, scrubEgiftPayload } from '@/lib/amazonEgift';
 import { kickSidecarPoll } from '@/lib/sidecarKick';
 import { scrapeConfigVersion } from '@/lib/scrapeConfigLoaded';
 
@@ -54,7 +55,7 @@ export async function GET(req: NextRequest) {
       orderBy: { createdAt: 'desc' },
       take: 20,
     });
-    return Response.json(commands);
+    return Response.json(commands.map(c => (c.type === FETCH_AMAZON_EGIFT ? { ...c, payload: scrubEgiftPayload(c.payload) } : c)));
   }
   // This is the poller-claim path a real browser extension could otherwise
   // reach: proxy.ts only classifies a request as "extension traffic" (and

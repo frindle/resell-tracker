@@ -1,5 +1,5 @@
 {
-  "version": 7,
+  "version": 8,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -1082,9 +1082,112 @@
           }
         }
       ]
+    },
+    "amazonEgift": {
+      "format": 2,
+      "minInterpreter": 2,
+      "hosts": [
+        "www.amazon.com"
+      ],
+      "inputs": {
+        "orderId": {
+          "type": "number",
+          "min": 1,
+          "max": 2147483647
+        },
+        "linkId": {
+          "type": "number",
+          "min": 1,
+          "max": 2147483647
+        },
+        "link": {
+          "type": "url",
+          "path": "^/gc/n/[A-Za-z0-9_-]+$"
+        }
+      },
+      "limits": {
+        "runMs": 180000
+      },
+      "steps": [
+        {
+          "id": "open",
+          "do": "open",
+          "url": "{link}"
+        },
+        {
+          "id": "ready",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "text": "(?:Gift\\s*Card\\s*Number|Card\\s*Number|Claim\\s*Code)"
+              },
+              {
+                "url": "/ap/signin|/ax/claim"
+              }
+            ]
+          },
+          "timeoutMs": 60000,
+          "else": "egift-not-found"
+        },
+        {
+          "id": "signedOut",
+          "do": "if",
+          "when": {
+            "url": "/ap/signin|/ax/claim"
+          },
+          "then": [
+            {
+              "id": "signedOutFail",
+              "do": "fail",
+              "code": "signed-out"
+            }
+          ]
+        },
+        {
+          "id": "codes",
+          "do": "read",
+          "into": "codes",
+          "required": true,
+          "else": "egift-not-found",
+          "fields": {
+            "cardNumber": {
+              "regex": "(?:Gift\\s*Card\\s*Number|Card\\s*Number|Claim\\s*Code)\\s*:?\\s*([A-Za-z0-9][A-Za-z0-9 -]{2,62}[A-Za-z0-9])",
+              "group": 1
+            },
+            "pin": {
+              "regex": "(?:PIN|Access\\s*Number)\\s*:?\\s*([A-Za-z0-9]{2,32})\\b",
+              "group": 1
+            }
+          }
+        },
+        {
+          "id": "page",
+          "do": "pdf",
+          "into": "pagePdf"
+        },
+        {
+          "id": "post",
+          "do": "post",
+          "to": "result",
+          "data": {
+            "orderId": "{orderId}",
+            "linkId": "{linkId}",
+            "cardNumber": "{codes.cardNumber}",
+            "pin": "{codes.pin}"
+          },
+          "files": [
+            {
+              "role": "page",
+              "from": "pagePdf"
+            }
+          ]
+        }
+      ]
     }
   },
   "commands": {
-    "FETCH_RETURN_LABEL": "amazonReturnLabel"
+    "FETCH_RETURN_LABEL": "amazonReturnLabel",
+    "FETCH_AMAZON_EGIFT": "amazonEgift"
   }
 }

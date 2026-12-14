@@ -8,6 +8,7 @@ import { VISIT_AMAZON, pauseAutoVisits, settleAutoVisits } from '@/lib/amazonVis
 import type { Stage } from '@/lib/amazonVisitPlan';
 import { egiftCommandEnded } from '@/lib/egiftShadowDb';
 import { reportTrackFailure } from '@/lib/amazonTrackingQueue';
+import { FETCH_AMAZON_EGIFT, scrubEgiftPayload } from '@/lib/amazonEgift';
 
 // PATCH is exclusively how a poller (sidecar or a real browser extension)
 // reports a command's status back -- see the matching comment in
@@ -36,6 +37,22 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(claimedBy ? { claimedBy } : {}),
     },
   });
+  // The eGift link is a bearer secret: once the command ends it is dropped from the row. A failed read is left for a person to retry.
+  if (command.type === FETCH_AMAZON_EGIFT && (status === 'done' || status === 'failed')) {
+    const scrubbed = scrubEgiftPayload(command.payload);
+    if (scrubbed !== command.payload) {
+      await prisma.extensionCommand.update({ where: { id: command.id }, data: { payload: scrubbed } });
+      command.payload = scrubbed;
+    }
+    if (status === 'failed' && !alreadyEnded) {
+      try {
+        const p = JSON.parse(command.payload ?? '{}') as { orderId?: unknown; linkId?: unknown };
+        if (typeof p.orderId === 'number' && typeof p.linkId === 'number') {
+          await prisma.orderMgcpLink.updateMany({ where: { id: p.linkId, orderId: p.orderId, status: 'pending' }, data: { status: 'failed' } });
+        }
+      } catch { /* nothing to mark */ }
+    }
+  }
   // A run the extension gave up on: send the failure (shaped, no ids) to the home lab queue.
   if (status === 'failed' && !alreadyEnded) reportCommandFailure(command.type, result);
   // eGift shadow mode: a finished real scrape queues its one dry run; a finished dry run logs the comparison.

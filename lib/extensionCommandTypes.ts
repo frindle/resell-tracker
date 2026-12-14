@@ -33,6 +33,8 @@ export const EXTENSION_COMMAND_TYPES = [
   // Extension-only (the sidecar does not claim it): opens the store's return-label page and posts the
   // images to /api/extension/return-label (lib/amazonReturnLabelDb.ts).
   'FETCH_RETURN_LABEL',
+  // One Amazon eGift link read by the signed amazonEgift plan (lib/amazonEgift.ts); the payload is the plan's inputs, link included until the command ends.
+  'FETCH_AMAZON_EGIFT',
   // Runs a named format-2 plan with typed inputs ({plan, inputs}); the result posts to /api/extension/plan-result. The Track Carrier lookups queue it (lib/carrierQueue.ts) for an extension that runs the trackCarrier plan.
   'RUN_PLAN',
   // Weekly: the Chrome extension re-reads portal rates for {merchants} (lib/portalRefresh.ts).

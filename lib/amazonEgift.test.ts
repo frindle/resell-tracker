@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { validatePlanFile } from './stepPlan.ts';
+import { checkInputs } from './plan2.ts';
+import { isExtensionCommandType } from './extensionCommandTypes.ts';
+import { isReviewCard } from './giftCardReview.ts';
+import {
+  amazonEgiftCommand, amazonEgiftPayloadPrefix, scrubEgiftPayload, checkAmazonEgiftCommand, saveAmazonEgift, FETCH_AMAZON_EGIFT, type EgiftDeps,
+} from './amazonEgift.ts';
+
+// Synthetic values only.
+const LINK = 'https://www.amazon.com/gc/n/TESTID0001';
+const CARD = 'TEST-AAAA-BBBB-CCCC';
+const PIN = 'TP1234';
+const PDF_B64 = Buffer.from('%PDF-1.4 test').toString('base64');
+const planText = readFileSync(new URL('../config/plans.json', import.meta.url), 'utf8');
+
+test('the plan validates and FETCH_AMAZON_EGIFT maps to it', () => {
+  const r = validatePlanFile(JSON.parse(planText));
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  if (!r.ok) return;
+  assert.ok(r.file.plans2?.amazonEgift);
+  assert.equal(r.file.commands?.[FETCH_AMAZON_EGIFT], 'amazonEgift');
+  assert.equal(isExtensionCommandType(FETCH_AMAZON_EGIFT), true);
+});
+
+test('the plan takes the link only as an amazon.com /gc/n/ url', () => {
+  const plan = (JSON.parse(planText) as { plans: Record<string, { hosts: string[]; inputs: never }> }).plans.amazonEgift;
+  const ok = (link: string) => checkInputs(plan, { orderId: 1, linkId: 2, link }).ok;
+  assert.equal(ok(LINK), true);
+  for (const bad of ['http://www.amazon.com/gc/n/TESTID0001', 'https://www.amazon.com/gp/css/order', 'https://evil.example/gc/n/TESTID0001', 'https://www.amazon.com.evil.example/gc/n/x']) assert.equal(ok(bad), false, bad);
+});
+
+test('the queue builds one command whose payload is the plan inputs, found by its order prefix', () => {
+  const c = amazonEgiftCommand(5, 9, LINK);
+  assert.deepEqual([c.type, c.targetBrowser], ['FETCH_AMAZON_EGIFT', 'chrome']);
+  assert.deepEqual(JSON.parse(c.payload), { orderId: 5, linkId: 9, link: LINK });
+  assert.ok(c.payload.startsWith(amazonEgiftPayloadPrefix(5)));
+  assert.ok(!c.payload.startsWith(amazonEgiftPayloadPrefix(50)));
+});
+
+test('a finished command loses its link and keeps its ids; other payloads are untouched', () => {
+  const out = scrubEgiftPayload(amazonEgiftCommand(5, 9, LINK).payload) as string;
+  assert.deepEqual(JSON.parse(out), { orderId: 5, linkId: 9 });
+  assert.ok(!out.includes('TESTID0001'));
+  assert.equal(scrubEgiftPayload(null), null);
+  assert.equal(scrubEgiftPayload('not json'), 'not json');
+  assert.equal(scrubEgiftPayload('{"orderId":5}'), '{"orderId":5}');
+});
+
+const row = (over: Partial<{ type: string; payload: string | null; status: string }> = {}) => ({ type: FETCH_AMAZON_EGIFT, payload: amazonEgiftCommand(5, 9, LINK).payload as string | null, status: 'running', ...over });
+const data = (over: Record<string, unknown> = {}) => ({ orderId: 5, linkId: 9, cardNumber: CARD, pin: PIN, ...over });
+
+test('the result must match a running amazonEgift command', () => {
+  assert.equal(checkAmazonEgiftCommand(row(), data()), null);
+  assert.ok(checkAmazonEgiftCommand(null, data()));
+  assert.ok(checkAmazonEgiftCommand(row({ status: 'done' }), data()));
+  assert.ok(checkAmazonEgiftCommand(row({ type: 'RUN_PLAN' }), data()));
+  assert.ok(checkAmazonEgiftCommand(row(), data({ orderId: 6 })));
+  assert.ok(checkAmazonEgiftCommand(row(), data({ linkId: 10 })));
+  assert.ok(checkAmazonEgiftCommand(row({ payload: scrubEgiftPayload(row().payload) }), data()));
+});
+
+type Opts = { link?: { status: string; giftCardId: number | null } | null; visible?: boolean; cmd?: ReturnType<typeof row> | null };
+function mk(o: Opts = {}) {
+  const commits: Parameters<EgiftDeps['commitCapture']>[0][] = [];
+  const saved: string[] = [];
+  const deps: EgiftDeps = {
+    findCommand: async () => (o.cmd === undefined ? row() : o.cmd),
+    orderVisibleTo: async () => o.visible ?? true,
+    findLink: async () => (o.link === undefined ? { status: 'pending', giftCardId: 77 } : o.link),
+    saveFile: async (_id, _b, ext) => { saved.push(ext); return `stored${ext}`; },
+    commitCapture: async a => { commits.push(a); return a.giftCardId; },
+  };
+  return { deps, commits, saved };
+}
+
+test('the endpoint fills the pending card: number, pin, page pdf, card id kept', async () => {
+  const { deps, commits, saved } = mk();
+  const a = await saveAmazonEgift(deps, 1, 3, data({ cardNumber: ` ${CARD.slice(0, 9)} ${CARD.slice(10)}` }), [{ role: 'page', b64: PDF_B64 }, { role: 'other', b64: PDF_B64 }]);
+  assert.deepEqual(a, { status: 200, json: { ok: true, giftCardId: 77, files: 1 } });
+  assert.deepEqual(saved, ['.pdf']);
+  assert.equal(commits.length, 1);
+  assert.deepEqual([commits[0].giftCardId, commits[0].linkId, commits[0].cardNumber, commits[0].pin], [77, 9, CARD, PIN]);
+  assert.deepEqual(commits[0].files, [{ filename: 'stored.pdf', originalName: 'amazon-egift.pdf', mimeType: 'application/pdf' }]);
+  // commitMgcpCapture sets codeSource null on that card, and a card with no codeSource is not held.
+  assert.equal(isReviewCard({ codeSource: null }), false);
+  assert.equal(isReviewCard({ codeSource: 'awaiting_code' }), true);
+});
+
+test('refusals save nothing', async () => {
+  const html = [{ role: 'page', b64: Buffer.from('<html>').toString('base64') }];
+  const cases: [string, Opts, Record<string, unknown>, { role: string; b64: string }[]][] = [
+    ['no command', { cmd: null }, data(), []],
+    ['other order', { visible: false }, data(), []],
+    ['no link', { link: null }, data(), []],
+    ['no pending card', { link: { status: 'pending', giftCardId: null } }, data(), []],
+    ['captured', { link: { status: 'captured', giftCardId: 77 } }, data(), []],
+    ['no number', {}, data({ cardNumber: '' }), []],
+    ['junk number', {}, data({ cardNumber: '<b>x</b>' }), []],
+    ['junk pin', {}, data({ pin: 'a b!' }), []],
+    ['page is not a pdf or image', {}, data(), html],
+  ];
+  for (const [name, o, d, f] of cases) {
+    const { deps, commits } = mk(o);
+    const a = await saveAmazonEgift(deps, 1, 3, d, f);
+    assert.ok(a.status >= 400, name);
+    assert.equal(commits.length, 0, name);
+  }
+});
+
+test('the link never appears in any answer', async () => {
+  const outs: unknown[] = [];
+  const opts: Opts[] = [{}, { cmd: null }, { link: { status: 'captured', giftCardId: 77 } }, { visible: false }];
+  for (const o of opts) outs.push(await saveAmazonEgift(mk(o).deps, 1, 3, data(), [{ role: 'page', b64: PDF_B64 }]));
+  outs.push(await saveAmazonEgift(mk().deps, 1, 3, data({ cardNumber: LINK }), []));
+  assert.ok(!JSON.stringify(outs).includes('TESTID0001'));
+  assert.ok(!JSON.stringify(outs).includes('amazon.com'));
+});
