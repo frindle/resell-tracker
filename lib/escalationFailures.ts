@@ -134,6 +134,8 @@ export type Failure = {
   routeFile?: string;
   /** What was expected, one fixed sentence. */
   sample: string;
+  /** Reported once per key (a hash), however often it is seen again. */
+  dedupKey?: string;
 };
 
 const HUMAN: ReadonlySet<string> = new Set(['auth', 'captcha', 'money', 'account', 'policy', 'rate-limit']);
@@ -266,6 +268,38 @@ export function classifyCarrierPage(carrier: string, text: string): Failure {
   };
 }
 
+/** Amazon money fields amazonCompare compares (cost, taxAmount) plus subtotalAmount, which it would compare too. */
+export const AMAZON_MONEY_FIELDS: ReadonlySet<string> = new Set(['cost', 'taxAmount', 'subtotalAmount']);
+export const AMAZON_MONEY_SIGNAL = 'amazon-money-mismatch';
+
+type MoneyOrder = { id: number; userEditedFields?: string | null; sourceUrl?: string | null };
+
+/**
+ * A stored Amazon order whose money field differs from the order page: the importer saved a confident wrong amount.
+ * The report holds the field, both amounts and where the stored one came from; no order number, name or address.
+ * One report per order and field (the key is a hash of the internal id). A field the user edited by hand is not a bug.
+ */
+export function classifyAmazonMoneyMismatch(order: MoneyOrder, d: { field: string; stored: unknown; page: unknown }): Failure | null {
+  if (!AMAZON_MONEY_FIELDS.has(d.field) || typeof d.stored !== 'number' || typeof d.page !== 'number' || !Number.isFinite(d.stored) || !Number.isFinite(d.page)) return null;
+  let edited: string[] = [];
+  try { const v = JSON.parse(order.userEditedFields ?? '[]'); if (Array.isArray(v)) edited = v; } catch { /* unreadable: treat as not edited */ }
+  if (edited.includes(d.field)) return null;
+  let host = '';
+  try { host = order.sourceUrl ? new URL(order.sourceUrl).hostname : ''; } catch { /* not a URL */ }
+  const storedFrom = host === 'www.amazon.com' ? 'amazon-page-url' : 'no-amazon-page-url (email or other import)';
+  const fields = { platform: 'Amazon', field: d.field, stored_value: d.stored.toFixed(2), page_value: d.page.toFixed(2), stored_from: storedFrom, user_edited: 'no' };
+  return {
+    component: 'amazon-importer', errorClass: 'logic', signal: AMAZON_MONEY_SIGNAL, code: d.field, shape: '', fields,
+    dedupKey: fingerprint(['amazon-money', String(order.id), d.field]),
+    sample: `Platform: Amazon\nField: ${d.field}\nStored value: ${fields.stored_value}\nOrder page value: ${fields.page_value}\nStored from: ${storedFrom}\n`
+      + 'The order was saved with the stored value, then the order page showed the page value. Find why the importer read the wrong amount.\n' + COMPONENTS['amazon-importer'].expected,
+  };
+}
+
+export function reportAmazonMoneyMismatch(order: MoneyOrder, discrepancies: readonly { field: string; stored: unknown; page: unknown }[]): void {
+  try { for (const d of discrepancies) recordFailure(classifyAmazonMoneyMismatch(order, d)); } catch { /* never breaks a caller */ }
+}
+
 // ---- the report ----
 
 export const FAILURE_LEGEND = `${FIXTURE_LEGEND} A page diagnostic keeps words the page showed that are plain words; ids and names are <id> or <w>.`;
@@ -291,8 +325,9 @@ export class FailureTally {
   constructor(maxRows = 100) { this.maxRows = maxRows; }
 
   add(f: FailureEvent, day: string): void {
-    const fp = fingerprint(['failure', f.component, f.signal, f.code, f.errorClass, f.step ?? '', f.shape.slice(0, 120)]);
+    const fp = fingerprint(['failure', f.component, f.signal, f.code, f.errorClass, f.step ?? '', f.shape.slice(0, 120), ...(f.dedupKey ? [f.dedupKey] : [])]);
     let row = this.rows.get(fp);
+    if (row && f.dedupKey) return;
     if (!row) {
       if (this.rows.size >= this.maxRows) return;
       row = { f, fp, count: 0, first: day, last: day, sentCount: 0, fixture: isHumanClass(f.errorClass) ? '' : fixtureFor(f, f.diag) };

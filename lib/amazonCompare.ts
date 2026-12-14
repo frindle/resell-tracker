@@ -27,6 +27,8 @@ export interface ExistingOrder {
   cancelled: boolean;
   userEditedFields: string | null;
   hasPhoto: boolean;
+  /** Where the stored order says it came from; read only to tell a report whether the page or something else set the stored value. */
+  sourceUrl?: string | null;
 }
 
 export interface FieldChange { field: string; from: unknown; to: unknown }

@@ -160,3 +160,12 @@ test('a card changed on the order page to a saved card is taken, unless the card
   assert.equal(b.changes.some(c => c.field === 'cardId'), false);
   assert.equal(b.discrepancies.some(d => d.field === 'card'), true);
 });
+
+test('a cost discrepancy is handed to reportMoneyMismatch, and the stored cost is still not overwritten', async () => {
+  const { deps, calls } = makeDeps(true, stored({ cost: 10 }));
+  const seen: string[] = [];
+  deps.reportMoneyMismatch = (e, ds) => { seen.push(`${e.id}:${ds.map(d => d.field).join(',')}`); };
+  await ingestPage(parsed([page({ cost: 50 })]), deps);
+  assert.deepEqual(seen, ['1:cost']);
+  assert.equal(calls.imported.flat().some(r => r.cost === 50), false);
+});
