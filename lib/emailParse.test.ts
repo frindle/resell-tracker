@@ -5,7 +5,7 @@ import {
   extractOrderNumber, extractCost, extractShippingAddress, extractTrackingNumbers,
   parseOrderEmail, isOrderEmail, routeEmail, mergeEmailImportRows, htmlToText,
   unwrapReverseAlias, parseHeaderDate, itemFromBody, detectPlatform, appendExtraOrderRows,
-  type EmailRowInput, plainTextWithMarkup, costcoMerchandiseSubtotal } from './emailParse.ts';
+  type EmailRowInput, plainTextWithMarkup, costcoMerchandiseSubtotal, parseUberGiftReceipt } from './emailParse.ts';
 
 // Synthetic fixtures only: made-up people, addresses and numbers.
 const AMZ_ORDER = '111-2223334-4445556';
@@ -924,4 +924,38 @@ test('parseOrderEmail: Target order placed, forwarded with "> " prefixes', () =>
   assert.equal(p.itemDescription, '$500 Holiday Plaid Target GiftCard');
   assert.equal(p.cost, 450);
   assert.equal(detectPlatform('Sam <sam@example.com>', 'a target for you'), 'Unknown');
+});
+
+// Synthetic Uber gift-card receipt (fake names, card digits and amounts).
+const UBER_BODY = [
+  'Dec 3, 2026 , 2:05 PM', 'Thanks for your One4all Retail Therapy gift card purchase, Sam!',
+  'Total $170.00', 'Gift card amount $200.00', 'Promotion -$30.00', 'Payments', 'Apple Pay Mastercard ••••1234 $170.00',
+  'Gift from Sam', 'Gift to Sam', 'Product name One4all Retail Therapy eGift',
+];
+
+test('parseOrderEmail: Uber gift-card receipt, forwarded, is an order named by its time', () => {
+  const text = ['', '------- Forwarded Message -------', 'From: Uber Receipts <noreply@uber.com>', 'Date: On Thursday, December 3rd, 2026 at 14:06',
+    'Subject: Uber: Your receipt', '', ...UBER_BODY.map(l => `> ${l}`)].join('\n');
+  const p = parseOrderEmail({ subject: 'Fw: Uber: Your receipt', from: 'Sam <sam@example.com>', text });
+  assert.equal(p.platform, 'Uber');
+  assert.equal(p.kind, 'ordered');
+  assert.equal(p.orderNumber, 'UBER-20261203-1405');
+  assert.equal(p.itemDescription, '$200 Retail Therapy eGC');
+  assert.equal(p.cost, 170);
+  assert.equal(p.paymentLast4, '1234');
+});
+
+test('parseOrderEmail: other Uber mail (a ride receipt, a gift delivery) is not an order', () => {
+  const ride = parseOrderEmail({ subject: 'Your Thursday evening trip with Uber', from: 'Uber Receipts <noreply@uber.com>', text: 'Total $23.10\nThanks for riding, Sam' });
+  assert.equal(ride.platform, 'Uber');
+  assert.equal(ride.kind, 'other');
+  assert.equal(ride.orderNumber, '');
+  const gift = parseOrderEmail({ subject: 'Sam has sent you a gift.', from: 'Uber <noreply@ibt.uber.com>', text: 'Sam, here is a gift from Sam! $200.00 Click below to redeem' });
+  assert.equal(gift.kind, 'other');
+  assert.equal(parseUberGiftReceipt('Total $5.00'), null);
+});
+
+test('mergeEmailImportRows carries the receipt card digits to the import row', () => {
+  const r = mergeEmailImportRows([base({ kind: 'ordered', platform: 'Uber', orderNumber: 'UBER-20261203-1405', cost: 170, paymentLast4: '1234' })]);
+  assert.equal(r.rows[0].paymentLast4, '1234');
 });
