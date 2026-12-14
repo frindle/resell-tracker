@@ -223,7 +223,7 @@ export async function orientGiftCardImage(
 export async function giftCardOcrHealth(timeoutMs = 10_000): Promise<GiftCardOcrHealth> {
   if (!isGiftCardOcrEnabled()) throw new GiftCardOcrDisabledError();
   const res = await fetch(`${giftCardOcrUrl()}/health`, {
-    headers: ocrHeaders(),
+    headers: ocrHeaders(timeoutMs),
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw new Error(`OCR service health check failed: HTTP ${res.status}`);
