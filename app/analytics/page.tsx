@@ -255,8 +255,6 @@ export default function AnalyticsPage() {
         <p className="text-gray-500 text-xs mt-1">Cost/pt = what the points cost after resale and cashback (−Profit ÷ points earned), in cents. Negative means the spend made money, so the points were free.</p>
       </div>
 
-      <OwedPanel owed={owed} />
-
       {dataFailed && <p className="text-sm text-amber-400">Analytics could not be loaded. Reload the page to try again.</p>}
 
       {/* Period selector */}
@@ -322,7 +320,14 @@ export default function AnalyticsPage() {
               );
             })()}
           </div>
+        </>
+      )}
 
+      {/* Below the period's stat cards; it covers every open order, whatever the period. */}
+      <OwedPanel owed={owed} />
+
+      {active && (
+        <>
           {/* Side hustles: reselling, Bloom Ledger (monthly invoices) and the combined total, with the per-source split */}
           {(!!data?.bloomPossible || !!bloomInvoiceCount || (!bloomFetchFailed && !!bloomState && bloomState !== 'off' && bloomState !== 'ok')) && (activeBloom || bloomLoading || bloomFetchFailed) && (() => {
             const b = activeBloom?.current ?? { grossCents: 0, otherIncomeCents: 0, feesCents: 0, costsCents: 0, netCents: 0, months: 0, toDate: 0 };
