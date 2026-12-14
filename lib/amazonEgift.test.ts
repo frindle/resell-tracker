@@ -78,7 +78,7 @@ function mk(o: Opts = {}) {
 
 test('the endpoint fills the pending card: number, pin, page pdf, card id kept', async () => {
   const { deps, commits, saved } = mk();
-  const a = await saveAmazonEgift(deps, 1, 3, data({ cardNumber: ` ${CARD.slice(0, 9)} ${CARD.slice(10)}` }), [{ role: 'page', b64: PDF_B64 }, { role: 'other', b64: PDF_B64 }]);
+  const a = await saveAmazonEgift(deps, 1, 3, data({ cardNumber: ` ${CARD.slice(0, 9)} ${CARD.slice(9)}` }), [{ role: 'page', b64: PDF_B64 }, { role: 'other', b64: PDF_B64 }]);
   assert.deepEqual(a, { status: 200, json: { ok: true, giftCardId: 77, files: 1 } });
   assert.deepEqual(saved, ['.pdf']);
   assert.equal(commits.length, 1);
