@@ -499,7 +499,7 @@ export default function GiftCardOcrReview({ orderId }: { orderId: number }) {
                       {r.strong
                         ? `Both variants read this identically (${r.variants.join(', ')})`
                         : `Only ${r.variants.join(', ')} read this — check it before saving`}
-                      {r.leftOut === 'shape' && <span className="text-amber-700">{' · not the length of the saved codes, so a character is likely misread'}</span>}
+                      {r.leftOut === 'shape' && <span className="text-amber-700">{' · not shaped like the saved codes, so a character is likely misread'}</span>}
                       {r.code !== r.pin && ' · edited'}
                     </p>
                   </div>

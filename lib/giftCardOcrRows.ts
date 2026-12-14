@@ -1,6 +1,6 @@
 // One list of every distinct code read in the photos, each with a single status,
 // so the review page never shows three overlapping lists. Pure: no React, no fetch.
-import { nearSavedCode } from './giftCardOcrApply.ts';
+import { codeLikeLetters, codeShape, nearSavedCode } from './giftCardOcrApply.ts';
 import { editDistance, normalizeCode } from './giftCardOcrVerify.ts';
 
 type Region = { x: number; y: number; w: number; h: number; variant: string };
@@ -62,8 +62,9 @@ export function buildCodeRows<S extends Read, L extends Read = S>(a: {
 
 /**
  * The reads the page offers as editable rows: the suggestions, plus left-out reads on a photo that
- * also shows a saved card. That photo is a card photo, so a read there one character longer or
- * shorter than a saved code is a misread code, not card wording; it is offered unticked.
+ * also shows a saved card. That photo is a card photo, so a read there of the same kind (all digits,
+ * or letters and digits) as a saved code and one character longer or shorter is a misread code; it is
+ * offered unticked. The card's printed number (all digits beside letter-and-digit codes) is not.
  */
 export function offeredReads<S extends Read>(a: {
   cards: Card[];
@@ -72,10 +73,10 @@ export function offeredReads<S extends Read>(a: {
   leftOut?: S[];
 }): S[] {
   const saved = a.cards.flatMap(c => [c.cardNumber, c.pin]);
-  const lens = new Set(saved.map(s => normalizeCode(s).length).filter(Boolean));
+  const shapes = new Set(saved.map(normalizeCode).filter(Boolean).map(codeShape));
   const cardPhotos = new Set(a.images.filter(i => i.candidates.some(c => nearSavedCode(c.pin, saved))).map(i => i.attachmentId));
   return [...a.suggestions, ...(a.leftOut ?? []).filter(s => {
-    const len = normalizeCode(s.pin).length;
-    return cardPhotos.has(s.attachmentId) && !nearSavedCode(s.pin, saved) && [len - 1, len, len + 1].some(l => lens.has(l));
+    const len = normalizeCode(s.pin).length, kind = codeLikeLetters(s.pin) ? 'a' : codeShape(s.pin).slice(-1);
+    return cardPhotos.has(s.attachmentId) && !nearSavedCode(s.pin, saved) && [len - 1, len, len + 1].some(l => shapes.has(`${l}${kind}`));
   })];
 }

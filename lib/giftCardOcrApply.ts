@@ -51,7 +51,17 @@ export function codeShape(code: string): string {
  */
 export function worthShowing(pin: string, shapeFit: boolean | null): boolean {
   const n = normalizeCode(pin);
-  return /[0-9]/.test(n) && !/^0{4}/.test(n) && shapeFit !== false;
+  return (/[0-9]/.test(n) || (shapeFit === true && codeLikeLetters(n))) && !/^0{4}/.test(n) && shapeFit !== false;
+}
+
+/**
+ * Letters only with at most one vowel in four: a letter-and-digit code that came out with no
+ * digits (it happens), not joined card wording, which runs about two vowels in five.
+ * shortcut: misses the one in five letter-only codes with more vowels; add a word list if that bites.
+ */
+export function codeLikeLetters(code: string): boolean {
+  const n = normalizeCode(code);
+  return /^[A-Z]+$/.test(n) && (n.match(/[AEIOU]/g)?.length ?? 0) * 4 <= n.length;
 }
 
 /** The shapes of the codes saved under each brand, keyed by lower-case brand. */
@@ -74,7 +84,10 @@ export function codeShapeFit(
   pin: string, brands: readonly string[], shapes: ReadonlyMap<string, ReadonlySet<string>>,
 ): boolean | null {
   const known = brands.map(b => shapes.get(b.toLowerCase())).filter((x): x is ReadonlySet<string> => !!x);
-  return known.length ? known.some(x => x.has(codeShape(pin))) : null;
+  const shape = codeShape(pin);
+  // A code-like letters-only read fits a letter-and-digit shape of its length.
+  const alt = codeLikeLetters(pin) ? shape.replace(/l$/, 'a') : shape;
+  return known.length ? known.some(x => x.has(shape) || x.has(alt)) : null;
 }
 
 export type AcceptedCode = {

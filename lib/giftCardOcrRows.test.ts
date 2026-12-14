@@ -27,15 +27,15 @@ test('exact and near-miss saved codes are saved; new, left-out and unseen are to
   assert.deepEqual(unseen.map(c => c.id), [3]);
 });
 
-test('offeredReads: a left-out read on a photo showing a saved card is offered; wording and other photos are not', () => {
+test('offeredReads: a left-out read on a photo showing a saved card is offered; wording, the card number and other photos are not', () => {
   const offered = offeredReads({
     cards: [card(1, 'AB12CD34EF56GH78')],
     images: [
-      { attachmentId: 10, candidates: [cand('A812CD34EF56GH78'), cand('NN55MM66LL77KK88X'), cand('TOLLFREE18005551234')] },
+      { attachmentId: 10, candidates: [cand('A812CD34EF56GH78'), cand('NN55MM66LL77KK88X'), cand('TOLLFREE18005551234'), cand('1234567812345678')] },
       { attachmentId: 11, candidates: [cand('PP99OO88II77UU66Y')] },
     ],
     suggestions: [sug('SS11TT22UU33VV44', 12)],
-    leftOut: [sug('A812CD34EF56GH78', 10, 'shape'), sug('NN55MM66LL77KK88X', 10, 'shape'), sug('TOLLFREE18005551234', 10, 'shape'), sug('PP99OO88II77UU66Y', 11, 'shape')],
+    leftOut: [sug('A812CD34EF56GH78', 10, 'shape'), sug('NN55MM66LL77KK88X', 10, 'shape'), sug('TOLLFREE18005551234', 10, 'shape'), sug('1234567812345678', 10, 'shape'), sug('PP99OO88II77UU66Y', 11, 'shape')],
   });
   assert.deepEqual(offered.map(s => s.pin), ['SS11TT22UU33VV44', 'NN55MM66LL77KK88X']);
 });

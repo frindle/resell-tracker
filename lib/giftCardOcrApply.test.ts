@@ -62,6 +62,7 @@ test('a read shaped like none of its brands\' saved codes is shown, not pre-sele
   assert.equal(codeShape('ab12-cd34 ef56-gh78'), '16a');
   assert.equal(codeShapeFit('DOORDASHGIFTCARD', ['Acme'], shapes), false); // card wording, no digits
   assert.equal(codeShapeFit('ZZ99YY88XX77WW66', ['Acme'], shapes), true);
+  assert.equal(codeShapeFit('NQWGTRZYHBNTPFKX', ['Acme'], shapes), true); // a code that came out all letters
   assert.equal(codeShapeFit('6006491234567890123', ['Acme'], shapes), false); // card serial
   assert.equal(codeShapeFit('6006491234567890123', ['Acme', 'Beta'], shapes), true);
   assert.equal(codeShapeFit('6006491234567890123', ['Gamma'], shapes), null); // nothing saved to compare
@@ -91,6 +92,9 @@ test('worthShowing: card wording, zero-padded receipt numbers and off-shape read
   assert.equal(worthShowing('3124000011112222', false), false); // barcode digits, unlike saved codes
   assert.equal(worthShowing('AB12CD34EF56GH78', true), true);
   assert.equal(worthShowing('AB12CD34EF56GH78', null), true); // nothing saved to compare: shown
+  assert.equal(worthShowing('NQWGTRZYHBNTPFKX', true), true); // all letters, few vowels, shaped like saved codes
+  assert.equal(worthShowing('NQWGTRZYHBNTPFKX', null), false); // all letters with nothing saved to back it
+  assert.equal(worthShowing('DOORDASHGIFTCARD', true), false); // wording, even at a code's length
 });
 
 test('nearSavedCode: a misread of a saved code points at it; a different code does not', () => {

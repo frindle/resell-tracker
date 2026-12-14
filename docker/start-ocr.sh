@@ -62,7 +62,8 @@ OCR_POOL_SIZE="$(posint "${OCR_POOL_SIZE:-}" 2)"
 
 # Cores this container may really use: the cgroup CPU quota when there is one
 # (v2 cpu.max, then v1 cfs files), else what nproc reports (affinity-aware).
-USABLE="$(nproc 2>/dev/null || echo 1)"
+# GNU nproc reports OMP_NUM_THREADS when it is set (the image sets 4), not the cores; unset it here.
+USABLE="$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null || echo 1)"
 QUOTA="" PERIOD=""
 if [ -r /sys/fs/cgroup/cpu.max ]; then
   read -r QUOTA PERIOD < /sys/fs/cgroup/cpu.max || true
