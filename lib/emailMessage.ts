@@ -12,6 +12,7 @@ import { parseAmazonReturnEvent, type AmazonReturnEvent } from './amazonReturnEv
 import { pickLabelPdfs, labelPdfMeta, type LabelPdfMeta } from './walmartLabelPdf.ts';
 import { parseExpectedDelivery } from './expectedDelivery.ts';
 import { chooseEmailDate, emailDeliveredAt, type DateSource } from './orderedAt.ts';
+import { extractUberRedeemLink, UBER_URL_RE } from './uberGiftIngest.ts';
 import { deliveryRecipient, extractEgiftDelivery, type EgiftDelivery } from './egiftDelivery.ts';
 import { parseOrderEmail, isOrderEmail, isGroupSender, GROUP_SENDER, type ActionInfo, htmlToText, plainTextWithMarkup, emailAddresses, parseHeaderDate, orderNumberFromLinks, trackingFromLinks, carriesOrderTracking, itemFromImageAlts, type ExtraOrder, type CancelInfo, type RefundInfo, type DelayInfo, type EmailKind, type EmailPlatform, type ParsedOrderFields } from './emailParse.ts';
 
@@ -83,6 +84,8 @@ export type ParsedEmailOrder = {
   // Costco eGift delivery emails: the secret delivery link. NON-ENUMERABLE on purpose, so it never
   // reaches JSON.stringify (the /api/email/sync response) or a spread copy. Read only by lib/egiftIngest.
   readonly egiftDelivery?: EgiftDelivery;
+  // Uber gift-card receipts: the secret redeem link. NON-ENUMERABLE for the same reason; read by lib/uberGiftIngestDb.
+  readonly uberRedeemLink?: string;
 };
 
 /** The Los Angeles calendar day of a time, YYYY-MM-DD. */
@@ -92,6 +95,11 @@ const EGIFT_URL_RE = /https?:\/\/[^\s)>"'\]]*memberedelivery\.com[^\s)>"'\]]*/gi
 
 function withEgiftDelivery<T extends object>(row: T, d: EgiftDelivery | null): T {
   if (d) Object.defineProperty(row, 'egiftDelivery', { value: d, enumerable: false });
+  return row;
+}
+
+function withUberLink<T extends object>(row: T, link: string | null): T {
+  if (link) Object.defineProperty(row, 'uberRedeemLink', { value: link, enumerable: false });
   return row;
 }
 
@@ -179,10 +187,12 @@ export async function parseRawOrderEmail(
     orderNumber: '', itemDescription: '', cost: 0, shippingAddress: '', trackingNumbers: [],
     recipients: [...p.recipients], senders: p.senders, rawSnippet: '',
   });
+  // Uber's redeem link: on the receipt, or on the separate "sent you a gift" email that is not an order itself.
+  const uberLink = p.platform === 'Uber' ? extractUberRedeemLink(html, plain, htmlText) : null;
   // Mail the parser positively knows is not an order. Nothing of its body is kept.
   if (opts.shared && opts.noise) {
     const noise = classifyNonOrder(p.senders, p.subject, p.body);
-    if (noise) return { ...bare(p.platform), noise };
+    if (noise && !uberLink) return { ...bare(p.platform), noise };
   }
   if (opts.shared && isGroupSender(p.senders)) {
     const date0 = parsed.date ?? null;
@@ -229,7 +239,7 @@ export async function parseRawOrderEmail(
   const amazonReturnEvent = p.platform === 'Amazon' && !p.cancel?.undeliverable
     ? parseAmazonReturnEvent({ subject: p.subject, body: parsed.text || p.body, html, messageId: parsed.messageId ?? String(id), receivedAt: parsed.date ?? new Date() })
     : null;
-  if (opts.shared && !isOrderEmail(p) && !egift) return null;
+  if (opts.shared && !isOrderEmail(p) && !egift && !uberLink) return null;
 
   // A forward's own Date is when it was forwarded; the retailer's is in the
   // forwarded header block. Ignore one that is later than the forward.
@@ -249,7 +259,7 @@ export async function parseRawOrderEmail(
   const expectedRange = date && !p.extraOrders?.length && (p.kind === 'delayed' || ((p.kind === 'ordered' || p.kind === 'shipped') && (p.platform === 'Amazon' || p.platform === 'Walmart')))
     ? parseExpectedDelivery(p.body, date) : null;
   const deliveredAt = egift && date ? emailDeliveredAt({ date: date.toISOString(), dateSource }) : null;
-  return withEgiftDelivery({
+  return withUberLink(withEgiftDelivery({
     uid: id,
     messageId: parsed.messageId ?? String(id),
     subject: p.subject,
@@ -267,7 +277,7 @@ export async function parseRawOrderEmail(
     recipients,
     senders: p.senders,
     // The delivery link is a secret and this snippet goes to the browser: cut it out before slicing.
-    rawSnippet: p.body.replace(EGIFT_URL_RE, '[eGift link]').replace(/\s+/g, ' ').trim().slice(0, 300),
+    rawSnippet: p.body.replace(EGIFT_URL_RE, '[eGift link]').replace(UBER_URL_RE, '[Uber link]').replace(/\s+/g, ' ').trim().slice(0, 300),
     ...(p.cancel ? { cancel: p.cancel } : {}),
     ...(p.refund ? { refund: p.refund } : {}),
     ...(p.delay ? { delay: p.delay } : {}),
@@ -282,5 +292,5 @@ export async function parseRawOrderEmail(
     ...(amazonReturn ? { amazonReturn } : {}),
     ...(amazonReturnEvent ? { amazonReturnEvent } : {}),
     ...(!returnLabel && !amazonReturn && !amazonReturnEvent && parseRetailNotice(p.platform, p.kind, p.subject) ? { retailNotice: true as const } : {}),
-  }, egift ? { ...egift, ...(deliveredAt ? { deliveredAt } : {}) } : null);
+  }, egift ? { ...egift, ...(deliveredAt ? { deliveredAt } : {}) } : null), uberLink);
 }

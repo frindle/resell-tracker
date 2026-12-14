@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('assert');
-const { runMgcpCapture, parseTitle, parseCardNumber, parsePin, makePlaywrightDriver, hintsFor } = require('./src/mgcpFlow');
+const { runMgcpCapture, parseTitle, uberCardMeta, parseCardNumber, parsePin, makePlaywrightDriver, hintsFor } = require('./src/mgcpFlow');
 
 const SECRET_NUM = '6006490000000000999';
 const SECRET_PIN = '4321';
@@ -30,6 +30,25 @@ const mk = (id) => ({ id, link: 'https://www.mygiftcardsplus.com/card?c=SECRET' 
   assert.strictEqual(parseCardNumber('Gift Card Number: 1234 5678'), '12345678');
   assert.strictEqual(parsePin('PIN: 12 34'), '1234');
   assert.strictEqual(parsePin(''), null);
+
+  assert.deepStrictEqual(uberCardMeta('One4all Retail Therapy eGift Card', '$500.00'), { merchant: 'Retail Therapy', value: 500 });
+  assert.strictEqual(uberCardMeta('One4all Retail Therapy eGift Card', ''), null);
+  assert.strictEqual(uberCardMeta('', '$5.00'), null);
+  assert.deepStrictEqual(uberCardMeta('Retail Therapy eGift Card', '$25'), { merchant: 'Retail Therapy', value: 25 });
+  assert.strictEqual(uberCardMeta('Uber gift', '$25'), null);
+
+  // Uber: the landing title does not parse, so the card page's merchant and value are used
+  {
+    const saved = [];
+    const d = fakeDriver({ title: 'Uber', states: ['landing', 'landing', 'card'] });
+    d.readCard = async () => ({ cardNumber: '1234 5678 9012 3456 789', pin: 'PIN:   0000000000', merchant: 'Retail Therapy', value: 500 });
+    const r = await runMgcpCapture({ driver: d, links: [mk(1)], save: async c => saved.push(c), sleep: async () => {}, log, delayMs: 0 });
+    assert.deepStrictEqual([r.saved, r.failed], [1, 0]);
+    assert.deepStrictEqual([saved[0].merchant, saved[0].value, saved[0].cardNumber, saved[0].pin], ['Retail Therapy', 500, '1234567890123456789', '0000000000']);
+    const bad = fakeDriver({ title: 'Uber', states: ['card'] });
+    const r2 = await runMgcpCapture({ driver: bad, links: [mk(1)], save: async () => {}, sleep: async () => {}, log, delayMs: 0 });
+    assert.deepStrictEqual(r2.failures, ['title-unparsed']);
+  }
 
   // 1. happy path with landing click, no captcha
   let saved = [];
