@@ -13,7 +13,7 @@ import { isLabelSourceKey } from '@/lib/bgTicketLabel';
 import { paymentStatus } from '@/lib/paymentStatus';
 import { orderPnl } from '@/lib/orderPnl';
 import { payoutMismatch } from '@/lib/payoutMismatch';
-import { displayPaymentStatus } from '@/lib/orderDisplayStatus';
+import { displayPaymentStatus, submittedGiftCards } from '@/lib/orderDisplayStatus';
 import { linkSubmissionState } from '@/lib/bfmrLinkSubmission';
 import { BFMR_STATUS_RANK, BFMR_TERMINAL_STATUSES } from '@/lib/bfmr';
 import { bfmrStatusPart, bfmrTrackerOutcome } from '@/lib/syncGroups';
@@ -338,6 +338,10 @@ function StatusBadges({ o }: { o: Order }) {
         // lib/orderDisplayStatus.ts). Same badge as the other Processed
         // states; the underlying payment status stays 'pending'.
         if (displayPaymentStatus(ps, o) === 'processed') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-blue-900/50 text-blue-300" title="All gift cards submitted to CardCenter">Processed</span>;
+        if (displayPaymentStatus(ps, o) === 'partially_processed') {
+          const n = submittedGiftCards(o.giftCards), m = (o.giftCards ?? []).length;
+          return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-amber-900/50 text-amber-300" title={`${n} of ${m} gift cards submitted to CardCenter`}>Partially processed {n}/{m}</span>;
+        }
         if (ps === 'pending') return showDelivery || chip ? null : <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-yellow-900/50 text-yellow-300">Pending</span>;
         return <span className="text-gray-600 text-xs">—</span>;
       })()}
@@ -399,7 +403,7 @@ function showNoTracking(o: Order): boolean {
 }
 
 // The warning chips shown under the buyer name (missing tracking, unlinked
-// commitments, CC pending, …) — shared by table and mobile cards.
+// commitments, …) — shared by table and mobile cards.
 function GroupWarningChips({ o }: { o: Order }) {
   if (!o.buyer?.name) return null;
   return (
@@ -447,11 +451,6 @@ function GroupWarningChips({ o }: { o: Order }) {
       {o.buyerMismatch && (
         <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-purple-900/50 text-purple-300 w-fit" title="Receipt found at a different buying group than assigned">
           Wrong group
-        </span>
-      )}
-      {(o.giftCards ?? []).length > 0 && (o.giftCards ?? []).some(c => !c.ccSubmittedAt) && (
-        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-orange-900/50 text-orange-300 w-fit" title="Has gift cards not yet submitted to CardCenter">
-          CC pending
         </span>
       )}
       {/* CardCenter wants the Costco receipt and the card photo(s): at least two images. Once paid, nothing is left to send. */}

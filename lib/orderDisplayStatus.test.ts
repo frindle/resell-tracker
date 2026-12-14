@@ -17,8 +17,8 @@ test('all gift cards submitted: pending -> processed', () => {
   assert.equal(displayPaymentStatus('pending', { ...base, giftCards: [sub] }), 'processed');
 });
 
-test('some gift cards not submitted: unchanged', () => {
-  assert.equal(displayPaymentStatus('pending', { ...base, giftCards: [sub, unsub] }), 'pending');
+test('some gift cards submitted: partially processed; none submitted: unchanged', () => {
+  assert.equal(displayPaymentStatus('pending', { ...base, giftCards: [sub, unsub] }), 'partially_processed');
   assert.equal(displayPaymentStatus('pending', { ...base, giftCards: [unsub] }), 'pending');
 });
 
@@ -50,8 +50,8 @@ test('submitted but no CardCenter id: not processed', () => {
   assert.equal(displayPaymentStatus('pending', { ...base, giftCards: [{ ccSubmittedAt: '2026-09-01', ccGiftCardId: '' }] }), 'pending');
 });
 
-test('one card missing its id among several: not processed', () => {
-  assert.equal(displayPaymentStatus('pending', { ...base, giftCards: [sub, sub, subNoId] }), 'pending');
+test('one card missing its id among several: partially processed', () => {
+  assert.equal(displayPaymentStatus('pending', { ...base, giftCards: [sub, sub, subNoId] }), 'partially_processed');
 });
 
 test('all submitted with ids: processed (listing id not required)', () => {
