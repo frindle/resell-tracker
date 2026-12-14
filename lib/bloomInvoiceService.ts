@@ -73,7 +73,19 @@ export async function loadInvoiceMoney(userId: number | null): Promise<InvoiceMo
 
 // Months to date, read live from the ledger for the P&L. Cached briefly so each analytics load does not re-tally the ledger.
 // A failed read keeps the last good figure (see bloomRead.ts) instead of dropping the month, so it never shows as $0.
+// The last good figure of each month is also saved (a Setting row of the owner), so a restart or deploy serves it at once
+// (with its as-of time) while the ledger re-tallies, instead of making the page wait on it with nothing to show.
 const toDateCache = new Map<string, ReadEntry>();
+const savedKey = (month: string) => `bloom.toDate.${month}`;
+
+async function loadSaved(userId: number, month: string): Promise<ReadEntry | undefined> {
+  const r = await prisma.setting.findUnique({ where: { userId_key: { userId, key: savedKey(month) } }, select: { value: true } });
+  if (!r) return undefined;
+  try {
+    const { good, goodAt } = JSON.parse(r.value);
+    return good && typeof goodAt === 'number' ? { good, goodAt, checkedAt: 0, failed: false } : undefined;
+  } catch { return undefined; }
+}
 
 /** This month and last month in Los Angeles time, 'YYYY-MM' (last month first). */
 export function recentMonths(now = new Date()): [string, string] {
@@ -85,7 +97,7 @@ export function recentMonths(now = new Date()): [string, string] {
 
 const toDateReads = new Map<string, Promise<ReadEntry>>(); // one read of a month at a time
 
-function readMonth(baseUrl: string, month: string): Promise<ReadEntry> {
+function readMonth(baseUrl: string, month: string, userId: number): Promise<ReadEntry> {
   const running = toDateReads.get(month);
   if (running) return running;
   const p = (async () => {
@@ -98,6 +110,11 @@ function readMonth(baseUrl: string, month: string): Promise<ReadEntry> {
     }
     const entry = applyRead(toDateCache.get(month), outcome, Date.now());
     toDateCache.set(month, entry);
+    if (outcome.ok && !entry.failed) {
+      const value = JSON.stringify({ good: entry.good, goodAt: entry.goodAt });
+      await prisma.setting.upsert({ where: { userId_key: { userId, key: savedKey(month) } }, create: { userId, key: savedKey(month), value }, update: { value } })
+        .catch(e => console.error(`[bloom] ${month} to date not saved:`, e instanceof Error ? e.message : e));
+    }
     return entry;
   })().finally(() => toDateReads.delete(month));
   toDateReads.set(month, p);
@@ -106,14 +123,19 @@ function readMonth(baseUrl: string, month: string): Promise<ReadEntry> {
 
 /** The month's live figure. A fresh one is used as is; any good one, whatever its age, is used now while a new read runs
  *  in the background (the ledger is slow to tally); only when there has never been a good one does the caller wait. */
-async function monthToDate(baseUrl: string, month: string): Promise<ReadEntry> {
-  const hit = toDateCache.get(month), now = Date.now();
+async function monthToDate(baseUrl: string, month: string, userId: number): Promise<ReadEntry> {
+  let hit = toDateCache.get(month);
+  if (!hit) {
+    hit = await loadSaved(userId, month);
+    if (hit) toDateCache.set(month, hit);
+  }
+  const now = Date.now();
   if (hit && isFresh(hit, now)) return hit;
   if (canServeWhileRefreshing(hit)) {
-    void readMonth(baseUrl, month);
+    void readMonth(baseUrl, month, userId);
     return hit!;
   }
-  return readMonth(baseUrl, month);
+  return readMonth(baseUrl, month, userId);
 }
 
 /** The stored invoices plus, for this month and last month when no invoice is stored for them yet, the ledger's figures to
@@ -123,7 +145,7 @@ export async function loadInvoiceMoneyWithStatus(userId: number | null): Promise
   const base = process.env.BLOOM_LEDGER_URL;
   if (userId == null || !base || !(await isOwner(userId))) return { money: stored, status: { state: 'off', asOf: null } };
   const have = new Set(stored.map(i => i.month));
-  const reads = await Promise.all(recentMonths().filter(m => !have.has(m)).map(m => monthToDate(base, m)));
+  const reads = await Promise.all(recentMonths().filter(m => !have.has(m)).map(m => monthToDate(base, m, userId)));
   const extra = reads.map(moneyToShow).filter((i): i is InvoiceMoney => i != null);
   const money = extra.length ? [...stored, ...extra].sort((a, b) => a.month.localeCompare(b.month)) : stored;
   return { money, status: summarizeReads(reads, Date.now()) };
