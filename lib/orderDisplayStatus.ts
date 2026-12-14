@@ -16,7 +16,7 @@
 // for orders that read "Processed" because of bgCredited / bfmrStatus.
 
 export type PaymentStatus = 'lost' | 'paid' | 'short' | 'partial' | 'overdue' | 'pending' | 'returned' | 'none';
-export type DisplayPaymentStatus = PaymentStatus | 'processed';
+export type DisplayPaymentStatus = PaymentStatus | 'processed' | 'partially_processed';
 
 export type GiftCardSubmission = {
   ccSubmittedAt: string | Date | null;
@@ -40,9 +40,9 @@ export function allGiftCardsSubmitted(giftCards: readonly GiftCardSubmission[] |
 /**
  * The status to display for an order given its payment status.
  *
- * 'pending' becomes 'processed' iff all gift cards are submitted (>= 1 card)
- * and the order is neither cancelled nor lost. Every other status (paid,
- * partial, overdue, lost, none) is returned unchanged.
+ * 'pending' becomes 'processed' iff all gift cards are submitted (>= 1 card),
+ * 'partially_processed' when only some are, and the order is neither cancelled
+ * nor lost. Every other status (paid, partial, overdue, lost, none) is returned unchanged.
  */
 export function displayPaymentStatus(
   ps: PaymentStatus,
@@ -50,5 +50,11 @@ export function displayPaymentStatus(
 ): DisplayPaymentStatus {
   if (o.cancelled || o.lost) return ps;
   if (ps !== 'pending') return ps;
-  return allGiftCardsSubmitted(o.giftCards) ? 'processed' : ps;
+  if (allGiftCardsSubmitted(o.giftCards)) return 'processed';
+  return submittedGiftCards(o.giftCards) > 0 ? 'partially_processed' : ps;
+}
+
+/** How many of the order's gift cards are submitted and linked (the same test as allGiftCardsSubmitted). */
+export function submittedGiftCards(giftCards: readonly GiftCardSubmission[] | null | undefined): number {
+  return (giftCards ?? []).filter(c => !!c.ccSubmittedAt && !!c.ccGiftCardId).length;
 }
