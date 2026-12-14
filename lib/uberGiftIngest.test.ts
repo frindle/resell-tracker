@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extractUberRedeemLink, ingestUberLinks, type UberIngestDeps } from './uberGiftIngest.ts';
+import { extractUberRedeemLink, ingestUberLinks, uberOrderNumbersBefore, type UberIngestDeps } from './uberGiftIngest.ts';
 
 const ID = '00000000-0000-4000-8000-000000000000';
 const NORM = `https://www.uber.com/gifts/redeem?transactionId=${ID}&productType=giftcard`;
@@ -22,7 +22,7 @@ function mk(opts: { orders?: { id: number; userId: number | null }[]; status?: s
   };
   return { deps, log };
 }
-const item = [{ orderNumber: 'UBER-20260101-1200', link: NORM }];
+const item = [{ orderNumbers: ['UBER-20260101-1200'], link: NORM }];
 
 test('stores the link and queues once', async () => {
   const { deps, log } = mk();
@@ -46,4 +46,21 @@ test('a failing dependency is counted, not thrown or echoed', async () => {
   const { deps } = mk();
   deps.storeLink = async () => { throw new Error(NORM); };
   assert.equal((await ingestUberLinks(item, deps)).failed, 1);
+});
+
+test('a gift email names the receipt minutes in Pacific time, newest first', () => {
+  const n = uberOrderNumbersBefore(new Date('2026-12-14T16:46:56Z'));
+  assert.equal(n.length, 16);
+  assert.equal(n[0], 'UBER-20261214-0846');
+  assert.equal(n[15], 'UBER-20261214-0831');
+  // crosses midnight Pacific into the previous day
+  assert.deepEqual(uberOrderNumbersBefore(new Date('2026-12-15T08:00:30Z'), 1), ['UBER-20261215-0000', 'UBER-20261214-2359']);
+  assert.deepEqual(uberOrderNumbersBefore(new Date('nope')), []);
+});
+
+test('no order numbers means no lookup and no match', async () => {
+  const { deps, log } = mk();
+  deps.findUberOrders = async () => { throw new Error('should not look up'); };
+  assert.equal((await ingestUberLinks([{ orderNumbers: [], link: NORM }], deps)).noMatch, 1);
+  assert.deepEqual(log, []);
 });

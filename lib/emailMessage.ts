@@ -187,10 +187,12 @@ export async function parseRawOrderEmail(
     orderNumber: '', itemDescription: '', cost: 0, shippingAddress: '', trackingNumbers: [],
     recipients: [...p.recipients], senders: p.senders, rawSnippet: '',
   });
+  // Uber's redeem link: on the receipt, or on the separate "sent you a gift" email that is not an order itself.
+  const uberLink = p.platform === 'Uber' ? extractUberRedeemLink(html, plain, htmlText) : null;
   // Mail the parser positively knows is not an order. Nothing of its body is kept.
   if (opts.shared && opts.noise) {
     const noise = classifyNonOrder(p.senders, p.subject, p.body);
-    if (noise) return { ...bare(p.platform), noise };
+    if (noise && !uberLink) return { ...bare(p.platform), noise };
   }
   if (opts.shared && isGroupSender(p.senders)) {
     const date0 = parsed.date ?? null;
@@ -237,7 +239,7 @@ export async function parseRawOrderEmail(
   const amazonReturnEvent = p.platform === 'Amazon' && !p.cancel?.undeliverable
     ? parseAmazonReturnEvent({ subject: p.subject, body: parsed.text || p.body, html, messageId: parsed.messageId ?? String(id), receivedAt: parsed.date ?? new Date() })
     : null;
-  if (opts.shared && !isOrderEmail(p) && !egift) return null;
+  if (opts.shared && !isOrderEmail(p) && !egift && !uberLink) return null;
 
   // A forward's own Date is when it was forwarded; the retailer's is in the
   // forwarded header block. Ignore one that is later than the forward.
@@ -257,7 +259,6 @@ export async function parseRawOrderEmail(
   const expectedRange = date && !p.extraOrders?.length && (p.kind === 'delayed' || ((p.kind === 'ordered' || p.kind === 'shipped') && (p.platform === 'Amazon' || p.platform === 'Walmart')))
     ? parseExpectedDelivery(p.body, date) : null;
   const deliveredAt = egift && date ? emailDeliveredAt({ date: date.toISOString(), dateSource }) : null;
-  const uberLink = p.platform === 'Uber' && p.kind === 'ordered' ? extractUberRedeemLink(html, plain, htmlText) : null;
   return withUberLink(withEgiftDelivery({
     uid: id,
     messageId: parsed.messageId ?? String(id),

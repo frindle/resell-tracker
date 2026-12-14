@@ -2,12 +2,12 @@ import { prisma } from '@/lib/db';
 import { encryptSetting } from '@/lib/secrets';
 import { hashMgcpLink } from '@/lib/mgcpLinkApi';
 import { withKeyedLock } from '@/lib/keyedLock';
-import { ingestUberLinks, type UberIngestDeps } from '@/lib/uberGiftIngest';
+import { ingestUberLinks, uberOrderNumbersBefore, type UberIngestDeps } from '@/lib/uberGiftIngest';
 
 // prisma wiring for lib/uberGiftIngest.ts. Safe on every run: it acts once per order and link.
 const deps: UberIngestDeps = {
-  findUberOrders: (orderNumber) =>
-    prisma.order.findMany({ where: { platform: 'Uber', orderNumber }, select: { id: true, userId: true } }),
+  findUberOrders: (orderNumbers) =>
+    prisma.order.findMany({ where: { platform: 'Uber', orderNumber: { in: [...orderNumbers] } }, select: { id: true, userId: true } }),
   storeLink: async (order, link) => {
     const linkHash = hashMgcpLink(link);
     const where = { orderId_linkHash: { orderId: order.id, linkHash } };
@@ -25,10 +25,14 @@ const deps: UberIngestDeps = {
 
 /** Handles every Uber gift receipt in a fetched batch. Never throws; logs counts only. */
 export async function ingestUberGiftEmails(
-  emails: readonly { orderNumber?: string; uberRedeemLink?: string }[],
+  emails: readonly { orderNumber?: string; uberRedeemLink?: string; date?: string }[],
   opts: { userId?: number | null } = {},
 ): Promise<void> {
-  const items = emails.flatMap(e => (e.uberRedeemLink && e.orderNumber ? [{ orderNumber: e.orderNumber, link: e.uberRedeemLink }] : []));
+  // A receipt names its order; the separate gift email does not, so its send time picks the receipt just before it.
+  const items = emails.flatMap(e => !e.uberRedeemLink ? [] : [{
+    orderNumbers: e.orderNumber ? [e.orderNumber] : e.date ? uberOrderNumbersBefore(new Date(e.date)) : [],
+    link: e.uberRedeemLink,
+  }]);
   if (!items.length) return;
   try {
     const c = await withKeyedLock('uber-gift-ingest', () => ingestUberLinks(items, deps, opts));

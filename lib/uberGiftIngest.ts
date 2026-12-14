@@ -18,10 +18,27 @@ export function extractUberRedeemLink(...parts: string[]): string | null {
   return null;
 }
 
+const LA_MINUTE = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+/**
+ * The receipt order numbers (UBER-YYYYMMDD-HHMM, Pacific time) a gift email sent at `at` can belong to: Uber sends the
+ * "sent you a gift" email, which alone holds the redeem link, within a minute or two of the receipt.
+ * shortcut: a gift scheduled for a later day matches nothing (counted noMatch); match on amount if Penn schedules gifts.
+ */
+export function uberOrderNumbersBefore(at: Date, minutes = 15): string[] {
+  if (Number.isNaN(at.getTime())) return [];
+  return Array.from({ length: minutes + 1 }, (_, i) => {
+    const p = Object.fromEntries(LA_MINUTE.formatToParts(new Date(at.getTime() - i * 60_000)).map(x => [x.type, x.value]));
+    return `UBER-${p.year}${p.month}${p.day}-${p.hour}${p.minute}`;
+  });
+}
+
 export type UberOrder = { id: number; userId: number | null };
 export type UberLinkRow = { id: number; status: string };
 export type UberIngestDeps = {
-  findUberOrders: (orderNumber: string) => Promise<UberOrder[]>;
+  findUberOrders: (orderNumbers: readonly string[]) => Promise<UberOrder[]>;
   /** Stores the link once per (order, link); returns the row, new or existing. */
   storeLink: (order: UberOrder, link: string) => Promise<UberLinkRow>;
   hasOpenScrape: (orderId: number) => Promise<boolean>;
@@ -30,7 +47,7 @@ export type UberIngestDeps = {
 export type UberIngestCounts = { seen: number; noMatch: number; queued: number; skipped: number; failed: number };
 
 export async function ingestUberLinks(
-  items: readonly { orderNumber: string; link: string }[],
+  items: readonly { orderNumbers: readonly string[]; link: string }[],
   deps: UberIngestDeps,
   opts: { userId?: number | null } = {},
 ): Promise<UberIngestCounts> {
@@ -38,7 +55,7 @@ export async function ingestUberLinks(
   for (const it of items) {
     c.seen++;
     try {
-      let orders = await deps.findUberOrders(it.orderNumber);
+      let orders = it.orderNumbers.length ? await deps.findUberOrders(it.orderNumbers) : [];
       if (opts.userId != null) orders = orders.filter(o => o.userId === opts.userId);
       if (orders.length !== 1) { c.noMatch++; continue; }
       const row = await deps.storeLink(orders[0], it.link);
