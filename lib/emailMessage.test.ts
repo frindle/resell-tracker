@@ -338,3 +338,17 @@ test('a normal Amazon return refund (with an RMA link) still yields a refunded r
     assert.equal(r?.cancel, undefined);
   }
 });
+
+test('an Uber gift receipt carries its redeem link non-enumerably and masks it in the snippet', async () => {
+  const id = '00000000-0000-4000-8000-000000000000';
+  const link = `https://www.uber.com/gifts/redeem?transactionId=${id}&productType=giftcard&nocache=true`;
+  const raw = ['From: Uber Receipts <noreply@uber.com>', 'To: sam@orders.example.test', 'Subject: Uber: Your receipt',
+    'Date: Thu, 03 Dec 2026 14:06:00 -0800', 'Message-ID: <u1@uber.example.test>', 'Content-Type: text/plain; charset=utf-8', '',
+    'Dec 3, 2026 , 2:05 PM', 'Thanks for your One4all Retail Therapy gift card purchase, Sam!',
+    'Total $170.00', 'Gift card amount $200.00', 'Product name One4all Retail Therapy eGift', `Redeem: ${link}`, ''].join('\r\n');
+  const r = await parseRawOrderEmail(raw, 'u1');
+  assert.equal(r?.orderNumber, 'UBER-20261203-1405');
+  assert.equal(r?.uberRedeemLink, `https://www.uber.com/gifts/redeem?transactionId=${id}&productType=giftcard`);
+  assert.ok(!JSON.stringify(r).includes(id), 'link not in JSON');
+  assert.ok(!r?.rawSnippet.includes(id), 'link not in snippet');
+});

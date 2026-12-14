@@ -14,9 +14,11 @@
 // them in a returned reason. Only counts, error codes, the step that failed,
 // tab host names and fixed hint words leave it.
 
-module.exports = { runMgcpCapture, parseTitle, parseCardNumber, parsePin, makePlaywrightDriver, hintsFor };
+module.exports = { runMgcpCapture, parseTitle, uberCardMeta, parseCardNumber, parsePin, makePlaywrightDriver, hintsFor };
 
 const CLICK_TEXT = /click here to use your gift card/i;
+// Uber's two landing pages. Exact texts only: never "Redeem" / "Login to redeem".
+const UBER_CLICK_TEXT = /^\s*(?:Open Gift Card|View my eGift)\s*$/;
 const STATES = ['unknown', 'landing', 'captcha', 'card'];
 const RANK = Object.fromEntries(STATES.map((s, i) => [s, i]));
 
@@ -25,6 +27,13 @@ function parseTitle(title) {
   if (!m) return null;
   const value = Number(m[2].replace(/,/g, ''));
   return Number.isFinite(value) && value > 0 ? { merchant: m[1].trim(), value } : null;
+}
+
+// Uber's card page: title "One4all Retail Therapy eGift Card", #value "$500.00".
+function uberCardMeta(title, valueText) {
+  const merchant = String(title || '').replace(/one\s*4\s*all/i, '').replace(/e-?gift\s*card/i, '').replace(/\s+/g, ' ').trim();
+  const value = Number(String(valueText || '').replace(/[^0-9.]/g, ''));
+  return merchant && Number.isFinite(value) && value > 0 ? { merchant, value } : null;
 }
 
 function parseCardNumber(text) {
@@ -127,12 +136,13 @@ async function runMgcpCapture({
       const card = await driver.readCard();
       const cardNumber = parseCardNumber(card && card.cardNumber);
       if (!cardNumber) throw Object.assign(new Error('no-card-number'), { code: 'no-card-number' });
-      if (!meta) throw Object.assign(new Error('title-unparsed'), { code: 'title-unparsed' });
+      const info = meta || (card.merchant && card.value > 0 ? { merchant: card.merchant, value: card.value } : null);
+      if (!info) throw Object.assign(new Error('title-unparsed'), { code: 'title-unparsed' });
       const pdf = await driver.capturePdf();
       const barcode = await driver.captureBarcode();
 
       step = 'save';
-      await save({ linkId: id, merchant: meta.merchant, value: meta.value, cardNumber, pin: parsePin(card.pin), pdf, barcode });
+      await save({ linkId: id, merchant: info.merchant, value: info.value, cardNumber, pin: parsePin(card.pin), pdf, barcode });
       out.saved++;
       log(`link ${i + 1}/${links.length}: saved`);
     } catch (e) {
@@ -157,6 +167,7 @@ async function runMgcpCapture({
 function makePlaywrightDriver(context) {
   let page = null;
   const cardNumberSel = '.gift-card-number > div';
+  const uberNumberSel = '#cardNumber2';
 
   async function pageFor() {
     if (!page || page.isClosed()) page = await context.newPage();
@@ -171,10 +182,12 @@ function makePlaywrightDriver(context) {
   }
   async function pageState(p) {
     if (await p.locator(cardNumberSel).count().catch(() => 0)) return 'card';
+    if (await p.locator(uberNumberSel).count().catch(() => 0)) return 'card';
     if (await p.locator('iframe#main-iframe').count().catch(() => 0)) return 'captcha';
     const body = await p.locator('body').innerText({ timeout: 2000 }).catch(() => '');
     if (/complete this quick check|incapsula|imperva/i.test(body)) return 'captcha';
     if (await p.getByText(CLICK_TEXT).count().catch(() => 0)) return 'landing';
+    if (await p.getByText(UBER_CLICK_TEXT).count().catch(() => 0)) return 'landing';
     return 'unknown';
   }
 
@@ -215,10 +228,15 @@ function makePlaywrightDriver(context) {
     },
     async clickUse() {
       const p = await current();
-      await p.getByText(CLICK_TEXT).first().click({ timeout: 10000 });
+      const uber = !(await p.getByText(CLICK_TEXT).count().catch(() => 0));
+      await p.getByText(uber ? UBER_CLICK_TEXT : CLICK_TEXT).first().click({ timeout: 10000 });
     },
     async readCard() {
       const p = await current();
+      if (await p.locator(uberNumberSel).count().catch(() => 0)) {
+        const text = sel => p.locator(sel).first().innerText({ timeout: 5000 }).catch(() => '');
+        return { cardNumber: await text(uberNumberSel), pin: await text('#pinContainer'), ...uberCardMeta(await p.title().catch(() => ''), await text('#value')) };
+      }
       const cardNumber = await p.locator(cardNumberSel).first().innerText({ timeout: 5000 }).catch(() => '');
       const pin = await p.locator('div.pin').first().innerText({ timeout: 1500 }).catch(() => '');
       return { cardNumber, pin };
@@ -234,6 +252,17 @@ function makePlaywrightDriver(context) {
     },
     async captureBarcode() {
       const p = await current();
+      if (await p.locator(uberNumberSel).count().catch(() => 0)) {
+        // Document coordinates for a fullPage clip: viewport rect plus the scroll offset.
+        const clip = await p.evaluate(() => {
+          const m = document.querySelector('#main'), c = document.querySelector('.cardPinInfo');
+          if (!m || !c) return null;
+          const a = m.getBoundingClientRect(), b = c.getBoundingClientRect();
+          return { x: a.left + window.scrollX, y: a.top + window.scrollY, width: a.width, height: b.bottom - a.top };
+        }).catch(() => null);
+        if (!clip || !(clip.width > 0) || !(clip.height > 0)) return null;
+        return p.screenshot({ type: 'png', fullPage: true, clip }).catch(() => null);
+      }
       const img = p.locator('img[alt="Barcode"]').first();
       if (!(await img.count().catch(() => 0))) return null;
       return img.screenshot({ type: 'png', timeout: 5000 }).catch(() => null);

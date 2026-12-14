@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handleGet, handlePost, handleDelete, type MgcpDeps, type MgcpRow } from './mgcpLinkApi.ts';
-import { parseMgcpLink, splitMgcpLinks } from './mgcpLinkParse.ts';
+import { parseMgcpLink, splitMgcpLinks, maskMgcpLink } from './mgcpLinkParse.ts';
 
 const A = 'https://www.mygiftcardsplus.com/card?c=zAJ%2FSECRETAAAA';
 const B = 'https://www.mygiftcardsplus.com/card?c=SECRETBBBB';
@@ -35,6 +35,17 @@ test('parseMgcpLink accepts card links and normalises', () => {
 
 test('parseMgcpLink rejects bad host/path/protocol/token', () => {
   for (const bad of ['nope', 'http://www.mygiftcardsplus.com/card?c=x', 'https://evil.com/card?c=x', 'https://www.mygiftcardsplus.com/other?c=x', 'https://www.mygiftcardsplus.com/card', 'https://u:p@www.mygiftcardsplus.com/card?c=x']) {
+    assert.equal(parseMgcpLink(bad).ok, false, bad);
+  }
+});
+
+test('parseMgcpLink accepts Uber redeem links and normalises', () => {
+  const id = '00000000-0000-4000-8000-000000000000';
+  const p = parseMgcpLink(`https://www.uber.com/gifts/redeem?transactionId=${id.toUpperCase()}&productType=giftcard&nocache=true`);
+  assert.ok(p.ok);
+  assert.equal(p.ok && p.normalized, `https://www.uber.com/gifts/redeem?transactionId=${id}&productType=giftcard`);
+  assert.equal(maskMgcpLink(p.ok ? p.normalized : ''), 'Uber gift card •••');
+  for (const bad of ['https://www.uber.com/gifts/redeem', 'https://www.uber.com/gifts/redeem?transactionId=abc', `https://www.uber.com/other?transactionId=${id}`, `https://uber.com/gifts/redeem?transactionId=${id}`]) {
     assert.equal(parseMgcpLink(bad).ok, false, bad);
   }
 });

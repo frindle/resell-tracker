@@ -5,6 +5,7 @@ import { fetchCloudflareOrderEmails } from '@/lib/emailCloudflare';
 import { orderInboxCreds } from '@/lib/emailCreds';
 import { routeEmail } from '@/lib/emailParse';
 import { ingestEgiftEmails, sweepEgiftScrapes } from '@/lib/egiftIngestDb';
+import { ingestUberGiftEmails } from '@/lib/uberGiftIngestDb';
 import { NextRequest } from 'next/server';
 import { matchShippingRule } from '@/lib/shippingRuleMatch';
 import { MERCHANTS_KEY, parseLearnedMerchants, resolveMerchant } from '@/lib/merchants';
@@ -44,6 +45,7 @@ export async function GET(req: NextRequest) {
     let egiftWaiting = 0;
     if (uid != null) {
       await ingestEgiftEmails(emails, { userId: uid });
+      await ingestUberGiftEmails(emails, { userId: uid });
       egiftWaiting = (await sweepEgiftScrapes({ userId: uid })).waiting;
     }
     const learned = parseLearnedMerchants(merchants?.value);

@@ -8,6 +8,7 @@
 
 const ALIASES: Array<[RegExp, string]> = [
   [/^uber\s*(eats)?(\s+(e-?gift|gift)(\s*card)?|\s+gc)?$/i, 'Uber Eats'],
+  [/^(one\s*4\s*all\s+)?retail therapy(\s+e-?gift(\s*card)?)?$/i, 'Retail Therapy'],
 ];
 
 /** The brand's canonical name, or the trimmed input when it has no alias. */
