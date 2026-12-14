@@ -193,6 +193,13 @@ services:
       # caller and the service, which was a real footgun with two services.
       # Still worth setting: 8080 is reachable on the macvlan address.
       GIFTCARD_OCR_SECRET: ${GIFTCARD_OCR_SECRET:-}
+      # Job-queue OCR lane, off while unset: the app sends reads through the
+      # queue (its OCR-lane token, never the queue's own), and this container's
+      # OCR service works that lane beside any other worker.
+      GIFTCARD_OCR_QUEUE_URL: ${GIFTCARD_OCR_QUEUE_URL:-}
+      GIFTCARD_OCR_QUEUE_TOKEN: ${GIFTCARD_OCR_QUEUE_TOKEN:-}
+      OCR_QUEUE_URL: ${GIFTCARD_OCR_QUEUE_URL:-}
+      OCR_QUEUE_TOKEN: ${GIFTCARD_OCR_QUEUE_TOKEN:-}
       # "medium" = PP-OCRv6_medium (what the accuracy in the README was
       # measured with). "mobile" = PP-OCRv5_mobile — faster; see the README
       # for the measured accuracy trade.

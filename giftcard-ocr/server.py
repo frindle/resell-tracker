@@ -15,6 +15,8 @@ Endpoints
   * application/json  {"image_base64": "..."}
   * a raw image body (any other content type)
 
+With OCR_QUEUE_URL set it also works jobs from the job queue (queue_worker.py); the HTTP side is unchanged.
+
 Optional per-request overrides: `variants` (comma-separated), `include_windows`.
 """
 
@@ -183,12 +185,26 @@ def orient():
         return jsonify({"ok": False, "error": f"{type(exc).__name__}: {exc}"}), 500
 
 
+def _local_post(kind, query, content_type, body, deadline_ms):
+    """Run a queued job through this app's own /ocr or /orient handler (so there is one copy of the logic)."""
+    headers = {"X-OCR-Deadline": deadline_ms}
+    if SECRET:
+        headers["X-OCR-Secret"] = SECRET
+    r = app.test_client().post("/" + kind, query_string=query, data=body, content_type=content_type or None,
+                               headers=headers)
+    return r.status_code, r.get_data()
+
+
 if __name__ == "__main__":
     from waitress import serve
 
     port = int(os.environ.get("PORT", "8080"))
     if _truthy(os.environ.get("OCR_PRELOAD", "true")):
         ENGINE.load()  # pay the model-build cost (every instance) at boot, not on the first request
+    if os.environ.get("OCR_QUEUE_URL"):  # optional: also take jobs from the job queue's OCR lane (queue_worker.py)
+        import queue_worker
+        queue_worker.start(os.environ["OCR_QUEUE_URL"], os.environ.get("OCR_QUEUE_TOKEN_FILE", ""), _local_post,
+                           ENGINE.size)
     print(f"[giftcard-ocr] listening on 0.0.0.0:{port} "
           f"model_set={ENGINE.model_set} variants={CONFIGURED_VARIANTS} "
           f"pool={ENGINE.size} threads={ENGINE.cpu_threads}", flush=True)
