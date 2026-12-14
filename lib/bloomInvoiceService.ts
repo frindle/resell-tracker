@@ -113,7 +113,7 @@ function readMonth(baseUrl: string, month: string, userId: number): Promise<Read
     if (outcome.ok && !entry.failed) {
       const value = JSON.stringify({ good: entry.good, goodAt: entry.goodAt });
       await prisma.setting.upsert({ where: { userId_key: { userId, key: savedKey(month) } }, create: { userId, key: savedKey(month), value }, update: { value } })
-        .catch(e => console.error(`[bloom] ${month} to date not saved:`, e instanceof Error ? e.message : e));
+        .catch(e => console.error("[bloom] month to date not saved:", month, e instanceof Error ? e.message : e));
     }
     return entry;
   })().finally(() => toDateReads.delete(month));
