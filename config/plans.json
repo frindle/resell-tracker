@@ -1,5 +1,5 @@
 {
-  "version": 12,
+  "version": 13,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -1178,39 +1178,79 @@
           "showAfterMs": 15000
         },
         {
-          "id": "codes",
-          "do": "read",
-          "into": "codes",
-          "required": true,
-          "else": "egift-not-found",
-          "fields": {
-            "cardNumber": {
-              "selector": "#cardNumber2, .gift-card-number > div"
-            },
-            "pin": {
-              "selector": "#pinContainer, .gift-card-pin > div"
-            }
-          }
-        },
-        {
           "id": "page",
           "do": "pdf",
           "into": "pagePdf"
         },
         {
-          "id": "post",
-          "do": "post",
-          "to": "result",
-          "data": {
-            "orderId": "{orderId}",
-            "linkId": "{linkId}",
-            "cardNumber": "{codes.cardNumber}",
-            "pin": "{codes.pin}"
+          "id": "issuer",
+          "do": "if",
+          "when": {
+            "url": "vcdelivery\\.com"
           },
-          "files": [
+          "then": [
             {
-              "role": "page",
-              "from": "pagePdf"
+              "id": "codesVc",
+              "do": "read",
+              "into": "codes",
+              "required": true,
+              "else": "egift-not-found",
+              "fields": {
+                "cardNumber": {
+                  "selector": ".gift-card-number > div"
+                }
+              }
+            },
+            {
+              "id": "postVc",
+              "do": "post",
+              "to": "result",
+              "data": {
+                "orderId": "{orderId}",
+                "linkId": "{linkId}",
+                "cardNumber": "{codes.cardNumber}",
+                "issuer": "vcdelivery"
+              },
+              "files": [
+                {
+                  "role": "page",
+                  "from": "pagePdf"
+                }
+              ]
+            }
+          ],
+          "else": [
+            {
+              "id": "codes",
+              "do": "read",
+              "into": "codes",
+              "required": true,
+              "else": "egift-not-found",
+              "fields": {
+                "cardNumber": {
+                  "selector": "#cardNumber2"
+                },
+                "pin": {
+                  "selector": "#pinContainer"
+                }
+              }
+            },
+            {
+              "id": "post",
+              "do": "post",
+              "to": "result",
+              "data": {
+                "orderId": "{orderId}",
+                "linkId": "{linkId}",
+                "cardNumber": "{codes.cardNumber}",
+                "pin": "{codes.pin}"
+              },
+              "files": [
+                {
+                  "role": "page",
+                  "from": "pagePdf"
+                }
+              ]
             }
           ]
         }

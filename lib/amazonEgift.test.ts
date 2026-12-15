@@ -128,12 +128,15 @@ test('a retry queues a capture only for an amazon.com /gc/n/ link', () => {
 });
 
 test('the plan reads the card on both issuers the gift link hands off to (activationspot, vcdelivery); a missing PIN is allowed', () => {
-  const plan = (JSON.parse(planText) as { plans: { amazonEgift: { minInterpreter: number; hosts: string[]; steps: { id: string; follow?: boolean; until?: unknown; fields?: Record<string, { selector: string }> }[] } } }).plans.amazonEgift;
+  const plan = (JSON.parse(planText) as { plans: { amazonEgift: { minInterpreter: number; hosts: string[]; steps: { id: string; follow?: boolean; until?: unknown; then?: unknown; fields?: Record<string, { selector: string }> }[] } } }).plans.amazonEgift;
   for (const h of ['activationspot.com', 'vcdelivery.com', 'www.vcdelivery.com']) assert.ok(plan.hosts.includes(h), h);
   const step = (id: string) => plan.steps.find((s) => s.id === id)!;
   const waits = JSON.stringify(step('card').until);
   assert.ok(waits.includes('#cardNumber2') && waits.includes('.gift-card-number > div'));
-  assert.ok(step('codes').fields!.cardNumber.selector.includes('.gift-card-number > div'));
+  // One branch per issuer: vcdelivery reads one code (no PIN) and says so; activationspot reads number and PIN.
+  const branch = JSON.stringify(step('issuer'));
+  assert.ok(branch.includes('.gift-card-number > div') && branch.includes('#pinContainer') && branch.includes('"issuer":"vcdelivery"'));
+  assert.ok(!JSON.stringify((step('issuer') as unknown as { then: unknown }).then).includes('gift-card-pin'));
   // The click opens the card in a new tab: the run must follow it (interpreter 5).
   assert.equal(step('getCard').follow, true);
   assert.ok(plan.minInterpreter >= 5);
@@ -164,4 +167,14 @@ test('a PIN with spaces is joined before it is checked; a refused card logs its 
   try { await saveAmazonEgift(mk().deps, 1, 3, data({ pin: 'PIN: 12' }), []); } finally { console.error = orig; }
   assert.ok(logged.some(l => l.includes('pin len=') && l.includes('other=1')));
   assert.ok(!logged.join().includes('12'.repeat(3)) && !logged.join().includes(CARD));
+});
+
+test('a vcdelivery card is one letter-heavy code with no PIN; activationspot keeps the four-digit rule; a PIN on vcdelivery is refused', async () => {
+  const code = 'AbCdEfGhJkLm2n3P'; // 16 characters, 2 digits
+  const { deps, commits } = mk();
+  assert.equal((await saveAmazonEgift(deps, 1, 3, data({ cardNumber: 'AbCdEfGhJkLmNpQr', pin: null, issuer: 'vcdelivery' }), [{ role: 'page', b64: PDF_B64 }])).status, 200);
+  assert.equal(commits[0].pin, null);
+  assert.equal((await saveAmazonEgift(mk().deps, 1, 3, data({ cardNumber: code, pin: 'TP1234', issuer: 'vcdelivery' }), [])).status, 400);
+  assert.equal((await saveAmazonEgift(mk().deps, 1, 3, data({ cardNumber: 'AbCdEfGhJkLmNpQr', pin: null }), [])).status, 400);
+  assert.equal((await saveAmazonEgift(mk().deps, 1, 3, data({ cardNumber: 'short', pin: null, issuer: 'vcdelivery' }), [])).status, 400);
 });
