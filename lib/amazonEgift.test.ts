@@ -145,3 +145,12 @@ test('a card with a code and no PIN is saved', async () => {
   assert.equal(a.status, 200);
   assert.equal(commits[0].pin, null);
 });
+
+test('the ready and card waits bring the page to the person for a hand-cleared check (never solved by the plan)', () => {
+  const plan = (JSON.parse(planText) as { plans: { amazonEgift: { steps: { id: string; show?: boolean; showAfterMs?: number; timeoutMs?: number }[] } } }).plans.amazonEgift;
+  for (const id of ['ready', 'card']) {
+    const s = plan.steps.find((x) => x.id === id)!;
+    assert.equal(s.show, true, id);
+    assert.ok(s.showAfterMs! > 0 && s.timeoutMs! >= 120_000, id);
+  }
+});

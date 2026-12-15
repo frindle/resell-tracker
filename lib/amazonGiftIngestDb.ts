@@ -6,7 +6,7 @@ import { planCardCenterSale } from '@/lib/cardCenterDefaultDb';
 import { canonicalGiftBrand } from '@/lib/giftBrand';
 import { AWAITING_CODE_SOURCE } from '@/lib/giftCardReview';
 import { decryptSetting } from '@/lib/secrets';
-import { amazonEgiftCommand, amazonEgiftPayloadPrefix, FETCH_AMAZON_EGIFT } from '@/lib/amazonEgift';
+import { amazonEgiftCommand, FETCH_AMAZON_EGIFT } from '@/lib/amazonEgift';
 import { ingestAmazonGifts, type AmazonGiftDeps, type AmazonGiftMail } from '@/lib/amazonGiftIngest';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -38,9 +38,9 @@ const deps: AmazonGiftDeps = {
   },
   hasPendingScrape: async (orderId) =>
     !!(await prisma.extensionCommand.findFirst({
-      where: { type: FETCH_AMAZON_EGIFT, payload: { startsWith: amazonEgiftPayloadPrefix(orderId) }, status: { in: ['pending', 'running'] } }, select: { id: true },
+      where: { type: FETCH_AMAZON_EGIFT, status: { in: ['pending', 'running'] } }, select: { id: true },
     })),
-  // One command per order: the first link still waiting. The plan reads it; a later link is queued by the next import run.
+  // One capture at a time across all orders (one captcha page at a time): the first link still waiting. The plan reads it; a later link is queued by the next import run.
   queueScrape: async (orderId) => {
     const link = await prisma.orderMgcpLink.findFirst({ where: { orderId, status: 'pending', giftCardId: { not: null } }, orderBy: { id: 'asc' }, select: { id: true, linkEnc: true } });
     if (!link) return;
