@@ -1,5 +1,5 @@
-import { canonicalGiftBrand } from '@/lib/giftBrand';
-import { AWAITING_CODE_SOURCE } from '@/lib/giftCardReview';
+import { canonicalGiftBrand } from './giftBrand.ts';
+import { AWAITING_CODE_SOURCE } from './giftCardReview.ts';
 
 // The slice of a prisma transaction this needs, so the dangling-card case can be tested without a database.
 export type CardTx = {
