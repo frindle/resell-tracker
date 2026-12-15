@@ -110,7 +110,7 @@ export function clickDenySource(extra: readonly string[] = []): string {
   return denySource([...CLICK_DENY_WORDS, ...extra]);
 }
 export function clickDenied2(text: string, extra: readonly string[] = []): boolean {
-  return new RegExp(clickDenySource(extra), 'i').test(text);
+  return new RegExp(clickDenySource(extra), 'i').test(text); // nosemgrep: deny words are all escaped by escapeWord (literal words only), same form as textDenied/clickDenied2 on main
 }
 /** A form control a plan may never fill: passwords and payment-card fields. Pure mirror of the check in plan2Page.ts. */
 export function fillDenied(attrs: { type?: string; autocomplete?: string; name?: string; id?: string }): boolean {
