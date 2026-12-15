@@ -9,6 +9,7 @@ import type { Stage } from '@/lib/amazonVisitPlan';
 import { egiftCommandEnded } from '@/lib/egiftShadowDb';
 import { reportTrackFailure } from '@/lib/amazonTrackingQueue';
 import { FETCH_AMAZON_EGIFT, scrubEgiftPayload } from '@/lib/amazonEgift';
+import { queueNextAmazonEgift } from '@/lib/amazonGiftIngestDb';
 
 // PATCH is exclusively how a poller (sidecar or a real browser extension)
 // reports a command's status back -- see the matching comment in
@@ -52,6 +53,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         }
       } catch { /* nothing to mark */ }
     }
+    if (!alreadyEnded) await queueNextAmazonEgift();
   }
   // A run the extension gave up on: send the failure (shaped, no ids) to the home lab queue.
   if (status === 'failed' && !alreadyEnded) reportCommandFailure(command.type, result);
