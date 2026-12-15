@@ -69,7 +69,16 @@ export async function saveAmazonEgift(
   const cardNumber = typeof data.cardNumber === 'string' ? data.cardNumber.replace(/\s+/g, '') : '';
   const pin = typeof data.pin === 'string' ? data.pin.replace(/\s+/g, '') : '';
   // A real card number has digits and a real PIN has at least one: this refuses a sentence of page text.
-  if (!NUM_RE.test(cardNumber) || (cardNumber.match(/\d/g) ?? []).length < 4 || (pin && (!PIN_RE.test(pin) || !/\d/.test(pin)))) return { status: 400, json: { error: 'card fields are not valid' } };
+  // A vcdelivery card is one alphanumeric code with no PIN (read from its own selector), so it needs no four digits; activationspot keeps the stricter rule.
+  const vc = data.issuer === 'vcdelivery';
+  // Which field failed, with its length and character classes only (never the value), so a wrong selector or format can be told apart.
+  const shape = (v: string) => `len=${v.length} digits=${(v.match(/\d/g) ?? []).length} letters=${(v.match(/[A-Za-z]/g) ?? []).length} dashes=${(v.match(/-/g) ?? []).length} other=${(v.match(/[^A-Za-z0-9-]/g) ?? []).length}`;
+  const numBad = vc ? !/^[A-Za-z0-9-]{8,64}$/.test(cardNumber) : !NUM_RE.test(cardNumber) || (cardNumber.match(/\d/g) ?? []).length < 4;
+  const pinBad = vc ? !!pin : !!pin && (!PIN_RE.test(pin) || !/\d/.test(pin));
+  if (numBad || pinBad) {
+    console.error(`[amazon-egift] refused${vc ? ' (vcdelivery)' : ''}: ${numBad ? `cardNumber ${shape(cardNumber)}` : ''}${numBad && pinBad ? '; ' : ''}${pinBad ? `pin ${shape(pin)}` : ''}`);
+    return { status: 400, json: { error: 'card fields are not valid' } };
+  }
   if (!(await deps.orderVisibleTo(orderId, userId))) return { status: 404, json: { error: 'Not found' } };
   const link = await deps.findLink(orderId, linkId);
   if (!link || link.giftCardId == null) return { status: 404, json: { error: 'Not found' } };
