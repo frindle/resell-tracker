@@ -126,3 +126,19 @@ test('a retry queues a capture only for an amazon.com /gc/n/ link', () => {
   assert.equal(isAmazonEgiftLink(LINK), true);
   for (const l of ['https://www.costco.com/gc/n/TESTID0001', 'http://www.amazon.com/gc/n/TESTID0001', `${LINK}?x=1`, '']) assert.equal(isAmazonEgiftLink(l), false, l);
 });
+
+test('the plan reads the card on both issuers the gift link hands off to (activationspot, vcdelivery); a missing PIN is allowed', () => {
+  const plan = (JSON.parse(planText) as { plans: { amazonEgift: { hosts: string[]; steps: { id: string; until?: unknown; fields?: Record<string, { selector: string }> }[] } } }).plans.amazonEgift;
+  for (const h of ['activationspot.com', 'vcdelivery.com', 'www.vcdelivery.com']) assert.ok(plan.hosts.includes(h), h);
+  const step = (id: string) => plan.steps.find((s) => s.id === id)!;
+  const waits = JSON.stringify(step('card').until);
+  assert.ok(waits.includes('#cardNumber2') && waits.includes('.gift-card-number > div'));
+  assert.ok(step('codes').fields!.cardNumber.selector.includes('.gift-card-number > div'));
+});
+
+test('a card with a code and no PIN is saved', async () => {
+  const { deps, commits } = mk();
+  const a = await saveAmazonEgift(deps, 1, 3, data({ pin: null }), [{ role: 'page', b64: PDF_B64 }]);
+  assert.equal(a.status, 200);
+  assert.equal(commits[0].pin, null);
+});

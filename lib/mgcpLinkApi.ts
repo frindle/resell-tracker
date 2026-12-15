@@ -80,14 +80,19 @@ export async function handlePost(deps: MgcpDeps, req: Request, rawId: string): P
     if (lock) return withNoStore(lock);
 
     let links: string[] | undefined;
-    try {
-      const body = (await req.clone().json()) as { action?: unknown; linkId?: unknown } | null;
-      if (body?.action === 'retry') {
-        const id = body.linkId;
-        if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) return json({ error: 'Missing linkId' }, 400);
+    let body: { action?: unknown; linkId?: unknown } | null = null;
+    try { body = (await req.clone().json()) as typeof body; } catch { /* the links reader below answers a bad body */ }
+    if (body?.action === 'retry') {
+      const id = body.linkId;
+      if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) return json({ error: 'Missing linkId' }, 400);
+      // A failure here is a server error, never the "Missing links" answer below; the log has the error kind only (it may carry a link).
+      try {
         return (await deps.retryLink(r.orderId, id)) ? json({ ok: true }) : json({ error: 'Link cannot be retried' }, 409);
+      } catch (e) {
+        console.error('[mgcp-retry] failed', (e as { name?: string })?.name, (e as { code?: string })?.code);
+        return fail();
       }
-    } catch { /* the links reader below answers a bad body */ }
+    }
     try {
       links = await readLinks(req);
     } catch {

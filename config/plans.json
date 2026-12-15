@@ -1,5 +1,5 @@
 {
-  "version": 9,
+  "version": 10,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -1090,7 +1090,9 @@
         "www.amazon.com",
         "activationspot.com",
         "www.activationspot.com",
-        "egift.activationspot.com"
+        "egift.activationspot.com",
+        "vcdelivery.com",
+        "www.vcdelivery.com"
       ],
       "inputs": {
         "orderId": {
@@ -1158,7 +1160,14 @@
           "id": "card",
           "do": "wait",
           "until": {
-            "exists": "#cardNumber2"
+            "any": [
+              {
+                "exists": "#cardNumber2"
+              },
+              {
+                "exists": ".gift-card-number > div"
+              }
+            ]
           },
           "timeoutMs": 90000,
           "else": "egift-not-found"
@@ -1171,10 +1180,10 @@
           "else": "egift-not-found",
           "fields": {
             "cardNumber": {
-              "selector": "#cardNumber2"
+              "selector": "#cardNumber2, .gift-card-number > div"
             },
             "pin": {
-              "selector": "#pinContainer"
+              "selector": "#pinContainer, .gift-card-pin > div"
             }
           }
         },

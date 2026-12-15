@@ -118,3 +118,10 @@ test('POST retry puts a failed or captured link with a card back to pending; oth
   assert.equal((await handlePost(deps, post({ action: 'retry' }), '42')).status, 400);
   assert.equal((await handlePost(makeDeps({ locked: true }).deps, post({ action: 'retry', linkId: 1 }), '42')).status, 409);
 });
+
+test('POST retry answers 500, not "Missing links", when the retry itself throws', async () => {
+  const { deps } = makeDeps();
+  deps.retryLink = async () => { throw new Error('boom'); };
+  const res = await handlePost(deps, post({ action: 'retry', linkId: 1 }), '42');
+  assert.equal(res.status, 500);
+});
