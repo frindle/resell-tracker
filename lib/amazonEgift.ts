@@ -14,6 +14,8 @@ export const isAmazonEgiftLink = (link: string) => LINK_RE.test(link);
 export function amazonEgiftCommand(orderId: number, linkId: number, link: string) {
   return { type: FETCH_AMAZON_EGIFT, targetBrowser: 'chrome', payload: JSON.stringify({ orderId, linkId, link }) };
 }
+/** Text a pending or running command for this link carries in its payload (key order is fixed by amazonEgiftCommand). */
+export const amazonEgiftLinkMarker = (linkId: number) => `"linkId":${linkId},`;
 export const amazonEgiftPayloadPrefix = (orderId: number) => `{"orderId":${orderId},`;
 
 /** The payload text without its link, for a finished command. Anything that is not an object comes back as it was. */
@@ -52,6 +54,8 @@ export type EgiftDeps = {
     orderId: number; linkId: number; merchant: string; value: number; giftCardId: number;
     cardNumber: string; pin: string | null; files: { filename: string; originalName: string; mimeType: string }[];
   }) => Promise<number>;
+  /** Fire and forget once the card is saved: reads the saved image for the card's face value. Must not throw. */
+  afterCapture?: (orderId: number, giftCardId: number, image: { filename: string; mimeType: string } | null) => void;
 };
 type Answer = { status: number; json: Record<string, unknown> };
 const NUM_RE = /^[A-Za-z0-9-]{4,64}$/;
@@ -94,18 +98,21 @@ export async function saveAmazonEgift(
   }
   // merchant and value are ignored for a card that exists (it keeps the brand and face value from the email).
   const giftCardId = await deps.commitCapture({ orderId, linkId, merchant: '', value: 0, giftCardId: link.giftCardId, cardNumber, pin: pin || null, files: saved });
+  deps.afterCapture?.(orderId, giftCardId, saved[0] ?? null);
   return { status: 200, json: { ok: true, giftCardId, files: saved.length } };
 }
 
-/** After a capture ends: queues the next pending Amazon link, one at a time across all orders. Returns whether it queued one. */
-export async function queueNextEgift(deps: {
-  anyActive: () => Promise<boolean>;
-  nextPending: () => Promise<{ id: number; orderId: number; link: string } | null>;
+/** Queues a capture for every pending Amazon link that has none waiting or running (per-link dedupe). Returns how many. */
+export async function queueEgiftLinks(deps: {
+  pending: () => Promise<{ id: number; orderId: number; link: string }[]>;
+  isActive: (linkId: number) => Promise<boolean>;
   queue: (orderId: number, linkId: number, link: string) => Promise<void>;
-}): Promise<boolean> {
-  if (await deps.anyActive()) return false;
-  const n = await deps.nextPending();
-  if (!n) return false;
-  await deps.queue(n.orderId, n.id, n.link);
-  return true;
+}): Promise<number> {
+  let n = 0;
+  for (const l of await deps.pending()) {
+    if (await deps.isActive(l.id)) continue;
+    await deps.queue(l.orderId, l.id, l.link);
+    n++;
+  }
+  return n;
 }

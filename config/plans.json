@@ -1,5 +1,5 @@
 {
-  "version": 13,
+  "version": 14,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -1179,8 +1179,8 @@
         },
         {
           "id": "page",
-          "do": "pdf",
-          "into": "pagePdf"
+          "do": "shoot",
+          "into": "pageImg"
         },
         {
           "id": "issuer",
@@ -1214,7 +1214,7 @@
               "files": [
                 {
                   "role": "page",
-                  "from": "pagePdf"
+                  "from": "pageImg"
                 }
               ]
             }
@@ -1248,7 +1248,7 @@
               "files": [
                 {
                   "role": "page",
-                  "from": "pagePdf"
+                  "from": "pageImg"
                 }
               ]
             }

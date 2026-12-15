@@ -6,7 +6,7 @@ import { planCardCenterSale } from '@/lib/cardCenterDefaultDb';
 import { canonicalGiftBrand } from '@/lib/giftBrand';
 import { AWAITING_CODE_SOURCE } from '@/lib/giftCardReview';
 import { decryptSetting } from '@/lib/secrets';
-import { amazonEgiftCommand, FETCH_AMAZON_EGIFT, isAmazonEgiftLink, queueNextEgift } from '@/lib/amazonEgift';
+import { amazonEgiftCommand, FETCH_AMAZON_EGIFT, isAmazonEgiftLink, queueEgiftLinks, amazonEgiftLinkMarker } from '@/lib/amazonEgift';
 import { ingestAmazonGifts, type AmazonGiftDeps, type AmazonGiftMail } from '@/lib/amazonGiftIngest';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -36,16 +36,10 @@ const deps: AmazonGiftDeps = {
       return tx.orderMgcpLink.create({ data: { orderId: order.id, linkEnc: encryptSetting(link), linkHash, giftCardId: card.id }, select: { status: true } });
     });
   },
-  hasPendingScrape: async (orderId) =>
-    !!(await prisma.extensionCommand.findFirst({
-      where: { type: FETCH_AMAZON_EGIFT, status: { in: ['pending', 'running'] } }, select: { id: true },
-    })),
-  // One capture at a time across all orders (one captcha page at a time): the first link still waiting. The plan reads it; a later link is queued by the next import run.
-  queueScrape: async (orderId) => {
-    const link = await prisma.orderMgcpLink.findFirst({ where: { orderId, status: 'pending', giftCardId: { not: null } }, orderBy: { id: 'asc' }, select: { id: true, linkEnc: true } });
-    if (!link) return;
-    await prisma.extensionCommand.create({ data: amazonEgiftCommand(orderId, link.id, decryptSetting(link.linkEnc)) });
-  },
+  // Nothing to queue when every pending link of the order already has a capture waiting or running.
+  hasPendingScrape: async (orderId) => (await pendingLinks(orderId)).every(l => l.active),
+  // Every pending link of the order, each once: the extension runs a poll's commands back to back, so there is no gap between them.
+  queueScrape: async (orderId) => { await queuePending(orderId); },
 };
 
 /** Handles every Amazon eGift email in a fetched batch. Never throws; logs counts only. */
@@ -63,17 +57,32 @@ export async function ingestAmazonGiftEmails(
   }
 }
 
-/** A finished capture (saved or failed) starts the next pending Amazon link at once, still one at a time across all orders. Never throws. */
+/** Pending Amazon links (of one order, or all) with whether a capture for each is already waiting or running. */
+async function pendingLinks(orderId?: number) {
+  const rows = await prisma.orderMgcpLink.findMany({ where: { status: 'pending', giftCardId: { not: null }, ...(orderId ? { orderId } : {}) }, orderBy: { id: 'asc' }, select: { id: true, orderId: true, linkEnc: true } });
+  const out: { id: number; orderId: number; link: string; active: boolean }[] = [];
+  for (const r of rows) {
+    const link = decryptSetting(r.linkEnc);
+    if (!isAmazonEgiftLink(link)) continue;
+    const active = !!(await prisma.extensionCommand.findFirst({ where: { type: FETCH_AMAZON_EGIFT, status: { in: ['pending', 'running'] }, payload: { contains: amazonEgiftLinkMarker(r.id) } }, select: { id: true } }));
+    out.push({ id: r.id, orderId: r.orderId, link, active });
+  }
+  return out;
+}
+
+async function queuePending(orderId?: number): Promise<number> {
+  const rows = await pendingLinks(orderId);
+  const active = new Set(rows.filter(r => r.active).map(r => r.id));
+  return queueEgiftLinks({
+    pending: async () => rows,
+    isActive: async (id) => active.has(id),
+    queue: async (o, l, link) => { await prisma.extensionCommand.create({ data: amazonEgiftCommand(o, l, link) }); },
+  });
+}
+
+/** A finished capture (saved or failed) queues any pending Amazon link that has no capture yet. Never throws. */
 export async function queueNextAmazonEgift(): Promise<void> {
   try {
-    await withKeyedLock('amazon-gift-ingest', () => queueNextEgift({
-      anyActive: async () => !!(await prisma.extensionCommand.findFirst({ where: { type: FETCH_AMAZON_EGIFT, status: { in: ['pending', 'running'] } }, select: { id: true } })),
-      nextPending: async () => {
-        const rows = await prisma.orderMgcpLink.findMany({ where: { status: 'pending', giftCardId: { not: null } }, orderBy: { id: 'asc' }, take: 20, select: { id: true, orderId: true, linkEnc: true } });
-        for (const r of rows) { const link = decryptSetting(r.linkEnc); if (isAmazonEgiftLink(link)) return { id: r.id, orderId: r.orderId, link }; }
-        return null;
-      },
-      queue: async (orderId, linkId, link) => { await prisma.extensionCommand.create({ data: amazonEgiftCommand(orderId, linkId, link) }); },
-    }));
+    await withKeyedLock('amazon-gift-ingest', () => queuePending());
   } catch { console.error('[amazon-egift] chain failed'); }
 }
