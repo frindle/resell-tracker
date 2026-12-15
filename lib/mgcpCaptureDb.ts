@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { prisma } from '@/lib/db';
 import { canonicalGiftBrand } from '@/lib/giftBrand';
 import { dropReconciled } from '@/lib/ccReconciledDb';
+import { ensureLinkCard } from '@/lib/mgcpLinkCard';
 import type { CaptureDeps } from '@/lib/mgcpCaptureApi';
 
 const FILES_DIR = '/data/files';
@@ -21,8 +22,12 @@ export async function saveOrderFile(orderId: number, bytes: Uint8Array, ext: str
 export const commitMgcpCapture: CaptureDeps['commitCapture'] = async (a) => {
   const id = await prisma.$transaction(async (tx) => {
     // A pending card (Amazon eGift) keeps the brand and face value from the email; only the code is filled in, and codeSource null releases its CardCenter hold.
-    const card = a.giftCardId != null
-      ? await tx.giftCard.update({ where: { id: a.giftCardId }, data: { cardNumber: a.cardNumber, pin: a.pin, codeSource: null } })
+    // A deleted card (the link keeps its id) is made again by ensureLinkCard, already holding the code.
+    const code = { cardNumber: a.cardNumber, pin: a.pin };
+    const made = a.giftCardId != null ? await ensureLinkCard(tx, a.orderId, a.giftCardId, code) : null;
+    const card = made && !made.created
+      ? await tx.giftCard.update({ where: { id: made.id }, data: { cardNumber: a.cardNumber, pin: a.pin, codeSource: null } })
+      : made ? { id: made.id }
       : await tx.giftCard.create({
         data: { orderId: a.orderId, merchant: canonicalGiftBrand(a.merchant), value: a.value, cardNumber: a.cardNumber, pin: a.pin },
       });

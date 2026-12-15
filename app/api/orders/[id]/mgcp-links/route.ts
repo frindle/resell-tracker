@@ -4,6 +4,7 @@ import { requireOrderUnlocked } from '@/lib/orderLock';
 import { encryptSetting, decryptSetting } from '@/lib/secrets';
 import { amazonEgiftCommand, amazonEgiftPayloadPrefix, FETCH_AMAZON_EGIFT, isAmazonEgiftLink } from '@/lib/amazonEgift';
 import { AWAITING_CODE_SOURCE } from '@/lib/giftCardReview';
+import { ensureLinkCard } from '@/lib/mgcpLinkCard';
 import { handleGet, handlePost, handleDelete, type MgcpDeps } from '@/lib/mgcpLinkApi';
 
 // Thin wiring: request logic and tests live in lib/mgcpLinkApi.ts.
@@ -41,8 +42,10 @@ const deps: MgcpDeps = {
         select: { giftCardId: true, linkEnc: true },
       });
       if (!l?.giftCardId) return false;
-      await tx.giftCard.update({ where: { id: l.giftCardId }, data: { cardNumber: '', pin: null, codeSource: AWAITING_CODE_SOURCE } });
-      await tx.orderMgcpLink.update({ where: { id: linkId }, data: { status: 'pending' } });
+      // A card deleted since is made again pending; an existing one is reset.
+      const card = await ensureLinkCard(tx, orderId, l.giftCardId);
+      if (!card.created) await tx.giftCard.update({ where: { id: card.id }, data: { cardNumber: '', pin: null, codeSource: AWAITING_CODE_SOURCE } });
+      await tx.orderMgcpLink.update({ where: { id: linkId }, data: { status: 'pending', giftCardId: card.id } });
       // The import run re-queues a capture only while its gift email is still listed, so an Amazon link is queued here.
       const link = decryptSetting(l.linkEnc);
       const queued = await tx.extensionCommand.findFirst({
