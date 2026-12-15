@@ -154,3 +154,14 @@ test('the ready and card waits bring the page to the person for a hand-cleared c
     assert.ok(s.showAfterMs! > 0 && s.timeoutMs! >= 120_000, id);
   }
 });
+
+test('a PIN with spaces is joined before it is checked; a refused card logs its shape, never its value', async () => {
+  const { deps, commits } = mk();
+  assert.equal((await saveAmazonEgift(deps, 1, 3, data({ pin: 'TP 12 34' }), [{ role: 'page', b64: PDF_B64 }])).status, 200);
+  assert.equal(commits[0].pin, 'TP1234');
+  const logged: string[] = [];
+  const orig = console.error; console.error = (m: unknown) => { logged.push(String(m)); };
+  try { await saveAmazonEgift(mk().deps, 1, 3, data({ pin: 'PIN: 12' }), []); } finally { console.error = orig; }
+  assert.ok(logged.some(l => l.includes('pin len=') && l.includes('other=1')));
+  assert.ok(!logged.join().includes('12'.repeat(3)) && !logged.join().includes(CARD));
+});
