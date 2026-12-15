@@ -1,7 +1,8 @@
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { requireOrderUnlocked } from '@/lib/orderLock';
-import { encryptSetting } from '@/lib/secrets';
+import { encryptSetting, decryptSetting } from '@/lib/secrets';
+import { amazonEgiftCommand, amazonEgiftPayloadPrefix, FETCH_AMAZON_EGIFT, isAmazonEgiftLink } from '@/lib/amazonEgift';
 import { AWAITING_CODE_SOURCE } from '@/lib/giftCardReview';
 import { handleGet, handlePost, handleDelete, type MgcpDeps } from '@/lib/mgcpLinkApi';
 
@@ -37,11 +38,17 @@ const deps: MgcpDeps = {
     prisma.$transaction(async (tx) => {
       const l = await tx.orderMgcpLink.findFirst({
         where: { id: linkId, orderId, status: { in: ['failed', 'captured'] }, giftCardId: { not: null } },
-        select: { giftCardId: true },
+        select: { giftCardId: true, linkEnc: true },
       });
       if (!l?.giftCardId) return false;
       await tx.giftCard.update({ where: { id: l.giftCardId }, data: { cardNumber: '', pin: null, codeSource: AWAITING_CODE_SOURCE } });
       await tx.orderMgcpLink.update({ where: { id: linkId }, data: { status: 'pending' } });
+      // The import run re-queues a capture only while its gift email is still listed, so an Amazon link is queued here.
+      const link = decryptSetting(l.linkEnc);
+      const queued = await tx.extensionCommand.findFirst({
+        where: { type: FETCH_AMAZON_EGIFT, payload: { startsWith: amazonEgiftPayloadPrefix(orderId) }, status: { in: ['pending', 'running'] } }, select: { id: true },
+      });
+      if (isAmazonEgiftLink(link) && !queued) await tx.extensionCommand.create({ data: amazonEgiftCommand(orderId, linkId, link) });
       return true;
     }),
 };
