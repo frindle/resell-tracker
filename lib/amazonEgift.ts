@@ -96,3 +96,16 @@ export async function saveAmazonEgift(
   const giftCardId = await deps.commitCapture({ orderId, linkId, merchant: '', value: 0, giftCardId: link.giftCardId, cardNumber, pin: pin || null, files: saved });
   return { status: 200, json: { ok: true, giftCardId, files: saved.length } };
 }
+
+/** After a capture ends: queues the next pending Amazon link, one at a time across all orders. Returns whether it queued one. */
+export async function queueNextEgift(deps: {
+  anyActive: () => Promise<boolean>;
+  nextPending: () => Promise<{ id: number; orderId: number; link: string } | null>;
+  queue: (orderId: number, linkId: number, link: string) => Promise<void>;
+}): Promise<boolean> {
+  if (await deps.anyActive()) return false;
+  const n = await deps.nextPending();
+  if (!n) return false;
+  await deps.queue(n.orderId, n.id, n.link);
+  return true;
+}

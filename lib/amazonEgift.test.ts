@@ -6,7 +6,7 @@ import { checkInputs } from './plan2.ts';
 import { isExtensionCommandType } from './extensionCommandTypes.ts';
 import { isReviewCard } from './giftCardReview.ts';
 import {
-  amazonEgiftCommand, amazonEgiftPayloadPrefix, scrubEgiftPayload, checkAmazonEgiftCommand, saveAmazonEgift, FETCH_AMAZON_EGIFT, isAmazonEgiftLink, type EgiftDeps,
+  amazonEgiftCommand, amazonEgiftPayloadPrefix, scrubEgiftPayload, checkAmazonEgiftCommand, saveAmazonEgift, FETCH_AMAZON_EGIFT, isAmazonEgiftLink, queueNextEgift, type EgiftDeps,
 } from './amazonEgift.ts';
 
 // Synthetic values only.
@@ -177,4 +177,15 @@ test('a vcdelivery card is one letter-heavy code with no PIN; activationspot kee
   assert.equal((await saveAmazonEgift(mk().deps, 1, 3, data({ cardNumber: code, pin: 'TP1234', issuer: 'vcdelivery' }), [])).status, 400);
   assert.equal((await saveAmazonEgift(mk().deps, 1, 3, data({ cardNumber: 'AbCdEfGhJkLmNpQr', pin: null }), [])).status, 400);
   assert.equal((await saveAmazonEgift(mk().deps, 1, 3, data({ cardNumber: 'short', pin: null, issuer: 'vcdelivery' }), [])).status, 400);
+});
+
+test('a finished capture queues the next pending link, but never while one is queued or running', async () => {
+  const queued: number[][] = [];
+  const mkc = (active: boolean, next: { id: number; orderId: number; link: string } | null) => ({
+    anyActive: async () => active, nextPending: async () => next, queue: async (o: number, l: number) => { queued.push([o, l]); },
+  });
+  assert.equal(await queueNextEgift(mkc(true, { id: 2, orderId: 9, link: LINK })), false);
+  assert.equal(await queueNextEgift(mkc(false, null)), false);
+  assert.equal(await queueNextEgift(mkc(false, { id: 2, orderId: 9, link: LINK })), true);
+  assert.deepEqual(queued, [[9, 2]]);
 });

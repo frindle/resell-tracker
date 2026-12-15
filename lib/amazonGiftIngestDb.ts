@@ -6,7 +6,7 @@ import { planCardCenterSale } from '@/lib/cardCenterDefaultDb';
 import { canonicalGiftBrand } from '@/lib/giftBrand';
 import { AWAITING_CODE_SOURCE } from '@/lib/giftCardReview';
 import { decryptSetting } from '@/lib/secrets';
-import { amazonEgiftCommand, FETCH_AMAZON_EGIFT } from '@/lib/amazonEgift';
+import { amazonEgiftCommand, FETCH_AMAZON_EGIFT, isAmazonEgiftLink, queueNextEgift } from '@/lib/amazonEgift';
 import { ingestAmazonGifts, type AmazonGiftDeps, type AmazonGiftMail } from '@/lib/amazonGiftIngest';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -61,4 +61,19 @@ export async function ingestAmazonGiftEmails(
   } catch {
     console.error('[amazon-gift-ingest] run failed');
   }
+}
+
+/** A finished capture (saved or failed) starts the next pending Amazon link at once, still one at a time across all orders. Never throws. */
+export async function queueNextAmazonEgift(): Promise<void> {
+  try {
+    await withKeyedLock('amazon-gift-ingest', () => queueNextEgift({
+      anyActive: async () => !!(await prisma.extensionCommand.findFirst({ where: { type: FETCH_AMAZON_EGIFT, status: { in: ['pending', 'running'] } }, select: { id: true } })),
+      nextPending: async () => {
+        const rows = await prisma.orderMgcpLink.findMany({ where: { status: 'pending', giftCardId: { not: null } }, orderBy: { id: 'asc' }, take: 20, select: { id: true, orderId: true, linkEnc: true } });
+        for (const r of rows) { const link = decryptSetting(r.linkEnc); if (isAmazonEgiftLink(link)) return { id: r.id, orderId: r.orderId, link }; }
+        return null;
+      },
+      queue: async (orderId, linkId, link) => { await prisma.extensionCommand.create({ data: amazonEgiftCommand(orderId, linkId, link) }); },
+    }));
+  } catch { console.error('[amazon-egift] chain failed'); }
 }
