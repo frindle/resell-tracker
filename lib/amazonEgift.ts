@@ -67,7 +67,8 @@ export async function saveAmazonEgift(
   const linkId = data.linkId as number;
   const cardNumber = typeof data.cardNumber === 'string' ? data.cardNumber.replace(/\s+/g, '') : '';
   const pin = typeof data.pin === 'string' ? data.pin.replace(/\s+/g, '') : '';
-  if (!NUM_RE.test(cardNumber) || (pin && !PIN_RE.test(pin))) return { status: 400, json: { error: 'card fields are not valid' } };
+  // A real card number has digits and a real PIN has at least one: this refuses a sentence of page text.
+  if (!NUM_RE.test(cardNumber) || (cardNumber.match(/\d/g) ?? []).length < 4 || (pin && (!PIN_RE.test(pin) || !/\d/.test(pin)))) return { status: 400, json: { error: 'card fields are not valid' } };
   if (!(await deps.orderVisibleTo(orderId, userId))) return { status: 404, json: { error: 'Not found' } };
   const link = await deps.findLink(orderId, linkId);
   if (!link || link.giftCardId == null) return { status: 404, json: { error: 'Not found' } };

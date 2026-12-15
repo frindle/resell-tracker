@@ -17,6 +17,8 @@ export type MgcpDeps = {
   createLink: (orderId: number, linkEnc: string, linkHash: string) => Promise<boolean>;
   deleteLink: (orderId: number, linkId: number) => Promise<unknown>;
   encrypt: (plaintext: string) => string;
+  // Puts a failed or captured link that has a gift card back to pending and blanks the card's code. False when it is not eligible.
+  retryLink: (orderId: number, linkId: number) => Promise<boolean>;
 };
 
 const NO_STORE = { 'Cache-Control': 'no-store' };
@@ -78,6 +80,14 @@ export async function handlePost(deps: MgcpDeps, req: Request, rawId: string): P
     if (lock) return withNoStore(lock);
 
     let links: string[] | undefined;
+    try {
+      const body = (await req.clone().json()) as { action?: unknown; linkId?: unknown } | null;
+      if (body?.action === 'retry') {
+        const id = body.linkId;
+        if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) return json({ error: 'Missing linkId' }, 400);
+        return (await deps.retryLink(r.orderId, id)) ? json({ ok: true }) : json({ error: 'Link cannot be retried' }, 409);
+      }
+    } catch { /* the links reader below answers a bad body */ }
     try {
       links = await readLinks(req);
     } catch {
