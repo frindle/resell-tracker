@@ -2,7 +2,7 @@ import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { requireOrderUnlocked } from '@/lib/orderLock';
 import { encryptSetting, decryptSetting } from '@/lib/secrets';
-import { amazonEgiftCommand, FETCH_AMAZON_EGIFT, isAmazonEgiftLink } from '@/lib/amazonEgift';
+import { amazonEgiftCommand, amazonEgiftLinkMarker, FETCH_AMAZON_EGIFT, isAmazonEgiftLink } from '@/lib/amazonEgift';
 import { AWAITING_CODE_SOURCE } from '@/lib/giftCardReview';
 import { ensureLinkCard } from '@/lib/mgcpLinkCard';
 import { handleGet, handlePost, handleDelete, type MgcpDeps } from '@/lib/mgcpLinkApi';
@@ -49,7 +49,7 @@ const deps: MgcpDeps = {
       // The import run re-queues a capture only while its gift email is still listed, so an Amazon link is queued here.
       const link = decryptSetting(l.linkEnc);
       const queued = await tx.extensionCommand.findFirst({
-        where: { type: FETCH_AMAZON_EGIFT, status: { in: ['pending', 'running'] } }, select: { id: true },
+        where: { type: FETCH_AMAZON_EGIFT, status: { in: ['pending', 'running'] }, payload: { contains: amazonEgiftLinkMarker(linkId) } }, select: { id: true },
       });
       if (isAmazonEgiftLink(link) && !queued) await tx.extensionCommand.create({ data: amazonEgiftCommand(orderId, linkId, link) });
       return true;

@@ -6,7 +6,7 @@ import { checkInputs } from './plan2.ts';
 import { isExtensionCommandType } from './extensionCommandTypes.ts';
 import { isReviewCard } from './giftCardReview.ts';
 import {
-  amazonEgiftCommand, amazonEgiftPayloadPrefix, scrubEgiftPayload, checkAmazonEgiftCommand, saveAmazonEgift, FETCH_AMAZON_EGIFT, isAmazonEgiftLink, queueNextEgift, type EgiftDeps,
+  amazonEgiftCommand, amazonEgiftPayloadPrefix, scrubEgiftPayload, checkAmazonEgiftCommand, saveAmazonEgift, FETCH_AMAZON_EGIFT, isAmazonEgiftLink, queueEgiftLinks, amazonEgiftLinkMarker, type EgiftDeps,
 } from './amazonEgift.ts';
 
 // Synthetic values only.
@@ -179,13 +179,30 @@ test('a vcdelivery card is one letter-heavy code with no PIN; activationspot kee
   assert.equal((await saveAmazonEgift(mk().deps, 1, 3, data({ cardNumber: 'short', pin: null, issuer: 'vcdelivery' }), [])).status, 400);
 });
 
-test('a finished capture queues the next pending link, but never while one is queued or running', async () => {
+test('every pending link is queued at once, each once: a link with a capture waiting or running is skipped', async () => {
   const queued: number[][] = [];
-  const mkc = (active: boolean, next: { id: number; orderId: number; link: string } | null) => ({
-    anyActive: async () => active, nextPending: async () => next, queue: async (o: number, l: number) => { queued.push([o, l]); },
-  });
-  assert.equal(await queueNextEgift(mkc(true, { id: 2, orderId: 9, link: LINK })), false);
-  assert.equal(await queueNextEgift(mkc(false, null)), false);
-  assert.equal(await queueNextEgift(mkc(false, { id: 2, orderId: 9, link: LINK })), true);
-  assert.deepEqual(queued, [[9, 2]]);
+  const pending = [{ id: 2, orderId: 9, link: LINK }, { id: 3, orderId: 9, link: LINK }, { id: 4, orderId: 9, link: LINK }];
+  const n = await queueEgiftLinks({ pending: async () => pending, isActive: async id => id === 3, queue: async (o, l) => { queued.push([o, l]); } });
+  assert.equal(n, 2);
+  assert.deepEqual(queued, [[9, 2], [9, 4]]);
+  assert.ok(amazonEgiftCommand(9, 3, LINK).payload.includes(amazonEgiftLinkMarker(3)));
+  assert.equal(amazonEgiftCommand(9, 33, LINK).payload.includes(amazonEgiftLinkMarker(3)), false);
+});
+
+test('the plan captures the page as an image (shoot), not a pdf, and posts it', () => {
+  const plan = JSON.parse(planText).plans.amazonEgift as { steps: { id: string; do: string; into?: string }[] };
+  const page = plan.steps.find(x => x.id === 'page')!;
+  assert.deepEqual([page.do, page.into], ['shoot', 'pageImg']);
+  assert.equal((planText.match(/"from": "pageImg"/g) ?? []).length >= 2, true);
+});
+
+test('a jpeg page is stored as a jpg and handed to the face value read', async () => {
+  const { deps, commits } = mk();
+  const seen: unknown[] = [];
+  deps.afterCapture = (o, g, img) => { seen.push([o, g, img]); };
+  const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]).toString('base64');
+  const a = await saveAmazonEgift(deps, 1, 3, data(), [{ role: 'page', b64: JPG }]);
+  assert.equal(a.status, 200);
+  assert.deepEqual(commits[0].files, [{ filename: 'stored.jpg', originalName: 'amazon-egift.jpg', mimeType: 'image/jpeg' }]);
+  assert.deepEqual(seen, [[5, 77, { filename: 'stored.jpg', originalName: 'amazon-egift.jpg', mimeType: 'image/jpeg' }]]);
 });

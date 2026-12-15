@@ -6,7 +6,7 @@ import { dropReconciled } from '@/lib/ccReconciledDb';
 import { ensureLinkCard } from '@/lib/mgcpLinkCard';
 import type { CaptureDeps } from '@/lib/mgcpCaptureApi';
 
-const FILES_DIR = '/data/files';
+export const FILES_DIR = '/data/files';
 
 /** Stores bytes under the order's folder and returns the stored name. */
 export async function saveOrderFile(orderId: number, bytes: Uint8Array, ext: string): Promise<string> {
