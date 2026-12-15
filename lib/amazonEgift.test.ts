@@ -128,12 +128,15 @@ test('a retry queues a capture only for an amazon.com /gc/n/ link', () => {
 });
 
 test('the plan reads the card on both issuers the gift link hands off to (activationspot, vcdelivery); a missing PIN is allowed', () => {
-  const plan = (JSON.parse(planText) as { plans: { amazonEgift: { hosts: string[]; steps: { id: string; until?: unknown; fields?: Record<string, { selector: string }> }[] } } }).plans.amazonEgift;
+  const plan = (JSON.parse(planText) as { plans: { amazonEgift: { minInterpreter: number; hosts: string[]; steps: { id: string; follow?: boolean; until?: unknown; fields?: Record<string, { selector: string }> }[] } } }).plans.amazonEgift;
   for (const h of ['activationspot.com', 'vcdelivery.com', 'www.vcdelivery.com']) assert.ok(plan.hosts.includes(h), h);
   const step = (id: string) => plan.steps.find((s) => s.id === id)!;
   const waits = JSON.stringify(step('card').until);
   assert.ok(waits.includes('#cardNumber2') && waits.includes('.gift-card-number > div'));
   assert.ok(step('codes').fields!.cardNumber.selector.includes('.gift-card-number > div'));
+  // The click opens the card in a new tab: the run must follow it (interpreter 5).
+  assert.equal(step('getCard').follow, true);
+  assert.ok(plan.minInterpreter >= 5);
 });
 
 test('a card with a code and no PIN is saved', async () => {

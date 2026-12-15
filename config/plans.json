@@ -1,5 +1,5 @@
 {
-  "version": 10,
+  "version": 11,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -1085,7 +1085,7 @@
     },
     "amazonEgift": {
       "format": 2,
-      "minInterpreter": 2,
+      "minInterpreter": 5,
       "hosts": [
         "www.amazon.com",
         "activationspot.com",
@@ -1153,6 +1153,7 @@
           "id": "getCard",
           "do": "click",
           "clickable": "Get your gift card",
+          "follow": true,
           "delayMs": 1000,
           "else": "egift-not-found"
         },
