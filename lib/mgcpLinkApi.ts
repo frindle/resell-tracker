@@ -80,7 +80,7 @@ export async function handlePost(deps: MgcpDeps, req: Request, rawId: string): P
     if (lock) return withNoStore(lock);
 
     let links: string[] | undefined;
-    let body: { action?: unknown; linkId?: unknown } | null = null;
+    let body = null as { action?: unknown; linkId?: unknown } | null;
     try { body = (await req.clone().json()) as typeof body; } catch { /* the links reader below answers a bad body */ }
     if (body?.action === 'retry') {
       const id = body.linkId;
