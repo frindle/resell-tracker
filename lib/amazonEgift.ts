@@ -8,6 +8,7 @@ import { sniffUpload, uploadProblem } from './uploadSniff.ts';
 export const FETCH_AMAZON_EGIFT = 'FETCH_AMAZON_EGIFT';
 export const AMAZON_EGIFT_PLAN = 'amazonEgift';
 const LINK_RE = /^https:\/\/www\.amazon\.com\/gc\/n\/[A-Za-z0-9_-]+$/;
+export const isAmazonEgiftLink = (link: string) => LINK_RE.test(link);
 
 /** The command for one link. Key order is fixed: hasPendingScrape finds it by its `{"orderId":N,` prefix. */
 export function amazonEgiftCommand(orderId: number, linkId: number, link: string) {

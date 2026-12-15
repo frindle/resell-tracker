@@ -6,7 +6,7 @@ import { checkInputs } from './plan2.ts';
 import { isExtensionCommandType } from './extensionCommandTypes.ts';
 import { isReviewCard } from './giftCardReview.ts';
 import {
-  amazonEgiftCommand, amazonEgiftPayloadPrefix, scrubEgiftPayload, checkAmazonEgiftCommand, saveAmazonEgift, FETCH_AMAZON_EGIFT, type EgiftDeps,
+  amazonEgiftCommand, amazonEgiftPayloadPrefix, scrubEgiftPayload, checkAmazonEgiftCommand, saveAmazonEgift, FETCH_AMAZON_EGIFT, isAmazonEgiftLink, type EgiftDeps,
 } from './amazonEgift.ts';
 
 // Synthetic values only.
@@ -120,4 +120,9 @@ test('the link never appears in any answer', async () => {
   outs.push(await saveAmazonEgift(mk().deps, 1, 3, data({ cardNumber: LINK }), []));
   assert.ok(!JSON.stringify(outs).includes('TESTID0001'));
   assert.doesNotMatch(JSON.stringify(outs), /amazon\.com\/gc\//);
+});
+
+test('a retry queues a capture only for an amazon.com /gc/n/ link', () => {
+  assert.equal(isAmazonEgiftLink(LINK), true);
+  for (const l of ['https://www.costco.com/gc/n/TESTID0001', 'http://www.amazon.com/gc/n/TESTID0001', `${LINK}?x=1`, '']) assert.equal(isAmazonEgiftLink(l), false, l);
 });
