@@ -1,5 +1,5 @@
 {
-  "version": 9,
+  "version": 10,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -1085,7 +1085,7 @@
     },
     "amazonEgift": {
       "format": 2,
-      "minInterpreter": 5,
+      "minInterpreter": 2,
       "hosts": [
         "www.amazon.com",
         "activationspot.com",
@@ -1179,56 +1179,9 @@
           }
         },
         {
-          "id": "pinShot",
-          "do": "if",
-          "when": {
-            "var": "codes.pin"
-          },
-          "then": [
-            {
-              "id": "shotBoth",
-              "do": "shoot",
-              "to": [
-                {
-                  "text": "{codes.cardNumber}"
-                },
-                {
-                  "text": "{codes.pin}"
-                }
-              ],
-              "optional": true,
-              "into": "pageShot"
-            }
-          ],
-          "else": [
-            {
-              "id": "shotNum",
-              "do": "shoot",
-              "to": [
-                {
-                  "text": "{codes.cardNumber}"
-                }
-              ],
-              "optional": true,
-              "into": "pageShot"
-            }
-          ]
-        },
-        {
-          "id": "pageFallback",
-          "do": "if",
-          "when": {
-            "not": {
-              "var": "pageShot"
-            }
-          },
-          "then": [
-            {
-              "id": "page",
-              "do": "pdf",
-              "into": "pageShot"
-            }
-          ]
+          "id": "page",
+          "do": "pdf",
+          "into": "pagePdf"
         },
         {
           "id": "post",
@@ -1243,7 +1196,7 @@
           "files": [
             {
               "role": "page",
-              "from": "pageShot"
+              "from": "pagePdf"
             }
           ]
         }
