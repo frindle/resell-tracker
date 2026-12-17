@@ -118,6 +118,19 @@ export async function fetchFinalUrl(raw: string, opts: {
   throw new BlockedUrlError('too many redirects');
 }
 
+/** One hop only: the Location of the first redirect (public hosts only), or null when the reply is not a redirect. */
+export async function fetchFirstRedirect(raw: string, opts: { resolve?: Resolver; fetchImpl?: FetchLike; timeoutMs?: number } = {}): Promise<string | null> {
+  const u = await assertPublicUrl(raw, opts.resolve ?? dnsResolver);
+  const fetchImpl: FetchLike = opts.fetchImpl ?? ((url, init) => fetch(url, init));
+  const res = await fetchImpl(u.toString(), {
+    method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(opts.timeoutMs ?? OVERALL_MS),
+    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; link-resolver/1.0)' },
+  });
+  const loc = res.headers.get('location');
+  if (!(res.status >= 300 && res.status < 400 && loc)) return null;
+  try { return new URL(loc, u).toString(); } catch { return null; }
+}
+
 export type BodyFetch = (url: string, init: { redirect: 'manual'; signal: AbortSignal }) => Promise<{
   ok: boolean;
   status: number;

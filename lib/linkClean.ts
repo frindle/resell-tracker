@@ -90,3 +90,7 @@ export function resolveLanded(finalUrl: string): string {
   const dest = extractDestParam(p);
   return cleanUrl(dest ?? finalUrl);
 }
+
+/** Shorteners whose first redirect already names the merchant URL (in a `url` param): ftc.cash -> fatcoupon -> affiliate chain. */
+export const SHORTLINK_HOSTS = new Set(['ftc.cash']);
+export const isShortlink = (raw: string): boolean => SHORTLINK_HOSTS.has(hostOf(raw) ?? '');
