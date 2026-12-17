@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { senderDomain, redactForTriage, parseTriageResult, matchesIgnoreRule, normalizeDomain, safeIgnoreRule, cleanRuleSubject, planAutoTriage, isPendingRow, submitErrorKind, submitStep, cutChars, triageRef, triageDigestLine, TRIAGE_SYSTEM, dataUnused, heldCancel, triageMatched, triageCandidates, recognizedIds, triageGroup, safeIngestKind, guardRefund, isReviewReportable, reviewReportCutoff, reportSignalFor, REVIEW_REPORT_WAIT_MS } from './inboxTriage.ts';
+import { senderDomain, redactForTriage, parseTriageResult, matchesIgnoreRule, normalizeDomain, safeIgnoreRule, cleanRuleSubject, planAutoTriage, isPendingRow, submitErrorKind, submitStep, cutChars, triageRef, triageDigestLine, TRIAGE_SYSTEM, dataUnused, heldCancel, triageMatched, triageCandidates, recognizedIds, triageGroup, safeIngestKind, guardRefund, isReviewReportable, reviewReportCutoff, reportSignalFor, REVIEW_REPORT_WAIT_MS, handledByGiftIngest } from './inboxTriage.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 import { lineLooksPrivate, MAX_LINE_CHARS } from './digestPrivate.ts';
 
@@ -597,4 +597,11 @@ test('the report signal separates needs_parser from undecided review mail', () =
   assert.equal(reportSignalFor({ decision: null, recommend: 'review' }), 'triage-review');
   assert.equal(reportSignalFor({ decision: null, recommend: 'ingest' }), null);
   assert.equal(reportSignalFor({ decision: 'dismissed', recommend: 'review' }), null);
+});
+
+test('handledByGiftIngest: Amazon eGift mail is the gift ingest\'s, other mail is not', () => {
+  assert.equal(handledByGiftIngest('gc@gift-cards.amazon.com', 'Pat Sent You a Gift Card for Shop'), true);
+  assert.equal(handledByGiftIngest('auto@amazon.com', 'Your Gift Cards were sent!'), true);
+  assert.equal(handledByGiftIngest('auto@amazon.com', 'Your order has been canceled'), false);
+  assert.equal(handledByGiftIngest('x@evil-amazon.com', 'Your Gift Card was sent'), false);
 });
