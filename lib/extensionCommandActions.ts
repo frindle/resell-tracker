@@ -100,7 +100,7 @@ export function planRetry(cmd: QueueRow, pending: QueueRow[]): RetryPlan {
   return { kind: 'create', type, payload: cmd.payload, targetBrowser: target };
 }
 
-/** Only a row nobody has claimed can be cancelled; a running one is the worker's. */
+/** A pending or running row can be cancelled (marked failed); a finished one cannot. */
 export function canCancel(status: string): boolean {
-  return status === 'pending';
+  return status === 'pending' || status === 'running';
 }

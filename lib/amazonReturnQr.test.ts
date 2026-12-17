@@ -260,7 +260,7 @@ test('saved counts only when the save says saved: true', async () => {
 // The reaper's filter, applied to rows the way the database would.
 type CmdRow = { type: string; status: string; updatedAt: Date };
 const matches = (w: ReturnType<typeof stuckFetchWhere>, r: CmdRow): boolean =>
-  r.type === w.type && r.status === w.status && r.updatedAt < w.updatedAt.lt;
+  r.status === w.status && w.OR.some(o => r.type === o.type && r.updatedAt < o.updatedAt.lt);
 const ago = (min: number, now: Date) => new Date(now.getTime() - min * 60_000);
 
 test('reaper: only FETCH_RETURN_LABEL, only running, only past 15 minutes', () => {
@@ -273,6 +273,10 @@ test('reaper: only FETCH_RETURN_LABEL, only running, only past 15 minutes', () =
   assert.equal(matches(w, row(FETCH_RETURN_LABEL, 'running', 5)), false);
   assert.equal(matches(w, row(FETCH_RETURN_LABEL, 'pending', 20)), false);
   assert.equal(matches(w, row(FETCH_RETURN_LABEL, 'done', 20)), false);
+  // plan2 eGift runs: reaped only past an hour
+  assert.equal(matches(w, row('FETCH_AMAZON_EGIFT', 'running', 90)), true);
+  assert.equal(matches(w, row('FETCH_AMAZON_EGIFT', 'running', 30)), false);
+  assert.equal(matches(w, row('FETCH_AMAZON_EGIFT', 'pending', 90)), false);
 });
 
 const IMG_OK = 'https://trans-qrcode-images-na.s3.amazonaws.com/qr/abc.png';
