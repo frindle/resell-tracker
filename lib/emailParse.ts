@@ -1352,7 +1352,7 @@ function costcoSubtotalField(platform: EmailPlatform, kind: EmailKind, body: str
 
 /** True when the message looks like a retailer order email (or a PayPal receipt) worth listing. */
 export function isOrderEmail(p: Pick<ParsedOrderFields, 'platform' | 'orderNumber'> & { kind?: EmailKind }): boolean {
-  return p.platform !== 'Unknown' || !!p.orderNumber || p.kind === 'payment';
+  return p.platform !== 'Unknown' || !!p.orderNumber || p.kind === 'payment' || ['ordered', 'shipped', 'delivered', 'cancelled', 'refund', 'delayed', 'address-updated', 'action-needed'].includes(p.kind!);
 }
 
 // ---------------------------------------------------------------------------
