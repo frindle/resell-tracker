@@ -22,7 +22,7 @@ export function parseAmazonGiftMail(a: { from: string; subject: string; html: st
   const all = `${a.html}\n${a.text}`.replace(/&amp;/g, '&');
   const text = a.text.replace(/\s+/g, ' ');
   if (/@(?:[a-z0-9-]+\.)*gift-cards\.amazon\.com\b/i.test(a.from)) {
-    const brand = /gift card for\s+(.+?)\s*$/i.exec(a.subject.trim())?.[1]?.trim();
+    const brand = /card for\s+(.+?)\s*$/i.exec(a.subject.trim())?.[1]?.trim();
     const amt = /\$([\d,]+\.\d{2})\s+gift card/i.exec(text)?.[1] ?? /\$([\d,]+\.\d{2})/.exec(text)?.[1];
     let link: string | null = null;
     for (const m of all.matchAll(URL_RE)) {
