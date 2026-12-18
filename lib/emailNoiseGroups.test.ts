@@ -22,6 +22,12 @@ test('BuyingGroup daily deal digests, the thank-you note and the how-it-works gu
   }
 });
 
+test('a BuyingGroup "<word> update" notice that asks for nothing is promo noise', () => {
+  const s = sample('9a144af53a05-unparsed-buyinggroup-9a144af5.txt');
+  assert.equal(s.subject, 'word update');
+  assert.equal(classifyNonOrder(BG, s.subject, s.body)?.reason, 'promo');
+});
+
 test('a BuyingGroup payout or payment is never noise, even from a digest-looking mail', () => {
   const digest = sample('b20d7748fed9-unparsed-buyinggroup-b20d7748.txt').body;
   assert.equal(classifyNonOrder(BG, 'Payout sent', 'Payment Sent\nTotal 3 $120.00\n' + digest), null);
@@ -29,7 +35,11 @@ test('a BuyingGroup payout or payment is never noise, even from a digest-looking
   assert.equal(classifyNonOrder(BG, 'Payment received', ''), null);
   // A receipt whose footer carries the guide wording but no sent-payment table: the subject alone keeps it out of noise.
   assert.equal(classifyNonOrder(BG, 'Your receipt from BuyingGroup', 'Earn more on deals, then request a payout.'), null);
+  assert.equal(classifyNonOrder(BG, 'Payment update', 'Hello Sam'), null);
+  assert.equal(classifyNonOrder(BG, 'Receipt update', 'Hello Sam'), null);
+  // Where to ship is real news: a warehouse or address update is never filed as noise.
   assert.equal(classifyNonOrder(BG, 'Warehouse update', 'Hello Sam'), null);
+  assert.equal(classifyNonOrder(BG, 'Shipping address update', 'Hello Sam'), null);
 });
 
 test('the BFMR community letter is policy noise; a payment next to the same wording is not', () => {

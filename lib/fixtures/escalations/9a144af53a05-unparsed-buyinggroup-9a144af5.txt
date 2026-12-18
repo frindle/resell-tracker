@@ -1,0 +1,8 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: buyinggroup
+Subject: <w>+ update
+
+hello <w>
+<w>+ has <w> a <w> update <w>+
+no action is needed
+<url>
