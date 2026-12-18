@@ -31,10 +31,12 @@ export const AUTO_MAX_ORDERS_PER_RUN = 3;
 export const CLICK_MAX_ORDERS = 10;
 /** An order visited this recently that is still unfinished is skipped by the automatic runs. */
 export const RECENT_VISIT_MS = 6 * 3_600_000;
-/** Automatic runs one order may be in, in total. */
-export const AUTO_MAX_RUNS = 6;
-/** No automatic visit this long after the order's last email; a click on Sync still visits it. */
-export const AUTO_GIVE_UP_MS = 7 * 86_400_000;
+/** Automatic runs at the normal pace; after these an order is tried once a day (AUTO_SLOW_RETRY_MS), never dropped. */
+export const AUTO_FAST_RUNS = 6;
+/** This long after the order's last email automatic visits slow to once a day; a click on Sync still visits it now. */
+export const AUTO_SLOW_AFTER_MS = 7 * 86_400_000;
+/** The pace of an order past AUTO_FAST_RUNS or AUTO_SLOW_AFTER_MS. */
+export const AUTO_SLOW_RETRY_MS = 24 * 3_600_000;
 /** Wait after a run that read none of an order's pages: this times the failures in a row, for the first few. */
 export const FAIL_BACKOFF_MS = 20 * 60_000;
 export const FAIL_QUICK_RETRIES = 3;
@@ -233,23 +235,23 @@ const ms = (iso: string | undefined) => (iso ? new Date(iso).getTime() : 0);
 /** Automatic runs so far. Entries saved before the counter existed: one when every pending stage was already tried. */
 const runsOf = (e: VisitEntry) => e.autoRuns ?? (e.stages.some(s => !e.autoTried.includes(s)) ? 0 : 1);
 
-/** Whether automatic runs have stopped trying this order (too old, or too many runs). */
-export function autoGaveUp(e: VisitEntry, now: Date): boolean {
-  return now.getTime() - ms(e.queuedAt) > AUTO_GIVE_UP_MS || runsOf(e) >= AUTO_MAX_RUNS;
+/** Whether automatic runs have slowed to once a day for this order (old, or many runs). They never stop: only a read finishes it. */
+export function autoSlow(e: VisitEntry, now: Date): boolean {
+  return now.getTime() - ms(e.queuedAt) > AUTO_SLOW_AFTER_MS || runsOf(e) >= AUTO_FAST_RUNS;
 }
+const visitGapMs = (e: VisitEntry, now: Date) => (autoSlow(e, now) ? AUTO_SLOW_RETRY_MS : RECENT_VISIT_MS);
 
 /** Whether an automatic run will look at this order again: false once its page was read and only details are left (see autoEligible). */
 export const autoWillLook = (e: VisitEntry): boolean => e.stages.length > 0 && !(e.lastReadAt && !e.stages.includes('track'));
 
-/** Earliest time an automatic run may visit this order: its due time, or 6 hours after the last visit if later. */
-export const autoNextAt = (e: VisitEntry): string =>
-  new Date(Math.max(ms(e.dueAt), e.lastVisitAt ? ms(e.lastVisitAt) + RECENT_VISIT_MS : 0)).toISOString();
+/** Earliest time an automatic run may visit this order: its due time, or 6 hours (a day once slowed) after the last visit if later. */
+export const autoNextAt = (e: VisitEntry, now: Date = new Date()): string =>
+  new Date(Math.max(ms(e.dueAt), e.lastVisitAt ? ms(e.lastVisitAt) + visitGapMs(e, now) : 0)).toISOString();
 
 /** Whether an automatic run may visit this order now. */
 function autoEligible(e: VisitEntry, now: Date): boolean {
   if (!e.stages.length || new Date(e.dueAt) > now || recent(e, now)) return false;
-  if (now.getTime() - ms(e.queuedAt) > AUTO_GIVE_UP_MS) return false;
-  if (runsOf(e) >= AUTO_MAX_RUNS) return false;
+  if (e.lastVisitAt && now.getTime() - ms(e.lastVisitAt) < visitGapMs(e, now)) return false;
   // Its page was read and only details are left (compare mode): another look changes nothing.
   // A missing tracking number can still turn up, so that keeps its later looks.
   if (e.lastReadAt && !e.stages.includes('track')) return false;
