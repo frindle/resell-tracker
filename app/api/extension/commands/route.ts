@@ -20,6 +20,8 @@ import { materializeCarrierChecks } from '@/lib/carrierQueue';
 import { materializeWalmartDeliveryRechecks } from '@/lib/walmartDeliveryRecheckDb';
 import { reapStuckReturnLabelFetches } from '@/lib/amazonReturnLabelDb';
 import { FETCH_AMAZON_EGIFT, scrubEgiftPayload } from '@/lib/amazonEgift';
+import { FETCH_UBER_EGIFT } from '@/lib/uberEgift';
+import { queueUberForChrome } from '@/lib/uberHandoffDb';
 import { gateEgiftClaims } from '@/lib/amazonEgiftBackoffDb';
 import { kickSidecarPoll } from '@/lib/sidecarKick';
 import { scrapeConfigVersion } from '@/lib/scrapeConfigLoaded';
@@ -56,7 +58,7 @@ export async function GET(req: NextRequest) {
       orderBy: { createdAt: 'desc' },
       take: 20,
     });
-    return Response.json(commands.map(c => (c.type === FETCH_AMAZON_EGIFT ? { ...c, payload: scrubEgiftPayload(c.payload) } : c)));
+    return Response.json(commands.map(c => (c.type === FETCH_AMAZON_EGIFT || c.type === FETCH_UBER_EGIFT ? { ...c, payload: scrubEgiftPayload(c.payload) } : c)));
   }
   // This is the poller-claim path a real browser extension could otherwise
   // reach: proxy.ts only classifies a request as "extension traffic" (and
@@ -150,6 +152,16 @@ export async function POST(req: NextRequest) {
   // Carrier page reads are extension-only too.
   if (type === TRACK_CARRIER && (normalizedTarget === null || normalizedTarget === 'sidecar')) {
     normalizedTarget = CARRIER_EXTENSION_TARGET;
+  }
+
+  // The sidecar hands an order's Uber cards to the extension: one plan command per link, not one per order.
+  if (type === 'SCRAPE_MGCP' && normalizedTarget === 'chrome' && payload && typeof payload === 'object') {
+    const orderId = (payload as { orderId?: unknown }).orderId;
+    if (typeof orderId === 'number' && Number.isInteger(orderId) && orderId > 0) {
+      const queued = await queueUberForChrome(orderId);
+      kickSidecarPoll();
+      return Response.json({ queued }, { status: 201 });
+    }
   }
 
   // Dedupe: if a pending (or, for payload-less syncs, running) command of

@@ -142,7 +142,7 @@ const HUMAN: ReadonlySet<string> = new Set(['auth', 'captcha', 'money', 'account
 export const isHumanClass = (c: string): boolean => HUMAN.has(c);
 
 const COMMAND_COMPONENT: Record<string, string> = {
-  FETCH_RETURN_LABEL: 'ext-fetch-return-label', FETCH_AMAZON_EGIFT: 'ext-fetch-amazon-egift', TRACK_AMAZON: 'ext-track-amazon', VISIT_AMAZON: 'ext-visit-amazon',
+  FETCH_RETURN_LABEL: 'ext-fetch-return-label', FETCH_AMAZON_EGIFT: 'ext-fetch-amazon-egift', FETCH_UBER_EGIFT: 'ext-fetch-uber-egift', TRACK_AMAZON: 'ext-track-amazon', VISIT_AMAZON: 'ext-visit-amazon',
   SYNC_COSTCO: 'ext-sync-costco', SYNC_COSTCO_ORDER: 'ext-sync-costco', TRACK_CARRIER: 'ext-track-carrier', SCRAPE_EGIFT: 'ext-scrape-egift',
   SYNC_AMAZON: 'ext-sync-other', SYNC_AMAZON_ORDER: 'ext-sync-other', SYNC_AMAZON_PAGES: 'ext-sync-other', SYNC_WALMART: 'ext-sync-other',
   SYNC_WALMART_ORDER: 'ext-sync-other', SYNC_BIGSKY: 'ext-sync-other', SYNC_BFMR: 'ext-sync-other', SCRAPE_CBM: 'ext-sync-other', SCRAPE_MGCP: 'ext-sync-other',

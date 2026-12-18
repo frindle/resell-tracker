@@ -158,6 +158,14 @@ const mk = (id) => ({ id, link: 'https://www.mygiftcardsplus.com/card?c=SECRET' 
     assert.deepStrictEqual([r.saved, r.failed, cap.length], [0, 0, 0]);
   }
 
+  // 6c. a card page that never shows is handed over too, but only for the links the caller names
+  for (const [want, stopped, marked] of [[true, 'card-handoff', 0], [false, null, 1]]) {
+    const fails = []; let tt = 0;
+    const r = await runMgcpCapture({ driver: fakeDriver({ states: ['unknown'] }), links: [mk(1)], save: async () => {}, markFailed: async i => fails.push(i), sleep: async () => { tt += 10000; }, now: () => tt, readyTimeoutMs: 30000, log, captchaHandoff: true, handoffCardNotReady: () => want });
+    assert.strictEqual(r.stopped, stopped);
+    assert.strictEqual(fails.length, marked);
+  }
+
   // 7. secrets never reach logs
   const all = logs.join('\n');
   assert(!all.includes(SECRET_NUM) && !all.includes(SECRET_PIN) && !/SECRET\d/.test(all), 'secrets leaked into logs');

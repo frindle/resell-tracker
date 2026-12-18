@@ -82,7 +82,7 @@ async function runMgcpCapture({
   driver, links, save, markFailed = async () => {}, onCaptcha = async () => {},
   sleep = realSleep, now = Date.now, log = () => {},
   delayMs = 4000, pollMs = 1000, readyTimeoutMs = 45000, captchaTimeoutMs = 15 * 60 * 1000,
-  maxClicks = 3, reclickMs = 8000, captchaHandoff = false,
+  maxClicks = 3, reclickMs = 8000, captchaHandoff = false, handoffCardNotReady = () => false,
 } = {}) {
   const out = { saved: 0, failed: 0, total: links ? links.length : 0, stopped: null };
   if (!driver || !Array.isArray(links) || typeof save !== 'function') return { ...out, stopped: 'invalid-input' };
@@ -131,6 +131,8 @@ async function runMgcpCapture({
       }
       if (captchaSince != null) await onCaptcha(false);
       if (reason) {
+        // A card page that never showed (not a bot check) is also a person's-browser job for the links the caller names.
+        if (captchaHandoff && handoffCardNotReady(link)) return { ...out, stopped: 'card-handoff' };
         // Where it stopped, with no secrets: each open tab's host name and
         // fixed hint words. Never the link, a URL path or query, or page text.
         const where = await describeStuck(driver);

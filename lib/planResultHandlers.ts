@@ -5,6 +5,7 @@ import { CARRIER_PAGE_MAX_TEXT, saveCarrierPage } from '@/lib/carrierPageSave';
 import { checkCarrierPlanCommand } from '@/lib/carrierPlan';
 import { carrierKey } from '@/lib/carrierQueue';
 import { saveAmazonEgift } from '@/lib/amazonEgift';
+import { saveUberEgift } from '@/lib/uberEgift';
 import { readFaceValueInBackground } from '@/lib/egiftFaceValueDb';
 import { commitMgcpCapture, saveOrderFile } from '@/lib/mgcpCaptureDb';
 
@@ -19,6 +20,14 @@ export const PLAN_RESULT_HANDLERS: PlanResultRegistry = {
     saveFile: saveOrderFile,
     commitCapture: commitMgcpCapture,
     afterCapture: (orderId, giftCardId, image) => readFaceValueInBackground(orderId, giftCardId, image),
+  }, ctx.userId, ctx.commandId, ctx.data, ctx.files),
+  // An Uber eGift card page read by the uberEgift plan: stores a new card on the order like POST /api/extension/mgcp.
+  uberEgift: ctx => saveUberEgift({
+    findCommand: id => prisma.extensionCommand.findUnique({ where: { id }, select: { type: true, payload: true, status: true } }),
+    orderVisibleTo: async (orderId, userId) => !!(await prisma.order.findFirst({ where: { id: orderId, userId }, select: { id: true } })),
+    findLink: (orderId, linkId) => prisma.orderMgcpLink.findFirst({ where: { id: linkId, orderId }, select: { status: true, giftCardId: true } }),
+    saveFile: saveOrderFile,
+    commitCapture: commitMgcpCapture,
   }, ctx.userId, ctx.commandId, ctx.data, ctx.files),
   amazonReturnLabel: async ctx => {
     const row = ctx.commandId == null ? null : await prisma.extensionCommand.findUnique({ where: { id: ctx.commandId }, select: { type: true, payload: true, status: true } });
