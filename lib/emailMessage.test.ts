@@ -376,3 +376,14 @@ test('Amazon eGift mail keeps its gc/n link non-enumerably and masks it in the s
   assert.ok(!JSON.stringify(r).includes(id), 'link not in JSON');
   assert.ok(!r?.rawSnippet.includes(id), 'link not in snippet');
 });
+
+test('Amazon "your <w> order <n> has been canceled" is a cancellation the store states (issue #577)', async () => {
+  // Hand-built from the subject shape and an existing Amazon cancel fixture (the stored sample was not reachable).
+  const [, , subj, , ...rest] = readFileSync(new URL('./fixtures/escalations/bcd45000e446-triage-amazon-bcd45000.txt', import.meta.url), 'utf8').split('\n');
+  const subject = subj.replace(/^Subject:\s*/, '').replace(/<n>/g, '111-0000000-0000000').replace(/<w>/g, 'prime');
+  const raw = ['From: Amazon.com <order-update@amazon.com>', 'To: sam@orders.example.test', `Subject: ${subject}`, 'Date: Mon, 14 Dec 2026 10:00:00 +0000',
+    'Message-ID: <m577@x.test>', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '', rest.join('\n'), ''].join('\r\n');
+  const r = await parseRawOrderEmail(raw, 'k577', { noise: true });
+  assert.equal(r?.kind, 'cancelled');
+  assert.notEqual(r?.cancel?.confirmed, false);
+});
