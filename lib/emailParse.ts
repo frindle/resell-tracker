@@ -1178,6 +1178,8 @@ export type EmailInput = {
   from: string;
   text: string;
   headerLines?: HeaderLine[];
+  /** The original sender a trusted forwarder vouched for (lib/forwardedSender.ts trustedForward), when there is one. */
+  trustedFrom?: string;
 };
 
 export type ParsedOrderFields = {
@@ -1237,8 +1239,9 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
     const cues = cancelCues(subject, body);
     if (kind === 'cancelled') {
       const replyOrForward = !!fwd || REPLY_OR_FORWARD_RE.test(outerSubject) || REPLY_OR_FORWARD_RE.test(subject);
-      // The sender as it reached us (outerFrom), not as an alias unwraps it: only the store's own address applies a cancel.
-      if (!replyOrForward && !cancelHeld(cues) && storeCancelSubject(outerFrom, subject)) applies = true;
+      // Only the store's own address applies a cancel: the sender as it reached us, or the one a trusted forwarder
+      // authenticated (an addy.io alias's From is the alias). Never the sender an alias or forward block merely names.
+      if (!replyOrForward && !cancelHeld(cues) && storeCancelSubject(input.trustedFrom || outerFrom, subject)) applies = true;
       // A condition, deadline, ask or cancel still to come under a cancel subject: the store is asking.
       else if (cues.threat) kind = 'action-needed';
     } else if (kind === 'ordered' || kind === 'delayed' || kind === 'other') {
