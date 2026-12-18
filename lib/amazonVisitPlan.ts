@@ -316,7 +316,7 @@ export function settleAutoRun(state: VisitState, orders: readonly string[], sinc
     if (ms(e.lastReadAt) >= since.getTime()) return e;
     changed = true;
     const fails = refund ? (e.fails ?? 0) : (e.fails ?? 0) + 1;
-    const next: VisitEntry = { ...e, fails, dueAt: new Date(now.getTime() + (refund ? FAIL_BACKOFF_MS : failBackoffMs(fails))).toISOString() };
+    const next: VisitEntry = { ...e, fails, dueAt: new Date(now.getTime() + (refund ? FAIL_BACKOFF_MS : (autoSlow(e, now) ? Math.max(AUTO_SLOW_RETRY_MS, failBackoffMs(fails)) : failBackoffMs(fails)))).toISOString() };
     if (refund) next.autoRuns = Math.max(0, runsOf(e) - 1);
     // The 6-hour spacing counts from the last page that was really read.
     if (e.lastReadAt) next.lastVisitAt = e.lastReadAt; else delete next.lastVisitAt;
