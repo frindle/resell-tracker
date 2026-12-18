@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { parseRawOrderEmail } from './emailMessage.ts';
 
 // Tuta forwards: no "Forwarded message" marker, the retailer's Date line above
