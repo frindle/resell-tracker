@@ -19,6 +19,8 @@ import { materializePortalRateRefresh } from '@/lib/portalRefreshQueue';
 import { materializeCarrierChecks } from '@/lib/carrierQueue';
 import { materializeWalmartDeliveryRechecks } from '@/lib/walmartDeliveryRecheckDb';
 import { reapStuckReturnLabelFetches } from '@/lib/amazonReturnLabelDb';
+import { FETCH_AMAZON_EGIFT, scrubEgiftPayload } from '@/lib/amazonEgift';
+import { gateEgiftClaims } from '@/lib/amazonEgiftBackoffDb';
 import { kickSidecarPoll } from '@/lib/sidecarKick';
 import { scrapeConfigVersion } from '@/lib/scrapeConfigLoaded';
 
@@ -54,7 +56,7 @@ export async function GET(req: NextRequest) {
       orderBy: { createdAt: 'desc' },
       take: 20,
     });
-    return Response.json(commands);
+    return Response.json(commands.map(c => (c.type === FETCH_AMAZON_EGIFT ? { ...c, payload: scrubEgiftPayload(c.payload) } : c)));
   }
   // This is the poller-claim path a real browser extension could otherwise
   // reach: proxy.ts only classifies a request as "extension traffic" (and
@@ -93,7 +95,7 @@ export async function GET(req: NextRequest) {
     // For the user the extension polls as: the same one whose Settings page holds the interval.
     const costcoUid = resolveExtensionUserId(req, await getSessionUserId()) ?? trackingUserId();
     await materializeCostcoAutoSync(costcoUid).catch(e => console.error('[costco-auto-sync] failed:', String(e).slice(0, 160)));
-    // Weekly portal-rate re-read for the extension.
+    // Daily portal-rate re-read for the extension.
     await materializePortalRateRefresh().catch(e => console.error('[portal-refresh] failed:', String(e).slice(0, 160)));
     // FedEx / UPS lookups for BG-bound shipments that are due.
     await materializeCarrierChecks().catch(e => console.error('[carrier-track] materialize failed:', String(e).slice(0, 160)));
@@ -103,13 +105,14 @@ export async function GET(req: NextRequest) {
     await materializeWalmartDeliveryRechecks().catch(e => console.error('[walmart-delivery] materialize failed:', String(e).slice(0, 160)));
   }
   await reapStuckReturnLabelFetches().catch(() => {});
-  const commands = await prisma.extensionCommand.findMany({
+  // No eGift capture is handed out during a block cooldown, and otherwise one at a time (lib/amazonEgiftBackoff.ts).
+  const commands = await gateEgiftClaims(await prisma.extensionCommand.findMany({
     where: {
       status: 'pending',
       ...extensionCommandTargetFilter(browser),
     },
     orderBy: { createdAt: 'asc' },
-  });
+  }));
   // The body stays a plain array; the scrape config version rides in a header so
   // the extension can fetch a newer config (/api/extension/scrape-config) at once.
   return Response.json(commands, scrapeConfigVersion != null ? { headers: { 'X-Scrape-Config-Version': String(scrapeConfigVersion) } } : undefined);

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { parseRawOrderEmail } from './emailMessage.ts';
 
 // Tuta forwards: no "Forwarded message" marker, the retailer's Date line above
@@ -337,4 +338,53 @@ test('a normal Amazon return refund (with an RMA link) still yields a refunded r
     assert.equal(r?.amazonReturnEvent?.rmaId, 'QxTestAbcRRMA');
     assert.equal(r?.cancel, undefined);
   }
+});
+
+test('an Uber gift receipt carries its redeem link non-enumerably and masks it in the snippet', async () => {
+  const id = '00000000-0000-4000-8000-000000000000';
+  const link = `https://www.uber.com/gifts/redeem?transactionId=${id}&productType=giftcard&nocache=true`;
+  const raw = ['From: Uber Receipts <noreply@uber.com>', 'To: sam@orders.example.test', 'Subject: Uber: Your receipt',
+    'Date: Thu, 03 Dec 2026 14:06:00 -0800', 'Message-ID: <u1@uber.example.test>', 'Content-Type: text/plain; charset=utf-8', '',
+    'Dec 3, 2026 , 2:05 PM', 'Thanks for your One4all Retail Therapy gift card purchase, Sam!',
+    'Total $170.00', 'Gift card amount $200.00', 'Product name One4all Retail Therapy eGift', `Redeem: ${link}`, ''].join('\r\n');
+  const r = await parseRawOrderEmail(raw, 'u1');
+  assert.equal(r?.orderNumber, 'UBER-20261203-1405');
+  assert.equal(r?.uberRedeemLink, `https://www.uber.com/gifts/redeem?transactionId=${id}&productType=giftcard`);
+  assert.ok(!JSON.stringify(r).includes(id), 'link not in JSON');
+  assert.ok(!r?.rawSnippet.includes(id), 'link not in snippet');
+});
+
+test('the separate Uber gift email is kept for its redeem link when the inbox drops non-orders', async () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const link = `https://www.uber.com/gifts/redeem?transactionId=${id}&amp;productType=giftcard&amp;nocache=true`;
+  const raw = ['From: Uber <uber@uber.com>', 'To: sam@orders.example.test', 'Subject: Sam has sent you a gift.',
+    'Date: Mon, 14 Dec 2026 16:46:56 +0000', 'Message-ID: <g1@uber.example.test>', 'Content-Type: text/html; charset=utf-8', '',
+    `<p>Click below to redeem</p><a href="${link}">Redeem gift</a>`, ''].join('\r\n');
+  const r = await parseRawOrderEmail(raw, 'g1', { shared: true, noise: true });
+  assert.equal(r?.orderNumber, '');
+  assert.equal(r?.uberRedeemLink, `https://www.uber.com/gifts/redeem?transactionId=${id}&productType=giftcard`);
+  assert.equal(r?.date, '2026-12-14T16:46:56.000Z');
+  assert.ok(!JSON.stringify(r).includes(id), 'link not in JSON');
+});
+
+test('Amazon eGift mail keeps its gc/n link non-enumerably and masks it in the snippet', async () => {
+  const id = 'TESTID0001';
+  const raw = ['From: Amazon Gift Cards <gc@gift-cards.amazon.com>', 'To: sam@orders.example.test', 'Subject: Alex Sent You a Gift Card for Chipotle',
+    'Date: Mon, 14 Dec 2026 18:00:00 +0000', 'Message-ID: <a1@amazon.example.test>', 'Content-Type: text/plain; charset=utf-8', '',
+    `Great News! Alex sent you a $50.00 gift card for Chipotle https://www.amazon.com/gc/n/${id}`, ''].join('\r\n');
+  const r = await parseRawOrderEmail(raw, 'a1', { shared: true, noise: true });
+  assert.deepEqual(r?.amazonGift, { kind: 'gift', brand: 'Chipotle', amount: 50, link: `https://www.amazon.com/gc/n/${id}`, at: '2026-12-14T18:00:00.000Z' });
+  assert.ok(!JSON.stringify(r).includes(id), 'link not in JSON');
+  assert.ok(!r?.rawSnippet.includes(id), 'link not in snippet');
+});
+
+test('Amazon "your <w> order <n> has been canceled" is a cancellation the store states (issue #577)', async () => {
+  // Hand-built from the subject shape and an existing Amazon cancel fixture (the stored sample was not reachable).
+  const [, , subj, , ...rest] = readFileSync(new URL('./fixtures/escalations/bcd45000e446-triage-amazon-bcd45000.txt', import.meta.url), 'utf8').split('\n');
+  const subject = subj.replace(/^Subject:\s*/, '').replace(/<n>/g, '111-0000000-0000000').replace(/<w>/g, 'prime');
+  const raw = ['From: Amazon.com <order-update@amazon.com>', 'To: sam@orders.example.test', `Subject: ${subject}`, 'Date: Mon, 14 Dec 2026 10:00:00 +0000',
+    'Message-ID: <m577@x.test>', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '', rest.join('\n'), ''].join('\r\n');
+  const r = await parseRawOrderEmail(raw, 'k577', { noise: true });
+  assert.equal(r?.kind, 'cancelled');
+  assert.notEqual(r?.cancel?.confirmed, false);
 });

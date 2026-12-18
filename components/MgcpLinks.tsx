@@ -59,6 +59,17 @@ export default function MgcpLinks({ orderId }: { orderId: number }) {
     } finally { setBusy(false); }
   }
 
+  async function retry(id: number) {
+    setError(null); setMsg(null);
+    setBusy(true);
+    try {
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'retry', linkId: id }) });
+      if (!r.ok) { setError(r.status === 409 ? 'Cannot retry this link' : 'Retry failed'); return; }
+      setMsg('Reset. The capture runs again.');
+      await load();
+    } finally { setBusy(false); }
+  }
+
   async function scrape() {
     setError(null); setMsg(null);
     setBusy(true);
@@ -87,6 +98,9 @@ export default function MgcpLinks({ orderId }: { orderId: number }) {
               <span className={l.status === 'failed' ? 'text-red-400' : l.status === 'captured' ? 'text-green-400' : ''}>
                 {STATUS_TEXT[l.status] ?? l.status}
               </span>
+              {l.giftCardId != null && (l.status === 'failed' || l.status === 'captured') && (
+                <button type="button" className={btn} disabled={busy} onClick={() => retry(l.id)}>Retry</button>
+              )}
               {l.status !== 'captured' && (
                 <button type="button" className={btn} disabled={busy} onClick={() => remove(l.id)}>Remove</button>
               )}

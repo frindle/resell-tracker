@@ -15,9 +15,9 @@ test('queues when there never was one, but not without merchants', () => {
   assert.equal(shouldQueuePortalRefresh(NOW, [], null, false), false);
 });
 
-test('weekly after a finished one; a day after a failed one; never while one is out', () => {
-  assert.equal(shouldQueuePortalRefresh(NOW, ['W'], row('done', 6 * DAY), false), false);
-  assert.equal(shouldQueuePortalRefresh(NOW, ['W'], row('done', 7 * DAY), false), true);
+test('daily after a finished one; a day after a failed one; never while one is out', () => {
+  assert.equal(shouldQueuePortalRefresh(NOW, ['W'], row('done', 23 * 3_600_000), false), false);
+  assert.equal(shouldQueuePortalRefresh(NOW, ['W'], row('done', DAY), false), true);
   assert.equal(shouldQueuePortalRefresh(NOW, ['W'], row('failed', 2 * 3_600_000), false), false);
   assert.equal(shouldQueuePortalRefresh(NOW, ['W'], row('failed', DAY), false), true);
   assert.equal(shouldQueuePortalRefresh(NOW, ['W'], row('done', 30 * DAY), true), false);

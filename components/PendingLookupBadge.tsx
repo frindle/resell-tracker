@@ -4,7 +4,7 @@ import { pendingLookupLabel, type PendingLookup } from '@/lib/pendingLookups';
 /** Says an order is waiting on an automatic page scrape. `short` for list rows (long form in the tooltip). */
 export default function PendingLookupBadge({ p, form }: { p: PendingLookup | null | undefined; form: 'short' | 'long' }) {
   if (!p) return null;
-  const warn = p.gaveUp || p.paused;
+  const warn = p.paused;
   return (
     <span
       suppressHydrationWarning

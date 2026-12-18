@@ -19,6 +19,16 @@ test('best is the highest cash rate, with a go link and the newest update', () =
   assert.equal(r?.asOf, '2026-12-03T00:00:00.000Z');
 });
 
+test('rates lists every usable portal best first, with its own link and age; excluded and ignored are left out', () => {
+  const r = bestForHost('www.bestbuy.com', rows);
+  assert.deepEqual(r?.rates.map(x => x.portal), ['Rebates', 'TopCashback', 'Rakuten']);
+  assert.equal(r?.rates[0].rate, '4%');
+  assert.equal(r?.rates[1].clickUrl, 'https://portal.example/topcashback/bestbuy');
+  assert.equal(r?.rates[2].ratesAt, '2026-12-03T00:00:00.000Z');
+  assert.deepEqual(r?.best, { portal: 'Rebates', rate: '4%', clickUrl: null });
+  assert.deepEqual(bestForHost('bestbuy.com', rows, ['rebates'])?.rates.map(x => x.portal), ['TopCashback', 'Rakuten']);
+});
+
 test('an ignored portal is skipped, and its link is used when it wins', () => {
   assert.equal(bestForHost('bestbuy.com', rows, ['rebates'])?.best.portal, 'TopCashback');
   assert.equal(bestForHost('bestbuy.com', rows, ['rebates'])?.best.clickUrl, 'https://portal.example/topcashback/bestbuy');

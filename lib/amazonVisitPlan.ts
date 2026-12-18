@@ -31,10 +31,12 @@ export const AUTO_MAX_ORDERS_PER_RUN = 3;
 export const CLICK_MAX_ORDERS = 10;
 /** An order visited this recently that is still unfinished is skipped by the automatic runs. */
 export const RECENT_VISIT_MS = 6 * 3_600_000;
-/** Automatic runs one order may be in, in total. */
-export const AUTO_MAX_RUNS = 6;
-/** No automatic visit this long after the order's last email; a click on Sync still visits it. */
-export const AUTO_GIVE_UP_MS = 7 * 86_400_000;
+/** Automatic runs at the normal pace; after these an order is tried once a day (AUTO_SLOW_RETRY_MS), never dropped. */
+export const AUTO_FAST_RUNS = 6;
+/** This long after the order's last email automatic visits slow to once a day; a click on Sync still visits it now. */
+export const AUTO_SLOW_AFTER_MS = 7 * 86_400_000;
+/** The pace of an order past AUTO_FAST_RUNS or AUTO_SLOW_AFTER_MS. */
+export const AUTO_SLOW_RETRY_MS = 24 * 3_600_000;
 /** Wait after a run that read none of an order's pages: this times the failures in a row, for the first few. */
 export const FAIL_BACKOFF_MS = 20 * 60_000;
 export const FAIL_QUICK_RETRIES = 3;
@@ -42,10 +44,6 @@ export const FAIL_QUICK_RETRIES = 3;
 export const FAIL_SLOW_RETRY_MS = 24 * 3_600_000;
 /** A clicked run skips an order whose page was read this recently. */
 export const CLICK_RECENT_READ_MS = 30 * 60_000;
-/** The order-list page 1 safety net runs at most this often. */
-export const LIST_READ_EVERY_MS = 24 * 3_600_000;
-/** A click that has no order to visit reads the order list when the last read is older than this. */
-export const LIST_READ_IDLE_CLICK_MS = 3_600_000;
 /** An order past its expected delivery with no delivered signal is looked at again at most this often. */
 export const OVERDUE_REVISIT_MS = 12 * 3_600_000;
 /** Only orders whose expected delivery ended within this long ago are re-read: older ones would fill the batch and be re-read forever. */
@@ -197,13 +195,23 @@ export function addVisits(
  * line is read there) unless the entry was queued, sent to or read within OVERDUE_REVISIT_MS.
  */
 export function reopenOverdue(state: VisitState, orders: readonly string[], now: Date, rnd: () => number = Math.random): VisitState {
+  return reopenOrders(state, orders, ['detail'], OVERDUE_REVISIT_MS, now, rnd);
+}
+
+/**
+ * Queue `stages` again for each order, even ones an earlier read finished, unless its entry was queued, sent to or read
+ * within `withinMs`.
+ */
+export function reopenOrders(
+  state: VisitState, orders: readonly string[], stages: Stage[], withinMs: number, now: Date, rnd: () => number = Math.random,
+): VisitState {
   const adds: { order: string; stages: Stage[] }[] = [];
   let entries = state.entries;
   for (const order of orders) {
     const e = entries.find(x => digits(x.order) === digits(order));
-    if (e && [e.queuedAt, e.lastVisitAt, e.lastReadAt].some(t => t && now.getTime() - ms(t) < OVERDUE_REVISIT_MS)) continue;
-    if (e) entries = entries.map(x => (x === e ? { ...x, done: x.done.filter(st => st !== 'detail') } : x));
-    adds.push({ order, stages: ['detail'] });
+    if (e && [e.queuedAt, e.lastVisitAt, e.lastReadAt].some(t => t && now.getTime() - ms(t) < withinMs)) continue;
+    if (e) entries = entries.map(x => (x === e ? { ...x, done: x.done.filter(st => !stages.includes(st)) } : x));
+    adds.push({ order, stages });
   }
   return adds.length ? addVisits({ ...state, entries }, adds, now, rnd) : state;
 }
@@ -227,23 +235,23 @@ const ms = (iso: string | undefined) => (iso ? new Date(iso).getTime() : 0);
 /** Automatic runs so far. Entries saved before the counter existed: one when every pending stage was already tried. */
 const runsOf = (e: VisitEntry) => e.autoRuns ?? (e.stages.some(s => !e.autoTried.includes(s)) ? 0 : 1);
 
-/** Whether automatic runs have stopped trying this order (too old, or too many runs). */
-export function autoGaveUp(e: VisitEntry, now: Date): boolean {
-  return now.getTime() - ms(e.queuedAt) > AUTO_GIVE_UP_MS || runsOf(e) >= AUTO_MAX_RUNS;
+/** Whether automatic runs have slowed to once a day for this order (old, or many runs). They never stop: only a read finishes it. */
+export function autoSlow(e: VisitEntry, now: Date): boolean {
+  return now.getTime() - ms(e.queuedAt) > AUTO_SLOW_AFTER_MS || runsOf(e) >= AUTO_FAST_RUNS;
 }
+const visitGapMs = (e: VisitEntry, now: Date) => (autoSlow(e, now) ? AUTO_SLOW_RETRY_MS : RECENT_VISIT_MS);
 
 /** Whether an automatic run will look at this order again: false once its page was read and only details are left (see autoEligible). */
 export const autoWillLook = (e: VisitEntry): boolean => e.stages.length > 0 && !(e.lastReadAt && !e.stages.includes('track'));
 
-/** Earliest time an automatic run may visit this order: its due time, or 6 hours after the last visit if later. */
-export const autoNextAt = (e: VisitEntry): string =>
-  new Date(Math.max(ms(e.dueAt), e.lastVisitAt ? ms(e.lastVisitAt) + RECENT_VISIT_MS : 0)).toISOString();
+/** Earliest time an automatic run may visit this order: its due time, or 6 hours (a day once slowed) after the last visit if later. */
+export const autoNextAt = (e: VisitEntry, now: Date = new Date()): string =>
+  new Date(Math.max(ms(e.dueAt), e.lastVisitAt ? ms(e.lastVisitAt) + visitGapMs(e, now) : 0)).toISOString();
 
 /** Whether an automatic run may visit this order now. */
 function autoEligible(e: VisitEntry, now: Date): boolean {
   if (!e.stages.length || new Date(e.dueAt) > now || recent(e, now)) return false;
-  if (now.getTime() - ms(e.queuedAt) > AUTO_GIVE_UP_MS) return false;
-  if (runsOf(e) >= AUTO_MAX_RUNS) return false;
+  if (e.lastVisitAt && now.getTime() - ms(e.lastVisitAt) < visitGapMs(e, now)) return false;
   // Its page was read and only details are left (compare mode): another look changes nothing.
   // A missing tracking number can still turn up, so that keeps its later looks.
   if (e.lastReadAt && !e.stages.includes('track')) return false;
@@ -308,7 +316,7 @@ export function settleAutoRun(state: VisitState, orders: readonly string[], sinc
     if (ms(e.lastReadAt) >= since.getTime()) return e;
     changed = true;
     const fails = refund ? (e.fails ?? 0) : (e.fails ?? 0) + 1;
-    const next: VisitEntry = { ...e, fails, dueAt: new Date(now.getTime() + (refund ? FAIL_BACKOFF_MS : failBackoffMs(fails))).toISOString() };
+    const next: VisitEntry = { ...e, fails, dueAt: new Date(now.getTime() + (refund ? FAIL_BACKOFF_MS : (autoSlow(e, now) ? Math.max(AUTO_SLOW_RETRY_MS, failBackoffMs(fails)) : failBackoffMs(fails)))).toISOString() };
     if (refund) next.autoRuns = Math.max(0, runsOf(e) - 1);
     // The 6-hour spacing counts from the last page that was really read.
     if (e.lastReadAt) next.lastVisitAt = e.lastReadAt; else delete next.lastVisitAt;
@@ -360,8 +368,6 @@ export function completeStage(state: VisitState, order: string, stages: readonly
   };
 }
 
-export const needsListRead = (state: VisitState, now: Date, everyMs = LIST_READ_EVERY_MS) =>
-  !state.listReadAt || now.getTime() - new Date(state.listReadAt).getTime() >= everyMs;
 export const markListRead = (state: VisitState, now: Date): VisitState => ({ ...state, listReadAt: now.toISOString() });
 export const pauseAuto = (state: VisitState, now: Date): VisitState => ({ ...state, pausedAt: now.toISOString() });
 export const resumeAuto = (state: VisitState): VisitState => { const { pausedAt: _p, ...rest } = state; return rest; };

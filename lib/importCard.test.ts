@@ -54,3 +54,14 @@ test('bonusFields: a new store-card order takes the bonus with delayedShipping; 
   assert.deepEqual(p.bonusFields(r, 1, { noRushBonusPercent: 1 }), {});
   assert.deepEqual(p.bonusFields({ ...row, paymentLast4: '1111', paymentRatePercent: 5 }, 9, { noRushBonusPercent: null }), {});
 });
+
+test('resync: a card-1 order whose No-Rush bonus gets filled later is refigured with it, unless the cash back was typed', () => {
+  const p = makeCardPicker([card(1, 5)]);
+  const existing = { cardId: 1, orderDate: new Date('2026-11-05'), cost: 100, shippingCost: 0, insuranceCost: 0, cashbackAmount: 5, noRushBonusPercent: null, delayedShipping: false };
+  const r = { ...row, paymentLast4: '4242', noRushBonusPercent: 3 };
+  const f = p.resync(existing, r, null, false, new Map());
+  assert.equal(f.cashbackAmount, 8);
+  assert.deepEqual(f.bonus, { delayedShipping: true, noRushBonusPercent: 3 });
+  assert.equal(p.resync(existing, r, null, true, new Map()).cashbackAmount, 5);
+  assert.equal(p.resync({ ...existing, noRushBonusPercent: 3, delayedShipping: true, cashbackAmount: 8 }, r, null, false, new Map()).cashbackAmount, 8);
+});

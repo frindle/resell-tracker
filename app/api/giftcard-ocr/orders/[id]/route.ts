@@ -38,6 +38,9 @@ const FILES_DIR = '/data/files';
 // a bulk photo dump exist. Cap it and say so rather than letting one request
 // occupy the service for minutes.
 const MAX_IMAGES = 12;
+// Matches the OCR service's most reads at once (OCR_POOL_SIZE 6 / 2 passes). shortcut: a photo waiting
+// behind two slow reads can pass its 420 s deadline on a very busy host; give queued reads their own deadline if that bites.
+const IN_FLIGHT = 3;
 
 type ImageRead = {
   attachmentId: number;
@@ -46,6 +49,8 @@ type ImageRead = {
   rotation: number;
   ocr: GiftCardOcrResult;
   receiptMarkers: string[];
+  /** Codes read on a photo that looks like a receipt: kept out of the read, offered on request. */
+  receiptDropped: GiftCardOcrResult['candidates'];
   error?: string;
 };
 
@@ -65,16 +70,15 @@ async function readImage(
     const markers = receiptMarkers(ocr.texts ?? []);
     // Regions come back relative to the OCR-orientation image; the UI shows
     // the photo at the user's chosen rotation, so move them with it.
-    const rotated: GiftCardOcrResult = {
-      ...ocr,
-      // A receipt's item, member and payment lines join into code-shaped strings
-      // (item number + name, "APPROVED PURCHASE"); none is a code to enter.
-      // shortcut: also drops a card photographed in the same shot as a receipt; filter by row if that comes up.
-      candidates: markers.length >= 2 ? [] : ocr.candidates.map(c => ({
-        ...c,
-        region: c.region ? rotateRegion(c.region, att.rotation) : c.region,
-      })),
-    };
+    const candidates = ocr.candidates.map(c => ({
+      ...c,
+      region: c.region ? rotateRegion(c.region, att.rotation) : c.region,
+    }));
+    // A receipt's item, member and payment lines join into code-shaped strings
+    // (item number + name, "APPROVED PURCHASE"); none is a code to enter. A card in the
+    // same shot is dropped with them, so they are kept aside for "Show them".
+    const receipt = markers.length >= 2;
+    const rotated: GiftCardOcrResult = { ...ocr, candidates: receipt ? [] : candidates };
     return {
       attachmentId: att.id,
       originalName: att.originalName,
@@ -82,6 +86,7 @@ async function readImage(
       rotation: att.rotation,
       ocr: rotated,
       receiptMarkers: markers,
+      receiptDropped: receipt ? candidates : [],
     };
   } catch (e) {
     return {
@@ -94,6 +99,7 @@ async function readImage(
         variants: [], candidates: [], texts: [], consensus: [],
       },
       receiptMarkers: [],
+      receiptDropped: [],
       error: String(e),
     };
   }
@@ -130,11 +136,18 @@ async function analyseOrder(
     }
   }
 
-  const images: ImageRead[] = [];
-  for (const [k, att] of selected.entries()) {
-    onProgress?.({ done: k, total: selected.length, name: att.originalName });
-    images.push(await readImage(orderId, att));
-  }
+  // Up to IN_FLIGHT photos at once: the OCR service starts the 2nd and 3rd only while it has idle cores,
+  // and holds the rest in its queue. Results stay in photo order.
+  const images: ImageRead[] = new Array(selected.length);
+  let next = 0, done = 0;
+  onProgress?.({ done: 0, total: selected.length, name: selected[0]?.originalName ?? '' });
+  await Promise.all(Array.from({ length: Math.min(IN_FLIGHT, selected.length) }, async () => {
+    while (next < selected.length) {
+      const k = next++;
+      images[k] = await readImage(orderId, selected[k]);
+      onProgress?.({ done: ++done, total: selected.length, name: selected[k].originalName });
+    }
+  }));
 
   // Shapes of the codes saved under each brand, to tell a code from a card
   // serial or barcode number read off the same photo.
@@ -156,6 +169,7 @@ async function analyseOrder(
     images.map(i => ({ id: i.attachmentId, name: i.originalName, error: i.error, ocr: { ...i.ocr,
       candidates: i.ocr.candidates.filter(c => worthShowing(c.pin, codeShapeFit(c.pin, orderBrands, shapes))) } })),
     knownCodes,
+    selected.length < attachments.length, // a one-photo re-read, or past MAX_IMAGES
   );
 
   // ---- flow B: codes read that this order does not already have ---------
@@ -168,8 +182,7 @@ async function analyseOrder(
   const defaults = orderCardDefaults(order.itemDescription, cards, knownBrands);
   // A pin read on two photos is suggested once, from the first.
   const seen = new Set<string>();
-  let hidden = 0;
-  const suggestions = images.flatMap(img => {
+  const all = images.flatMap(img => {
     // This image's own lines (with boxes when the read has them), so a brand
     // is never taken from another photo or the order.
     const brandLines = img.ocr.boxes?.length
@@ -177,7 +190,7 @@ async function analyseOrder(
       : (img.ocr.texts ?? []).map(text => ({ text }));
     // Every code read on this image, so a brand is not given to all of them.
     const imageCodes = img.ocr.candidates.map(c => c.pin);
-    return img.ocr.candidates
+    return [...img.ocr.candidates, ...img.receiptDropped]
       .filter(c => !entered.has(c.pin))
       .filter(c => (seen.has(c.pin) ? false : (seen.add(c.pin), true)))
       .flatMap(c => {
@@ -185,7 +198,8 @@ async function analyseOrder(
         const fit = codeShapeFit(c.pin, brand.brand ? [brand.brand]
           : brand.others.length ? brand.others
           : defaults.merchant ? [defaults.merchant] : orderBrands, shapes);
-        if (!worthShowing(c.pin, fit)) { hidden++; return []; }
+        // Left out of the list (a person can still show them): a receipt photo's reads, and reads unlike a code.
+        const leftOut = img.receiptDropped.includes(c) ? 'receipt' as const : !worthShowing(c.pin, fit) ? 'shape' as const : null;
         return [{
           // Value fields first: they must never overwrite the per-photo brand below.
           ...suggestionValue(img.ocr.texts ?? [], defaults),
@@ -198,12 +212,16 @@ async function analyseOrder(
           // only case the UI pre-selects. Disagreement means the user chooses.
           // A code already saved on another order is flagged and never pre-selected.
           ...suggestionStanding(c.pin, c.agreement, img.ocr.variants.length, knownCodes, fit),
+          ...(leftOut ? { strong: false } : {}),  // never pre-ticked
+          leftOut,
           merchant: brand.brand,
           merchantFrom: brand.from,
           otherBrands: brand.others,
         }];
       });
   });
+  const suggestions = all.filter(s => !s.leftOut);
+  const leftOut = all.filter(s => s.leftOut);
 
   return {
     order: {
@@ -239,8 +257,8 @@ async function analyseOrder(
     })),
     verification,
     suggestions,
-    // Reads left out by worthShowing(), counted so a person knows some were.
-    hidden,
+    // Reads left out of the list (receipt photos, shapes unlike a code), shown on request.
+    leftOut,
     truncated: !single && attachments.length > selected.length
       ? { total: attachments.length, analysed: selected.length }
       : null,

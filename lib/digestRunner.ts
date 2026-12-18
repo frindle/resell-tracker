@@ -101,7 +101,7 @@ export async function actionGroupsFor(now: Date, ownerId: number | null): Promis
   const orders: ActionOrder[] = rows.map(o => ({
     id: o.id, orderNumber: o.orderNumber, platform: o.platform, buyerId: o.buyerId, buyerName: o.buyer?.name ?? null, orderDate: o.orderDate,
     cost: o.cost, salePrice: o.salePrice, salePriceSynced: o.salePriceSynced, bgExpectedPayout: o.bgExpectedPayout, bgPaidAmount: o.bgPaidAmount, bgClaimPaidAmount: o.bgClaimPaidAmount,
-    bgPaidAt: o.bgPaidAt, bgCredited: o.bgCredited, bfmrStatus: o.bfmrStatus, buyerMismatch: o.buyerMismatch, overdueAt: o.overdueAt,
+    bgShortPaid: o.bgShortPaid, bgPaidAt: o.bgPaidAt, bgCredited: o.bgCredited, bfmrStatus: o.bfmrStatus, buyerMismatch: o.buyerMismatch, overdueAt: o.overdueAt,
     lost: o.lost, locked: o.locked, cancelled: o.cancelled, trackingNumbers: o.trackingNumbers, trackingSubmittedToBg: o.trackingSubmittedToBg,
     blockedAddressPattern: o.blockedAddressPattern, belowCostAlert: o.belowCostAlert, bfmrRejectedItems: o.bfmrRejectedItems,
     staleOpenReturn: o.returns.length > 0, delivery: delivery.get(o.id) ?? null,

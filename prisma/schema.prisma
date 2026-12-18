@@ -57,6 +57,34 @@ model InboxTriage {
   @@index([decision, createdAt])
 }
 
+// Cross-check of imported mail (lib/emailCrossCheckRun.ts): one row per message the importer acted on, with what a local model
+// extracted from it compared to what the importer read. status: retry (waiting to be submitted) | pending (job out) | done | failed.
+// snapshot, extraction and fields are JSON text. Records only: nothing here changes an order.
+model EmailCrossCheck {
+  id          Int       @id @default(autoincrement())
+  messageId   String    @unique
+  fromDomain  String    @default("")
+  subject     String    @default("")
+  status      String
+  attempts    Int       @default(0)
+  jobId       String?
+  error       String?
+  snapshot    String
+  extraction  String?
+  fields      String?   // per field: match | mismatch | skip
+  verdict     String?   // match | mismatch
+  model       String?
+  answeredBy  String?   // 'local' (a paid answer is never requested)
+  latencyMs   Int?
+  submittedAt DateTime?
+  escalatedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([verdict, escalatedAt])
+}
+
 // Mail from this domain (and its subdomains), optionally with this text in the subject, is not sent to the model again.
 model InboxIgnoreRule {
   id              Int       @id @default(autoincrement())
@@ -361,6 +389,8 @@ model Order {
   merchandiseSubtotal Float?
   // Costco Executive membership reward earned on this order, in dollars (a credit like cashbackAmount).
   memberReward     Float?
+  // A retailer's promo credit on this order, in dollars (Amazon "Gift Card Reward": $10 back on a gift card purchase). Reference only, not in profit (Amazon takes it off the Grand Total of the later order it is spent on); null = none.
+  retailerReward   Float?
   attachments      OrderAttachment[]
   giftCards        GiftCard[]
   costcoReceipts   CostcoReceipt[]

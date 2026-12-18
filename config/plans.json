@@ -1,5 +1,5 @@
 {
-  "version": 7,
+  "version": 15,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -643,7 +643,7 @@
           "until": {
             "any": [
               {
-                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*•·]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
+                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*\u2022\u00b7]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
               },
               {
                 "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
@@ -737,7 +737,7 @@
           "until": {
             "any": [
               {
-                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*•·]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
+                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*\u2022\u00b7]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
               },
               {
                 "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
@@ -831,7 +831,7 @@
           "until": {
             "any": [
               {
-                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*•·]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
+                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*\u2022\u00b7]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
               },
               {
                 "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
@@ -925,7 +925,7 @@
           "until": {
             "any": [
               {
-                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*•·]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
+                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*\u2022\u00b7]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
               },
               {
                 "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
@@ -1019,7 +1019,7 @@
           "until": {
             "any": [
               {
-                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*•·]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
+                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*\u2022\u00b7]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
               },
               {
                 "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
@@ -1082,9 +1082,200 @@
           }
         }
       ]
+    },
+    "amazonEgift": {
+      "format": 2,
+      "minInterpreter": 5,
+      "hosts": [
+        "www.amazon.com",
+        "activationspot.com",
+        "www.activationspot.com",
+        "egift.activationspot.com",
+        "vcdelivery.com",
+        "www.vcdelivery.com"
+      ],
+      "inputs": {
+        "orderId": {
+          "type": "number",
+          "min": 1,
+          "max": 2147483647
+        },
+        "linkId": {
+          "type": "number",
+          "min": 1,
+          "max": 2147483647
+        },
+        "link": {
+          "type": "url",
+          "path": "^/gc/n/[A-Za-z0-9_-]+$"
+        }
+      },
+      "limits": {
+        "runMs": 900000
+      },
+      "steps": [
+        {
+          "id": "open",
+          "do": "open",
+          "url": "{link}"
+        },
+        {
+          "id": "ready",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "text": "Get\\s*your\\s*gift\\s*card"
+              },
+              {
+                "url": "/ap/signin|/ax/claim"
+              }
+            ]
+          },
+          "timeoutMs": 300000,
+          "else": "egift-not-found",
+          "show": true,
+          "showAfterMs": 15000
+        },
+        {
+          "id": "signedOut",
+          "do": "if",
+          "when": {
+            "url": "/ap/signin|/ax/claim"
+          },
+          "then": [
+            {
+              "id": "signedOutFail",
+              "do": "fail",
+              "code": "signed-out"
+            }
+          ]
+        },
+        {
+          "id": "getCard",
+          "do": "click",
+          "clickable": "Get your gift card",
+          "follow": true,
+          "delayMs": 1000,
+          "else": "egift-not-found"
+        },
+        {
+          "id": "card",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "exists": "#cardNumber2"
+              },
+              {
+                "exists": ".gift-card-number > div"
+              },
+              {
+                "text": "Gift\\s*card\\s*viewing\\s*is\\s*temporarily\\s*unavailable|This\\s*request\\s*was\\s*blocked\\s*by\\s*our\\s*security\\s*service"
+              }
+            ]
+          },
+          "timeoutMs": 300000,
+          "else": "egift-not-found",
+          "show": true,
+          "showAfterMs": 15000
+        },
+        {
+          "id": "blocked",
+          "do": "if",
+          "when": {
+            "text": "Gift\\s*card\\s*viewing\\s*is\\s*temporarily\\s*unavailable|This\\s*request\\s*was\\s*blocked\\s*by\\s*our\\s*security\\s*service"
+          },
+          "then": [
+            {
+              "id": "blockedFail",
+              "do": "fail",
+              "code": "site-blocked"
+            }
+          ]
+        },
+        {
+          "id": "page",
+          "do": "shoot",
+          "into": "pageImg"
+        },
+        {
+          "id": "issuer",
+          "do": "if",
+          "when": {
+            "url": "vcdelivery\\.com"
+          },
+          "then": [
+            {
+              "id": "codesVc",
+              "do": "read",
+              "into": "codes",
+              "required": true,
+              "else": "egift-not-found",
+              "fields": {
+                "cardNumber": {
+                  "selector": ".gift-card-number > div"
+                }
+              }
+            },
+            {
+              "id": "postVc",
+              "do": "post",
+              "to": "result",
+              "data": {
+                "orderId": "{orderId}",
+                "linkId": "{linkId}",
+                "cardNumber": "{codes.cardNumber}",
+                "issuer": "vcdelivery"
+              },
+              "files": [
+                {
+                  "role": "page",
+                  "from": "pageImg"
+                }
+              ]
+            }
+          ],
+          "else": [
+            {
+              "id": "codes",
+              "do": "read",
+              "into": "codes",
+              "required": true,
+              "else": "egift-not-found",
+              "fields": {
+                "cardNumber": {
+                  "selector": "#cardNumber2"
+                },
+                "pin": {
+                  "selector": "#pinContainer"
+                }
+              }
+            },
+            {
+              "id": "post",
+              "do": "post",
+              "to": "result",
+              "data": {
+                "orderId": "{orderId}",
+                "linkId": "{linkId}",
+                "cardNumber": "{codes.cardNumber}",
+                "pin": "{codes.pin}"
+              },
+              "files": [
+                {
+                  "role": "page",
+                  "from": "pageImg"
+                }
+              ]
+            }
+          ]
+        }
+      ]
     }
   },
   "commands": {
-    "FETCH_RETURN_LABEL": "amazonReturnLabel"
+    "FETCH_RETURN_LABEL": "amazonReturnLabel",
+    "FETCH_AMAZON_EGIFT": "amazonEgift"
   }
 }

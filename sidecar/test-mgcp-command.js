@@ -18,6 +18,8 @@ let fetched = 0;
 lib.patchCommand = async (id, status, extra) => { patches.push({ id, status, extra }); };
 lib.setSettings = async () => {};
 lib.logApiError = async () => {};
+let queued = [];
+lib.queueMgcpForExtension = async (o) => { queued.push(o); };
 lib.fetchMgcpLinks = async () => { fetched++; return { links: [] }; };
 const poll = require('./src/poll');
 

@@ -2,7 +2,7 @@
 // can be tested without a database. OCR never writes a code on its own: this
 // only persists what the user submitted from the review screen.
 import { canonicalGiftBrand } from './giftBrand.ts';
-import { normalizeCode } from './giftCardOcrVerify.ts';
+import { editDistance, normalizeCode } from './giftCardOcrVerify.ts';
 
 // Matches the whitespace stripping the ordinary gift-card route applies, so a
 // code entered here and the same code entered on the form land identically.
@@ -25,6 +25,17 @@ export function suggestionStanding(
   return { savedOn, strong: savedOn == null && agreement >= (variantCount || 2) && shapeFit !== false };
 }
 
+/** The saved code a read is a near miss of (the same card read a few characters wrong), if any.
+ *  Allows one wrong character per five, so two different random codes never qualify. */
+export function nearSavedCode(pin: string, saved: readonly (string | null | undefined)[]): string | null {
+  const n = normalizeCode(pin);
+  for (const s of saved) {
+    const c = normalizeCode(s);
+    if (c && n && editDistance(c, n) <= Math.floor(Math.min(c.length, n.length) / 5)) return c;
+  }
+  return null;
+}
+
 /** A code's length and character mix (a: letters and digits, l: letters only,
  *  d: digits only): every saved code of a brand shares one. Letters-only is its own
  *  shape because card wording joins into it ("DOORDASH GIFT CARD" is 16 letters). */
@@ -40,7 +51,17 @@ export function codeShape(code: string): string {
  */
 export function worthShowing(pin: string, shapeFit: boolean | null): boolean {
   const n = normalizeCode(pin);
-  return /[0-9]/.test(n) && !/^0{4}/.test(n) && shapeFit !== false;
+  return (/[0-9]/.test(n) || (shapeFit === true && codeLikeLetters(n))) && !/^0{4}/.test(n) && shapeFit !== false;
+}
+
+/**
+ * Letters only with at most one vowel in four: a letter-and-digit code that came out with no
+ * digits (it happens), not joined card wording, which runs about two vowels in five.
+ * shortcut: misses the one in five letter-only codes with more vowels; add a word list if that bites.
+ */
+export function codeLikeLetters(code: string): boolean {
+  const n = normalizeCode(code);
+  return /^[A-Z]+$/.test(n) && (n.match(/[AEIOU]/g)?.length ?? 0) * 4 <= n.length;
 }
 
 /** The shapes of the codes saved under each brand, keyed by lower-case brand. */
@@ -63,7 +84,10 @@ export function codeShapeFit(
   pin: string, brands: readonly string[], shapes: ReadonlyMap<string, ReadonlySet<string>>,
 ): boolean | null {
   const known = brands.map(b => shapes.get(b.toLowerCase())).filter((x): x is ReadonlySet<string> => !!x);
-  return known.length ? known.some(x => x.has(codeShape(pin))) : null;
+  const shape = codeShape(pin);
+  // A code-like letters-only read fits a letter-and-digit shape of its length.
+  const alt = codeLikeLetters(pin) ? shape.replace(/l$/, 'a') : shape;
+  return known.length ? known.some(x => x.has(shape) || x.has(alt)) : null;
 }
 
 export type AcceptedCode = {

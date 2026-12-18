@@ -16,9 +16,9 @@ test('unknown-only body is still rejected', () => {
   assert.deepEqual(resolveOrderPatchDecision({ id: 9, userId: 2, bogusField: 1 }), { reject: true, patchKeys: [], isCashbackOnlyCorrection: false });
 });
 
-test('allow-list is the 18 prior fields plus buyerId, the two Costco reward fields and the three paid-by fields', () => {
-  assert.equal(ORDER_PATCHABLE_FIELDS.size, 24);
-  for (const f of ['memberReward', 'merchandiseSubtotal', 'salePriceSynced', 'overdueAt', 'deliveryDeadline', 'trackingNumbers', 'trackingValues', 'notes', 'bgExpectedPayout', 'lost', 'salePrice', 'bfmrStatus', 'cost', 'shippingCost', 'insuranceCost', 'cashbackAmount', 'portalCashback', 'itemDescription', 'shippingAddress', 'cardId', 'buyerId', 'paidBy', 'bgPaidAmount', 'bgPaidAt']) {
+test('allow-list is the 18 prior fields plus buyerId, the two Costco reward fields, retailerReward and the three paid-by fields', () => {
+  assert.equal(ORDER_PATCHABLE_FIELDS.size, 25);
+  for (const f of ['memberReward', 'retailerReward', 'merchandiseSubtotal', 'salePriceSynced', 'overdueAt', 'deliveryDeadline', 'trackingNumbers', 'trackingValues', 'notes', 'bgExpectedPayout', 'lost', 'salePrice', 'bfmrStatus', 'cost', 'shippingCost', 'insuranceCost', 'cashbackAmount', 'portalCashback', 'itemDescription', 'shippingAddress', 'cardId', 'buyerId', 'paidBy', 'bgPaidAmount', 'bgPaidAt']) {
     assert.ok(ORDER_PATCHABLE_FIELDS.has(f), f);
   }
 });

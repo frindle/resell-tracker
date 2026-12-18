@@ -7,8 +7,8 @@
  * Generic so it stays a pure function of the fields it touches.
  */
 export function mergeRereadImage<
-  A extends { images: { attachmentId: number }[]; suggestions: { attachmentId: number; pin: string }[] },
->(prev: A, one: { images: A['images']; suggestions: A['suggestions'] }): A {
+  A extends { images: { attachmentId: number }[]; suggestions: { attachmentId: number; pin: string }[]; leftOut?: { attachmentId: number }[] },
+>(prev: A, one: { images: A['images']; suggestions: A['suggestions']; leftOut?: A['leftOut'] }): A {
   const img = one.images[0];
   if (!img) return prev;
   const id = img.attachmentId;
@@ -26,5 +26,6 @@ export function mergeRereadImage<
     return true;
   });
 
-  return { ...prev, images, suggestions: [...kept, ...added] } as A;
+  const leftOut = [...(prev.leftOut ?? []).filter(s => s.attachmentId !== id), ...(one.leftOut ?? []).filter(s => s.attachmentId === id)];
+  return { ...prev, images, suggestions: [...kept, ...added], leftOut } as A;
 }

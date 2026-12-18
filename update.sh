@@ -107,6 +107,12 @@ echo "=== restart ==="
 # compose, so their old containers must be cleaned up or they keep running
 # alongside the app (the "3 containers when it should be 1" bug). Only `app` is
 # defined now, so an unscoped up is correct.
+# A recreate cut short leaves the old container behind under a renamed
+# "<12-hex id>_<name>", and the next recreate then fails with a name conflict.
+# Remove such leftovers first, only when they are stopped.
+docker ps -a --filter status=exited --filter status=created --format '{{.Names}}' \
+  | grep -E '^[0-9a-f]{12}_.+-app-[0-9]+$' \
+  | while read -r n; do docker rm "$n" >/dev/null && echo "removed stopped leftover $n" || echo "could not remove leftover $n"; done
 $DC up -d --remove-orphans
 
 echo "=== done ==="

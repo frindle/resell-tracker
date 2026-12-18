@@ -5,7 +5,7 @@ import { fetchCloudflareRawChecked, listCloudflareMessages, type CloudflareCreds
 import { htmlToText, plainTextWithMarkup } from '@/lib/emailParse';
 import { autoBackfill, autoHandle, autoIsOn, rememberRecognizedDomains, AUTO_KEY, TRIAGE_KEY } from '@/lib/inboxTriageAuto';
 import { promptJobsEnv, submitPromptJob, getPromptJob, answeredBy } from '@/lib/promptJobs';
-import { TRIAGE_SYSTEM, cutChars, findIgnoreRule, guardRefund, parseTriageResult, recognizedIds, redactForTriage, safeIngestKind, senderDomain, submitStep, triageCandidates, triageGroup, triageMatched, triageRef, reviewReportCutoff } from '@/lib/inboxTriage';
+import { TRIAGE_SYSTEM, cutChars, findIgnoreRule, guardRefund, parseTriageResult, recognizedIds, redactForTriage, safeIngestKind, senderDomain, submitStep, triageCandidates, triageGroup, triageMatched, triageRef, reviewReportCutoff, handledByGiftIngest } from '@/lib/inboxTriage';
 import { escalationEnv, reportTriageNeedsParser, TRIAGE_REVIEW_SIGNAL, TRIAGE_SIGNAL, type TriageMail } from '@/lib/escalation';
 import { groupOf } from '@/lib/emailMessage';
 import { handleKnownMail } from '@/lib/inboxKnownMailRun';
@@ -294,11 +294,13 @@ async function reportRows(cf: CloudflareCreds, cache: ParsedCache, spent: () => 
       select: { id: true, messageId: true, subject: true, ingestKind: true, receivedAt: true, createdAt: true },
     });
     const items: TriageMail[] = [];
+    const handled: number[] = [];
     for (const row of rows) {
       if (spent()) break;
       let subject = row.subject;
       let body = '';
       let buyingGroup: string | null = null;
+      let from = '';
       let raw: Buffer | null;
       try {
         raw = await fetchCloudflareRawChecked(cf, row.messageId);
@@ -313,11 +315,14 @@ async function reportRows(cf: CloudflareCreds, cache: ParsedCache, spent: () => 
           const html = typeof parsed.html === 'string' ? parsed.html : '';
           subject = parsed.subject ?? subject;
           body = plainTextWithMarkup(parsed.text ?? '') || (html ? htmlToText(html) : '');
-          buyingGroup = groupOf([parsed.from?.value?.[0]?.address ?? '']);
+          from = parsed.from?.value?.[0]?.address ?? '';
+          buyingGroup = groupOf([from]);
         } catch {
           // unreadable: the stored subject is used
         }
       }
+      // Another ingest path owns this mail: mark it reported without a report, so no fix lane gets it as a parser bug.
+      if (handledByGiftIngest(from, subject)) { handled.push(row.id); continue; }
       const cached = cache.get(row.messageId);
       items.push({
         rowId: row.id, messageId: row.messageId, subject, body,
@@ -326,6 +331,7 @@ async function reportRows(cf: CloudflareCreds, cache: ParsedCache, spent: () => 
         kind: safeIngestKind(row.ingestKind),
       });
     }
+    if (handled.length) await prisma.inboxTriage.updateMany({ where: { id: { in: handled } }, data: { escalatedAt: new Date() } });
     if (!items.length) return;
     const { lines, doneRowIds } = await reportTriageNeedsParser(items, 'order-email', env, fetch, signal);
     for (const line of lines) console.log(line);

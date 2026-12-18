@@ -302,6 +302,8 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     // A Walmart return-label email only fills a return row's tracking (lib/walmartReturnLabelDb.ts); it is
     // not an order update and is never held.
     if (email.returnLabel) continue;
+    // An Amazon Gift Card Reward email is only a credit on its order (lib/amazonRewardDb.ts): never an order, never held.
+    if (email.amazonReward) continue;
     const r = routeEmail(ctx.rules, email, { onlyUserId: ctx.onlyUserId });
     // A BuyingGroup notice names its commitment, so the commitment's owner is
     // the user whatever address BuyingGroup sent it to.
@@ -476,6 +478,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
       shippingAddress: email.shippingAddress || '',
       trackingNumbers: email.trackingNumbers,
       ...(email.merchandiseSubtotal != null ? { merchandiseSubtotal: email.merchandiseSubtotal } : {}),
+      ...(email.paymentLast4 ? { paymentLast4: email.paymentLast4 } : {}),
     });
     batch.ids.push(id);
     if (platform === 'Amazon' && (email.kind === 'ordered' || email.kind === 'shipped')) {

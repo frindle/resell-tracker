@@ -5,6 +5,9 @@ import { promptJobsEnv } from '@/lib/promptJobs';
 import { TRIAGE_KEY } from '@/lib/inboxTriageRun';
 import { AUTO_KEY, autoIsOn, loadSharedDomains } from '@/lib/inboxTriageAuto';
 import { safeIgnoreRule } from '@/lib/inboxTriage';
+import { CROSSCHECK_ESCALATE_KEY, CROSSCHECK_KEY } from '@/lib/emailCrossCheck';
+import { backfillCrossChecks } from '@/lib/emailCrossCheckRun';
+import { cloudflareCreds } from '@/lib/emailCreds';
 import { NextRequest } from 'next/server';
 
 function parseFields(s: string | null): Record<string, string> {
@@ -34,6 +37,12 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    const [ccOn, ccEscalate, ccCounts, ccMismatches] = await Promise.all([
+      getSetting(null, CROSSCHECK_KEY),
+      getSetting(null, CROSSCHECK_ESCALATE_KEY),
+      prisma.emailCrossCheck.groupBy({ by: ['status', 'verdict'], _count: { _all: true } }),
+      prisma.emailCrossCheck.findMany({ where: { verdict: 'mismatch' }, orderBy: { updatedAt: 'desc' }, take: 50, select: { id: true, subject: true, fromDomain: true, fields: true, model: true, answeredBy: true, latencyMs: true, escalatedAt: true, updatedAt: true } }),
+    ]);
     const [setting, autoSetting, found, rules, shared] = await Promise.all([
       getSetting(null, TRIAGE_KEY),
       getSetting(null, AUTO_KEY),
@@ -49,6 +58,13 @@ export async function GET(req: NextRequest) {
       // The rule "Ignore sender" would create (the same check as the POST), or null when there is no safe one.
       rows: found.map(r => ({ ...r, fields: parseFields(r.fields), ignoreRule: safeIgnoreRule(r, shared) })),
       rules,
+      // Cross-check of imported mail (lib/emailCrossCheckRun.ts): counts and the mismatches, newest first.
+      crosscheck: {
+        enabled: ccOn?.value === 'on',
+        escalate: ccEscalate?.value === 'on',
+        counts: ccCounts.map(c => ({ status: c.status, verdict: c.verdict, n: c._count._all })),
+        mismatches: ccMismatches.map(r => ({ ...r, fields: parseFields(r.fields) })),
+      },
     });
   } catch (e) {
     reportRouteFailure('app/api/inbox-triage/route.ts', e);
@@ -75,6 +91,19 @@ export async function POST(req: NextRequest) {
       if (typeof on !== 'boolean') return bad('on must be true or false');
       await upsertSetting(null, AUTO_KEY, on ? 'on' : 'off');
       return Response.json({ ok: true });
+    }
+
+    if (action === 'toggle_crosscheck' || action === 'toggle_crosscheck_escalate') {
+      if (typeof on !== 'boolean') return bad('on must be true or false');
+      await upsertSetting(null, action === 'toggle_crosscheck' ? CROSSCHECK_KEY : CROSSCHECK_ESCALATE_KEY, on ? 'on' : 'off');
+      return Response.json({ ok: true });
+    }
+
+    // Queues a check for mail from the last 7 days in the inbox and its archive. At most 60 new rows a call; call again while remaining is true.
+    if (action === 'crosscheck_backfill') {
+      const cf = await cloudflareCreds();
+      if (!cf) return Response.json({ error: 'mail worker not configured' }, { status: 409 });
+      return Response.json({ ok: true, ...(await backfillCrossChecks(cf)) });
     }
 
     if (action === 'delete_rule') {

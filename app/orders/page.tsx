@@ -13,7 +13,7 @@ import { isLabelSourceKey } from '@/lib/bgTicketLabel';
 import { paymentStatus } from '@/lib/paymentStatus';
 import { orderPnl } from '@/lib/orderPnl';
 import { payoutMismatch } from '@/lib/payoutMismatch';
-import { displayPaymentStatus } from '@/lib/orderDisplayStatus';
+import { displayPaymentStatus, submittedGiftCards } from '@/lib/orderDisplayStatus';
 import { linkSubmissionState } from '@/lib/bfmrLinkSubmission';
 import { BFMR_STATUS_RANK, BFMR_TERMINAL_STATUSES } from '@/lib/bfmr';
 import { bfmrStatusPart, bfmrTrackerOutcome } from '@/lib/syncGroups';
@@ -51,6 +51,7 @@ type Order = {
   cashbackAmount: number;
   portalCashback: number | null;
   amexOfferDollars: number | null;
+  retailerReward?: number | null;
   memberReward?: number | null;
   amexOfferPoints: number | null;
   salePrice: number | null;
@@ -338,6 +339,10 @@ function StatusBadges({ o }: { o: Order }) {
         // lib/orderDisplayStatus.ts). Same badge as the other Processed
         // states; the underlying payment status stays 'pending'.
         if (displayPaymentStatus(ps, o) === 'processed') return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-blue-900/50 text-blue-300" title="All gift cards submitted to CardCenter">Processed</span>;
+        if (displayPaymentStatus(ps, o) === 'partially_processed') {
+          const n = submittedGiftCards(o.giftCards), m = (o.giftCards ?? []).length;
+          return <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium text-center leading-tight bg-amber-900/50 text-amber-300" title={`${n} of ${m} gift cards submitted to CardCenter`}>Partially processed {n}/{m}</span>;
+        }
         if (ps === 'pending') return showDelivery || chip ? null : <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-yellow-900/50 text-yellow-300">Pending</span>;
         return <span className="text-gray-600 text-xs">—</span>;
       })()}
@@ -399,7 +404,7 @@ function showNoTracking(o: Order): boolean {
 }
 
 // The warning chips shown under the buyer name (missing tracking, unlinked
-// commitments, CC pending, …) — shared by table and mobile cards.
+// commitments, …) — shared by table and mobile cards.
 function GroupWarningChips({ o }: { o: Order }) {
   if (!o.buyer?.name) return null;
   return (
@@ -447,11 +452,6 @@ function GroupWarningChips({ o }: { o: Order }) {
       {o.buyerMismatch && (
         <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-purple-900/50 text-purple-300 w-fit" title="Receipt found at a different buying group than assigned">
           Wrong group
-        </span>
-      )}
-      {(o.giftCards ?? []).length > 0 && (o.giftCards ?? []).some(c => !c.ccSubmittedAt) && (
-        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-orange-900/50 text-orange-300 w-fit" title="Has gift cards not yet submitted to CardCenter">
-          CC pending
         </span>
       )}
       {/* CardCenter wants the Costco receipt and the card photo(s): at least two images. Once paid, nothing is left to send. */}
@@ -940,7 +940,7 @@ function OrdersPageInner() {
       const s = v == null ? '' : String(v);
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
-    const header = ['Date', 'Platform', 'Order #', 'Item', 'Group', 'Status', 'Cost', 'Shipping', 'Insurance', 'Cashback', 'Portal Cashback', 'Costco Reward', 'Sale', 'P&L', 'Tracking', 'Notes'];
+    const header = ['Date', 'Platform', 'Order #', 'Item', 'Group', 'Status', 'Cost', 'Shipping', 'Insurance', 'Cashback', 'Portal Cashback', 'Costco Reward', 'Retailer Reward', 'Sale', 'P&L', 'Tracking', 'Notes'];
     const lines = [header.join(',')];
     for (const o of sorted) {
       lines.push([
@@ -957,6 +957,7 @@ function OrdersPageInner() {
         o.cashbackAmount.toFixed(2),
         (o.portalCashback ?? 0).toFixed(2),
         (o.memberReward ?? 0).toFixed(2),
+        (o.retailerReward ?? 0).toFixed(2),
         o.salePrice != null ? o.salePrice.toFixed(2) : '',
         o.salePrice != null ? profit(o).toFixed(2) : '',
         esc(o.trackingNumbers),
@@ -1409,6 +1410,7 @@ function OrdersPageInner() {
                     {/* A flex column centers the Exec line even when it is wider than this fixed-width column: it spills evenly into both paddings instead of off to the right. */}
                     <td className="hidden lg:table-cell px-4 py-2 text-center text-green-400/70">{o.cancelled ? <span className="text-gray-600">—</span> : <div className="flex flex-col items-center">
                       <span>{o.cashbackAmount > 0 ? fmt(o.cashbackAmount) : '—'}</span>
+                      {(o.retailerReward ?? 0) > 0 && <div className="text-[11px] text-green-400/50 whitespace-nowrap" title="Retailer promo credit: info only, counted when spent on a later order">+{fmt(o.retailerReward!)} reward</div>}
                     </div>}</td>
                     <td className="hidden lg:table-cell px-4 py-2 text-center text-green-400/70">{o.cancelled ? <span className="text-gray-600">—</span> : (o.portalCashback ?? 0) > 0 ? fmt(o.portalCashback!) : '—'}</td>
                     <td className="hidden lg:table-cell px-4 py-2 text-center text-blue-400/70"><div className="flex flex-col items-center">

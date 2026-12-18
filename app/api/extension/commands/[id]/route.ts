@@ -8,6 +8,10 @@ import { VISIT_AMAZON, pauseAutoVisits, settleAutoVisits } from '@/lib/amazonVis
 import type { Stage } from '@/lib/amazonVisitPlan';
 import { egiftCommandEnded } from '@/lib/egiftShadowDb';
 import { reportTrackFailure } from '@/lib/amazonTrackingQueue';
+import { FETCH_AMAZON_EGIFT, scrubEgiftPayload } from '@/lib/amazonEgift';
+import { queueNextAmazonEgift } from '@/lib/amazonGiftIngestDb';
+import { isSiteBlocked } from '@/lib/amazonEgiftBackoff';
+import { recordEgiftBlock, resetEgiftBlocks } from '@/lib/amazonEgiftBackoffDb';
 
 // PATCH is exclusively how a poller (sidecar or a real browser extension)
 // reports a command's status back -- see the matching comment in
@@ -28,6 +32,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // A report sent twice must not count a run's unread orders twice.
   const before = await prisma.extensionCommand.findUnique({ where: { id: parseInt(id) }, select: { status: true } });
   const alreadyEnded = before?.status === 'done' || before?.status === 'failed';
+  // A capture the card site blocked: the link stays pending and its next command waits out the shared cooldown (lib/amazonEgiftBackoff.ts).
+  let waitingOutBlock = false;
   const command = await prisma.extensionCommand.update({
     where: { id: parseInt(id) },
     data: {
@@ -36,8 +42,31 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(claimedBy ? { claimedBy } : {}),
     },
   });
+  // The eGift link is a bearer secret: once the command ends it is dropped from the row. A failed read is left for a person to retry.
+  if (command.type === FETCH_AMAZON_EGIFT && (status === 'done' || status === 'failed')) {
+    const scrubbed = scrubEgiftPayload(command.payload);
+    if (scrubbed !== command.payload) {
+      await prisma.extensionCommand.update({ where: { id: command.id }, data: { payload: scrubbed } });
+      command.payload = scrubbed;
+    }
+    if (status === 'done' && !alreadyEnded) await resetEgiftBlocks().catch(() => {});
+    if (status === 'failed' && !alreadyEnded && isSiteBlocked(result)) {
+      waitingOutBlock = true;
+      // Reported once, when the cooldown first reaches its cap; the link is never failed for a block.
+      if (await recordEgiftBlock().catch(() => false)) reportCommandFailure(command.type, result);
+    }
+    if (status === 'failed' && !alreadyEnded && !waitingOutBlock) {
+      try {
+        const p = JSON.parse(command.payload ?? '{}') as { orderId?: unknown; linkId?: unknown };
+        if (typeof p.orderId === 'number' && typeof p.linkId === 'number') {
+          await prisma.orderMgcpLink.updateMany({ where: { id: p.linkId, orderId: p.orderId, status: 'pending' }, data: { status: 'failed' } });
+        }
+      } catch { /* nothing to mark */ }
+    }
+    if (!alreadyEnded) await queueNextAmazonEgift();
+  }
   // A run the extension gave up on: send the failure (shaped, no ids) to the home lab queue.
-  if (status === 'failed' && !alreadyEnded) reportCommandFailure(command.type, result);
+  if (status === 'failed' && !alreadyEnded && !waitingOutBlock) reportCommandFailure(command.type, result);
   // eGift shadow mode: a finished real scrape queues its one dry run; a finished dry run logs the comparison.
   if (command.type === 'SCRAPE_EGIFT' && !alreadyEnded && (status === 'done' || status === 'failed')) {
     await egiftCommandEnded({ type: command.type, payload: command.payload, status, result: command.result });

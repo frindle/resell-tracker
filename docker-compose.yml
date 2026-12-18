@@ -86,14 +86,15 @@ services:
     # long comment at the top of docker/start-ocr.sh). Net effect:
     #   * the array and every other container are still protected, by this
     #     cap, and now from the app and Chrome too, which they were not before
-    #   * OCR is still held to ~2 cores, by taskset affinity rather than by a
-    #     quota, and now also yields to the app and Chrome via nice
+    #   * OCR is not pinned (GIFTCARD_OCR_CPUS=N pins it); it runs on idle
+    #     cores inside this cap and yields to the app and Chrome via nice
     #   * what is genuinely GONE is the hard guarantee that OCR cannot take
     #     CPU away from the app/Chrome *inside this container* --- affinity
     #     plus nice makes that very unlikely, not impossible
     # Raise/lower freely; delete the key to restore the old uncapped-app
     # behaviour (OCR stays contained either way).
-    cpus: ${RT_CPUS:-8.0}
+    # 12 = the app plus up to 3 OCR reads; the 2nd and 3rd start only while cores are idle and the host is calm.
+    cpus: ${RT_CPUS:-12.0}
     environment:
       # --- app ---------------------------------------------------------
       DATABASE_URL: file:/data/resell.db
@@ -206,12 +207,14 @@ services:
       OCR_MODEL_SET: ${GIFTCARD_OCR_MODEL_SET:-medium}
       # How many CPUs the OCR process is pinned to (0 = no pinning) and how
       # far it is niced down. See docker/start-ocr.sh.
-      # Default = OCR_THREADS x OCR_POOL_SIZE (4 x 2 = 8), left empty so
+      # Default = OCR_THREADS x OCR_POOL_SIZE (4 x 6 = 24, capped at usable-2), left empty so
       # start-ocr.sh derives it. Note RT_CPUS above caps the whole container.
       GIFTCARD_OCR_CPUS: ${GIFTCARD_OCR_CPUS:-}
       # Threads per OCR engine instance, and how many instances split a
       # photo's variants between them. Same pixels and models either way.
       OCR_THREADS: ${OCR_THREADS:-4}
+      # 2 engines = one photo at a time. 6 (3 at once) was measured slower: three overlapping reads took
+      # 160-290 s each against 50 s alone, so total time for 5 photos went up. Raise only after a benchmark.
       OCR_POOL_SIZE: ${OCR_POOL_SIZE:-2}
       GIFTCARD_OCR_NICE: ${GIFTCARD_OCR_NICE:-15}
 

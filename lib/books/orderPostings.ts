@@ -411,10 +411,12 @@ export function desiredOrderEntries(o: OrderForBooks, ctx: OrderCtx): DesiredEnt
 
   // 4. Paid
   const paidDate = ctx.events.get('paid');
+  const claimC = o.bgClaimPaidAmount != null ? cents(o.bgClaimPaidAmount) : 0;
+  const claimDay = o.bgClaimPaidAt?.slice(0, 10) ?? null;
+  const P = S == null ? 0 : o.bgPaidAmount != null ? cents(o.bgPaidAmount) : S;
   if (st.paid && S != null && paidDate && paidDate >= ctx.goLive) {
-    const P = o.bgPaidAmount != null ? cents(o.bgPaidAmount) : S;
     const lines = [line('undeposited_payouts', P, id), line(buyerAcct, -P, id)];
-    if (st.finalPay) {
+    if (st.finalPay && claimC === 0) { // with a claim, the claim entry settles what is left
       const d = S - P;
       if (d > 0) lines.push(line('returns_allowances', d, id, KNOWN_SHORTFALL), line(buyerAcct, -d, id));
       else if (d < 0) lines.push(line(buyerAcct, -d, id), line('other_income', d, id, KNOWN_SHORTFALL));
@@ -422,16 +424,18 @@ export function desiredOrderEntries(o: OrderForBooks, ctx: OrderCtx): DesiredEnt
     out.push({ sourceKey: `order:${id}:paid`, date: paidDate, memo: `Payout, ${label}`, source: 'order', lines });
   }
 
-  // 4b. Claim payout: its own income line, posted once on the day BG paid it (key order:N:claim). A normal payout on the same order
-  // stays its own entry above, so the two add up and a re-run replaces, never adds. Like a payout, one paid before go-live
-  // is not posted: undeposited money from then is in the opening entry.
-  const claimC = o.bgClaimPaidAmount != null ? cents(o.bgClaimPaidAmount) : 0;
-  const claimDay = o.bgClaimPaidAt?.slice(0, 10) ?? null;
+  // 4b. Claim payout, posted once on the day BG paid it (key order:N:claim); a re-run replaces, never adds. On a sold order the
+  // claim pays the sale: it clears the buyer receivable, and as BG's final word whatever the payouts leave is a shortfall (or extra).
+  // With no sale it is income (it offsets a lost order's inventory loss). Like a payout, one paid before go-live is not posted.
   if (claimC > 0 && claimDay && claimDay >= ctx.goLive) {
-    out.push({
-      sourceKey: `order:${id}:claim`, date: claimDay, memo: `BuyingGroup claim payout, ${label}`, source: 'order',
-      lines: [line('undeposited_payouts', claimC, id), line('other_income', -claimC, id)],
-    });
+    const lines = [line('undeposited_payouts', claimC, id)];
+    if (st.sold && S != null) {
+      const d = S - (st.paid ? P : 0) - claimC;
+      lines.push(line(buyerAcct, -claimC, id));
+      if (d > 0) lines.push(line('returns_allowances', d, id, KNOWN_SHORTFALL), line(buyerAcct, -d, id));
+      else if (d < 0) lines.push(line(buyerAcct, -d, id), line('other_income', d, id, KNOWN_SHORTFALL));
+    } else lines.push(line('other_income', -claimC, id));
+    out.push({ sourceKey: `order:${id}:claim`, date: claimDay, memo: `BuyingGroup claim payout, ${label}`, source: 'order', lines });
   }
 
   // 5. Returns refunded, at the stamped refund date; the credit follows the order's state as of that date

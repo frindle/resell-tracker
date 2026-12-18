@@ -11,9 +11,10 @@
 
 import { firstSafeOrderLink } from './amazonOrderLink.ts';
 import { isFedExNumber } from './carrier.ts';
+import { parseAmazonReward, type AmazonReward } from './amazonReward.ts';
 import { isPayPalSender, parsePayPalReceipt, type PayPalReceipt } from './paypalReceipt.ts';
 
-export type EmailPlatform = 'Amazon' | 'Walmart' | 'BuyingGroup' | 'Costco' | 'Lenovo' | 'Target' | 'Unknown';
+export type EmailPlatform = 'Amazon' | 'Walmart' | 'BuyingGroup' | 'Costco' | 'Lenovo' | 'Target' | 'Uber' | 'Unknown';
 // 'payment' is a PayPal receipt: it says which card paid, not what was ordered.
 // 'action-needed' is a store asking the owner a question ("keep or cancel your order"): it never changes the order.
 export type EmailKind = 'ordered' | 'shipped' | 'delivered' | 'cancelled' | 'refund' | 'delayed' | 'address-updated' | 'payment' | 'action-needed' | 'other';
@@ -194,6 +195,7 @@ export function detectPlatform(from: string, subject: string): EmailPlatform {
   if (f.includes('lenovo')) return 'Lenovo';
   // Sender domain only (orders@oe1.target.com): "target" in a subject or display name is too common a word.
   if (emailAddresses(f).some(a => /@(?:[a-z0-9-]+\.)*target\.com$/.test(a))) return 'Target';
+  if (emailAddresses(f).some(a => /@(?:[a-z0-9-]+\.)*uber\.com$/.test(a))) return 'Uber';
   return 'Unknown';
 }
 
@@ -809,7 +811,7 @@ const REPLY_OR_FORWARD_RE = /^\s*(?:re|fwd?|fw|aw|wg)\s*(?:\[\d{1,3}\])?\s*:/i;
 // A store's own stated-cancel subjects, matched against the whole subject (plainCancelText) so nothing can be added to them.
 // The order number allowed after "order" ("#111-2223334-4445556", "no. 2000123456789") is the (?: (?:number |no\.? )?#? ?...) part.
 // One literal per store (Semgrep refuses regexes built at run time). Shape: "your [<store> ]order[ <number>][ of|for <items>] has been|was|is cancel(l)ed[ successfully][, no action needed]."
-const AMAZON_ORDER_CANCELLED_RE = /^your (?:amazon(?:\.com)? )?order(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$/;
+const AMAZON_ORDER_CANCELLED_RE = /^your (?:[a-z.]{2,20} )?order(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$/;
 const WALMART_ORDER_CANCELLED_RE = /^your (?:walmart(?:\.com)? )?order(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$/;
 const COSTCO_ORDER_CANCELLED_RE = /^your (?:costco(?:\.com)? )?order(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$/;
 const LENOVO_ORDER_CANCELLED_RE = /^your (?:lenovo )?order(?: (?:number |no\.? )?#? ?(?=[a-z0-9-]{0,30}\d)[a-z0-9-]{3,30})?(?: (?:of|for) [^?]{1,150}?)? (?:has been|was|is)(?: successfully)? cancel+ed(?: successfully)?(?:, no (?:further )?action (?:is )?(?:needed|required))?[.!]?$/;
@@ -1202,6 +1204,8 @@ export type ParsedOrderFields = {
   payment?: PayPalReceipt; // PayPal payment receipts only (kind 'payment')
   orderLink?: string; // Amazon order/shipping emails: a safe link to the order's detail page
   merchandiseSubtotal?: number; // Costco order emails: merchandise after discounts, before tax and shipping
+  paymentLast4?: string; // the paying card's last 4 when the email names it (Uber gift-card receipts): the import picks the card by it
+  amazonReward?: AmazonReward; // Amazon "Gift Card Reward" email: a credit on the named order (lib/amazonRewardDb.ts), never an order
 };
 
 // Headers that name where a message was delivered or forwarded to.
@@ -1220,13 +1224,16 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
   // as that merchant's own order mail (platform, order number, cost).
   const payment = isPayPalSender(from) ? parsePayPalReceipt(subject, body) : null;
   const platform = payment ? 'Unknown' : detectPlatform(from, subject);
+  const uber = platform === 'Uber' ? parseUberGiftReceipt(body) : null;
   const undeliverable = platform === 'Amazon' && isAmazonUndeliverable(subject, body);
+  const amazonReward = platform === 'Amazon' ? parseAmazonReward(subject, body) : null;
   // Buying-group mail has its own path (lib/escalation.ts): it never becomes 'action-needed'.
-  const store = platform !== 'BuyingGroup' && !isGroupSender(emailAddresses(from));
-  let kind: EmailKind = payment ? 'payment' : undeliverable ? 'cancelled' : emailKind(subject, store);
+  // Uber: only its gift-card receipt is an order; ride and Eats mail is not, and never asks anything of an order.
+  const store = platform !== 'BuyingGroup' && platform !== 'Uber' && !isGroupSender(emailAddresses(from));
+  let kind: EmailKind = payment ? 'payment' : amazonReward ? 'other' : platform === 'Uber' ? (uber ? 'ordered' : 'other') : undeliverable ? 'cancelled' : emailKind(subject, store);
   // Applied as a cancel only when the store's own stated-cancel email says so and nothing in it holds the cancel.
   let applies = undeliverable;
-  if (!payment && !undeliverable && store) {
+  if (!payment && !undeliverable && !amazonReward && store) {
     const cues = cancelCues(subject, body);
     if (kind === 'cancelled') {
       const replyOrForward = !!fwd || REPLY_OR_FORWARD_RE.test(outerSubject) || REPLY_OR_FORWARD_RE.test(subject);
@@ -1259,7 +1266,7 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
   }
 
   // PayPal's "Order ID" is its own id, not the retailer's order number.
-  let orderNumber = payment ? '' : extractOrderNumber(`${subject}\n${body}`) || orderNumberFromLinks(body);
+  let orderNumber = payment ? '' : platform === 'Uber' ? (uber?.orderNumber ?? '') : extractOrderNumber(`${subject}\n${body}`) || orderNumberFromLinks(body);
   const noLinks = body.replace(URL_RE, ' ');
   // One Amazon shipping email can cover several orders.
   const parts = platform === 'Amazon' && (kind === 'shipped' || kind === 'delivered') ? amazonOrderParts(body) : [];
@@ -1281,8 +1288,8 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
     from,
     date: fwd?.date ?? '',
     orderNumber,
-    itemDescription: itemFromSubject(subject) || (undeliverable ? itemFromUndeliverableSubject(subject) : '') || itemFromBody(platform, body) || parts[0]?.itemDescription || '',
-    cost: payment ? payment.amount : extractCost(body, kind),
+    itemDescription: uber?.item || itemFromSubject(subject) || (undeliverable ? itemFromUndeliverableSubject(subject) : '') || itemFromBody(platform, body) || parts[0]?.itemDescription || '',
+    cost: payment ? payment.amount : uber ? uber.cost : amazonReward ? 0 : extractCost(body, kind),
     shippingAddress: payment ? '' : kind === 'address-updated' ? titleCaseCity(extractShippingAddress(body)) : extractShippingAddress(body),
     // Every email is read for tracking, whatever its subject says (Lenovo's
     // "Your order … is arriving soon" carries the UPS number).
@@ -1302,7 +1309,39 @@ export function parseOrderEmail(input: EmailInput): ParsedOrderFields {
     ...(payment ? { payment } : {}),
     ...(platform === 'Amazon' && (kind === 'ordered' || kind === 'shipped') && !parts.length && amazonOrderLink(body, orderNumber) ? { orderLink: amazonOrderLink(body, orderNumber) } : {}),
     ...costcoSubtotalField(platform, kind, body),
+    ...(uber?.last4 ? { paymentLast4: uber.last4 } : {}),
+    ...(amazonReward ? { amazonReward } : {}),
   };
+}
+
+/**
+ * Uber's gift-card receipt ("Thanks for your ... gift card purchase", Total, Gift card amount, Product name, the card).
+ * It has no order number, so the receipt's own time names the order (UBER-YYYYMMDD-HHMM): the same receipt, direct or
+ * forwarded, is always the same order. Any other Uber mail (rides, Eats) returns null.
+ */
+export function parseUberGiftReceipt(body: string): { orderNumber: string; cost: number; item: string; last4?: string } | null {
+  const t = String(body ?? '').split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean).join('\n');
+  if (!/\bgift card purchase\b/i.test(t)) return null;
+  const money = (re: RegExp) => {
+    const m = t.match(re);
+    return m ? parseFloat(m[1].replace(/,/g, '')) : null;
+  };
+  const cost = money(/(?:^|\n)total\s*\$([\d,]+\.\d{2})/i);
+  if (cost == null) return null;
+  const face = money(/(?:^|\n)gift card amount\s*\$([\d,]+\.\d{2})/i);
+  const when = t.match(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{1,2}), (\d{4})\s*,?\s*(\d{1,2}):(\d{2})\s*([AP]M)\b/i);
+  let orderNumber = '';
+  if (when) {
+    const mon = 'janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(when[1].slice(0, 3).toLowerCase()) / 3 + 1;
+    const h = (parseInt(when[4], 10) % 12) + (/pm/i.test(when[6]) ? 12 : 0);
+    const p2 = (n: number | string) => String(n).padStart(2, '0');
+    orderNumber = `UBER-${when[3]}${p2(mon)}${p2(when[2])}-${p2(h)}${when[5]}`;
+  }
+  // "One4all Retail Therapy eGift" -> "$500 Retail Therapy eGC", the tracker's name for these cards.
+  const product = (t.match(/(?:^|\n)product name\s*([^\n]+)/i)?.[1] ?? '').replace(/^one ?4 ?all\s+/i, '').replace(/\s*e-?gift(?:\s*card)?$/i, '').trim();
+  const item = [face != null ? `$${face % 1 ? face.toFixed(2) : face}` : '', product || 'Uber gift card', product ? 'eGC' : ''].filter(Boolean).join(' ');
+  const last4 = t.match(/\b(?:visa|mastercard|amex|american express|discover)\s*[•·*.x]+\s*(\d{4})\b/i)?.[1];
+  return { orderNumber, cost, item, ...(last4 ? { last4 } : {}) };
 }
 
 function costcoSubtotalField(platform: EmailPlatform, kind: EmailKind, body: string): { merchandiseSubtotal?: number } {
@@ -1375,6 +1414,7 @@ export type EmailImportRow = {
   shippingAddress?: string;
   trackingNumbers?: string[];
   merchandiseSubtotal?: number | null; // Costco: the Executive reward's base (see costcoMerchandiseSubtotal)
+  paymentLast4?: string; // the paying card's last 4 (Uber receipts): /api/import picks the card by it
   cancelled?: boolean;
   /** A cancel email the import does not apply was picked: it does not cancel the order (later mail or inbox triage settles it). */
   cancelUnconfirmed?: boolean;
@@ -1465,6 +1505,7 @@ function toRow(group: readonly EmailRowInput[]): EmailImportRow {
   const placed = group.map(r => r.orderedAt).filter((v): v is string => !!v && !Number.isNaN(new Date(v).getTime())).sort((a, b) => new Date(a).getTime() - new Date(b).getTime())[0];
   if (placed) row.orderedAt = placed;
   if (ordered?.merchandiseSubtotal != null) row.merchandiseSubtotal = ordered.merchandiseSubtotal;
+  if (ordered?.paymentLast4) row.paymentLast4 = ordered.paymentLast4;
   if (group.some(r => r.kind === 'cancelled' && !r.cancelUnconfirmed)) row.cancelled = true;
   else if (group.some(r => r.kind === 'cancelled')) row.cancelUnconfirmed = true;
   if (!ordered) row.updateOnly = true;

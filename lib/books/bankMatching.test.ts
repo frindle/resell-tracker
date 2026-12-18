@@ -229,6 +229,7 @@ test('posting: second run posts nothing; undoing the link reverses; a locked mon
   assert.equal(s.balance(U, 'owner_draws'), 1234);
   const undo = await applyDesired(s, U, [], { prefix: 'bank:' }, NOW);
   assert.equal(undo.reversed, 1);
+  assert.equal(s.entries.find(e => e.source === 'reversal')?.date, '2027-03-20'); // a past entry reverses today
   assert.equal(liveE(s).length, 0);
   assert.equal(s.balance(U, 'owner_draws'), 0);
 
@@ -239,6 +240,14 @@ test('posting: second run posts nothing; undoing the link reverses; a locked mon
   assert.match(liveE(s2)[0].memo, /dated 2027-02-04/);
   const again = await applyDesired(s2, U, d, { prefix: 'bank:' }, NOW);
   assert.deepEqual([again.posted, again.reversed], [0, 0]);
+});
+
+test('posting: an unwanted entry dated after today reverses on its own date, not before it', async () => {
+  const s = storeWithChecking();
+  const d = desiredBankEntries({ rows: [row(1, 2, '2027-04-02', -1234)], links: [{ txnId: 1, kind: 'personal', refId: 0, amountCents: 1234 }], accounts: accts, orderDays: new Map(), goLive: GO });
+  await applyDesired(s, U, d, { prefix: 'bank:' }, NOW);
+  await applyDesired(s, U, [], { prefix: 'bank:' }, NOW);
+  assert.deepEqual(s.entries.filter(e => e.source === 'reversal').map(e => e.date), ['2027-04-02']);
 });
 
 test('posting: bank entries never touch order: entries; the order scope is unchanged', async () => {

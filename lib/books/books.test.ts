@@ -719,14 +719,16 @@ test('a BG claim paid before go-live posts nothing, like a payout from then', as
   assert.equal(s.balance(U, 'other_income'), 0);
 });
 
-test('a paid BG claim posts claim income once, beside a partial normal payout, and a re-run adds nothing', async () => {
+test('a paid BG claim settles the sale once, beside a partial normal payout, and a re-run adds nothing', async () => {
   const s = new MemoryStore();
   const claim = { bgClaimPaidAmount: 40, bgClaimPaidAt: '2027-02-15' };
   await rec(s, [mk({ id: 30, salePrice: 100, buyerId: 4, bgPaidAmount: 25, ...claim })], T2);
   const c = live(s).filter(e => e.sourceKey === 'order:30:claim');
   assert.equal(c.length, 1);
   assert.equal(c[0].date, '2027-02-15');
-  assert.equal(s.balance(U, 'other_income'), -4000);
+  assert.equal(s.balance(U, 'other_income'), 0); // the claim pays the sale, it is not extra income
+  assert.equal(s.balance(U, 'returns_allowances'), 3500); // 100 sold - 25 paid - 40 claim
+  assert.equal(s.balance(U, 'buyer:4'), 0);
   assert.equal(s.balance(U, 'undeposited_payouts'), 2500 + 4000); // normal 25 + claim 40
   const n = s.entries.length;
   await rec(s, [mk({ id: 30, salePrice: 100, buyerId: 4, bgPaidAmount: 25, ...claim })], T2);
@@ -736,4 +738,11 @@ test('a paid BG claim posts claim income once, beside a partial normal payout, a
   await rec(s2, [mk({ id: 31, ...claim })], T2);
   assert.equal(s2.balance(U, 'other_income'), -4000);
   assert.equal(s2.balance(U, 'undeposited_payouts'), 4000);
+  // sold, never paid out, claim for the full sale: the claim is the payout
+  const s3 = new MemoryStore();
+  await rec(s3, [mk({ id: 33, salePrice: 398, buyerId: 4, bgClaimPaidAmount: 398, bgClaimPaidAt: '2027-02-15' })], T2);
+  assert.equal(s3.balance(U, 'buyer:4'), 0);
+  assert.equal(s3.balance(U, 'other_income'), 0);
+  assert.equal(s3.balance(U, 'returns_allowances'), 0);
+  assert.equal(s3.balance(U, 'undeposited_payouts'), 39800);
 });

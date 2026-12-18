@@ -12,6 +12,9 @@ import { parseAmazonReturnEvent, type AmazonReturnEvent } from './amazonReturnEv
 import { pickLabelPdfs, labelPdfMeta, type LabelPdfMeta } from './walmartLabelPdf.ts';
 import { parseExpectedDelivery } from './expectedDelivery.ts';
 import { chooseEmailDate, emailDeliveredAt, type DateSource } from './orderedAt.ts';
+import { extractUberRedeemLink, UBER_URL_RE } from './uberGiftIngest.ts';
+import type { AmazonReward } from './amazonReward.ts';
+import { parseAmazonGiftMail, AMAZON_GC_URL_RE, type AmazonGiftMail } from './amazonGiftIngest.ts';
 import { deliveryRecipient, extractEgiftDelivery, type EgiftDelivery } from './egiftDelivery.ts';
 import { parseOrderEmail, isOrderEmail, isGroupSender, GROUP_SENDER, type ActionInfo, htmlToText, plainTextWithMarkup, emailAddresses, parseHeaderDate, orderNumberFromLinks, trackingFromLinks, carriesOrderTracking, itemFromImageAlts, type ExtraOrder, type CancelInfo, type RefundInfo, type DelayInfo, type EmailKind, type EmailPlatform, type ParsedOrderFields } from './emailParse.ts';
 
@@ -76,12 +79,18 @@ export type ParsedEmailOrder = {
   payment?: PayPalReceipt; // PayPal payment receipts (kind 'payment'): merchant, amount, card, transaction id
   orderLink?: string; // Amazon order/shipping emails: a safe link to the order's detail page (lib/amazonOrderLink.ts)
   merchandiseSubtotal?: number; // Costco order emails: merchandise after discounts, before tax and shipping
+  paymentLast4?: string; // the paying card's last 4 (Uber gift-card receipts)
   returnLabel?: WalmartReturnLabel & { labelPdfs?: LabelPdfMeta[] }; // a Walmart return-label email: the return's FedEx tracking (lib/walmartReturnLabelDb.ts)
+  amazonReward?: AmazonReward; // an Amazon "Gift Card Reward" email: the credit its order gets (lib/amazonRewardDb.ts); never an order
   amazonReturn?: AmazonReturn; // an Amazon "Return request confirmed" email: the ids the extension needs to fetch the label (lib/amazonReturnLabelDb.ts)
   amazonReturnEvent?: AmazonReturnEvent; // an Amazon return started / drop-off / refund email: becomes an OrderReturn row (lib/amazonReturnEventDb.ts)
   // Costco eGift delivery emails: the secret delivery link. NON-ENUMERABLE on purpose, so it never
   // reaches JSON.stringify (the /api/email/sync response) or a spread copy. Read only by lib/egiftIngest.
   readonly egiftDelivery?: EgiftDelivery;
+  // Uber gift-card receipts: the secret redeem link. NON-ENUMERABLE for the same reason; read by lib/uberGiftIngestDb.
+  readonly uberRedeemLink?: string;
+  // Amazon-bought eGift mail (the gift email with its gc/n link, or the buyer's confirmation): NON-ENUMERABLE too; read by lib/amazonGiftIngestDb.
+  readonly amazonGift?: AmazonGiftMail;
 };
 
 /** The Los Angeles calendar day of a time, YYYY-MM-DD. */
@@ -91,6 +100,12 @@ const EGIFT_URL_RE = /https?:\/\/[^\s)>"'\]]*memberedelivery\.com[^\s)>"'\]]*/gi
 
 function withEgiftDelivery<T extends object>(row: T, d: EgiftDelivery | null): T {
   if (d) Object.defineProperty(row, 'egiftDelivery', { value: d, enumerable: false });
+  return row;
+}
+
+function withUberLink<T extends object>(row: T, link: string | null, gift: AmazonGiftMail | null = null): T {
+  if (link) Object.defineProperty(row, 'uberRedeemLink', { value: link, enumerable: false });
+  if (gift) Object.defineProperty(row, 'amazonGift', { value: gift, enumerable: false });
   return row;
 }
 
@@ -178,10 +193,14 @@ export async function parseRawOrderEmail(
     orderNumber: '', itemDescription: '', cost: 0, shippingAddress: '', trackingNumbers: [],
     recipients: [...p.recipients], senders: p.senders, rawSnippet: '',
   });
+  // Uber's redeem link: on the receipt, or on the separate "sent you a gift" email that is not an order itself.
+  const uberLink = p.platform === 'Uber' ? extractUberRedeemLink(html, plain, htmlText) : null;
+  const amazonGift = p.platform === 'Amazon'
+    ? parseAmazonGiftMail({ from: `${p.from} ${p.senders.join(' ')}`, subject: p.subject, html, text: plain || htmlText, at: (parsed.date ?? new Date()).toISOString() }) : null;
   // Mail the parser positively knows is not an order. Nothing of its body is kept.
   if (opts.shared && opts.noise) {
     const noise = classifyNonOrder(p.senders, p.subject, p.body);
-    if (noise) return { ...bare(p.platform), noise };
+    if (noise && !uberLink && !amazonGift && !p.amazonReward) return { ...bare(p.platform), noise };
   }
   if (opts.shared && isGroupSender(p.senders)) {
     const date0 = parsed.date ?? null;
@@ -228,7 +247,7 @@ export async function parseRawOrderEmail(
   const amazonReturnEvent = p.platform === 'Amazon' && !p.cancel?.undeliverable
     ? parseAmazonReturnEvent({ subject: p.subject, body: parsed.text || p.body, html, messageId: parsed.messageId ?? String(id), receivedAt: parsed.date ?? new Date() })
     : null;
-  if (opts.shared && !isOrderEmail(p) && !egift) return null;
+  if (opts.shared && !isOrderEmail(p) && !egift && !uberLink && !amazonGift) return null;
 
   // A forward's own Date is when it was forwarded; the retailer's is in the
   // forwarded header block. Ignore one that is later than the forward.
@@ -248,7 +267,7 @@ export async function parseRawOrderEmail(
   const expectedRange = date && !p.extraOrders?.length && (p.kind === 'delayed' || ((p.kind === 'ordered' || p.kind === 'shipped') && (p.platform === 'Amazon' || p.platform === 'Walmart')))
     ? parseExpectedDelivery(p.body, date) : null;
   const deliveredAt = egift && date ? emailDeliveredAt({ date: date.toISOString(), dateSource }) : null;
-  return withEgiftDelivery({
+  return withUberLink(withEgiftDelivery({
     uid: id,
     messageId: parsed.messageId ?? String(id),
     subject: p.subject,
@@ -266,7 +285,7 @@ export async function parseRawOrderEmail(
     recipients,
     senders: p.senders,
     // The delivery link is a secret and this snippet goes to the browser: cut it out before slicing.
-    rawSnippet: p.body.replace(EGIFT_URL_RE, '[eGift link]').replace(/\s+/g, ' ').trim().slice(0, 300),
+    rawSnippet: p.body.replace(EGIFT_URL_RE, '[eGift link]').replace(UBER_URL_RE, '[Uber link]').replace(AMAZON_GC_URL_RE, '[Amazon link]').replace(/\s+/g, ' ').trim().slice(0, 300),
     ...(p.cancel ? { cancel: p.cancel } : {}),
     ...(p.refund ? { refund: p.refund } : {}),
     ...(p.delay ? { delay: p.delay } : {}),
@@ -276,9 +295,11 @@ export async function parseRawOrderEmail(
     ...(p.payment ? { payment: p.payment } : {}),
     ...(p.orderLink ? { orderLink: p.orderLink } : {}),
     ...(p.merchandiseSubtotal != null ? { merchandiseSubtotal: p.merchandiseSubtotal } : {}),
+    ...(p.paymentLast4 ? { paymentLast4: p.paymentLast4 } : {}),
+    ...(p.amazonReward ? { amazonReward: p.amazonReward } : {}),
     ...(returnLabel ? { returnLabel } : {}),
     ...(amazonReturn ? { amazonReturn } : {}),
     ...(amazonReturnEvent ? { amazonReturnEvent } : {}),
     ...(!returnLabel && !amazonReturn && !amazonReturnEvent && parseRetailNotice(p.platform, p.kind, p.subject) ? { retailNotice: true as const } : {}),
-  }, egift ? { ...egift, ...(deliveredAt ? { deliveredAt } : {}) } : null);
+  }, egift ? { ...egift, ...(deliveredAt ? { deliveredAt } : {}) } : null), uberLink, amazonGift);
 }

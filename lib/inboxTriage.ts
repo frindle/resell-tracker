@@ -575,6 +575,12 @@ export function triageDigestLine(c: { found: number; ignore: number; ingest: num
 /** Review mail is reported only after this long undecided, so a person or the paid fallback had a chance first. */
 export const REVIEW_REPORT_WAIT_MS = 24 * 60 * 60 * 1000;
 
+/** Amazon eGift mail (the gift email, the buyer's "were sent" confirmation): lib/amazonGiftIngest.ts reads it, so it never needs a parser or a report. */
+export function handledByGiftIngest(from: string, subject: string): boolean {
+  return /@(?:[a-z0-9-]+\.)*gift-cards\.amazon\.com\b/i.test(from)
+    || (/@(?:[a-z0-9-]+\.)*amazon\.com\b/i.test(from) && /^your gift cards? (?:were|was) sent/i.test(subject.trim()));
+}
+
 /** Rows triaged at or before this instant are old enough to report. */
 export function reviewReportCutoff(now: Date): Date {
   return new Date(now.getTime() - REVIEW_REPORT_WAIT_MS);

@@ -44,9 +44,16 @@ export function blocksRequeue(prior: readonly PriorFetch[]): boolean {
 /** The cutoff before which a 'running' fetch counts as stuck. */
 export const stuckFetchCutoff = (now: Date): Date => new Date(now.getTime() - FETCH_RETURN_LABEL_MAX_RUNNING_MS);
 
-/** Which ExtensionCommand rows the reaper fails: this type only, running, not touched since the cutoff. */
+/** A plan2 eGift run is capped at 20 min in the extension (PLAN2_CAPS.runMs); past an hour its worker is gone. */
+export const FETCH_AMAZON_EGIFT_MAX_RUNNING_MS = 60 * 60 * 1000;
+
+/** Which ExtensionCommand rows the reaper fails: running label fetches past 15 min, running eGift plan runs past an hour. */
 export const stuckFetchWhere = (now: Date) => ({
-  type: FETCH_RETURN_LABEL, status: 'running', updatedAt: { lt: stuckFetchCutoff(now) },
+  status: 'running',
+  OR: [
+    { type: FETCH_RETURN_LABEL, updatedAt: { lt: stuckFetchCutoff(now) } },
+    { type: 'FETCH_AMAZON_EGIFT', updatedAt: { lt: new Date(now.getTime() - FETCH_AMAZON_EGIFT_MAX_RUNNING_MS) } },
+  ],
 });
 
 // Per Amazon return email: when the email carries the QR image, download and save it (no flag needed); otherwise,

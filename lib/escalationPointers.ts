@@ -84,6 +84,10 @@ export const COMPONENTS: Record<string, ComponentInfo> = {
     repo: TRACKER_REPO, files: ['lib/bigskyHealth.ts'], test: 'lib/bigskySyncResult.test.ts',
     expected: 'The buying-group call is made and its answer is read without an error.',
   },
+  'amazon-importer': {
+    repo: TRACKER_REPO, files: ['lib/amazonCompare.ts', 'lib/amazonPageParse.ts', 'lib/emailParse.ts'], fn: 'compareOrder', test: 'lib/amazonCompare.test.ts',
+    expected: 'The importer that saved the order reads the same amount the order page shows, and a stored amount is still never overwritten by the page.',
+  },
   'sync-job': {
     repo: TRACKER_REPO, files: ['lib/autoSync.ts'], fn: 'runAutoSync',
     expected: 'The background sync pass finishes without throwing.',

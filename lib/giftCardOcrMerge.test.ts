@@ -57,3 +57,10 @@ test('the input is not changed, and an answer with no image changes nothing', ()
   assert.deepEqual(prev, copy);
   assert.equal(mergeRereadImage(prev, { images: [], suggestions: [] }), prev);
 });
+
+test('a re-read replaces that photo\'s left-out reads and keeps the other photos\'', () => {
+  const prev = { images: [{ attachmentId: 1 }, { attachmentId: 2 }], suggestions: [],
+    leftOut: [{ attachmentId: 1, pin: 'AAAAAAAAAAAAAAA1' }, { attachmentId: 2, pin: 'BBBBBBBBBBBBBBB2' }] };
+  const out = mergeRereadImage(prev, { images: [{ attachmentId: 1 }], suggestions: [], leftOut: [{ attachmentId: 1, pin: 'CCCCCCCCCCCCCCC3' }] });
+  assert.deepEqual(out.leftOut.map(s => s.pin).sort(), ['BBBBBBBBBBBBBBB2', 'CCCCCCCCCCCCCCC3']);
+});

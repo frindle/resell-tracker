@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  planAmazonVisit, addVisits, pickAuto, pickClick, completeStage, parseState, needsListRead, markListRead, pauseAuto, resumeAuto,
-  markRead, settleAutoRun, reopenOverdue, OVERDUE_REVISIT_MS, OVERDUE_WINDOW_MS, overdueSince, failBackoffMs,
+  planAmazonVisit, addVisits, pickAuto, pickClick, completeStage, parseState, pauseAuto, resumeAuto,
+  markRead, settleAutoRun, reopenOverdue, reopenOrders, OVERDUE_REVISIT_MS, OVERDUE_WINDOW_MS, overdueSince, failBackoffMs,
   pickPayments, paymentsPlanPayload, PAYMENTS_EVERY_MS, PAYMENTS_PLAN, PAYMENTS_URL, PAYMENTS_PAYLOAD_MARK,
   AUTO_MAX_ORDERS_PER_RUN, EMAIL_DELAY_MIN_MS, EMAIL_DELAY_MAX_MS, RECENT_VISIT_MS, CLICK_MAX_ORDERS, emptyState,
-  AUTO_MAX_RUNS, AUTO_GIVE_UP_MS, FAIL_BACKOFF_MS, FAIL_QUICK_RETRIES, FAIL_SLOW_RETRY_MS, CLICK_RECENT_READ_MS, LIST_READ_IDLE_CLICK_MS,
+  AUTO_FAST_RUNS, AUTO_SLOW_AFTER_MS, AUTO_SLOW_RETRY_MS, FAIL_BACKOFF_MS, FAIL_QUICK_RETRIES, FAIL_SLOW_RETRY_MS, CLICK_RECENT_READ_MS,
   type VisitRow, type VisitState,
 } from './amazonVisitPlan.ts';
 import { safeAmazonOrderLink } from './amazonOrderLink.ts';
@@ -97,20 +97,23 @@ test('settle: a run that read nothing puts the order back in line after a short 
   assert.equal(pickAuto(s2, later(t2 + 60_000 + FAIL_BACKOFF_MS), mid).visits.length, 0);
   assert.equal(pickAuto(s2, later(t2 + 60_000 + 2 * FAIL_BACKOFF_MS), mid).visits.length, 1);
 });
-test('settle: after the quick retries one try a day, and never more than the run limit', () => {
+test('settle: after the quick retries one try a day, and the order is never dropped', () => {
   assert.equal(failBackoffMs(1), FAIL_BACKOFF_MS);
   assert.equal(failBackoffMs(FAIL_QUICK_RETRIES), FAIL_QUICK_RETRIES * FAIL_BACKOFF_MS);
   assert.equal(failBackoffMs(FAIL_QUICK_RETRIES + 1), FAIL_SLOW_RETRY_MS);
   let s = stateWith(1);
   let t = FIRST;
-  let runs = 0;
+  const at: number[] = [];
   // Ten days of hourly checks, every run reading nothing.
   for (let i = 0; i < 240; i++) {
     const r = pickAuto(s, later(t), mid);
-    if (r.visits.length) { runs += 1; s = settleAutoRun(r.state, [N(1)], later(t), later(t + 1000)); } else s = r.state;
+    if (r.visits.length) { at.push(t); s = settleAutoRun(r.state, [N(1)], later(t), later(t + 1000)); } else s = r.state;
     t += 3_600_000;
   }
-  assert.equal(runs, AUTO_MAX_RUNS);
+  assert.ok(at.length > AUTO_FAST_RUNS);
+  // Past the fast runs: at most one try a day, and still trying on the last day.
+  for (let i = AUTO_FAST_RUNS; i < at.length; i++) assert.ok(at[i] - at[i - 1] >= AUTO_SLOW_RETRY_MS);
+  assert.ok(t - at[at.length - 1] <= AUTO_SLOW_RETRY_MS + 3_600_000);
 });
 test('settle: a run that never reached its orders gives them their try back', () => {
   const a = pickAuto(stateWith(1), later(FIRST), mid);
@@ -122,7 +125,7 @@ test('settle: a run that never reached its orders gives them their try back', ()
   assert.equal(pickAuto(s, later(FIRST + 60_000 + FAIL_BACKOFF_MS), mid).visits.length, 1);
   // Any number of such runs never uses the order's tries up.
   let st = stateWith(1), t = FIRST;
-  for (let i = 0; i < 3 * AUTO_MAX_RUNS; i++) {
+  for (let i = 0; i < 3 * AUTO_FAST_RUNS; i++) {
     const r = pickAuto(st, later(t), mid);
     assert.equal(r.visits.length, 1);
     st = settleAutoRun(r.state, [N(1)], later(t), later(t + 1000), true);
@@ -157,34 +160,38 @@ test('settle: an order whose page was read since the run was queued is left alon
   // Nothing to settle gives the same state back.
   assert.equal(settleAutoRun(s, [N(3)], later(FIRST), later(FIRST + 60_000)), s);
 });
-test('pickAuto: read but still no tracking gets another look every 6 hours, up to the run limit', () => {
+test('pickAuto: read but still no tracking gets another look every 6 hours, then once a day, never dropped', () => {
   let s = stateWith(1, ['detail', 'track']);
   let t = FIRST;
-  let runs = 0;
-  for (let i = 0; i < AUTO_MAX_RUNS + 3; i++) {
+  for (let runs = 1; runs <= AUTO_FAST_RUNS + 3; runs++) {
     const r = pickAuto(s, later(t), mid);
-    if (!r.visits.length) break;
-    runs += 1;
+    assert.equal(r.visits.length, 1);
     if (runs > 1) assert.deepEqual(r.visits[0].stages, ['track']);
     s = markRead(completeStage(r.state, N(1), ['detail']), N(1), later(t + 30_000));
     assert.equal(pickAuto(s, later(t + RECENT_VISIT_MS - 60_000), mid).visits.length, 0);
-    t += RECENT_VISIT_MS + 24 * 3_600_000; // a new day each time, so the daily budget is not what stops it
-    s = { ...s, entries: s.entries.map(e => ({ ...e, queuedAt: later(t).toISOString() })) }; // nor the give-up age
+    // After the fast runs the next look waits a day instead of 6 hours.
+    assert.equal(pickAuto(s, later(t + RECENT_VISIT_MS + 60_000), mid).visits.length, runs >= AUTO_FAST_RUNS ? 0 : 1);
+    t += RECENT_VISIT_MS + 24 * 3_600_000;
+    s = { ...s, entries: s.entries.map(e => ({ ...e, queuedAt: later(t).toISOString() })) }; // under the slow-down age
   }
-  assert.equal(runs, AUTO_MAX_RUNS);
 });
 test('pickAuto: a read order with only details left (compare mode) is not visited again', () => {
   const a = pickAuto(stateWith(1), later(FIRST), mid);
   const s = markRead(a.state, N(1), later(FIRST + 30_000));
   assert.equal(pickAuto(s, later(FIRST + RECENT_VISIT_MS + 60_000), mid).visits.length, 0);
 });
-test('pickAuto: gives up a week after the last email; a new email starts over', () => {
+test('pickAuto: a week after the last email it slows to one look a day, never stops; a new email starts over', () => {
   const s = stateWith(1, ['detail']);
-  assert.equal(pickAuto(s, later(AUTO_GIVE_UP_MS + 60_000), mid).visits.length, 0);
+  const old = AUTO_SLOW_AFTER_MS + 60_000;
+  const r1 = pickAuto(s, later(old), mid);
+  assert.equal(r1.visits.length, 1);
+  const s1 = settleAutoRun(r1.state, [N(1)], later(old), later(old + 1000));
+  assert.equal(pickAuto(s1, later(old + RECENT_VISIT_MS + 60_000), mid).visits.length, 0);
+  assert.equal(pickAuto(s1, later(old + AUTO_SLOW_RETRY_MS + 60_000), mid).visits.length, 1);
   const done = completeStage(markRead(pickAuto(s, later(FIRST), mid).state, N(1), later(FIRST)), N(1), ['detail']);
-  const again = addVisits(done, [{ order: N(1), stages: ['track'] }], later(AUTO_GIVE_UP_MS + 60_000), () => 0);
+  const again = addVisits(done, [{ order: N(1), stages: ['track'] }], later(old), () => 0);
   assert.equal(again.entries[0].autoRuns, 0);
-  const r = pickAuto(again, later(AUTO_GIVE_UP_MS + 60_000 + EMAIL_DELAY_MIN_MS), mid);
+  const r = pickAuto(again, later(old + EMAIL_DELAY_MIN_MS), mid);
   assert.deepEqual(r.visits.map(v => v.stages), [['track']]);
 });
 test('pickAuto: orders saved by the earlier version (tried once, never read) are tried again', () => {
@@ -236,14 +243,16 @@ test('pickClick: finished orders are not offered', () => {
   assert.equal(pickClick(s, T0, 10, mid).visits.length, 0);
 });
 
-test('list read: due once a day', () => {
-  assert.equal(needsListRead(emptyState(), T0), true);
-  const s = markListRead(emptyState(), T0);
-  assert.equal(needsListRead(s, later(23 * 3_600_000)), false);
-  assert.equal(needsListRead(s, later(24 * 3_600_000)), true);
-  // A click with no order to visit asks with the shorter limit.
-  assert.equal(needsListRead(s, later(LIST_READ_IDLE_CLICK_MS - 1000), LIST_READ_IDLE_CLICK_MS), false);
-  assert.equal(needsListRead(s, later(LIST_READ_IDLE_CLICK_MS), LIST_READ_IDLE_CLICK_MS), true);
+test('reopenOrders: a click queues a finished order again, but not one read in the last half hour', () => {
+  const o = N(1);
+  const read = markRead(completeStage(addVisits(emptyState(), [{ order: o, stages: ['detail', 'track'] }], T0, mid), o, ['detail', 'track']), o, T0);
+  assert.equal(pickClick(read, later(CLICK_RECENT_READ_MS + 1000), 10, mid).visits.length, 0);
+  assert.equal(reopenOrders(read, [o], ['detail', 'track'], CLICK_RECENT_READ_MS, later(CLICK_RECENT_READ_MS - 1000), mid), read);
+  const again = reopenOrders(read, [o], ['detail', 'track'], CLICK_RECENT_READ_MS, later(CLICK_RECENT_READ_MS + 1000), mid);
+  assert.deepEqual(again.entries[0].stages, ['detail', 'track']);
+  assert.deepEqual(pickClick(again, later(CLICK_RECENT_READ_MS + 2000), 10, mid).visits.map(v => v.stages), [['detail', 'track']]);
+  // An order with no entry yet gets one.
+  assert.deepEqual(reopenOrders(read, [N(2)], ['detail'], CLICK_RECENT_READ_MS, T0, mid).entries.map(e => e.stages), [[], ['detail']]);
 });
 test('parseState: junk gives an empty state', () => {
   assert.deepEqual(parseState('not json').entries, []);

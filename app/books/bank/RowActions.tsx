@@ -14,6 +14,7 @@ export type RowHandlers = {
   startCost: (t: Txn) => unknown;
   startSplit: (t: Txn) => unknown;
   startDarkbloom: (t: Txn) => unknown;
+  cardAccts?: { id: number; name: string }[]; // card accounts in Books, for "Card payment to"
 };
 
 /**
@@ -37,6 +38,14 @@ export default function RowActions({ t, h, inline = false }: { t: Txn; h: RowHan
   const menu = (
     <>
       {t.amountCents !== 0 && (open || inline) && <LinkPicker t={t} focus={!inline} onPick={body => { setOpen(false); act(t.id, body); }} />}
+      {t.amountCents < 0 && !t.onCard && !!h.cardAccts?.length && (open || inline) && (
+        <label className="block text-gray-300" title="This debit paid a card in Books whose side has no row (its history starts later, or the text names several cards).">Card payment to{' '}
+          <select className="input" value="" onChange={e => { const id = Number(e.target.value); if (id) { setOpen(false); act(t.id, { action: 'card_payment', cardAccountId: id }); } }}>
+            <option value="">pick a card</option>
+            {h.cardAccts.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </label>
+      )}
       {t.amountCents < 0 && t.mapped && (open || inline) && <CommissionPick t={t} onPick={body => { setOpen(false); act(t.id, body); }} />}
       {t.amountCents > 0 && t.depositable && <button className="text-blue-400 block" onClick={() => startPick(t)}>Pick orders this paid</button>}
       {t.amountCents > 0 && t.mapped && <button className="text-blue-400 block" onClick={() => { if (confirm('Link this credit as a Darkbloom payout?')) act(t.id, { action: 'darkbloom' }); }}>Darkbloom payout (link only)</button>}

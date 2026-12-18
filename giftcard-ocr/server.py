@@ -56,9 +56,24 @@ CONFIGURED_VARIANTS = [
 SECRET = os.environ.get("GIFTCARD_OCR_SECRET", "")
 
 
+def _throttled_s() -> float | None:
+    # Time the container's CPU cap held this process back (cgroup v2); None where the file is missing.
+    try:
+        with open("/sys/fs/cgroup/cpu.stat") as f:
+            for line in f:
+                key, _, value = line.partition(" ")
+                if key == "throttled_usec":
+                    return int(value) / 1e6
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 @app.before_request
 def _start_timer():
     request.environ["ocr.t0"] = time.monotonic()
+    request.environ["ocr.cpu0"] = time.process_time()
+    request.environ["ocr.thr0"] = _throttled_s()
 
 
 @app.after_request
@@ -69,8 +84,13 @@ def _log_request(resp):
         took = time.monotonic() - request.environ.get("ocr.t0", time.monotonic())
         size = request.content_length or 0
         variants = request.args.get("variants") or request.form.get("variants") or "default"
+        # cpu = this process's CPU over the read (all threads). Near pool x wall = it got its cores, so the
+        # read itself is slow; well under = starved, by the container cap (throttled) or busier neighbours.
+        cpu = time.process_time() - request.environ.get("ocr.cpu0", time.process_time())
+        thr0, thr1 = request.environ.get("ocr.thr0"), _throttled_s()
+        throttled = f" throttled={thr1 - thr0:.1f}s" if thr0 is not None and thr1 is not None else ""
         print(f"[giftcard-ocr] {request.path} {resp.status_code} {took:.1f}s "
-              f"{size // 1024}KB variants={variants}", file=sys.stderr, flush=True)
+              f"{size // 1024}KB variants={variants} cpu={cpu:.1f}s{throttled}", file=sys.stderr, flush=True)
     return resp
 
 
@@ -200,11 +220,11 @@ if __name__ == "__main__":
 
     port = int(os.environ.get("PORT", "8080"))
     if _truthy(os.environ.get("OCR_PRELOAD", "true")):
-        ENGINE.load()  # pay the model-build cost (every instance) at boot, not on the first request
+        ENGINE.load(len(CONFIGURED_VARIANTS))  # one read's engines at boot; the rest when reads overlap
     if os.environ.get("OCR_QUEUE_URL"):  # optional: also take jobs from the job queue's OCR lane (queue_worker.py)
         import queue_worker
         queue_worker.start(os.environ["OCR_QUEUE_URL"], os.environ.get("OCR_QUEUE_TOKEN_FILE", ""), _local_post,
-                           ENGINE.size)
+                           max(1, ENGINE.size // len(CONFIGURED_VARIANTS)))
     print(f"[giftcard-ocr] listening on 0.0.0.0:{port} "
           f"model_set={ENGINE.model_set} variants={CONFIGURED_VARIANTS} "
           f"pool={ENGINE.size} threads={ENGINE.cpu_threads}", flush=True)

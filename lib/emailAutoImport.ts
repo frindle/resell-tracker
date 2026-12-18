@@ -38,11 +38,16 @@ import { applyWalmartReturnLabels } from '@/lib/walmartReturnLabelDb';
 import { queueAmazonReturnLabelFetches } from '@/lib/amazonReturnLabelDb';
 import { applyAmazonReturnEvents, deleteUndeliverableReturns, defaultDeps as returnDeps } from '@/lib/amazonReturnEventDb';
 import { ingestEgiftEmails, sweepEgiftScrapes } from '@/lib/egiftIngestDb';
+import { ingestUberGiftEmails } from '@/lib/uberGiftIngestDb';
+import { ingestAmazonGiftEmails } from '@/lib/amazonGiftIngestDb';
+import { applyAmazonRewardEmails } from '@/lib/amazonRewardDb';
 import { recordRemittanceEmails } from '@/lib/remittanceRun';
 import { backfillEgiftFromArchive, egiftBackfillLine, EGIFT_BACKFILL_KEY } from '@/lib/egiftBackfill';
 import { recordExpectedDeliveries, recordShippedEmails, type ExpectedObservation } from '@/lib/expectedDeliveryDb';
 import { refreshDeadline } from '@/lib/deliveryDeadlineDb';
 import { runInboxTriage } from '@/lib/inboxTriageRun';
+import { crossCheckOn, enqueueCrossChecks, runEmailCrossCheck } from '@/lib/emailCrossCheckRun';
+import { ACTED_KINDS, snapshotOf } from '@/lib/emailCrossCheck';
 import { UnparsedTally, reportUnparsed, UNCONFIRMED_CANCEL_SIGNAL } from '@/lib/escalation';
 
 // Automatic order-email import. Every 5 minutes it reads the Cloudflare order
@@ -838,6 +843,8 @@ async function triageUnknown(cf: CloudflareCreds): Promise<void> {
   for (const line of await reportUnparsed(unparsed, 'order-email').catch(() => [])) console.log(line);
   for (const line of await reportUnparsed(unconfirmedCancel, 'order-email').catch(() => [])) console.log(line);
   await runInboxTriage(cf, cache, { maxSubmit: 10, maxPoll: 20, budgetMs: 60_000 }).catch(e => console.error('[inbox-triage] failed:', String(e).slice(0, 160)));
+  // Mail the importer acted on is checked by a local model afterwards: records only, its own time budget.
+  await runEmailCrossCheck(cf, { maxSubmit: 10, maxPoll: 20, budgetMs: 30_000 }).catch(e => console.error('[email-crosscheck] failed:', String(e).slice(0, 160)));
 }
 
 export type AutoImportResult = { pulled: number; imported: Record<number, Record<string, number>>; held: number; removed: number };
@@ -989,6 +996,14 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
         console.error(`[email-auto-import] import failed for user ${uid}:`, String(e).slice(0, 200));
         continue;
       }
+      // Every message the import just acted on is a cross-check candidate (shadow check, off unless email_crosscheck is on).
+      if (await crossCheckOn().catch(() => false)) {
+        const byId = new Map(emails.map(e => [String(e.uid), e]));
+        await enqueueCrossChecks(batch.ids.flatMap(id => {
+          const e = byId.get(id);
+          return e && ACTED_KINDS.has(e.kind) && e.orderNumber ? [{ id, snapshot: snapshotOf(e), subject: e.subject, fromDomain: '' }] : [];
+        }));
+      }
       try {
         await deleteCloudflareMessages(cf, batch.ids);
         for (const id of batch.ids) cache.delete(id);
@@ -1119,6 +1134,11 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     await recordRemittanceEmails(plan.remittances).catch(e => console.error('[group-remittance] failed:', String(e).slice(0, 160)));
     // Costco eGift delivery emails: save the link, then queue the card scrape (counts only in the log).
     await ingestEgiftEmails(emails);
+    // Uber gift-card receipts: save the redeem link, then queue the sidecar card capture (counts only in the log).
+    await ingestUberGiftEmails(emails);
+    await ingestAmazonGiftEmails(emails);
+    // Gift Card Reward credits go on after the import above, so an order made in this same poll is already there.
+    await applyAmazonRewardEmails(emails);
     // The label PDF is not in the cached rows: re-read the raw message for it, only when it is not saved yet.
     await applyWalmartReturnLabels(emails, {
       loadPdf: async (email, filename) => {

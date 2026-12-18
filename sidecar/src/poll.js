@@ -21,7 +21,7 @@ const {
   logApiError, captureFailure, launchBrowser, newContextForSite,
   SessionExpiredError, hasSession, refreshVncPasswordFile, sessionPath,
   acquireBrowserLock, BrowserBusyError,
-  fetchMgcpLinks, saveMgcpCapture, setMgcpLinkStatus,
+  fetchMgcpLinks, saveMgcpCapture, setMgcpLinkStatus, queueMgcpForExtension,
 } = require('./lib');
 const { runMgcpCapture, makePlaywrightDriver: makeMgcpDriver } = require('./mgcpFlow');
   const loginCooldown = require('./loginCooldown');
@@ -220,8 +220,11 @@ async function handleMgcpCommand(cmd, cfg, payload) {
       await patchCommand(cmd.id, 'failed', { error: `${e.message} -- try again when the login window is closed` });
       return;
     }
-    const { links } = await fetchMgcpLinks(orderId);
-    if (!links || links.length === 0) {
+    const all = (await fetchMgcpLinks(orderId)).links || [];
+    // Amazon eGift pages sit behind the owner's Amazon login: only the Chrome extension reads them.
+    const links = all.filter(l => !/^https:\/\/www\.amazon\.com\//.test(l.link));
+    if (links.length < all.length) await queueMgcpForExtension(orderId);
+    if (links.length === 0) {
       await patchCommand(cmd.id, 'done', { saved: 0, failed: 0, total: 0, note: 'no uncaptured links' });
       return;
     }
@@ -237,10 +240,15 @@ async function handleMgcpCommand(cmd, cfg, payload) {
         await patchCommand(cmd.id, 'running', { note }).catch(() => {});
         await setSettings({ mgcp_captcha_waiting: waiting ? String(Date.now()) : '' }).catch(() => {});
       },
+      captchaHandoff: true,
       log: m => console.log(`[mgcp] #${cmd.id} ${m}`),
     });
     console.log(`[poll] ${cmd.type} done: saved=${result.saved} failed=${result.failed} total=${result.total} stopped=${result.stopped}`);
-    if (result.stopped === 'captcha-timeout') {
+    if (result.stopped === 'captcha-handoff') {
+      // Links stay pending so the extension can capture them.
+      await queueMgcpForExtension(orderId);
+      await patchCommand(cmd.id, 'failed', { ...result, handoff: 'extension', error: 'bot check: moved to the Chrome extension' });
+    } else if (result.stopped === 'captcha-timeout') {
       await patchCommand(cmd.id, 'failed', { ...result, error: 'captcha was not completed in time -- re-run to continue with the remaining cards' });
     } else {
       await patchCommand(cmd.id, 'done', result);
