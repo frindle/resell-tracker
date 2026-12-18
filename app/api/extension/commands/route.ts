@@ -94,7 +94,7 @@ export async function GET(req: NextRequest) {
     // For the user the extension polls as: the same one whose Settings page holds the interval.
     const costcoUid = resolveExtensionUserId(req, await getSessionUserId()) ?? trackingUserId();
     await materializeCostcoAutoSync(costcoUid).catch(e => console.error('[costco-auto-sync] failed:', String(e).slice(0, 160)));
-    // Weekly portal-rate re-read for the extension.
+    // Daily portal-rate re-read for the extension.
     await materializePortalRateRefresh().catch(e => console.error('[portal-refresh] failed:', String(e).slice(0, 160)));
     // FedEx / UPS lookups for BG-bound shipments that are due.
     await materializeCarrierChecks().catch(e => console.error('[carrier-track] materialize failed:', String(e).slice(0, 160)));

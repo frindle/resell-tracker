@@ -1,10 +1,10 @@
-// Weekly REFRESH_PORTAL_RATES for the browser extension, and how old a portal
+// Daily REFRESH_PORTAL_RATES for the browser extension, and how old a portal
 // rate is. Pure (no imports), unit tested; lib/portalRefreshQueue.ts does the
 // database side.
 
 export const REFRESH_PORTAL_RATES = 'REFRESH_PORTAL_RATES';
 export const PORTAL_STALE_DAYS = 7;
-export const PORTAL_REFRESH_EVERY_MS = PORTAL_STALE_DAYS * 86_400_000;
+export const PORTAL_REFRESH_EVERY_MS = 86_400_000;
 export const PORTAL_REFRESH_RETRY_MS = 24 * 3_600_000;
 /** A running command not touched for this long is treated as dead. */
 export const PORTAL_RUNNING_STALE_MS = 30 * 60_000;
@@ -16,7 +16,7 @@ export function portalRefreshPayload(merchants: readonly string[]): { merchants:
 }
 
 /**
- * Queue one when none is waiting or running, and the last one is over a week
+ * Queue one when none is waiting or running, and the last one is over a day
  * old (a failed one: over a day), or there never was one. `last` is the newest
  * REFRESH_PORTAL_RATES row of any status.
  */
@@ -25,6 +25,7 @@ export function shouldQueuePortalRefresh(now: number, merchants: readonly string
   if (!last) return true;
   // A running row whose extension died never reports back: it counts as failed once past the in-flight window.
   const dead = last.status === 'running' && now - last.updatedAt >= PORTAL_RUNNING_STALE_MS;
+  if (last.status === 'running' && !dead) return false;
   const wait = last.status === 'failed' || dead ? PORTAL_REFRESH_RETRY_MS : PORTAL_REFRESH_EVERY_MS;
   return now - last.createdAt >= wait;
 }
