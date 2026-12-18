@@ -37,6 +37,9 @@ test('a BuyingGroup payout or payment is never noise, even from a digest-looking
   assert.equal(classifyNonOrder(BG, 'Your receipt from BuyingGroup', 'Earn more on deals, then request a payout.'), null);
   assert.equal(classifyNonOrder(BG, 'Payment update', 'Hello Sam'), null);
   assert.equal(classifyNonOrder(BG, 'Receipt update', 'Hello Sam'), null);
+  // Where to ship is real news: a warehouse or address update is never filed as noise.
+  assert.equal(classifyNonOrder(BG, 'Warehouse update', 'Hello Sam'), null);
+  assert.equal(classifyNonOrder(BG, 'Shipping address update', 'Hello Sam'), null);
 });
 
 test('the BFMR community letter is policy noise; a payment next to the same wording is not', () => {

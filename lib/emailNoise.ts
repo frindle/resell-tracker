@@ -55,8 +55,8 @@ export function classifyNonOrder(senders: readonly string[], rawSubject: string,
   }
   if (onDomain(senders, 'buyinggroup.com')) {
     // Newsletter / deal-digest subjects ("... thank you ...", "... return per ...", "... update is live", "<word> update", "new ... deal ...");
-    // a payout, payment, receipt, commitment or claim notice never is.
-    if (/^\S*\d\S*\s+\w+\s+thank you\b|\breturn per\b|\bupdate is \w+$|^(?:\w+\s+)+update$|^new\b.*\bdeals?\b/.test(subject) && !PAYMENT_WORDS.test(subject) && !/receipt|commitment|claim/.test(subject)) return note('promo');
+    // a payout, payment, receipt, commitment or claim notice never is, and a warehouse, address, shipping or tracking update stays visible.
+    if (/^\S*\d\S*\s+\w+\s+thank you\b|\breturn per\b|\bupdate is \w+$|^(?!.*\b(?:warehouse|address|shipping|tracking)\b)(?:\w+\s+)+update$|^new\b.*\bdeals?\b/.test(subject) && !PAYMENT_WORDS.test(subject) && !/receipt|commitment|claim/.test(subject)) return note('promo');
     // Newsletters the subject does not give away, known by their body: the daily "here are our ... deals for today" digest
     // (it only advertises payouts), a "thank you ... from all of us at" note, the how-it-works guide ("... on deals ... request a payout").
     // Never next to a sent-payment table.
