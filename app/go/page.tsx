@@ -96,10 +96,10 @@ export default function GoPage() {
     setDraft('');
   }
 
-  // Direct window.open from the click so the browser allows the new tab.
+  // Same tab: this page is already where the deal is being worked.
   function openPortal(portal: string, url: string) {
-    window.open(url, '_blank', 'noopener,noreferrer');
     setActivated(portal);
+    window.location.assign(url);
   }
 
   return (
@@ -183,8 +183,6 @@ export default function GoPage() {
         {activated && (
           <a
             href={httpHref(target)}
-            target="_blank"
-            rel="noopener noreferrer"
             className="text-sm bg-green-700 hover:bg-green-600 text-white px-4 py-2 rounded-md transition-colors"
           >
             Open product (clean link)
@@ -192,16 +190,12 @@ export default function GoPage() {
         )}
         <a
           href={httpHref(target)}
-          target="_blank"
-          rel="noopener noreferrer"
           className="text-sm border border-gray-700 text-gray-300 hover:bg-gray-800 px-4 py-2 rounded-md transition-colors"
         >
           Open clean link (no portal)
         </a>
         <a
           href={httpHref(p.url)}
-          target="_blank"
-          rel="noopener noreferrer"
           title="The link as it was sent, in case the clean link drops something (Walmart seller, Target preselect)"
           className="text-sm text-gray-400 hover:text-gray-200 underline px-2 py-2"
         >

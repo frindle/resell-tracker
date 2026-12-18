@@ -8,11 +8,14 @@ import { sniffUpload, uploadProblem } from './uploadSniff.ts';
 export const FETCH_AMAZON_EGIFT = 'FETCH_AMAZON_EGIFT';
 export const AMAZON_EGIFT_PLAN = 'amazonEgift';
 const LINK_RE = /^https:\/\/www\.amazon\.com\/gc\/n\/[A-Za-z0-9_-]+$/;
+export const isAmazonEgiftLink = (link: string) => LINK_RE.test(link);
 
 /** The command for one link. Key order is fixed: hasPendingScrape finds it by its `{"orderId":N,` prefix. */
 export function amazonEgiftCommand(orderId: number, linkId: number, link: string) {
   return { type: FETCH_AMAZON_EGIFT, targetBrowser: 'chrome', payload: JSON.stringify({ orderId, linkId, link }) };
 }
+/** Text a pending or running command for this link carries in its payload (key order is fixed by amazonEgiftCommand). */
+export const amazonEgiftLinkMarker = (linkId: number) => `"linkId":${linkId},`;
 export const amazonEgiftPayloadPrefix = (orderId: number) => `{"orderId":${orderId},`;
 
 /** The payload text without its link, for a finished command. Anything that is not an object comes back as it was. */
@@ -51,6 +54,8 @@ export type EgiftDeps = {
     orderId: number; linkId: number; merchant: string; value: number; giftCardId: number | null;
     cardNumber: string; pin: string | null; files: { filename: string; originalName: string; mimeType: string }[];
   }) => Promise<number>;
+  /** Fire and forget once the card is saved: reads the saved image for the card's face value. Must not throw. */
+  afterCapture?: (orderId: number, giftCardId: number, image: { filename: string; mimeType: string } | null) => void;
 };
 type Answer = { status: number; json: Record<string, unknown> };
 const NUM_RE = /^[A-Za-z0-9-]{4,64}$/;
@@ -68,7 +73,16 @@ export async function saveAmazonEgift(
   const cardNumber = typeof data.cardNumber === 'string' ? data.cardNumber.replace(/\s+/g, '') : '';
   const pin = typeof data.pin === 'string' ? data.pin.replace(/\s+/g, '') : '';
   // A real card number has digits and a real PIN has at least one: this refuses a sentence of page text.
-  if (!NUM_RE.test(cardNumber) || (cardNumber.match(/\d/g) ?? []).length < 4 || (pin && (!PIN_RE.test(pin) || !/\d/.test(pin)))) return { status: 400, json: { error: 'card fields are not valid' } };
+  // A vcdelivery card is one alphanumeric code with no PIN (read from its own selector), so it needs no four digits; activationspot keeps the stricter rule.
+  const vc = data.issuer === 'vcdelivery';
+  // Which field failed, with its length and character classes only (never the value), so a wrong selector or format can be told apart.
+  const shape = (v: string) => `len=${v.length} digits=${(v.match(/\d/g) ?? []).length} letters=${(v.match(/[A-Za-z]/g) ?? []).length} dashes=${(v.match(/-/g) ?? []).length} other=${(v.match(/[^A-Za-z0-9-]/g) ?? []).length}`;
+  const numBad = vc ? !/^[A-Za-z0-9-]{8,64}$/.test(cardNumber) : !NUM_RE.test(cardNumber) || (cardNumber.match(/\d/g) ?? []).length < 4;
+  const pinBad = vc ? !!pin : !!pin && (!PIN_RE.test(pin) || !/\d/.test(pin));
+  if (numBad || pinBad) {
+    console.error(`[amazon-egift] refused${vc ? ' (vcdelivery)' : ''}: ${numBad ? `cardNumber ${shape(cardNumber)}` : ''}${numBad && pinBad ? '; ' : ''}${pinBad ? `pin ${shape(pin)}` : ''}`);
+    return { status: 400, json: { error: 'card fields are not valid' } };
+  }
   if (!(await deps.orderVisibleTo(orderId, userId))) return { status: 404, json: { error: 'Not found' } };
   const link = await deps.findLink(orderId, linkId);
   if (!link || link.giftCardId == null) return { status: 404, json: { error: 'Not found' } };
@@ -84,5 +98,21 @@ export async function saveAmazonEgift(
   }
   // merchant and value are ignored for a card that exists (it keeps the brand and face value from the email).
   const giftCardId = await deps.commitCapture({ orderId, linkId, merchant: '', value: 0, giftCardId: link.giftCardId, cardNumber, pin: pin || null, files: saved });
+  deps.afterCapture?.(orderId, giftCardId, saved[0] ?? null);
   return { status: 200, json: { ok: true, giftCardId, files: saved.length } };
+}
+
+/** Queues a capture for every pending Amazon link that has none waiting or running (per-link dedupe). Returns how many. */
+export async function queueEgiftLinks(deps: {
+  pending: () => Promise<{ id: number; orderId: number; link: string }[]>;
+  isActive: (linkId: number) => Promise<boolean>;
+  queue: (orderId: number, linkId: number, link: string) => Promise<void>;
+}): Promise<number> {
+  let n = 0;
+  for (const l of await deps.pending()) {
+    if (await deps.isActive(l.id)) continue;
+    await deps.queue(l.orderId, l.id, l.link);
+    n++;
+  }
+  return n;
 }

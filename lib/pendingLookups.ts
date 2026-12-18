@@ -1,4 +1,4 @@
-import { parseState, autoGaveUp, autoWillLook, autoNextAt } from './amazonVisitPlan.ts';
+import { parseState, autoWillLook, autoNextAt } from './amazonVisitPlan.ts';
 
 // Which orders are waiting on an automatic page scrape, so the order says so
 // instead of looking like the import failed. Pure: lib/pendingLookupsDb.ts
@@ -10,8 +10,6 @@ export type PendingLookup = {
   dueAt: string | null;
   /** Automatic visits are paused until the user clicks Sync Amazon. */
   paused: boolean;
-  /** Automatic runs stopped trying this order. */
-  gaveUp: boolean;
 };
 
 export type LookupOrder = { orderNumber: string | null; trackingNumbers: string | null; cancelled?: boolean };
@@ -34,13 +32,13 @@ export function pendingLookupsFor(
     if (!o || o.cancelled || !autoWillLook(e)) continue;
     const kind = e.stages.includes('track') ? 'shipping' : 'order';
     if (kind === 'shipping' && String(o.trackingNumbers ?? '').trim()) continue;
-    out.set(key, { kind, dueAt: e.dueAt ? autoNextAt(e) : null, paused: !!state.pausedAt, gaveUp: autoGaveUp(e, now) });
+    out.set(key, { kind, dueAt: e.dueAt ? autoNextAt(e, now) : null, paused: !!state.pausedAt });
   }
   for (const n of storeLookupOrders) {
     const key = digits(n);
     const o = wanted.get(key);
     if (!o || o.cancelled || out.has(key)) continue;
-    out.set(key, { kind: 'order', dueAt: null, paused: false, gaveUp: false });
+    out.set(key, { kind: 'order', dueAt: null, paused: false });
   }
   return out;
 }
@@ -50,7 +48,6 @@ const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.g
 /** Badge text. `short` drops the kind word (list rows); the long form is for the detail view and tooltips. Time is in the runtime's local zone. */
 export function pendingLookupLabel(p: PendingLookup, form: 'short' | 'long', now: Date = new Date()): string {
   const noun = form === 'short' ? 'Scrape' : p.kind === 'shipping' ? 'Shipping Scrape' : 'Order Scrape';
-  if (p.gaveUp) return `${noun} Gave Up`;
   if (p.paused) return form === 'short' ? `${noun} Paused` : `${noun} Paused: click Sync Amazon`;
   const due = p.dueAt ? new Date(p.dueAt) : null;
   if (!due || isNaN(due.getTime())) return `${noun} Queued`;

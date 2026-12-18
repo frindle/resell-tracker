@@ -19,6 +19,8 @@ export async function POST(req: NextRequest) {
     const check = parsePlanResult(body);
     if (!check.ok) return Response.json({ error: check.error }, { status: 400 });
     const answer = await dispatchPlanResult(PLAN_RESULT_HANDLERS, userId, check.value);
+    // The refusal reason is a fixed phrase (never page data), so a failed plan post can be traced.
+    if (answer.status >= 400) console.error('[plan-result] refused', check.value.plan, answer.status, String((answer.json as { error?: unknown }).error).slice(0, 80));
     return Response.json(answer.json, { status: answer.status });
   } catch (e) {
     console.error('[plan-result] failed:', String(e).slice(0, 200));

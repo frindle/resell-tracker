@@ -93,10 +93,10 @@ export type FetchLike = (url: string, init: { method: string; redirect: 'manual'
 /**
  * GET with manual redirects. Every hop's host is checked before it is requested.
  * Returns the URL of the last response that was not a redirect. Throws
- * BlockedUrlError on a blocked hop or too many hops.
+ * BlockedUrlError on a blocked hop or too many hops. firstRedirectOnly stops at the first redirect's target.
  */
 export async function fetchFinalUrl(raw: string, opts: {
-  resolve?: Resolver; fetchImpl?: FetchLike; maxHops?: number; timeoutMs?: number; userAgent?: string;
+  resolve?: Resolver; fetchImpl?: FetchLike; maxHops?: number; timeoutMs?: number; userAgent?: string; firstRedirectOnly?: boolean;
 } = {}): Promise<string> {
   const { resolve = dnsResolver, maxHops = MAX_HOPS, timeoutMs = OVERALL_MS } = opts;
   const fetchImpl: FetchLike = opts.fetchImpl ?? ((url, init) => fetch(url, init));
@@ -111,6 +111,7 @@ export async function fetchFinalUrl(raw: string, opts: {
     const loc = res.headers.get('location');
     if (res.status >= 300 && res.status < 400 && loc) {
       try { current = new URL(loc, u).toString(); } catch { throw new BlockedUrlError('bad redirect'); }
+      if (opts.firstRedirectOnly) return current;
       continue;
     }
     return u.toString();

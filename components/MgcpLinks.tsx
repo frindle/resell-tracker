@@ -65,7 +65,7 @@ export default function MgcpLinks({ orderId }: { orderId: number }) {
     try {
       const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'retry', linkId: id }) });
       if (!r.ok) { setError(r.status === 409 ? 'Cannot retry this link' : 'Retry failed'); return; }
-      setMsg('Reset. It is captured again on the next import run.');
+      setMsg('Reset. The capture runs again.');
       await load();
     } finally { setBusy(false); }
   }

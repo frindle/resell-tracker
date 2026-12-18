@@ -6,6 +6,7 @@ import { checkCarrierPlanCommand } from '@/lib/carrierPlan';
 import { carrierKey } from '@/lib/carrierQueue';
 import { saveAmazonEgift } from '@/lib/amazonEgift';
 import { saveUberEgift } from '@/lib/uberEgift';
+import { readFaceValueInBackground } from '@/lib/egiftFaceValueDb';
 import { commitMgcpCapture, saveOrderFile } from '@/lib/mgcpCaptureDb';
 
 // One handler per plan name. Adding a plan that only reads a page needs none (an unknown plan answers 404 and the
@@ -18,6 +19,7 @@ export const PLAN_RESULT_HANDLERS: PlanResultRegistry = {
     findLink: (orderId, linkId) => prisma.orderMgcpLink.findFirst({ where: { id: linkId, orderId }, select: { status: true, giftCardId: true } }),
     saveFile: saveOrderFile,
     commitCapture: commitMgcpCapture,
+    afterCapture: (orderId, giftCardId, image) => readFaceValueInBackground(orderId, giftCardId, image),
   }, ctx.userId, ctx.commandId, ctx.data, ctx.files),
   // An Uber eGift card page read by the uberEgift plan: stores a new card on the order like POST /api/extension/mgcp.
   uberEgift: ctx => saveUberEgift({

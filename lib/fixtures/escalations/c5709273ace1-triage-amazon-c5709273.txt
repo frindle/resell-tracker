@@ -1,0 +1,14 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: amazon
+Subject: <w> sent you a <w> card for <w>
+
+<w>+
+<w> sent you a <money> <w> card for <w>
+<url>
+<w> you <w> this <w> card
+<money>
+<w> your <w> card <n>
+<n> <w>+ or <w>+ and all <w>+ are <w> of <w>+ or <w>+ <n> <w>+ <n>
+need help contact <w>+ at <n>+ or click here <url> order number <n> <w>+ number <n>
+<w> notice <url>
+<w>

@@ -6,7 +6,7 @@ import { checkInputs } from './plan2.ts';
 import { isExtensionCommandType } from './extensionCommandTypes.ts';
 import { isReviewCard } from './giftCardReview.ts';
 import {
-  amazonEgiftCommand, amazonEgiftPayloadPrefix, scrubEgiftPayload, checkAmazonEgiftCommand, saveAmazonEgift, FETCH_AMAZON_EGIFT, type EgiftDeps,
+  amazonEgiftCommand, amazonEgiftPayloadPrefix, scrubEgiftPayload, checkAmazonEgiftCommand, saveAmazonEgift, FETCH_AMAZON_EGIFT, isAmazonEgiftLink, queueEgiftLinks, amazonEgiftLinkMarker, type EgiftDeps,
 } from './amazonEgift.ts';
 
 // Synthetic values only.
@@ -120,4 +120,89 @@ test('the link never appears in any answer', async () => {
   outs.push(await saveAmazonEgift(mk().deps, 1, 3, data({ cardNumber: LINK }), []));
   assert.ok(!JSON.stringify(outs).includes('TESTID0001'));
   assert.doesNotMatch(JSON.stringify(outs), /amazon\.com\/gc\//);
+});
+
+test('a retry queues a capture only for an amazon.com /gc/n/ link', () => {
+  assert.equal(isAmazonEgiftLink(LINK), true);
+  for (const l of ['https://www.costco.com/gc/n/TESTID0001', 'http://www.amazon.com/gc/n/TESTID0001', `${LINK}?x=1`, '']) assert.equal(isAmazonEgiftLink(l), false, l);
+});
+
+test('the plan reads the card on both issuers the gift link hands off to (activationspot, vcdelivery); a missing PIN is allowed', () => {
+  const plan = (JSON.parse(planText) as { plans: { amazonEgift: { minInterpreter: number; hosts: string[]; steps: { id: string; follow?: boolean; until?: unknown; then?: unknown; fields?: Record<string, { selector: string }> }[] } } }).plans.amazonEgift;
+  for (const h of ['activationspot.com', 'vcdelivery.com', 'www.vcdelivery.com']) assert.ok(plan.hosts.includes(h), h);
+  const step = (id: string) => plan.steps.find((s) => s.id === id)!;
+  const waits = JSON.stringify(step('card').until);
+  assert.ok(waits.includes('#cardNumber2') && waits.includes('.gift-card-number > div'));
+  // One branch per issuer: vcdelivery reads one code (no PIN) and says so; activationspot reads number and PIN.
+  const branch = JSON.stringify(step('issuer'));
+  assert.ok(branch.includes('.gift-card-number > div') && branch.includes('#pinContainer') && branch.includes('"issuer":"vcdelivery"'));
+  assert.ok(!JSON.stringify((step('issuer') as unknown as { then: unknown }).then).includes('gift-card-pin'));
+  // The click opens the card in a new tab: the run must follow it (interpreter 5).
+  assert.equal(step('getCard').follow, true);
+  assert.ok(plan.minInterpreter >= 5);
+});
+
+test('a card with a code and no PIN is saved', async () => {
+  const { deps, commits } = mk();
+  const a = await saveAmazonEgift(deps, 1, 3, data({ pin: null }), [{ role: 'page', b64: PDF_B64 }]);
+  assert.equal(a.status, 200);
+  assert.equal(commits[0].pin, null);
+});
+
+test('the ready and card waits bring the page to the person for a hand-cleared check (never solved by the plan)', () => {
+  const plan = (JSON.parse(planText) as { plans: { amazonEgift: { steps: { id: string; show?: boolean; showAfterMs?: number; timeoutMs?: number }[] } } }).plans.amazonEgift;
+  for (const id of ['ready', 'card']) {
+    const s = plan.steps.find((x) => x.id === id)!;
+    assert.equal(s.show, true, id);
+    assert.ok(s.showAfterMs! > 0 && s.timeoutMs! >= 120_000, id);
+  }
+});
+
+test('a PIN with spaces is joined before it is checked; a refused card logs its shape, never its value', async () => {
+  const { deps, commits } = mk();
+  assert.equal((await saveAmazonEgift(deps, 1, 3, data({ pin: 'TP 12 34' }), [{ role: 'page', b64: PDF_B64 }])).status, 200);
+  assert.equal(commits[0].pin, 'TP1234');
+  const logged: string[] = [];
+  const orig = console.error; console.error = (m: unknown) => { logged.push(String(m)); };
+  try { await saveAmazonEgift(mk().deps, 1, 3, data({ pin: 'PIN: 12' }), []); } finally { console.error = orig; }
+  assert.ok(logged.some(l => l.includes('pin len=') && l.includes('other=1')));
+  assert.ok(!logged.join().includes('12'.repeat(3)) && !logged.join().includes(CARD));
+});
+
+test('a vcdelivery card is one letter-heavy code with no PIN; activationspot keeps the four-digit rule; a PIN on vcdelivery is refused', async () => {
+  const code = 'AbCdEfGhJkLm2n3P'; // 16 characters, 2 digits
+  const { deps, commits } = mk();
+  assert.equal((await saveAmazonEgift(deps, 1, 3, data({ cardNumber: 'AbCdEfGhJkLmNpQr', pin: null, issuer: 'vcdelivery' }), [{ role: 'page', b64: PDF_B64 }])).status, 200);
+  assert.equal(commits[0].pin, null);
+  assert.equal((await saveAmazonEgift(mk().deps, 1, 3, data({ cardNumber: code, pin: 'TP1234', issuer: 'vcdelivery' }), [])).status, 400);
+  assert.equal((await saveAmazonEgift(mk().deps, 1, 3, data({ cardNumber: 'AbCdEfGhJkLmNpQr', pin: null }), [])).status, 400);
+  assert.equal((await saveAmazonEgift(mk().deps, 1, 3, data({ cardNumber: 'short', pin: null, issuer: 'vcdelivery' }), [])).status, 400);
+});
+
+test('every pending link is queued at once, each once: a link with a capture waiting or running is skipped', async () => {
+  const queued: number[][] = [];
+  const pending = [{ id: 2, orderId: 9, link: LINK }, { id: 3, orderId: 9, link: LINK }, { id: 4, orderId: 9, link: LINK }];
+  const n = await queueEgiftLinks({ pending: async () => pending, isActive: async id => id === 3, queue: async (o, l) => { queued.push([o, l]); } });
+  assert.equal(n, 2);
+  assert.deepEqual(queued, [[9, 2], [9, 4]]);
+  assert.ok(amazonEgiftCommand(9, 3, LINK).payload.includes(amazonEgiftLinkMarker(3)));
+  assert.equal(amazonEgiftCommand(9, 33, LINK).payload.includes(amazonEgiftLinkMarker(3)), false);
+});
+
+test('the plan captures the page as an image (shoot), not a pdf, and posts it', () => {
+  const plan = JSON.parse(planText).plans.amazonEgift as { steps: { id: string; do: string; into?: string }[] };
+  const page = plan.steps.find(x => x.id === 'page')!;
+  assert.deepEqual([page.do, page.into], ['shoot', 'pageImg']);
+  assert.equal((planText.match(/"from": "pageImg"/g) ?? []).length >= 2, true);
+});
+
+test('a jpeg page is stored as a jpg and handed to the face value read', async () => {
+  const { deps, commits } = mk();
+  const seen: unknown[] = [];
+  deps.afterCapture = (o, g, img) => { seen.push([o, g, img]); };
+  const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]).toString('base64');
+  const a = await saveAmazonEgift(deps, 1, 3, data(), [{ role: 'page', b64: JPG }]);
+  assert.equal(a.status, 200);
+  assert.deepEqual(commits[0].files, [{ filename: 'stored.jpg', originalName: 'amazon-egift.jpg', mimeType: 'image/jpeg' }]);
+  assert.deepEqual(seen, [[5, 77, { filename: 'stored.jpg', originalName: 'amazon-egift.jpg', mimeType: 'image/jpeg' }]]);
 });

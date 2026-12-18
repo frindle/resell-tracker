@@ -125,7 +125,11 @@ jobs:
 
       - name: Sidecar tests
         working-directory: sidecar
+        env:
+          BASE: ${{ github.base_ref }}
         run: |
+          # ~1 min: a PR that touches neither sidecar/ nor this workflow skips it (manual runs always test it)
+          if [ -n "$BASE" ] && git diff --quiet "origin/$BASE...HEAD" -- . ../.github/workflows/ci.yml; then echo "No sidecar changes: skipped"; exit 0; fi
           npm ci
           npm test
 

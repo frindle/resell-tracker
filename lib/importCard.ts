@@ -103,11 +103,13 @@ export function makeCardPicker(cards: PickerCard[], log: (m: string) => void = (
     const swapped = swapped0;
     const cardId = swapped ? swapTo : existing.cardId ?? resolveCardId(r);
     const bonus = bonusFields(r, cardId, existing);
+    // A card-1 order whose No-Rush bonus this re-sync fills was figured without it (order created from the list page): refigure it.
+    const fillsBonus = !cashbackTyped && cardId === STORE_CARD_ID && existing.cardId === STORE_CARD_ID && existing.noRushBonusPercent == null && bonus.noRushBonusPercent != null;
     let cashbackAmount: number;
     if (swapped && !cashbackTyped) cashbackAmount = cashbackFor(r, cardId);
-    else if (existing.cashbackAmount !== 0) cashbackAmount = existing.cashbackAmount;
+    else if (existing.cashbackAmount !== 0 && !fillsBonus) cashbackAmount = existing.cashbackAmount;
     else if (cardId === STORE_CARD_ID && existing.cardId === STORE_CARD_ID) {
-      // Filled from 0 on card 1: figure it from the order's own fields (its stored bonus), not the scraped row alone, which carries no bonus on a plain re-sync.
+      // Filled from 0 (or with a newly filled bonus) on card 1: figure it from the order's own fields (its stored bonus), not the scraped row alone, which carries no bonus on a plain re-sync.
       const card = byId.get(STORE_CARD_ID);
       const rate = card ? ratesOn(card, r.orderDate).rewardsRate : null;
       const stackBonus = bonus.noRushBonusPercent ?? (existing.delayedShipping ? stackedBonus(STORE_CARD_ID, existing.noRushBonusPercent) : 0);

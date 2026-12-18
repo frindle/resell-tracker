@@ -22,6 +22,7 @@ import { reapStuckReturnLabelFetches } from '@/lib/amazonReturnLabelDb';
 import { FETCH_AMAZON_EGIFT, scrubEgiftPayload } from '@/lib/amazonEgift';
 import { FETCH_UBER_EGIFT } from '@/lib/uberEgift';
 import { queueUberForChrome } from '@/lib/uberHandoffDb';
+import { gateEgiftClaims } from '@/lib/amazonEgiftBackoffDb';
 import { kickSidecarPoll } from '@/lib/sidecarKick';
 import { scrapeConfigVersion } from '@/lib/scrapeConfigLoaded';
 
@@ -96,7 +97,7 @@ export async function GET(req: NextRequest) {
     // For the user the extension polls as: the same one whose Settings page holds the interval.
     const costcoUid = resolveExtensionUserId(req, await getSessionUserId()) ?? trackingUserId();
     await materializeCostcoAutoSync(costcoUid).catch(e => console.error('[costco-auto-sync] failed:', String(e).slice(0, 160)));
-    // Weekly portal-rate re-read for the extension.
+    // Daily portal-rate re-read for the extension.
     await materializePortalRateRefresh().catch(e => console.error('[portal-refresh] failed:', String(e).slice(0, 160)));
     // FedEx / UPS lookups for BG-bound shipments that are due.
     await materializeCarrierChecks().catch(e => console.error('[carrier-track] materialize failed:', String(e).slice(0, 160)));
@@ -106,13 +107,14 @@ export async function GET(req: NextRequest) {
     await materializeWalmartDeliveryRechecks().catch(e => console.error('[walmart-delivery] materialize failed:', String(e).slice(0, 160)));
   }
   await reapStuckReturnLabelFetches().catch(() => {});
-  const commands = await prisma.extensionCommand.findMany({
+  // No eGift capture is handed out during a block cooldown, and otherwise one at a time (lib/amazonEgiftBackoff.ts).
+  const commands = await gateEgiftClaims(await prisma.extensionCommand.findMany({
     where: {
       status: 'pending',
       ...extensionCommandTargetFilter(browser),
     },
     orderBy: { createdAt: 'asc' },
-  });
+  }));
   // The body stays a plain array; the scrape config version rides in a header so
   // the extension can fetch a newer config (/api/extension/scrape-config) at once.
   return Response.json(commands, scrapeConfigVersion != null ? { headers: { 'X-Scrape-Config-Version': String(scrapeConfigVersion) } } : undefined);
