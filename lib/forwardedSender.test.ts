@@ -287,3 +287,15 @@ test('forwarder header with two dmarc results (both pass): not trusted', () => {
   assert.equal(run([RCV, MX, SENDER, fwd2, ORIG_TO]), null);
   assert.equal(run([RCV, MX, SENDER, FWD, ORIG_TO]), 'return@amazon.com');
 });
+
+test('end to end: an Amazon "Item cancelled" email through a trusted forwarder applies; an untrusted one stays held', async () => {
+  const raw = [...rawOf([RCV, MX, FWD, SENDER, ORIG_TO]), `From: Amazon <amazon+return=x@${D}>`, `To: buyer@${D}`, 'Subject: Item cancelled successfully',
+    'Message-ID: <m2@example.test>', 'Date: Mon, 5 Jan 2026 12:00:00 +0000', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '',
+    'Your items were cancelled. Your order was cancelled. You have not been charged.', 'Order #111-0000001-0000002', ''].join('\r\n');
+  const parse = (env: string | undefined) => withEnv(env, () => parseRawOrderEmail(raw, 'k2', {}));
+  const trusted = await parse(D);
+  assert.equal(trusted?.kind, 'cancelled');
+  assert.notEqual(trusted?.cancel?.confirmed, false);
+  // FORWARDER_FROM_DOMAINS unset: the alias's From is all there is, and an alias is never the store.
+  assert.equal((await parse(undefined))?.cancel?.confirmed, false);
+});

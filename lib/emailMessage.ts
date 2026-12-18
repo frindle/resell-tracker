@@ -147,9 +147,11 @@ export async function parseRawOrderEmail(
   opts: { shared?: boolean; envelopeTo?: string; bgReceipts?: boolean; noise?: boolean; onUnparsed?: (m: UnparsedGroupMail) => void } = {},
 ): Promise<ParsedEmailOrder | null> {
   const parsed = await simpleParser(typeof raw === 'string' || Buffer.isBuffer(raw) ? raw : Buffer.from(raw));
+  const originalFrom = trustedForwardFromParsed(parsed)?.originalSender;
   const parse = (text: string) => parseOrderEmail({
     subject: parsed.subject ?? '',
     from: parsed.from?.text ?? '',
+    ...(originalFrom ? { trustedFrom: originalFrom } : {}),
     text,
     headerLines: (parsed.headerLines ?? []).map(h => ({ key: h.key, line: h.line })),
   });
@@ -241,7 +243,6 @@ export async function parseRawOrderEmail(
   const labelPdfs = labelParse ? labelPdfMeta(pickLabelPdfs(parsed.attachments)) : [];
   const returnLabel = labelParse && { ...labelParse, ...(labelPdfs.length ? { labelPdfs } : {}) };
   // The text part keeps the plain link; the HTML part is the fallback (parseAmazonReturnEmail reads both).
-  const originalFrom = trustedForwardFromParsed(parsed)?.originalSender;
   const amazonReturn = parseAmazonReturnEmail({ subject: p.subject, ...(originalFrom ? { originalFrom } : {}), authenticatedFromDomain: directDmarcPassFromParsed(parsed), body: parsed.text || p.body, html, receivedAt: parsed.date ?? new Date() });
   // An undeliverable package is a cancel (p.cancel.undeliverable), never a return.
   const amazonReturnEvent = p.platform === 'Amazon' && !p.cancel?.undeliverable
