@@ -1,5 +1,5 @@
 {
-  "version": 14,
+  "version": 15,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -1169,6 +1169,9 @@
               },
               {
                 "exists": ".gift-card-number > div"
+              },
+              {
+                "text": "Gift\\s*card\\s*viewing\\s*is\\s*temporarily\\s*unavailable|This\\s*request\\s*was\\s*blocked\\s*by\\s*our\\s*security\\s*service"
               }
             ]
           },
@@ -1176,6 +1179,20 @@
           "else": "egift-not-found",
           "show": true,
           "showAfterMs": 15000
+        },
+        {
+          "id": "blocked",
+          "do": "if",
+          "when": {
+            "text": "Gift\\s*card\\s*viewing\\s*is\\s*temporarily\\s*unavailable|This\\s*request\\s*was\\s*blocked\\s*by\\s*our\\s*security\\s*service"
+          },
+          "then": [
+            {
+              "id": "blockedFail",
+              "do": "fail",
+              "code": "site-blocked"
+            }
+          ]
         },
         {
           "id": "page",
