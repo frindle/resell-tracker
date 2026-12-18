@@ -2,10 +2,10 @@
 // names its destination, else follow the redirect chain by hand (see
 // lib/safeFetch.ts: public hosts only, max 5 hops, 8s cap).
 import { cleanUrl, isHttpUrl, isShortlink, resolveLanded, resolveOffline } from './linkClean.ts';
-import { fetchFinalUrl, fetchFirstRedirect } from './safeFetch.ts';
+import { fetchFinalUrl } from './safeFetch.ts';
 
 type Deps = { firstRedirect: (u: string) => Promise<string | null>; finalUrl: (u: string) => Promise<string> };
-const realDeps: Deps = { firstRedirect: u => fetchFirstRedirect(u), finalUrl: u => fetchFinalUrl(u) };
+const realDeps: Deps = { firstRedirect: u => fetchFinalUrl(u, { firstRedirectOnly: true }), finalUrl: u => fetchFinalUrl(u) };
 
 export async function resolveDealLink(raw: string, deps: Deps = realDeps): Promise<string> {
   if (!isHttpUrl(raw)) throw new Error('Only http/https URLs allowed');
