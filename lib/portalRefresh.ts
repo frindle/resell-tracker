@@ -25,6 +25,7 @@ export function shouldQueuePortalRefresh(now: number, merchants: readonly string
   if (!last) return true;
   // A running row whose extension died never reports back: it counts as failed once past the in-flight window.
   const dead = last.status === 'running' && now - last.updatedAt >= PORTAL_RUNNING_STALE_MS;
+  if (last.status === 'running' && !dead) return false;
   const wait = last.status === 'failed' || dead ? PORTAL_REFRESH_RETRY_MS : PORTAL_REFRESH_EVERY_MS;
   return now - last.createdAt >= wait;
 }
