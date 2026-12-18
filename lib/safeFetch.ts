@@ -100,6 +100,8 @@ async function fetchHop(raw: string, resolve: Resolver, fetchImpl: FetchLike, si
 }
 
 const DEFAULT_UA = 'Mozilla/5.0 (compatible; link-resolver/1.0)';
+// The one real fetch for checked hops: every caller passes the URL through assertPublicUrl in fetchHop first.
+const defaultFetch: FetchLike = (url, init) => fetch(url, init);
 
 /**
  * GET with manual redirects. Every hop's host is checked before it is requested.
@@ -110,7 +112,7 @@ export async function fetchFinalUrl(raw: string, opts: {
   resolve?: Resolver; fetchImpl?: FetchLike; maxHops?: number; timeoutMs?: number; userAgent?: string;
 } = {}): Promise<string> {
   const { resolve = dnsResolver, maxHops = MAX_HOPS, timeoutMs = OVERALL_MS } = opts;
-  const fetchImpl: FetchLike = opts.fetchImpl ?? ((url, init) => fetch(url, init));
+  const fetchImpl: FetchLike = opts.fetchImpl ?? defaultFetch;
   const signal = AbortSignal.timeout(timeoutMs); // one deadline for the whole chain
   let current = raw;
   for (let hop = 0; hop <= maxHops; hop++) {
@@ -123,7 +125,7 @@ export async function fetchFinalUrl(raw: string, opts: {
 
 /** One hop only: the Location of the first redirect (public hosts only), or null when the reply is not a redirect. */
 export async function fetchFirstRedirect(raw: string, opts: { resolve?: Resolver; fetchImpl?: FetchLike; timeoutMs?: number } = {}): Promise<string | null> {
-  const fetchImpl: FetchLike = opts.fetchImpl ?? ((url, init) => fetch(url, init));
+  const fetchImpl: FetchLike = opts.fetchImpl ?? defaultFetch;
   try {
     return (await fetchHop(raw, opts.resolve ?? dnsResolver, fetchImpl, AbortSignal.timeout(opts.timeoutMs ?? OVERALL_MS), DEFAULT_UA)).next;
   } catch (e) {
