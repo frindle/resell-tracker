@@ -10,7 +10,7 @@ import { parseOfx, ofxDate, OfxError } from './ofx.ts';
 import { assignHashIds, planIngest, postedTwin, linksOffAmount, type ExistingTxn } from './dedupe.ts';
 import type { BankTxnIn } from './types.ts';
 import { budgetAllows, syncRange, scheduleSlot, scheduledSyncDue, historyGap, historyStart } from './window.ts';
-import { suggestTransfers, suggestCharges, closedTwinPairs, closedSpreadPairs, refundAutoPicks, suggestAll, expectedChargeCents, type MatchTxn, type MatchOrder, type MatchAccount } from '../match.ts';
+import { suggestTransfers, suggestCharges, closedTwinPairs, closedSpreadPairs, refundAutoPicks, suggestAll, expectedChargeCents, type MatchTxn, type MatchOrder, type MatchAccount, type Suggestion } from '../match.ts';
 
 // ---- money ----
 test('decimalToCents is exact and handles signs, commas and long fractions', () => {
@@ -606,6 +606,6 @@ test('rule 2: a charge naming the order number but short of its total (one shipm
 
 test('refund: an exact single-return credit auto-picks; a partial or contested one does not', () => {
   const r = (returnId: number, partial: boolean) => ({ returnId, orderId: 9, partial });
-  const sug = new Map<number, any>([[1, { kind: 'refund', returns: [r(4, false)] }], [2, { kind: 'refund', returns: [r(5, true)] }], [3, { kind: 'refund', returns: [r(6, false)] }], [4, { kind: 'refund', returns: [r(6, false)] }]]);
+  const sug = new Map<number, Suggestion>([[1, { kind: 'refund', returns: [r(4, false)] }], [2, { kind: 'refund', returns: [r(5, true)] }], [3, { kind: 'refund', returns: [r(6, false)] }], [4, { kind: 'refund', returns: [r(6, false)] }]]);
   assert.deepEqual([...refundAutoPicks(sug)], [[1, 4]]);
 });
