@@ -46,6 +46,13 @@ test('follows redirects by hand and returns the last URL', async () => {
   assert.deepEqual(seen, ['https://a.example/x', 'https://a.example/y', 'https://b.example/z']);
 });
 
+test('firstRedirectOnly returns the first redirect target without requesting it', async () => {
+  const seen: string[] = [];
+  const out = await fetchFinalUrl('https://a.example/x', { resolve: pub, firstRedirectOnly: true, fetchImpl: chain({ 'https://a.example/x': 'https://b.example/z?url=1' }, seen) });
+  assert.equal(out, 'https://b.example/z?url=1');
+  assert.deepEqual(seen, ['https://a.example/x']);
+});
+
 test('a redirect hop into a private address is blocked and never requested', async () => {
   const seen: string[] = [];
   const resolve: Resolver = async h => (h === 'evil.example' ? ['10.0.0.1'] : ['93.184.216.34']);
