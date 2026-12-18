@@ -8,7 +8,7 @@ import { bestForHost, cleanHost } from '@/lib/portalForHost';
 export const dynamic = 'force-dynamic';
 
 // GET /api/portal-rates/for-host?host=www.bestbuy.com
-//   200 { merchant, best: { portal, rate, clickUrl | null }, goUrl, asOf }
+//   200 { merchant, best: { portal, rate, clickUrl | null }, rates: [{ portal, rate, clickUrl | null, ratesAt }], goUrl, asOf }
 //   400 bad host, 404 no merchant with a usable (non-excluded) rate for it.
 // goUrl is a relative /go link on this app's origin. clickUrl is the portal's
 // own store page when one was saved, else null (no deep link is ever invented).

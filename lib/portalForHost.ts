@@ -5,6 +5,8 @@ import { goHref, merchantForHost, portalOptions, type PortalRateRow } from './po
 export type ForHost = {
   merchant: string;
   best: { portal: string; rate: string; clickUrl: string | null };
+  /** Every usable (non-excluded, non-ignored) portal, best first; includes `best`. ratesAt is ISO, null when unknown. */
+  rates: { portal: string; rate: string; clickUrl: string | null; ratesAt: string | null }[];
   /** Relative /go link; open it on the tracker's own origin. */
   goUrl: string;
   /** ratesAt of the best row itself (ISO); a link edit does not move it. */
@@ -26,11 +28,13 @@ export function bestForHost(
   const merchant = merchantForHost(host, [...new Set(rates.map(r => r.merchant))]);
   if (!merchant) return null;
   const options = portalOptions(rates, { merchant, ignored });
-  const best = options.find(o => !o.excluded);
+  const usable = options.filter(o => !o.excluded);
+  const best = usable[0];
   if (!best) return null;
   return {
     merchant: best.merchant,
     best: { portal: best.portal, rate: best.rate, clickUrl: best.clickUrl },
+    rates: usable.map(o => ({ portal: o.portal, rate: o.rate, clickUrl: o.clickUrl, ratesAt: o.ratesAt === null ? null : new Date(o.ratesAt).toISOString() })),
     goUrl: goHref({ url: `https://${host}/`, src: 'ext', merchant: best.merchant }),
     asOf: best.ratesAt === null ? null : new Date(best.ratesAt).toISOString(),
   };
