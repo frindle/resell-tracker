@@ -2,10 +2,9 @@
 // Pure: the state is one shared row (lib/amazonEgiftBackoffDb.ts). This only waits the block out; it never works around it.
 
 export const SITE_BLOCKED = 'site-blocked';
-export const BACKOFF_BASE_MS = 15 * 60_000;
-export const BACKOFF_CAP_MS = 4 * 3_600_000;
-export const CLAIM_GAP_MS = 45_000;
-export const GIVE_UP_BLOCKS = 6;
+export const BACKOFF_BASE_MS = 60 * 60_000;
+export const BACKOFF_CAP_MS = 12 * 3_600_000;
+export const CLAIM_GAP_MS = 15 * 60_000;
 
 export type EgiftBackoff = { blocks: number; until: number; lastClaim: number };
 export const EMPTY_BACKOFF: EgiftBackoff = { blocks: 0, until: 0, lastClaim: 0 };
@@ -24,12 +23,15 @@ export function isSiteBlocked(result: unknown): boolean {
   return typeof e === 'string' && (e === SITE_BLOCKED || e.startsWith(`${SITE_BLOCKED} `));
 }
 
-/** A block report. One that arrives inside a cooldown (a capture already running when it began) is not counted again. */
-export function onBlock(s: EgiftBackoff, now: number): { state: EgiftBackoff; giveUp: boolean } {
-  if (now < s.until) return { state: s, giveUp: false };
+/**
+ * A block report. One that arrives inside a cooldown (a capture already running when it began) is not counted again.
+ * `capped` is true once, on the block where the cooldown first reaches its cap: that is the one to report. Links are never given up.
+ */
+export function onBlock(s: EgiftBackoff, now: number): { state: EgiftBackoff; capped: boolean } {
+  if (now < s.until) return { state: s, capped: false };
   const blocks = s.blocks + 1;
-  if (blocks >= GIVE_UP_BLOCKS) return { state: EMPTY_BACKOFF, giveUp: true };
-  return { state: { ...s, blocks, until: now + Math.min(BACKOFF_BASE_MS * 2 ** (blocks - 1), BACKOFF_CAP_MS) }, giveUp: false };
+  const raw = BACKOFF_BASE_MS * 2 ** Math.min(blocks - 1, 30);
+  return { state: { ...s, blocks, until: now + Math.min(raw, BACKOFF_CAP_MS) }, capped: raw >= BACKOFF_CAP_MS && raw / 2 < BACKOFF_CAP_MS };
 }
 
 /** The first successful capture clears the count and the cooldown. */

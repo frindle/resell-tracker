@@ -11,7 +11,7 @@ import { reportTrackFailure } from '@/lib/amazonTrackingQueue';
 import { FETCH_AMAZON_EGIFT, scrubEgiftPayload } from '@/lib/amazonEgift';
 import { queueNextAmazonEgift } from '@/lib/amazonGiftIngestDb';
 import { isSiteBlocked } from '@/lib/amazonEgiftBackoff';
-import { recordEgiftBlock, resetEgiftBlocks, failWaitingEgiftCaptures } from '@/lib/amazonEgiftBackoffDb';
+import { recordEgiftBlock, resetEgiftBlocks } from '@/lib/amazonEgiftBackoffDb';
 
 // PATCH is exclusively how a poller (sidecar or a real browser extension)
 // reports a command's status back -- see the matching comment in
@@ -51,8 +51,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
     if (status === 'done' && !alreadyEnded) await resetEgiftBlocks().catch(() => {});
     if (status === 'failed' && !alreadyEnded && isSiteBlocked(result)) {
-      waitingOutBlock = (await recordEgiftBlock().catch(() => 'give-up' as const)) === 'wait';
-      if (!waitingOutBlock) await failWaitingEgiftCaptures().catch(() => {});
+      waitingOutBlock = true;
+      // Reported once, when the cooldown first reaches its cap; the link is never failed for a block.
+      if (await recordEgiftBlock().catch(() => false)) reportCommandFailure(command.type, result);
     }
     if (status === 'failed' && !alreadyEnded && !waitingOutBlock) {
       try {

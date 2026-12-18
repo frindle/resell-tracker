@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  onBlock, onSuccess, gateEgiftCommands, isSiteBlocked, parseBackoff, EMPTY_BACKOFF, BACKOFF_BASE_MS, BACKOFF_CAP_MS, CLAIM_GAP_MS, GIVE_UP_BLOCKS, type EgiftBackoff,
+  onBlock, onSuccess, gateEgiftCommands, isSiteBlocked, parseBackoff, EMPTY_BACKOFF, BACKOFF_BASE_MS, BACKOFF_CAP_MS, CLAIM_GAP_MS, type EgiftBackoff,
 } from './amazonEgiftBackoff.ts';
 import { FETCH_AMAZON_EGIFT, amazonEgiftCommand, queueEgiftLinks } from './amazonEgift.ts';
 
@@ -27,25 +27,24 @@ test('only the extension\'s site-blocked failure counts as a block', () => {
   for (const r of [{ error: 'egift-not-found at card' }, { error: 'site-blockedX' }, null, 'site-blocked', {}]) assert.equal(isSiteBlocked(r), false);
 });
 
-test('cooldown doubles from 15 min, is capped at 4 h, and a block inside a cooldown is not counted twice', () => {
+test('cooldown doubles from 1 h, is capped at 12 h, a block inside a cooldown is not counted twice, and the cap is reported once', () => {
   let s: EgiftBackoff = EMPTY_BACKOFF;
   const waits: number[] = [];
+  const capped: boolean[] = [];
   let now = T0;
-  for (let i = 0; i < GIVE_UP_BLOCKS - 1; i++) {
+  for (let i = 0; i < 8; i++) {
     const r = onBlock(s, now);
-    assert.equal(r.giveUp, false);
     s = r.state;
+    capped.push(r.capped);
     waits.push(s.until - now);
     assert.equal(onBlock(s, now + 1000).state, s);
     now = s.until;
   }
-  assert.deepEqual(waits, [BACKOFF_BASE_MS, 2 * BACKOFF_BASE_MS, 4 * BACKOFF_BASE_MS, 8 * BACKOFF_BASE_MS, BACKOFF_CAP_MS]);
-});
-
-test('the sixth consecutive block gives up and clears the state', () => {
-  const r = onBlock({ blocks: GIVE_UP_BLOCKS - 1, until: 0, lastClaim: 5 }, T0);
-  assert.equal(r.giveUp, true);
-  assert.deepEqual(r.state, EMPTY_BACKOFF);
+  const H = BACKOFF_BASE_MS;
+  assert.deepEqual(waits, [H, 2 * H, 4 * H, 8 * H, BACKOFF_CAP_MS, BACKOFF_CAP_MS, BACKOFF_CAP_MS, BACKOFF_CAP_MS]);
+  assert.deepEqual(capped, [false, false, false, false, true, false, false, false]);
+  assert.equal(BACKOFF_BASE_MS, 3_600_000);
+  assert.equal(BACKOFF_CAP_MS, 12 * 3_600_000);
 });
 
 test('a successful capture resets the count and the cooldown', () => {
@@ -54,7 +53,7 @@ test('a successful capture resets the count and the cooldown', () => {
   assert.equal(onSuccess(EMPTY_BACKOFF), EMPTY_BACKOFF);
 });
 
-test('the claim gate: nothing during a cooldown, one per gap after it, other commands untouched', () => {
+test('the claim gate (one per 15 min): nothing during a cooldown, one per gap after it, other commands untouched', () => {
   const cmds = [{ type: 'X', id: 0 }, { type: FETCH_AMAZON_EGIFT, id: 1 }, { type: FETCH_AMAZON_EGIFT, id: 2 }];
   const ids = (r: { cmds: { id: number }[] }) => r.cmds.map(c => c.id);
   const cooling = { blocks: 1, until: T0 + BACKOFF_BASE_MS, lastClaim: 0 };
