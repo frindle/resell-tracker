@@ -20,6 +20,7 @@ import { materializeCarrierChecks } from '@/lib/carrierQueue';
 import { materializeWalmartDeliveryRechecks } from '@/lib/walmartDeliveryRecheckDb';
 import { reapStuckReturnLabelFetches } from '@/lib/amazonReturnLabelDb';
 import { FETCH_AMAZON_EGIFT, scrubEgiftPayload } from '@/lib/amazonEgift';
+import { gateEgiftClaims } from '@/lib/amazonEgiftBackoffDb';
 import { kickSidecarPoll } from '@/lib/sidecarKick';
 import { scrapeConfigVersion } from '@/lib/scrapeConfigLoaded';
 
@@ -104,13 +105,14 @@ export async function GET(req: NextRequest) {
     await materializeWalmartDeliveryRechecks().catch(e => console.error('[walmart-delivery] materialize failed:', String(e).slice(0, 160)));
   }
   await reapStuckReturnLabelFetches().catch(() => {});
-  const commands = await prisma.extensionCommand.findMany({
+  // No eGift capture is handed out during a block cooldown, and otherwise one at a time (lib/amazonEgiftBackoff.ts).
+  const commands = await gateEgiftClaims(await prisma.extensionCommand.findMany({
     where: {
       status: 'pending',
       ...extensionCommandTargetFilter(browser),
     },
     orderBy: { createdAt: 'asc' },
-  });
+  }));
   // The body stays a plain array; the scrape config version rides in a header so
   // the extension can fetch a newer config (/api/extension/scrape-config) at once.
   return Response.json(commands, scrapeConfigVersion != null ? { headers: { 'X-Scrape-Config-Version': String(scrapeConfigVersion) } } : undefined);

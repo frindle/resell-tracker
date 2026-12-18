@@ -10,6 +10,8 @@ import { egiftCommandEnded } from '@/lib/egiftShadowDb';
 import { reportTrackFailure } from '@/lib/amazonTrackingQueue';
 import { FETCH_AMAZON_EGIFT, scrubEgiftPayload } from '@/lib/amazonEgift';
 import { queueNextAmazonEgift } from '@/lib/amazonGiftIngestDb';
+import { isSiteBlocked } from '@/lib/amazonEgiftBackoff';
+import { recordEgiftBlock, resetEgiftBlocks, failWaitingEgiftCaptures } from '@/lib/amazonEgiftBackoffDb';
 
 // PATCH is exclusively how a poller (sidecar or a real browser extension)
 // reports a command's status back -- see the matching comment in
@@ -30,6 +32,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // A report sent twice must not count a run's unread orders twice.
   const before = await prisma.extensionCommand.findUnique({ where: { id: parseInt(id) }, select: { status: true } });
   const alreadyEnded = before?.status === 'done' || before?.status === 'failed';
+  // A capture the card site blocked: the link stays pending and its next command waits out the shared cooldown (lib/amazonEgiftBackoff.ts).
+  let waitingOutBlock = false;
   const command = await prisma.extensionCommand.update({
     where: { id: parseInt(id) },
     data: {
@@ -45,7 +49,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       await prisma.extensionCommand.update({ where: { id: command.id }, data: { payload: scrubbed } });
       command.payload = scrubbed;
     }
-    if (status === 'failed' && !alreadyEnded) {
+    if (status === 'done' && !alreadyEnded) await resetEgiftBlocks().catch(() => {});
+    if (status === 'failed' && !alreadyEnded && isSiteBlocked(result)) {
+      waitingOutBlock = (await recordEgiftBlock().catch(() => 'give-up' as const)) === 'wait';
+      if (!waitingOutBlock) await failWaitingEgiftCaptures().catch(() => {});
+    }
+    if (status === 'failed' && !alreadyEnded && !waitingOutBlock) {
       try {
         const p = JSON.parse(command.payload ?? '{}') as { orderId?: unknown; linkId?: unknown };
         if (typeof p.orderId === 'number' && typeof p.linkId === 'number') {
@@ -56,7 +65,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!alreadyEnded) await queueNextAmazonEgift();
   }
   // A run the extension gave up on: send the failure (shaped, no ids) to the home lab queue.
-  if (status === 'failed' && !alreadyEnded) reportCommandFailure(command.type, result);
+  if (status === 'failed' && !alreadyEnded && !waitingOutBlock) reportCommandFailure(command.type, result);
   // eGift shadow mode: a finished real scrape queues its one dry run; a finished dry run logs the comparison.
   if (command.type === 'SCRAPE_EGIFT' && !alreadyEnded && (status === 'done' || status === 'failed')) {
     await egiftCommandEnded({ type: command.type, payload: command.payload, status, result: command.result });
