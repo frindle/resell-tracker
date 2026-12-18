@@ -331,7 +331,7 @@ export default function SyncStatusIndicator() {
                 {c.claimedBy ? ` · ${c.claimedBy}` : c.status === 'pending' ? ` · waiting for ${c.targetBrowser === 'sidecar' ? 'the sidecar' : c.targetBrowser === 'chrome' ? 'the browser extension' : 'a worker'}` : ''}
                 {isLongQueued(c, now) ? ' · stuck?' : ''}
               </p>
-              {(c.status === 'failed' || c.status === 'pending') && (
+              {(c.status === 'failed' || c.status === 'pending' || c.status === 'running') && (
                 <div className="flex items-center gap-3 pl-4 pt-0.5">
                   {retryType(c.type) && (
                     <button
@@ -343,7 +343,7 @@ export default function SyncStatusIndicator() {
                       {retryTarget(c.type) === 'sidecar' ? 'Retry on sidecar' : 'Retry'}
                     </button>
                   )}
-                  {c.status === 'pending' && isLongQueued(c, now) && (
+                  {(c.status === 'pending' || c.status === 'running') && (
                     <button
                       type="button"
                       onClick={() => runAction(c.id, 'cancel')}

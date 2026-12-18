@@ -79,7 +79,8 @@ test('running and unsupported rows are refused', () => {
 
 test('only pending rows can be cancelled', () => {
   assert.equal(canCancel('pending'), true);
-  assert.equal(canCancel('running'), false);
+  assert.equal(canCancel('running'), true);
+  assert.equal(canCancel('done'), false);
   assert.equal(canCancel('failed'), false);
 });
 
