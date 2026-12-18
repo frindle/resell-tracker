@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { parseAmazonGiftMail, orderFromConfirmations, ingestAmazonGifts, type AmazonGiftDeps, type AmazonGiftMail } from './amazonGiftIngest.ts';
 
 // Synthetic fixtures only: made-up sender, ids and order numbers.
@@ -21,6 +22,16 @@ test('gift email: brand from the subject, face value and normalised link', () =>
   assert.deepEqual(parseAmazonGiftMail(giftMail('Under Armour', '25.00')), { kind: 'gift', brand: 'Under Armour', amount: 25, link: GC, at: AT });
   assert.equal(parseAmazonGiftMail({ ...giftMail(), html: '', text: 'no link here $50.00' }), null);
   assert.equal(parseAmazonGiftMail({ ...giftMail(), from: 'x@example.test' }), null);
+});
+
+test('escalated sample #569: "<w> sent you a <w> card for <w>" still parses, and a normal "gift card for" mail is unchanged', () => {
+  const sample = readFileSync(new URL('./fixtures/escalations/c5709273ace1-triage-amazon-c5709273.txt', import.meta.url), 'utf8');
+  const shape = /^Subject:\s*(.+)$/m.exec(sample)?.[1] ?? '';
+  assert.equal(shape, '<w> sent you a <w> card for <w>');
+  const words = ['Alex', 'Chipotle', 'Chipotle'];
+  const subject = shape.replace(/<w>/g, () => words.shift()!);
+  assert.deepEqual(parseAmazonGiftMail({ ...giftMail(), subject }), { kind: 'gift', brand: 'Chipotle', amount: 50, link: GC, at: AT });
+  assert.deepEqual(parseAmazonGiftMail(giftMail()), { kind: 'gift', brand: 'Chipotle', amount: 50, link: GC, at: AT });
 });
 
 test('confirmation: order number and one item per card', () => {
