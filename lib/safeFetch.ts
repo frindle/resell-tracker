@@ -90,6 +90,17 @@ export async function assertPublicUrl(raw: string, resolve: Resolver = dnsResolv
 
 export type FetchLike = (url: string, init: { method: string; redirect: 'manual'; signal: AbortSignal; headers: Record<string, string> }) => Promise<{ status: number; headers: { get(name: string): string | null } }>;
 
+/** One checked GET with manual redirects: the validated URL and the Location it redirected to (null when not a redirect). */
+async function fetchHop(raw: string, resolve: Resolver, fetchImpl: FetchLike, signal: AbortSignal, userAgent: string): Promise<{ url: URL; next: string | null }> {
+  const u = await assertPublicUrl(raw, resolve);
+  const res = await fetchImpl(u.toString(), { method: 'GET', redirect: 'manual', signal, headers: { 'User-Agent': userAgent } });
+  const loc = res.headers.get('location');
+  if (!(res.status >= 300 && res.status < 400 && loc)) return { url: u, next: null };
+  try { return { url: u, next: new URL(loc, u).toString() }; } catch { throw new BlockedUrlError('bad redirect'); }
+}
+
+const DEFAULT_UA = 'Mozilla/5.0 (compatible; link-resolver/1.0)';
+
 /**
  * GET with manual redirects. Every hop's host is checked before it is requested.
  * Returns the URL of the last response that was not a redirect. Throws
@@ -103,32 +114,22 @@ export async function fetchFinalUrl(raw: string, opts: {
   const signal = AbortSignal.timeout(timeoutMs); // one deadline for the whole chain
   let current = raw;
   for (let hop = 0; hop <= maxHops; hop++) {
-    const u = await assertPublicUrl(current, resolve);
-    const res = await fetchImpl(u.toString(), {
-      method: 'GET', redirect: 'manual', signal,
-      headers: { 'User-Agent': opts.userAgent ?? 'Mozilla/5.0 (compatible; link-resolver/1.0)' },
-    });
-    const loc = res.headers.get('location');
-    if (res.status >= 300 && res.status < 400 && loc) {
-      try { current = new URL(loc, u).toString(); } catch { throw new BlockedUrlError('bad redirect'); }
-      continue;
-    }
-    return u.toString();
+    const { url, next } = await fetchHop(current, resolve, fetchImpl, signal, opts.userAgent ?? DEFAULT_UA);
+    if (next === null) return url.toString();
+    current = next;
   }
   throw new BlockedUrlError('too many redirects');
 }
 
 /** One hop only: the Location of the first redirect (public hosts only), or null when the reply is not a redirect. */
 export async function fetchFirstRedirect(raw: string, opts: { resolve?: Resolver; fetchImpl?: FetchLike; timeoutMs?: number } = {}): Promise<string | null> {
-  const u = await assertPublicUrl(raw, opts.resolve ?? dnsResolver);
   const fetchImpl: FetchLike = opts.fetchImpl ?? ((url, init) => fetch(url, init));
-  const res = await fetchImpl(u.toString(), {
-    method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(opts.timeoutMs ?? OVERALL_MS),
-    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; link-resolver/1.0)' },
-  });
-  const loc = res.headers.get('location');
-  if (!(res.status >= 300 && res.status < 400 && loc)) return null;
-  try { return new URL(loc, u).toString(); } catch { return null; }
+  try {
+    return (await fetchHop(raw, opts.resolve ?? dnsResolver, fetchImpl, AbortSignal.timeout(opts.timeoutMs ?? OVERALL_MS), DEFAULT_UA)).next;
+  } catch (e) {
+    if (e instanceof BlockedUrlError && e.message === 'bad redirect') return null;
+    throw e;
+  }
 }
 
 export type BodyFetch = (url: string, init: { redirect: 'manual'; signal: AbortSignal }) => Promise<{
