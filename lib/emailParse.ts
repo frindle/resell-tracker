@@ -190,7 +190,7 @@ export function detectPlatform(from: string, subject: string): EmailPlatform {
   const s = String(subject ?? '').toLowerCase();
   if (f.includes('amazon') || s.includes('amazon')) return 'Amazon';
   if (f.includes('walmart') || s.includes('walmart')) return 'Walmart';
-  if (f.includes('buyinggroup') || f.includes('buying group') || s.includes('buying group')) return 'BuyingGroup';
+  if (f.includes('buyinggroup') || f.includes('buying group') || f.includes('buyformeretail') || s.includes('buying group') || s.includes('buyformeretail')) return 'BuyingGroup';
   if (f.includes('costco') || s.includes('costco')) return 'Costco';
   if (f.includes('lenovo')) return 'Lenovo';
   // Sender domain only (orders@oe1.target.com): "target" in a subject or display name is too common a word.
