@@ -325,9 +325,11 @@ export function suggestCharges(
       if (!inChargeWindow(o, t)) continue;
       if (namesOtherShop(o.platform, t.description)) continue;
       const e = remainingChargeCents(o);
-      if (charge < e.min || charge > e.max) continue;
+      // A descriptor naming this order's number is its charge even when short of the total: a multi-unit order is charged per shipment.
+      const part = charge < e.min && charge > 0 && orderNumberHit(o.orderNumber, t.description);
+      if ((charge < e.min && !part) || charge > e.max) continue;
       if (namesOtherOrder(o.orderNumber, o.platform, t.description)) { namedOther?.set(t.id, o); continue; }
-      found.push({ orderId: o.id, exact: e.exact || charge === e.min, o });
+      found.push({ orderId: o.id, exact: !part && (e.exact || charge === e.min), o });
     }
     if (found.length === 0) continue;
     if (found.length > 1) {
@@ -571,6 +573,45 @@ export function closedTwinPairs(
   return out;
 }
 
+/**
+ * N identical-amount charges and N orders of one shop on one card, each with its full (exact) amount open, with nothing else in
+ * play: paired oldest charge to oldest order, however far apart they post (a twin pair needs the same day and window).
+ * Returns txnId -> orderId; the caller links only when autoMatch is on.
+ */
+export function closedSpreadPairs(
+  txns: MatchTxn[], accounts: MatchAccount[], orders: MatchOrder[], cardLastFours: CardLastFours, takenOrderIds: Set<number> = new Set(),
+): { txnId: number; orderId: number }[] {
+  const acct = new Map(accounts.map(a => [a.id, a]));
+  const usable = (o: MatchOrder) => !o.cancelled && o.cardId != null && !takenOrderIds.has(o.id) && !orderCovered(o);
+  const groups = new Map<string, MatchOrder[]>();
+  for (const o of orders) {
+    const e = remainingChargeCents(o);
+    if (!usable(o) || !e.exact || (o.linkedCents ?? 0) !== 0 || o.paypal || o.shipDay) continue;
+    const key = `${o.cardId}|${o.platform.trim().toLowerCase()}|${e.min}`;
+    groups.set(key, [...(groups.get(key) ?? []), o]);
+  }
+  const out: { txnId: number; orderId: number }[] = [];
+  for (const grp of groups.values()) {
+    if (grp.length < 2) continue;
+    const o0 = grp[0], amount = remainingChargeCents(o0).min;
+    const fits = (o: MatchOrder, t: MatchTxn) => { const d = dayDiff(o.day ?? o.orderDate, t.postedDate); return d >= CHARGE_MIN_DAYS && d <= LATE_CHARGE_MAX_DAYS; };
+    const charges = txns.filter(t => {
+      const a = acct.get(t.accountId);
+      return open(t) && -t.amountCents === amount && !!a && sameCard(a, o0.cardId!, cardLastFours) && retailerHit(o0.platform, t.description) && !descriptionIsPayPal(t.description)
+        && grp.some(o => fits(o, t));
+    }).sort((x, y) => x.postedDate.localeCompare(y.postedDate) || x.id - y.id);
+    if (charges.length !== grp.length || charges.some(t => grp.some(o => namesOtherOrder(o.orderNumber, o.platform, t.description)))) continue;
+    const ids = new Set(grp.map(o => o.id));
+    // another order (cancelled ones too) this amount could belong to
+    if (orders.some(o => !ids.has(o.id) && o.cardId === o0.cardId && o.platform.trim().toLowerCase() === o0.platform.trim().toLowerCase()
+      && (o.cancelled || usable(o)) && remainingChargeCents(o).min <= amount && amount <= remainingChargeCents(o).max && charges.some(t => fits(o, t)))) continue;
+    const sorted = [...grp].sort((x, y) => (x.day ?? x.orderDate).localeCompare(y.day ?? y.orderDate) || x.id - y.id);
+    if (!sorted.every((o, i) => fits(o, charges[i]))) continue;
+    sorted.forEach((o, i) => out.push({ txnId: charges[i].id, orderId: o.id }));
+  }
+  return out;
+}
+
 // ---- Rule 2b: split shipments (several charges, one order) ----
 
 export type SplitSuggestion = { orderId: number; subsets: number[][] }; // each subset: txn ids, sorted
@@ -756,6 +797,15 @@ export function cancelRefundAutoPicks(sug: Map<number, Suggestion>): Map<number,
   for (const sg of sug.values()) if (sg.kind === 'cancel_refund') for (const o of sg.orders) offers.set(o.orderId, (offers.get(o.orderId) ?? 0) + 1);
   const out = new Map<number, { orderId: number; darkbloom: boolean }>();
   for (const [id, sg] of sug) if (sg.kind === 'cancel_refund' && sg.orders.length === 1 && offers.get(sg.orders[0].orderId) === 1) out.set(id, sg.orders[0]);
+  return out;
+}
+
+/** The credits a refund suggestion can link at once: one return, refunded to the cent, and no other credit is offered that return. */
+export function refundAutoPicks(sug: Map<number, Suggestion>): Map<number, number> {
+  const offers = new Map<number, number>();
+  for (const sg of sug.values()) if (sg.kind === 'refund') for (const r of sg.returns) offers.set(r.returnId, (offers.get(r.returnId) ?? 0) + 1);
+  const out = new Map<number, number>();
+  for (const [id, sg] of sug) if (sg.kind === 'refund' && sg.returns.length === 1 && !sg.returns[0].partial && offers.get(sg.returns[0].returnId) === 1) out.set(id, sg.returns[0].returnId);
   return out;
 }
 

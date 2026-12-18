@@ -10,7 +10,7 @@ import { parseOfx, ofxDate, OfxError } from './ofx.ts';
 import { assignHashIds, planIngest, postedTwin, linksOffAmount, type ExistingTxn } from './dedupe.ts';
 import type { BankTxnIn } from './types.ts';
 import { budgetAllows, syncRange, scheduleSlot, scheduledSyncDue, historyGap, historyStart } from './window.ts';
-import { suggestTransfers, suggestCharges, closedTwinPairs, suggestAll, expectedChargeCents, type MatchTxn, type MatchOrder, type MatchAccount } from '../match.ts';
+import { suggestTransfers, suggestCharges, closedTwinPairs, closedSpreadPairs, refundAutoPicks, suggestAll, expectedChargeCents, type MatchTxn, type MatchOrder, type MatchAccount, type Suggestion } from '../match.ts';
 
 // ---- money ----
 test('decimalToCents is exact and handles signs, commas and long fractions', () => {
@@ -583,4 +583,29 @@ test('suggestAll: a card payment is a transfer, claimed before rule 2 can call i
   assert.deepEqual(out.get(1), { kind: 'transfer', txnId: 2 });
   assert.deepEqual(out.get(2), { kind: 'transfer', txnId: 1 });
   assert.deepEqual(out.get(3), { kind: 'order', orderIds: [1] });
+});
+
+test('rule 2: twin orders charged days apart pair oldest to oldest (closedSpreadPairs); an extra order or charge blocks it', () => {
+  const desc = { description: 'ACME STORE 555-0100' };
+  const o2 = [order(1, { ...shop, orderDate: '2026-11-01', subtotalAmount: 250, taxAmount: 0 }), order(2, { ...shop, orderDate: '2026-11-02', subtotalAmount: 250, taxAmount: 0 })];
+  const t2 = [T(5, 10, '2026-11-08', -25000, desc), T(6, 10, '2026-11-11', -25000, desc)];
+  const run = (txns: MatchTxn[], orders: MatchOrder[]) => closedSpreadPairs(txns, [cardAcct], orders, lastFours);
+  assert.deepEqual(run(t2, o2), [{ txnId: 5, orderId: 1 }, { txnId: 6, orderId: 2 }]);
+  assert.deepEqual(run([...t2, T(7, 10, '2026-11-12', -25000, desc)], o2), []);
+  assert.deepEqual(run(t2, [...o2, order(3, { ...shop, orderDate: '2026-11-03' })]), []);
+  assert.deepEqual(run(t2, [o2[0], { ...o2[1], linkedCents: 100 }]), []);
+});
+
+test('rule 2: a charge naming the order number but short of its total (one shipment of several) is offered that order', () => {
+  const o = order(1, { platform: 'Walmart', cost: 278, orderNumber: '2000999-12345678', orderDate: '2026-11-02', costIsTotal: true });
+  const hit = T(5, 10, '2026-11-08', -13900, { description: 'WALMART200099912345678 AR' });
+  assert.deepEqual(ids(suggestCharges([hit], [cardAcct], [o], lastFours)), [[5, [1]]]);
+  // without the number a short charge still fits nothing
+  assert.deepEqual(suggestCharges([T(6, 10, '2026-11-08', -13900, { description: 'WALMART' })], [cardAcct], [o], lastFours), []);
+});
+
+test('refund: an exact single-return credit auto-picks; a partial or contested one does not', () => {
+  const r = (returnId: number, partial: boolean) => ({ returnId, orderId: 9, partial });
+  const sug = new Map<number, Suggestion>([[1, { kind: 'refund', returns: [r(4, false)] }], [2, { kind: 'refund', returns: [r(5, true)] }], [3, { kind: 'refund', returns: [r(6, false)] }], [4, { kind: 'refund', returns: [r(6, false)] }]]);
+  assert.deepEqual([...refundAutoPicks(sug)], [[1, 4]]);
 });
