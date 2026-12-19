@@ -273,6 +273,10 @@ test('matchOrder: units come from the money, and a price that fits no candidate 
   assert.deepEqual(plain(matchOrder({ itemDescription: 'Acme Kettle Steel', quantity: null, amount: 90 }, [c])), { kind: 'link', candidate: c, quantity: 2 });
   // A real quantity that disagrees with the money is not trusted either way.
   assert.equal(matchOrder({ itemDescription: 'Acme Kettle Steel', quantity: 2, amount: 150 }, [c]).kind, 'price-off');
+  // Unless the order goes to that group: then its quantity is the units, whatever it cost.
+  const sky = priced(3, 'Acme Kettle Steel', 50, 5, 'BigSky');
+  assert.deepEqual(plain(matchOrder({ itemDescription: 'Acme Kettle Steel', quantity: 2, amount: 150, buyer: 'BigSky' }, [sky])), { kind: 'link', candidate: sky, quantity: 2 });
+  assert.equal(matchOrder({ itemDescription: 'Acme Kettle Steel', quantity: 2, amount: 150, buyer: 'BFMR' }, [sky]).kind, 'none');
   // Price picks between two fitting names.
   const cheap = priced(2, 'Acme Kettle Steel', 30);
   assert.deepEqual(plain(matchOrder({ itemDescription: 'Acme Kettle Steel', quantity: null, amount: 60 }, [c, cheap])), { kind: 'link', candidate: cheap, quantity: 2 });

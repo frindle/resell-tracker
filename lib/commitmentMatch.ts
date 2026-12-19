@@ -488,6 +488,8 @@ export function matchOrder(order: MatchOrder, candidates: readonly Candidate[]):
   // number of units (and agree with any real quantity or "(xN)" in the name);
   // without one, only a real quantity or a name that says one unit is trusted.
   const unitsFor = (c: Candidate): number | 'off' | 'unknown' => {
+    // The name fits, the order goes to this group and its quantity is known: that quantity is the units, whatever it cost.
+    if (real != null && allowed?.includes(c.group)) return real;
     if (order.amount != null && order.amount > 0 && c.unitPrice != null && c.unitPrice > 0) {
       const n = unitsFromAmount(order.amount, c.unitPrice);
       if (n == null || (real != null && real !== n) || (mark > 1 && mark !== n)) return 'off';
