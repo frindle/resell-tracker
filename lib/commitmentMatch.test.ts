@@ -248,8 +248,10 @@ test('unitsFromAmount: the one whole count from 20% under the unit price to 3% o
   assert.equal(unitsFromAmount(250, 299), 1);
   assert.equal(unitsFromAmount(230, 299), null); // 23% under
   assert.equal(unitsFromAmount(320, 299), null); // 7% over
-  // Four at full price or five 19% under: the count is not known.
-  assert.equal(unitsFromAmount(405, 100), null);
+  // A whole count at the price wins over a sale count: four at $100, not five 20% under.
+  assert.equal(unitsFromAmount(400, 100), 4);
+  // Nine 6% under or ten 15% under: the count is not known.
+  assert.equal(unitsFromAmount(850, 100), null);
   assert.equal(unitsFromAmount(null, 299), null);
   assert.equal(unitsFromAmount(299, 0), null);
 });
