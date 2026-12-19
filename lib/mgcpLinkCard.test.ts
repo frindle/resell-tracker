@@ -2,11 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ensureLinkCard, brandFromTitle, type CardTx } from './mgcpLinkCard.ts';
 
-function fakeTx(existing: number[]) {
+function fakeTx(existing: number[], siblingValues: number[] = []) {
   const made: Record<string, unknown>[] = [];
   const tx: CardTx = {
     giftCard: {
       findUnique: async ({ where }) => (existing.includes(where.id) ? { id: where.id } : null),
+      findMany: async () => [...new Set(siblingValues.filter(v => v > 0))].map(value => ({ value })),
       create: async ({ data }) => { made.push(data); return { id: 900 + made.length }; },
     },
     order: { findUnique: async () => ({ itemDescription: 'Instacart eGift Card' }) },
@@ -37,6 +38,19 @@ test('a capture onto a deleted card creates it filled but still on hold until it
   assert.equal(made[0].cardNumber, '1234');
   assert.equal(made[0].value, 0);
   assert.ok(made[0].codeSource);
+});
+
+test("a rebuilt card takes the face value the order's other cards share", async () => {
+  const { tx, made } = fakeTx([], [100, 100, 0]);
+  await ensureLinkCard(tx, 1195, 408);
+  assert.equal(made[0].value, 100);
+  assert.ok(made[0].codeSource, 'still on hold until its own image is read');
+});
+
+test('other cards at different values leave a rebuilt card at 0', async () => {
+  const { tx, made } = fakeTx([], [50, 100]);
+  await ensureLinkCard(tx, 1195, 409);
+  assert.equal(made[0].value, 0);
 });
 
 test('brand comes from the order title', () => {

@@ -5,6 +5,7 @@ import { AWAITING_CODE_SOURCE } from './giftCardReview.ts';
 export type CardTx = {
   giftCard: {
     findUnique(a: { where: { id: number }; select: { id: true } }): Promise<{ id: number } | null>;
+    findMany(a: { where: { orderId: number; value: { gt: number } }; select: { value: true }; distinct: ['value'] }): Promise<{ value: number }[]>;
     create(a: { data: { orderId: number; merchant: string; value: number; cardNumber: string; pin?: string | null; codeSource?: string | null } }): Promise<{ id: number }>;
   };
   order: { findUnique(a: { where: { id: number }; select: { itemDescription: true } }): Promise<{ itemDescription: string | null } | null> };
@@ -18,17 +19,19 @@ export function brandFromTitle(title: string | null | undefined): string {
 
 /**
  * The link's card id. A link whose card was deleted (giftCardId has no foreign key) gets a fresh card, the way ingest
- * makes one: brand from the order title. The face value is NOT known here (order.cost is the whole order's total, not
- * one card's), so it is 0 and the card stays on hold (AWAITING_CODE_SOURCE) until the captured image is read (lib/egiftFaceValue.ts).
+ * makes one: brand from the order title. Its face value is the one the order's other cards all share (an eGift order is
+ * one denomination; order.cost is the whole order, never one card), else 0. Either way the card stays on hold
+ * (AWAITING_CODE_SOURCE) until the captured image is read (lib/egiftFaceValue.ts).
  */
 export async function ensureLinkCard(
   tx: CardTx, orderId: number, giftCardId: number | null | undefined, code?: { cardNumber: string; pin: string | null },
 ): Promise<{ id: number; created: boolean }> {
   if (giftCardId != null && (await tx.giftCard.findUnique({ where: { id: giftCardId }, select: { id: true } }))) return { id: giftCardId, created: false };
   const o = await tx.order.findUnique({ where: { id: orderId }, select: { itemDescription: true } });
+  const values = await tx.giftCard.findMany({ where: { orderId, value: { gt: 0 } }, select: { value: true }, distinct: ['value'] });
   const card = await tx.giftCard.create({
     data: {
-      orderId, merchant: brandFromTitle(o?.itemDescription), value: 0,
+      orderId, merchant: brandFromTitle(o?.itemDescription), value: values.length === 1 ? values[0].value : 0,
       cardNumber: code?.cardNumber ?? '', pin: code?.pin ?? null, codeSource: AWAITING_CODE_SOURCE,
     },
   });
