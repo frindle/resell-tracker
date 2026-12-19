@@ -497,6 +497,9 @@ const REVIEWER: Row[] = [
   // Real cancels: applied when the store's own cancel email, otherwise not applied.
   ['APPLY', 'Your Amazon.com order has been canceled', "We've canceled your order as you requested. You have not been charged."],
   ['APPLY', 'Canceled: delivery of Desk Lamp', "We're sorry, the item was canceled. You won't be charged.", WMT],
+  // Walmart's payment cancel: advice about the next order and its phishing footer never hold the cancel (order 1213, 12-19).
+  ['APPLY', 'Canceled: delivery of Desk Lamp... +1 item', "We're sorry, the item was canceled. Please review your payment method information before placing another order.", WMT],
+  ['APPLY', 'Canceled: delivery of Desk Lamp', "We're sorry, the item was canceled. You won't be charged.\nWalmart will never ask for your password by email. If you receive such a request, please do not respond.", WMT],
   // r8: Target, Best Buy and Sam's Club have stated-cancel templates now (was REVIEW, REVIEW, ASK; the Sam's Club date is past).
   ['APPLY', 'Your Target order has been cancelled', "We're sorry, we had to cancel your order because we couldn't verify your payment.", TGT],
   ['APPLY', 'Your Best Buy order has been canceled', 'YOUR ORDER HAS BEEN CANCELED.\nIF YOU HAVE QUESTIONS, CALL US.', BBY],
