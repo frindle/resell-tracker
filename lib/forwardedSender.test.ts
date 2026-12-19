@@ -32,6 +32,13 @@ test('a subdomain original sender is covered by a parent DKIM domain', () => {
   assert.equal(run([RCV, MX, h('X-AnonAddy-Original-Sender', 'x@sub.amazon.com'), fwd, ORIG_TO]), 'x@sub.amazon.com');
 });
 
+test('a DKIM domain that is a subdomain of the original sender domain is accepted', () => {
+  const fwd = h('X-AnonAddy-Authentication-Results', 'f; dkim=pass header.d=mail.amazon.com; dmarc=pass header.from=amazon.com');
+  assert.equal(run([RCV, MX, SENDER, fwd, ORIG_TO]), 'return@amazon.com');
+  const other = h('X-AnonAddy-Authentication-Results', 'f; dkim=pass header.d=mail.notamazon.com; dmarc=pass header.from=amazon.com');
+  assert.equal(run([RCV, MX, SENDER, other, ORIG_TO]), null);
+});
+
 test('forwarder DKIM for another domain, or a failing one, is refused', () => {
   assert.equal(run([RCV, MX, SENDER, h('X-AnonAddy-Authentication-Results', 'f; dkim=pass header.d=amazonses.com'), ORIG_TO]), null);
   assert.equal(run([RCV, MX, SENDER, h('X-AnonAddy-Authentication-Results', 'f; dkim=fail header.d=amazon.com; dmarc=pass header.from=amazon.com'), ORIG_TO]), null);
