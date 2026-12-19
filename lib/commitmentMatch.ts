@@ -425,12 +425,21 @@ const HARD_MISFIT = new Set(['strict', 'variant', 'capacity', 'size', 'band', 'd
 
 const PRICE_TOLERANCE = 0.03;
 
-/** Whole units an order total buys at a unit price, within 3%; null when it is not a whole number. */
+// The unit price is what the group pays (BigSky deal price, BG price) or retail (BFMR): an order bought on sale paid less.
+const SALE_DISCOUNT = 0.2;
+/**
+ * Whole units an order total buys at a unit price: a whole count within 3%, else the one count whose cost per unit is
+ * from 20% under the price to 3% over it. Null when no count or more than one fits.
+ */
 export function unitsFromAmount(amount: number | null | undefined, unitPrice: number | null | undefined): number | null {
   if (amount == null || unitPrice == null || !(amount > 0) || !(unitPrice > 0)) return null;
   const r = amount / unitPrice;
+  // A whole count at the price wins (four at $100 is $400, not five on sale).
   const n = Math.round(r);
-  return n >= 1 && Math.abs(r - n) <= PRICE_TOLERANCE * n ? n : null;
+  if (n >= 1 && Math.abs(r - n) <= PRICE_TOLERANCE * n) return n;
+  const lo = Math.ceil(r / (1 + PRICE_TOLERANCE) - 1e-9);
+  const hi = Math.floor(r / (1 - SALE_DISCOUNT) + 1e-9);
+  return lo >= 1 && lo === hi ? lo : null;
 }
 
 /** Which groups an order's buyer allows: null = any (no buyer set), [] = none (bought for someone else). */
@@ -479,6 +488,8 @@ export function matchOrder(order: MatchOrder, candidates: readonly Candidate[]):
   // number of units (and agree with any real quantity or "(xN)" in the name);
   // without one, only a real quantity or a name that says one unit is trusted.
   const unitsFor = (c: Candidate): number | 'off' | 'unknown' => {
+    // The name fits, the order goes to this group and its quantity is known: that quantity is the units, whatever it cost.
+    if (real != null && allowed?.includes(c.group)) return real;
     if (order.amount != null && order.amount > 0 && c.unitPrice != null && c.unitPrice > 0) {
       const n = unitsFromAmount(order.amount, c.unitPrice);
       if (n == null || (real != null && real !== n) || (mark > 1 && mark !== n)) return 'off';
