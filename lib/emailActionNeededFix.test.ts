@@ -430,6 +430,9 @@ const TABLE: Row[] = [
   ['ASK', 'Action required: your Walmart order', 'Your order was canceled.', WMT], // r6: was APPLY
   ['APPLY', 'Your order was canceled - no action needed', 'Your order was canceled.', WMT],
 
+  // Walmart's payment cancel: advice about the next order and its phishing footer never hold the cancel (order 1213, 12-19).
+  ['APPLY', 'Canceled: delivery of Desk Lamp... +1 item', "We're sorry, the item was canceled. Please review your payment method information before placing another order.", WMT],
+  ['APPLY', 'Canceled: delivery of Desk Lamp', "We're sorry, the item was canceled. You won't be charged.\nWalmart will never ask for your password by email. If you receive such a request, please do not respond.", WMT],
 ];
 
 // The 'Cancellation update' rows above, under the store's own cancel subject: the body alone never holds a plain stated cancel.
@@ -546,7 +549,7 @@ test('R5/R6: threats are held as action-needed, only the store\'s own stated can
     if (got !== want) wrong.push(`${name} want ${want}, got ${got}: ${subject} / ${JSON.stringify(body)}`);
   }
   assert.deepEqual(wrong, []);
-  assert.equal(TABLE.length, 66);
+  assert.equal(TABLE.length, 68);
   assert.equal(REVIEWER.length, 57);
 });
 

@@ -854,10 +854,11 @@ const WEEKDAY = String.raw`(?:mon|tues|wednes|thurs|fri|satur|sun)day`;
 // A date written day first ("6 December", "6th of Dec") or ISO ("2026-12-06").
 const DAY_MONTH = String.raw`\d{1,2}(?:st|nd|rd|th)? (?:of )?${MONTH}\b`;
 const ISO_DATE = String.raw`\d{4}-\d{2}-\d{2}\b`;
-// Conditions and asks, anywhere in the email. "If you have questions" and "if you didn't request this" are not conditions.
+// Conditions and asks, anywhere in the email. "If you have questions", "if you didn't request this" and a phishing warning
+// ("if you receive such a request, please do not respond") are not conditions.
 const CONDITION_RE = new RegExp([
   String.raw`\bunless\b`,
-  String.raw`\bif\b(?! you (?:did not|didn't|do not|don't) (?:request|recogni[sz]e|make|place|authori[sz]e|initiate)| you (?:have|had) (?:any |more |further |other )?(?:questions?|concerns?))[^.!?]{0,80}?(?:\b(?:not|never|no|fails?|failed|declined?|expires?|expired|unpaid|unable)\b|n't\b)`,
+  String.raw`\bif\b(?! you (?:did not|didn't|do not|don't) (?:request|recogni[sz]e|make|place|authori[sz]e|initiate)| you (?:have|had) (?:any |more |further |other )?(?:questions?|concerns?)| you (?:receive|get) (?:such|any such|a similar) (?:an? )?(?:requests?|emails?|messages?|calls?|texts?)\b)[^.!?]{0,80}?(?:\b(?:not|never|no|fails?|failed|declined?|expires?|expired|unpaid|unable)\b|n't\b)`,
   String.raw`\b(?:or else|otherwise)\b`,
   String.raw`\bor (?:it|they|we|your|the|this|these|those|you)\b[^.!?]{0,60}?cancel`,
   String.raw`\bwithout (?:a |your )?(?:response|reply|payment|answer)\b`,
@@ -871,7 +872,7 @@ const CONDITION_RE = new RegExp([
 // with no cancel word in it is skipped.
 const DEADLINE_RE = new RegExp([
   String.raw`\bby (?:the )?(?:end\b|\d|${MONTH}\b|${WEEKDAY}|today|tonight|tomorrow|midnight|noon|(?:this|next) (?:week|weekend|month|morning|afternoon|evening|${WEEKDAY}))`,
-  String.raw`\b(?:within|before|until|till|deadline|today|tonight|tomorrow)\b`,
+  String.raw`\b(?:within|before(?! (?:placing|making|submitting|you place|you make|you submit) (?:another|a new|your next) order\b)|until|till|deadline|today|tonight|tomorrow)\b`,
   String.raw`\b(?:this|next|coming) (?:week|weekend|month|${WEEKDAY})`,
   String.raw`\bin (?:(?:a|the next) )?(?:\d{1,3}(?:-\d{1,3})?|one|two|three|four|five|six|seven|eight|nine|ten|few|couple(?: of)?|several) (?:more )?(?:business |calendar )?(?:hours?|hrs?|days?|weeks?|minutes?|mins?)\b`,
   String.raw`\bat (?:\d{1,2}(?::\d{2})? ?[ap]\.?m\b|midnight|noon|\d{1,2}:\d{2})`,
@@ -906,7 +907,7 @@ const UNSETTLED_RE = new RegExp([
   String.raw`\bcancel+ed,? pending\b`,
   String.raw`\beffective\b(?! (?:immediately|now|today)\b)`,
   String.raw`\btakes? effect\b`,
-  String.raw`\b(?:your|the|any|an) other orders?\b|\banother order\b`,
+  String.raw`\b(?:your|the|any|an) other orders?\b|(?<!\b(?:placing|making|submitting|you place|you make|you submit) )\banother order\b`,
 ].join('|'));
 // A cancel of something that is not the order: a return, a refund, an exchange, a subscription, an appointment ("Canceled:
 // return pickup for Desk Lamp", "Your return was canceled"). Read one sentence at a time; never applied as an order cancel.
