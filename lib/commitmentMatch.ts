@@ -425,12 +425,18 @@ const HARD_MISFIT = new Set(['strict', 'variant', 'capacity', 'size', 'band', 'd
 
 const PRICE_TOLERANCE = 0.03;
 
-/** Whole units an order total buys at a unit price, within 3%; null when it is not a whole number. */
+// The unit price is what the group pays (BigSky deal price, BG price) or retail (BFMR): an order bought on sale paid less.
+const SALE_DISCOUNT = 0.2;
+/**
+ * Whole units an order total buys at a unit price: the one count whose cost per unit is from 20% under the price
+ * to 3% over it. Null when no count or more than one fits.
+ */
 export function unitsFromAmount(amount: number | null | undefined, unitPrice: number | null | undefined): number | null {
   if (amount == null || unitPrice == null || !(amount > 0) || !(unitPrice > 0)) return null;
   const r = amount / unitPrice;
-  const n = Math.round(r);
-  return n >= 1 && Math.abs(r - n) <= PRICE_TOLERANCE * n ? n : null;
+  const lo = Math.ceil(r / (1 + PRICE_TOLERANCE) - 1e-9);
+  const hi = Math.floor(r / (1 - SALE_DISCOUNT) + 1e-9);
+  return lo >= 1 && lo === hi ? lo : null;
 }
 
 /** Which groups an order's buyer allows: null = any (no buyer set), [] = none (bought for someone else). */

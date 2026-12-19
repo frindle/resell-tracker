@@ -239,10 +239,17 @@ test('itemFits: a colour only the commitment names is allowed, one the order con
   assert.equal(itemFits('Acme Watch 11 with Silver Case with Purple Fog Band', 'Acme Watch 11 - Silver'), true);
 });
 
-test('unitsFromAmount: whole units within 3%, otherwise null', () => {
+test('unitsFromAmount: the one whole count from 20% under the unit price to 3% over, otherwise null', () => {
   assert.equal(unitsFromAmount(598, 299), 2);
   assert.equal(unitsFromAmount(305, 299), 1);
   assert.equal(unitsFromAmount(450, 299), null);
+  // Bought on sale under what the group pays: two at $89 against a $95 deal price (order 1214), one at $250 against $299.
+  assert.equal(unitsFromAmount(178, 95), 2);
+  assert.equal(unitsFromAmount(250, 299), 1);
+  assert.equal(unitsFromAmount(230, 299), null); // 23% under
+  assert.equal(unitsFromAmount(320, 299), null); // 7% over
+  // Four at full price or five 19% under: the count is not known.
+  assert.equal(unitsFromAmount(405, 100), null);
   assert.equal(unitsFromAmount(null, 299), null);
   assert.equal(unitsFromAmount(299, 0), null);
 });
@@ -259,7 +266,9 @@ test('buyerGroups: names map to groups, none set allows any, someone else allows
 test('matchOrder: units come from the money, and a price that fits no candidate is price-off', () => {
   const c = priced(1, 'Acme Kettle Steel', 50);
   assert.deepEqual(plain(matchOrder({ itemDescription: 'Acme Kettle Steel', quantity: null, amount: 150 }, [c])), { kind: 'link', candidate: c, quantity: 3 });
-  assert.deepEqual(plain(matchOrder({ itemDescription: 'Acme Kettle Steel', quantity: null, amount: 80 }, [c])), { kind: 'price-off' });
+  assert.deepEqual(plain(matchOrder({ itemDescription: 'Acme Kettle Steel', quantity: null, amount: 70 }, [c])), { kind: 'price-off' });
+  // On sale under the unit price still gives the units.
+  assert.deepEqual(plain(matchOrder({ itemDescription: 'Acme Kettle Steel', quantity: null, amount: 90 }, [c])), { kind: 'link', candidate: c, quantity: 2 });
   // A real quantity that disagrees with the money is not trusted either way.
   assert.equal(matchOrder({ itemDescription: 'Acme Kettle Steel', quantity: 2, amount: 150 }, [c]).kind, 'price-off');
   // Price picks between two fitting names.
