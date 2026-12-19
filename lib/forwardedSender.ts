@@ -160,8 +160,9 @@ export function trustedForward(
   const od = domainOf(orig[0]);
   const fwd = parseAuth(unfold(fwdAuth[0].line, 'x-anonaddy-authentication-results'));
   if (!fwd) return null;
+  // Relaxed alignment: the DKIM domain may be the sender's domain, a parent of it, or a subdomain of it (a store signing from a mail subdomain).
   const aligned = methodPasses(fwd.results, 'dkim',
-    r => r.domains.some(x => x.includes('.') && (od === x || od.endsWith(`.${x}`))))
+    r => r.domains.some(x => x.includes('.') && (od === x || od.endsWith(`.${x}`) || (od.includes('.') && x.endsWith(`.${od}`)))))
     && soleDmarcPasses(fwd.results, r => r.headerFrom === od);
   return aligned ? { originalSender: orig[0], originalTo: origTo[0] } : null;
 }
