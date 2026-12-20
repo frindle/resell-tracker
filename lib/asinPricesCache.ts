@@ -12,6 +12,10 @@ const BG_PAGE = 100;
 const MAX_PAGES = 20;
 const DETAIL_PARALLEL = 4;
 
+// A deal's items (its Amazon links) rarely change, so each deal is fetched once; payouts still come from the fresh list.
+// shortcut: never evicted (one small entry per BFMR deal ever seen), clear it if the process ever runs for months.
+const itemsBySlug = new Map<string, rest.Deal['items']>();
+
 type Entry = { at: number; index: AsinIndex; flight?: Promise<AsinIndex> };
 const cache = new Map<number, Entry>();
 
@@ -24,11 +28,17 @@ async function bfmrDeals(uid: number): Promise<BfmrDealIn[]> {
     all.push(...batch);
     if (batch.length < BFMR_PAGE) break;
   }
-  // The list may not carry retailer links; fetch the deal itself then, a few at a time, once per refresh.
+  // The list may not carry retailer links; fetch a deal itself the first time it is seen, a few at a time.
   const out: BfmrDealIn[] = [];
   for (let i = 0; i < all.length; i += DETAIL_PARALLEL) {
-    out.push(...await Promise.all(all.slice(i, i + DETAIL_PARALLEL).map(async d =>
-      d.items ? d : await rest.getDeal(creds, d.slug).catch(() => d))));
+    out.push(...await Promise.all(all.slice(i, i + DETAIL_PARALLEL).map(async d => {
+      if (d.items) return d;
+      if (!itemsBySlug.has(d.slug)) {
+        const full = await rest.getDeal(creds, d.slug).catch(() => null);
+        if (full?.items) itemsBySlug.set(d.slug, full.items);
+      }
+      return { ...d, items: itemsBySlug.get(d.slug) };
+    })));
   }
   return out;
 }
