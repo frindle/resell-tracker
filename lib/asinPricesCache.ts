@@ -45,10 +45,10 @@ async function bgDeals(uid: number): Promise<BgDealIn[]> {
   return all;
 }
 
-async function refresh(uid: number, prev?: AsinIndex): Promise<AsinIndex> {
+async function refresh(uid: number): Promise<AsinIndex> {
   const [b, g] = await Promise.allSettled([bfmrDeals(uid), bgDeals(uid)]);
-  // Both failed: keep what we had (and retry next time) rather than caching an empty list.
-  if (b.status === 'rejected' && g.status === 'rejected' && prev) throw b.reason;
+  // Both failed: throw, so the last good index stays and a retry comes soon, rather than caching an empty list.
+  if (b.status === 'rejected' && g.status === 'rejected') throw b.reason;
   return indexAsinPrices(b.status === 'fulfilled' ? b.value : [], g.status === 'fulfilled' ? g.value : []);
 }
 
@@ -56,7 +56,7 @@ export async function asinPricesFor(uid: number, asin: string) {
   let e = cache.get(uid);
   if (!e || (Date.now() - e.at >= ASIN_PRICES_TTL_MS && !e.flight)) {
     const prev = e?.index;
-    const flight = refresh(uid, prev);
+    const flight = refresh(uid);
     e = { at: e?.at ?? 0, index: prev ?? new Map(), flight };
     cache.set(uid, e);
     const entry = e;
