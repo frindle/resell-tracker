@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node scripts/run-unit-tests.mjs",
-    "test:amazon-backtest-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/amazonBacktest.db.test.ts",
+    "test:amazon-backtest-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/amazonBacktest.db.test.ts lib/packageJoin.db.test.ts",
     "amazon:replay": "node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs scripts/amazon-replay.ts",
     "books:autolink-dry-run": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs scripts/bank-autolink-dry-run.ts",
     "test:analytics-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/analyticsRoutes.db.test.ts",

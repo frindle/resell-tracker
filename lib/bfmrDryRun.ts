@@ -1,16 +1,21 @@
 // DB wiring for package capture and the BFMR submission DRY RUN. The decision
 // logic is the pure lib/bfmrPackageMatch.ts. This file reads reservations and
 // writes ONLY OrderPackage and BfmrDryRunLog rows. It must never import
-// lib/bfmrWeb.ts or any BFMR client. After the evaluation, the capture hook
+// lib/bfmrWeb.ts or any BFMR client. It may also queue a detail-page re-read
+// (lib/amazonVisitQueue.ts). After the evaluation, the capture hook
 // hands the touched orders to lib/bfmrAutoSubmit.ts, which is the only place
 // that may send anything (off / plan / on, see that file).
 import { prisma } from '@/lib/db';
 import type { ParsedPage } from '@/lib/amazonPageParse';
-import type { PackageItem } from '@/lib/amazonPackages';
+import type { PackageItem, ParsedPackage } from '@/lib/amazonPackages';
 import { matchPackages, type PackageDecision, type PackageIn, type ReservationLineIn } from '@/lib/bfmrPackageMatch';
 import { withoutOwnSubmission } from '@/lib/bfmrAutoSubmitPlan';
 import { runAutoSubmit } from '@/lib/bfmrAutoSubmit';
 import { mergePackage, toDryRunEntry, type StoredPackage } from '@/lib/orderPackages';
+import { joinArchivedPackages } from '@/lib/packageJoin';
+import { queueDetailVisit } from '@/lib/amazonVisitQueue';
+import { orderNumbersAgree } from '@/lib/bfmrLinkGuard';
+import { amazonAsins } from '@/lib/bfmrDealItems';
 
 const digits = (s: string) => s.replace(/\D/g, '');
 
@@ -18,15 +23,15 @@ function parseItems(json: string): PackageItem[] {
   try { const v = JSON.parse(json); return Array.isArray(v) ? v as PackageItem[] : []; } catch { return []; }
 }
 
-/** Store the packages a captured page showed, under the matching local Amazon orders. Returns the order ids touched. */
-export async function savePackages(userId: number, parsed: ParsedPage): Promise<number[]> {
-  const withPkgs = parsed.orders.filter(o => o.packages && o.packages.length);
+/** Store packages (from a captured page or lib/packageJoin.ts) under the matching local Amazon orders. Returns the order ids touched. */
+export async function savePackages(userId: number, orders: readonly { orderNumber: string; packages?: ParsedPackage[] }[]): Promise<number[]> {
+  const withPkgs = orders.filter(o => o.packages && o.packages.length);
   if (!withPkgs.length) return [];
-  const orders = await prisma.order.findMany({
+  const local = await prisma.order.findMany({
     where: { userId, platform: 'Amazon', orderNumber: { in: withPkgs.map(o => o.orderNumber) } },
     select: { id: true, orderNumber: true },
   });
-  const idByDigits = new Map(orders.filter(o => o.orderNumber).map(o => [digits(o.orderNumber as string), o.id]));
+  const idByDigits = new Map(local.filter(o => o.orderNumber).map(o => [digits(o.orderNumber as string), o.id]));
   const touched: number[] = [];
   for (const o of withPkgs) {
     const orderId = idByDigits.get(digits(o.orderNumber));
@@ -82,14 +87,14 @@ export async function evaluatePackages(userId: number, orderIds?: number[], opts
   const resRows = await prisma.bfmrReservation.findMany({
     where: { userId },
     select: {
-      id: true, reserveId: true, bfmrOrderId: true, itemName: true, dealTitle: true, qty: true, status: true, trackingNumber: true,
+      id: true, reserveId: true, bfmrOrderId: true, itemName: true, dealTitle: true, qty: true, status: true, trackingNumber: true, raw: true,
       orderLinks: { select: { orderId: true, quantity: true, trackingNumber: true } },
       submittedShipments: { select: { qty: true, trackingNumber: true } },
     },
   });
   const lines: ReservationLineIn[] = resRows.map(r => ({
     id: r.id, reserveId: r.reserveId, bfmrOrderId: r.bfmrOrderId, itemName: r.itemName, dealTitle: r.dealTitle,
-    qty: r.qty, status: r.status, trackingNumber: r.trackingNumber,
+    asins: amazonAsins(r.raw), qty: r.qty, status: r.status, trackingNumber: r.trackingNumber,
     submitted: r.submittedShipments.map(s => ({ qty: s.qty, trackingNumber: s.trackingNumber })),
     links: r.orderLinks.map(l => ({ orderId: l.orderId, quantity: l.quantity, trackingNumber: l.trackingNumber })),
   }));
@@ -123,10 +128,42 @@ export async function logDecisions(userId: number, decisions: PackageDecision[])
   return logged;
 }
 
+/** Re-join archived pages for orders whose stored packages still have unknown items. Returns the order ids filled. */
+export async function fillUnknownPackages(userId: number): Promise<number[]> {
+  const rows = await prisma.orderPackage.findMany({ where: { userId, itemsKnown: false }, select: { order: { select: { orderNumber: true } } } });
+  const nums = rows.map(r => r.order.orderNumber).filter((n): n is string => !!n);
+  return nums.length ? savePackages(userId, await joinArchivedPackages(userId, nums)) : [];
+}
+
 /** Evaluate and log what WOULD be submitted. Sends nothing anywhere. Returns the number of new log rows. */
 export async function runDryRun(userId: number, orderIds?: number[]): Promise<number> {
+  await fillUnknownPackages(userId);
   const ev = await evaluatePackages(userId, orderIds);
   return ev ? logDecisions(userId, ev.decisions) : 0;
+}
+
+const OPEN_RESERVATION = new Set(['purchased', 'reserved', 'shipped']);
+const REREAD_GAP_MS = 6 * 3600_000;
+
+/**
+ * A tracking page came in for a BFMR order whose box contents are still unknown:
+ * the detail page last read was from before it shipped, so read it again (at
+ * most once per REREAD_GAP_MS per order) for lib/packageJoin.ts to join.
+ */
+async function rereadDetailForUnknown(userId: number, ev: Evaluation): Promise<void> {
+  const orders = new Set<string>();
+  ev.decisions.forEach((d, i) => {
+    const p = ev.packages[i];
+    if (d.decision !== 'manual' || d.reason !== 'items_unknown' || !p.orderNumber) return;
+    if (ev.lines.some(l => OPEN_RESERVATION.has((l.status ?? '').toLowerCase().trim())
+      && (l.links.some(k => k.orderId === p.orderId) || orderNumbersAgree(l.bfmrOrderId, p.orderNumber)))) orders.add(p.orderNumber);
+  });
+  for (const order of orders) {
+    const recent = await prisma.amazonCapturePage.count({
+      where: { userId, pageKind: 'detail', url: { contains: order }, createdAt: { gte: new Date(Date.now() - REREAD_GAP_MS) } },
+    });
+    if (!recent) await queueDetailVisit(userId, order);
+  }
 }
 
 /**
@@ -136,11 +173,16 @@ export async function runDryRun(userId: number, orderIds?: number[]): Promise<nu
  */
 export async function recordPackagesAndDryRun(userId: number, parsed: ParsedPage): Promise<void> {
   try {
-    const touched = await savePackages(userId, parsed);
-    if (!touched.length) return;
-    const ev = await evaluatePackages(userId, touched);
+    const touched = new Set(await savePackages(userId, parsed.orders));
+    // Items come from the detail page, tracking numbers from the tracking page: join on a capture of either.
+    if (parsed.kind !== 'orders') {
+      for (const id of await savePackages(userId, await joinArchivedPackages(userId, parsed.orders.map(o => o.orderNumber)))) touched.add(id);
+    }
+    if (!touched.size) return;
+    const ev = await evaluatePackages(userId, [...touched]);
     if (!ev) return;
     await logDecisions(userId, ev.decisions);
+    if (parsed.kind === 'tracking') await rereadDetailForUnknown(userId, ev);
     await runAutoSubmit(userId, ev.decisions);
   } catch (e) {
     console.error('[bfmr-dry-run] package capture failed:', e);

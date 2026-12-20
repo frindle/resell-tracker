@@ -54,6 +54,8 @@ export interface ReservationLineIn {
   bfmrOrderId: string | null;
   itemName: string | null;
   dealTitle: string | null;
+  /** the Amazon ASINs BFMR lists for the item (its retailer links), upper-case */
+  asins?: string[];
   qty: number;
   status: string;
   /** tracking BFMR already shows for the line */
@@ -124,10 +126,11 @@ export function itemNamesAgree(amazonTitle: string, bfmrName: string | null | un
 }
 
 /** Does a package item belong to this reservation line? The ASIN decides when both sides have one; otherwise the words. */
-export function itemMatchesLine(it: PackageItemIn, l: Pick<ReservationLineIn, 'itemName' | 'dealTitle'>): boolean {
-  const want = bfmrAsin(l.itemName, l.dealTitle);
+export function itemMatchesLine(it: PackageItemIn, l: Pick<ReservationLineIn, 'itemName' | 'dealTitle' | 'asins'>): boolean {
+  const named = bfmrAsin(l.itemName, l.dealTitle);
+  const want = l.asins?.length ? l.asins : named ? [named] : [];
   const have = it.asin?.trim().toUpperCase();
-  if (want && have) return want === have;
+  if (want.length && have) return want.includes(have);
   return itemNamesAgree(it.title, l.itemName ?? l.dealTitle);
 }
 

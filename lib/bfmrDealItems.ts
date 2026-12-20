@@ -25,6 +25,16 @@ export function restDealItems(raw: unknown): RestItem[] {
   return [{ ...rest, retailer_links: one.retailer_links ?? (Array.isArray(items) ? items : []) }];
 }
 
+/** The Amazon ASINs in a stored BFMR reservation's raw JSON (its `retailer_links`), upper-case. */
+export function amazonAsins(raw: string | null | undefined): string[] {
+  let links: RestLink[] | undefined;
+  try { links = (JSON.parse(raw ?? 'null') as RestItem | null)?.retailer_links; } catch { return []; }
+  return [...new Set((links ?? [])
+    .filter(l => /^amazon$/i.test(l.retailer?.trim() ?? ''))
+    .map(l => l.identifier_id?.trim().toUpperCase() ?? '')
+    .filter(a => /^B0[A-Z0-9]{8}$/.test(a)))];
+}
+
 export function restItemToWeb(it: RestItem, inStock: boolean, i = 0): DealItemOut {
   const id = num(it.id);
   return {

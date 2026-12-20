@@ -72,3 +72,11 @@ test('an unmatched item names its ASIN and title in the message', () => {
   assert.equal(d.decision, 'manual');
   assert.match(d.message, /ASIN B0ZZZZZZZZ, "Some other gadget"/);
 });
+
+test('the ASIN from BFMR\'s Amazon retailer link decides when the name carries only a part number', () => {
+  const line = { itemName: 'Widget Watch 12 - 46mm - Band - M/L - Black - ZZ123LL/A', dealTitle: null, asins: ['B0AAAAAAA1', 'B0AAAAAAA2'] };
+  assert.equal(itemMatchesLine({ title: 'Widget Watch 12 GPS 46mm | Black Case, Black Band - M/L', asin: 'b0aaaaaaa2', quantity: 2 }, line), true);
+  assert.equal(itemMatchesLine({ title: 'Widget Watch 12 GPS 46mm | Black Case, Black Band - M/L', asin: 'B0AAAAAAA3', quantity: 2 }, line), false);
+  // Without the retailer ASIN the part number blocks the words, as before.
+  assert.equal(itemMatchesLine({ title: 'Widget Watch 12 GPS 46mm | Black Case, Black Band - M/L', asin: 'B0AAAAAAA2', quantity: 2 }, { ...line, asins: [] }), false);
+});
