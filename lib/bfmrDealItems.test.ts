@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { restDealItems, restItemToWeb } from './bfmrDealItems.ts';
+import { amazonAsins, restDealItems, restItemToWeb } from './bfmrDealItems.ts';
 
 test('a list of items passes through', () => {
   const list = [{ id: '7', name: 'Console', upc: ['0123'], retailer_links: [{ retailer: 'Target', url: 'u', identifier_id: 'x' }] }];
@@ -26,4 +26,14 @@ test('missing or odd items: empty list', () => {
   assert.deepEqual(restDealItems(null), []);
   assert.deepEqual(restDealItems('x'), []);
   assert.deepEqual(restDealItems({ id: '1' }), [{ id: '1', retailer_links: [] }]);
+});
+
+test('amazonAsins: the Amazon retailer links of a stored reservation, nothing else', () => {
+  const raw = JSON.stringify({ item_name: 'Widget', retailer_links: [
+    { retailer: 'Amazon', identifier_id: 'b0aaaaaaa1' }, { retailer: 'Best Buy', identifier_id: '6500000' },
+    { retailer: 'Amazon', identifier_id: 'B0AAAAAAA1' }, { retailer: 'amazon', identifier_id: 'B0AAAAAAA2' }, { retailer: 'Amazon', identifier_id: 'not-an-asin' },
+  ] });
+  assert.deepEqual(amazonAsins(raw), ['B0AAAAAAA1', 'B0AAAAAAA2']);
+  assert.deepEqual(amazonAsins('{broken'), []);
+  assert.deepEqual(amazonAsins(null), []);
 });

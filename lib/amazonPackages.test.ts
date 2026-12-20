@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHTML } from 'linkedom';
 import { parseAmazonPage } from './amazonPageParse.ts';
+import { shipmentItems, shipmentKey } from './amazonPackages.ts';
 
 const doc = (html: string) => parseHTML(`<!doctype html><html><body>${html}</body></html>`).document as unknown as Document;
 const DETAIL_URL = 'https://www.amazon.com/gp/your-account/order-details?orderID=111-0000000-0000001';
@@ -98,4 +99,39 @@ test('tracking page: no item links -> items null', () => {
 test('existing trackingNumbers field is unchanged by package capture', () => {
   const page = parseAmazonPage(detail(shipment('TBA000000000001', item('Widget Alpha Long Name', 2))), 'detail', DETAIL_URL);
   assert.deepEqual(page.orders[0].trackingNumbers, ['TBA000000000001']);
+});
+
+// Shaped like real detail pages (2026-12): items and a Track package link per shipment box, no tracking number.
+const ORDER = '111-0000000-0000001';
+const OD = ORDER.replace(/-/g, '');
+const trackHref = (ship: string, idx = 0) => `/progress-tracker/package?orderId=${ORDER}&shipmentId=${ship}&packageIndex=${idx}&ref_=x`;
+const realItem = (title: string, asin: string, qty?: number) =>
+  `<div data-component="purchasedItems"><div data-component="itemImage"><img alt="">${qty ? `<div class="od-item-view-qty">${qty}</div>` : ''}</div>` +
+  `<div data-component="purchasedItemsRightGrid"><div data-component="itemTitle"><a href="/dp/${asin}">${title}</a></div><div data-component="quantity"></div></div></div>`;
+const box = (items: string, links: string) =>
+  `<div class="a-box"><div class="a-fixed-right-grid-inner"><div data-component="shipmentsLeftGrid">${items}</div>` +
+  `<div data-component="shipmentsRightGrid"><div data-component="shipmentConnections">${links}</div></div></div></div>`;
+const link = (href: string) => `<span class="a-button"><a class="a-button-text" href="${href}">Track package</a></span>`;
+
+test('detail shipments: items keyed by each Track package link; cancel and preship links ignored', () => {
+  const m = shipmentItems(doc(`<div data-component="shipments">${
+    box(realItem('Widget Alpha Long Name', 'B000000001', 2), link(trackHref('SHIPA')) + link(`/progress-tracker/package/in-transit/cancel?orderId=${ORDER}&shipmentId=SHIPB&packageIndex=0`)) +
+    box(realItem('Gadget Beta Long Name', 'B000000002'), link(trackHref('SHIPB'))) +
+    box(realItem('Unshipped Gamma Name', 'B000000003'), link(`/progress-tracker/package/preship/cancel-items?orderID=${ORDER}`))
+  }</div>`));
+  assert.deepEqual([...m.keys()], [`${OD}|SHIPA|0`, `${OD}|SHIPB|0`]);
+  assert.deepEqual(m.get(`${OD}|SHIPA|0`), [{ title: 'Widget Alpha Long Name', asin: 'B000000001', quantity: 2 }]);
+  assert.deepEqual(m.get(`${OD}|SHIPB|0`), [{ title: 'Gadget Beta Long Name', asin: 'B000000002', quantity: 1, qtyAssumed: true }]);
+});
+
+test('detail shipments: one box holding two shipments\' links is unknown, not a guess', () => {
+  const m = shipmentItems(doc(box(realItem('Widget Alpha Long Name', 'B000000001', 2), link(trackHref('SHIPA')) + link(trackHref('SHIPB')))));
+  assert.equal(m.get(`${OD}|SHIPA|0`), null);
+  assert.equal(m.get(`${OD}|SHIPB|0`), null);
+});
+
+test('shipmentKey: a tracking page URL matches the detail link it came from; an item-only link has none', () => {
+  assert.equal(shipmentKey(`https://www.amazon.com/progress-tracker/package?_encoding=UTF8&orderId=${ORDER}&packageIndex=0&shipmentId=SHIPA&vt=X`), shipmentKey(trackHref('SHIPA')));
+  assert.notEqual(shipmentKey(trackHref('SHIPA', 1)), shipmentKey(trackHref('SHIPA', 0)));
+  assert.equal(shipmentKey(`/progress-tracker/package?itemId=abc&orderId=${ORDER}`), null);
 });

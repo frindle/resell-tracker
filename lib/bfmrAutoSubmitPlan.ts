@@ -107,17 +107,25 @@ export function replayVerdict(would: readonly ReplayRow[], recorded: readonly Re
   return a.length === b.length && a.every((k, i) => k === b[i]) ? 'agree' : 'disagree';
 }
 
+/** Statuses BFMR moves a line to after its tracking was submitted. */
+const AFTER_SUBMIT = new Set(['processed', 'paid']);
+
 /**
  * The reservation lines as they were before one package's tracking was
  * submitted: that tracking's BfmrSubmittedShipment rows (and the tracking BFMR
- * shows, when it is the same number) are dropped. Used by the replay so a
- * hand-submitted package is judged as if still waiting.
+ * shows, when it is the same number) are dropped, and a line BFMR has since
+ * moved to processed or paid is open again (it was purchased when submitted).
+ * Used by the replay so a hand-submitted package is judged as if still waiting.
  */
 export function withoutOwnSubmission(lines: readonly ReservationLineIn[], trackingNumber: string): ReservationLineIn[] {
   const t = normTracking(trackingNumber);
-  return lines.map(l => ({
-    ...l,
-    trackingNumber: normTracking(l.trackingNumber) === t ? null : l.trackingNumber,
-    submitted: l.submitted.filter(s => normTracking(s.trackingNumber) !== t),
-  }));
+  return lines.map(l => {
+    const own = normTracking(l.trackingNumber) === t || l.submitted.some(s => normTracking(s.trackingNumber) === t);
+    return {
+      ...l,
+      status: own && AFTER_SUBMIT.has(l.status.toLowerCase().trim()) ? 'purchased' : l.status,
+      trackingNumber: normTracking(l.trackingNumber) === t ? null : l.trackingNumber,
+      submitted: l.submitted.filter(s => normTracking(s.trackingNumber) !== t),
+    };
+  });
 }

@@ -1,16 +1,17 @@
 // Per-package capture from Amazon order detail and tracking pages: which
 // tracking number holds which items, and how many of each. Pure DOM work (no
 // network, no DB); lib/amazonPageParse.ts calls it and attaches the result to
-// ParsedOrder.packages.
+// ParsedOrder.packages, and lib/packageJoin.ts joins the two page kinds.
 //
-// UNVERIFIED SELECTORS. This repo holds no saved real Amazon page showing how
-// a shipment lists its items and quantities, so every selector below is a
-// best guess from the markup the rest of the parser already relies on
-// (data-component="itemTitle" etc.) plus Amazon's usual "qty badge only when
-// more than 1". Tests use synthetic markup only. Until a real capture proves
-// the selectors, anything this module cannot read comes back as
-// items: null ("unknown"), never a guess, and quantities that were not shown
-// on the page are flagged qtyAssumed so the matcher can say so.
+// What real pages show (checked against 348 archived detail and 153 tracking
+// pages, 2026-12): a detail page lists each shipment's items
+// (data-component="itemTitle", quantity as the .od-item-view-qty badge on the
+// image, shown only above 1) and a "Track package" link carrying
+// orderId + shipmentId + packageIndex, but no tracking number. The tracking
+// page reached from that link shows the tracking number but the items only as
+// images. shipmentItems() + shipmentKey() let lib/packageJoin.ts join them.
+// Anything this module cannot read comes back as items: null ("unknown"),
+// never a guess, and quantities not shown are flagged qtyAssumed.
 
 export interface PackageItem {
   title: string;
@@ -156,4 +157,40 @@ export function packagesFromTracking(doc: Document, h: PackageHelpers): ParsedPa
   // No bare-link fallback: on 97 saved real tracking pages every product link was the nav browsing history, the side
   // cart, a carousel or an ad, never the shipment's contents (shown there as images only).
   return [{ trackingNumber: nums[0], carrier: carrierOf(nums[0], text), items: itemsIn(doc, false), source: 'tracking' }];
+}
+
+/** "orderDigits|shipmentId|packageIndex" from a Track package link or a tracking page URL; null without a shipmentId (unshipped items). */
+export function shipmentKey(url: string): string | null {
+  let p: URLSearchParams;
+  try { p = new URL(url, 'https://www.amazon.com').searchParams; } catch { return null; }
+  const order = (p.get('orderId') ?? p.get('orderID') ?? '').replace(/\D/g, '');
+  const ship = p.get('shipmentId');
+  return order && ship ? `${order}|${ship}|${p.get('packageIndex') ?? '0'}` : null;
+}
+
+/** Key of a detail page's "Track package" link; the cancel / preship links on the same page carry a shipmentId too. */
+function trackLinkKey(href: string): string | null {
+  try { if (!/\/(progress-tracker\/package|ship-track)\/?$/.test(new URL(href, 'https://www.amazon.com').pathname)) return null; } catch { return null; }
+  return shipmentKey(href);
+}
+
+/**
+ * Items of each shipment on a detail page, keyed by shipmentKey() of its Track
+ * package link. The shipment is the link's nearest ancestor that lists items;
+ * one that also holds another shipment's link, or two readings of one key that
+ * disagree, give null.
+ */
+export function shipmentItems(doc: Document): Map<string, PackageItem[] | null> {
+  const links = Array.from(doc.querySelectorAll('a[href]'))
+    .map(a => ({ a, key: trackLinkKey(a.getAttribute('href') ?? '') }))
+    .filter((l): l is { a: Element; key: string } => l.key != null);
+  const out = new Map<string, PackageItem[] | null>();
+  for (const { a, key } of links) {
+    let box = a.parentElement;
+    for (let i = 0; box && i < 12 && !box.querySelector(TITLE_SEL); i++) box = box.parentElement;
+    if (!box || !box.querySelector(TITLE_SEL) || box.tagName === 'BODY' || box.tagName === 'HTML') continue;
+    const items = links.some(l => l.key !== key && box.contains(l.a)) ? null : itemsIn(box, false);
+    out.set(key, out.has(key) && JSON.stringify(out.get(key)) !== JSON.stringify(items) ? null : items);
+  }
+  return out;
 }

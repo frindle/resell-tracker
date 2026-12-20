@@ -134,6 +134,16 @@ test('withoutOwnSubmission drops only that tracking from the recorded shipments'
   assert.equal(withoutOwnSubmission([line], 'TRK00000002')[0].trackingNumber, 'TRK00000001');
 });
 
+test('withoutOwnSubmission reopens a line BFMR moved on after that submission, and only that line', () => {
+  const line = {
+    id: 10, reserveId: 'R', bfmrOrderId: 'O', itemName: 'x', dealTitle: null, qty: 2, status: 'paid', trackingNumber: null,
+    submitted: [{ qty: 2, trackingNumber: 'TRK00000001' }], links: [],
+  };
+  assert.equal(withoutOwnSubmission([line], 'TRK00000001')[0].status, 'purchased');
+  assert.equal(withoutOwnSubmission([line], 'TRK00000009')[0].status, 'paid');
+  assert.equal(withoutOwnSubmission([{ ...line, status: 'cancelled' }], 'TRK00000001')[0].status, 'cancelled');
+});
+
 test('REST writes: a reservation without myTrackerId still goes when it has reserveId + purchaseId', () => {
   const d = [exact(1, 'TRK00000001', [{ reservationId: 10, qty: 2 }])];
   const rest = { myTrackerId: null, reserveId: 'R1', purchaseId: 'P1' };
