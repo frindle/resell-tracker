@@ -1,0 +1,18 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: other
+Subject: your commitment has been affected deal expired
+
+<w>+
+<w>+
+<w>+ <n> <w> <n>
+<w>+
+the deal <w>+ <n> <w> <n> <w>+ <n> <w> <n> <w> <n> <w>+ <n> has been deal expired
+your commitment <n> for <w>+ <n> <w> <n> <w>+ <n> <w> <n> <w> <n> <w>+ <n> <w> <n> has been expired
+as the deal is no <w>+
+please log in and click on <w> commitments in the <w> to <w> your updated commitments
+<w>+
+<w> <url>
+email <email>
+<w>+ <n>
+<w>
+<w>
