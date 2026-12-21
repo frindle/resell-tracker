@@ -154,6 +154,11 @@ test('when the first click opens no tab, the plan clicks once more, only while t
   assert.ok(JSON.stringify(again.when).includes('amazon\\\\.com/gc/') && JSON.stringify(again.when).includes('Get your gift card'));
   assert.equal(again.then!.length, 1);
   assert.equal(again.then![0].follow, true);
+  // front: the window comes forward before the button is found, so the click lands where the button sits once shown.
+  const getCard = steps.find((s) => s.id === 'getCard') as S & { front?: boolean };
+  assert.equal(getCard.front, true);
+  assert.equal((again.then![0] as S & { front?: boolean }).front, true);
+  assert.ok((JSON.parse(planText) as { plans: { amazonEgift: { minInterpreter: number } } }).plans.amazonEgift.minInterpreter >= 6);
 });
 
 test('a card with a code and no PIN is saved', async () => {

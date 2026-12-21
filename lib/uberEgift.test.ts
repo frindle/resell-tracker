@@ -17,14 +17,14 @@ const PIN = 'TP1234';
 const JPG_B64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString('base64');
 const planText = readFileSync(new URL('../config/plans.json', import.meta.url), 'utf8');
 
-test('both gift plans validate, need interpreter 5, and their commands map to them', () => {
-  assert.equal(INTERPRETER_VERSION, 5);
+test('both gift plans validate, need interpreter 5 (Amazon 6, for click.front), and their commands map to them', () => {
+  assert.equal(INTERPRETER_VERSION, 6);
   const r = validatePlanFile(JSON.parse(planText));
   assert.ok(r.ok, r.ok ? '' : r.reason);
   if (!r.ok) return;
-  for (const name of ['uberEgift', 'amazonEgift']) {
+  for (const [name, min] of [['uberEgift', 5], ['amazonEgift', 6]] as const) {
     assert.ok(r.file.plans2?.[name], name);
-    assert.equal((JSON.parse(planText) as { plans: Record<string, { minInterpreter: number }> }).plans[name].minInterpreter, 5);
+    assert.equal((JSON.parse(planText) as { plans: Record<string, { minInterpreter: number }> }).plans[name].minInterpreter, min);
   }
   assert.equal(r.file.commands?.[FETCH_UBER_EGIFT], 'uberEgift');
   assert.equal(isExtensionCommandType(FETCH_UBER_EGIFT), true);

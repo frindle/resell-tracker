@@ -1085,7 +1085,7 @@
     },
     "amazonEgift": {
       "format": 2,
-      "minInterpreter": 5,
+      "minInterpreter": 6,
       "hosts": [
         "www.amazon.com",
         "activationspot.com",
@@ -1156,6 +1156,7 @@
           "do": "click",
           "clickable": "Get your gift card",
           "follow": true,
+          "front": true,
           "delayMs": 3000,
           "else": "egift-not-found"
         },
@@ -1197,6 +1198,7 @@
               "do": "click",
               "clickable": "Get your gift card",
               "follow": true,
+              "front": true,
               "delayMs": 1000,
               "optional": true
             }
