@@ -12,7 +12,7 @@
 // imports nothing from stepPlan.ts (stepPlan.ts imports it).
 
 /** Bumped when a step, condition or rule is added. A plan says what it needs; an older extension marks it unavailable. */
-export const INTERPRETER_VERSION = 5;
+export const INTERPRETER_VERSION = 6;
 /**
  * Interpreter 5 adds: `wait.show` (bring the page to the person for a hand-cleared check), `click.follow` (carry on in the
  * tab the click opened), `click.text` (a leaf element by its text), the `shoot` step (a photo from the page top down to
@@ -20,6 +20,8 @@ export const INTERPRETER_VERSION = 5;
  * `minInterpreter: 5`; an older extension then marks it unavailable and never runs it.
  */
 export const SHOW_FOLLOW_SHOOT_INTERPRETER = 5;
+/** Interpreter 6 adds `click.front`: the page comes forward before the control is found, and `delayMs` then gives it time to settle. */
+export const FRONT_INTERPRETER = 6;
 
 /** Every step this interpreter runs. Sent to the tracker with each plan fetch. */
 export const STEP_NAMES = [
@@ -229,7 +231,7 @@ export interface ReadSpec2 {
   allFrames?: boolean;
 }
 /** `text`: a regex over the text of leaf elements (no child elements) of any tag, for controls that are not buttons or links. */
-export interface ClickSpec2 { selector?: string; clickable?: string; orText?: string; text?: string; allFrames?: boolean }
+export interface ClickSpec2 { selector?: string; clickable?: string; orText?: string; text?: string; allFrames?: boolean; follow?: boolean }
 /** Where a `shoot` photo ends: the bottom of the lowest element found (by selector, by label text, or by an exact value). */
 export interface ShootEnd { selector?: string; label?: string; text?: string }
 export interface ShootSpec { selector: string; to: ShootEnd[] }
@@ -371,7 +373,7 @@ function name(v: unknown, where: string): string {
   return s;
 }
 
-interface Ctx { ids: Set<string>; inputs: Set<string>; vars: Set<string>; hosts: string[]; used: Set<string>; count: number; posts: Set<string>; v5: Set<string> }
+interface Ctx { ids: Set<string>; inputs: Set<string>; vars: Set<string>; hosts: string[]; used: Set<string>; count: number; posts: Set<string>; v5: Set<string>; v6: Set<string> }
 
 /** Template: every {ref} must name an input or a variable an earlier step set. `onlyInputs`: a page read may not feed it. */
 function tpl(v: unknown, where: string, ctx: Ctx, onlyInputs = false, max = MAX_STR): string {
@@ -479,10 +481,11 @@ function step(raw: unknown, ctx: Ctx, depth: { each: number; loop: number }): vo
       elseCode();
       return;
     case 'click':
-      onlyKeys(raw, ['id', 'do', 'selector', 'clickable', 'orText', 'text', 'follow', 'allFrames', 'delayMs', 'optional', 'else'], w);
+      onlyKeys(raw, ['id', 'do', 'selector', 'clickable', 'orText', 'text', 'follow', 'front', 'allFrames', 'delayMs', 'optional', 'else'], w);
       if (!('selector' in raw || 'clickable' in raw || 'orText' in raw || 'text' in raw)) bad(`${w} needs selector, clickable, orText or text`);
       if ('text' in raw) { rx(raw.text, `${w}.text`); ctx.v5.add('click.text'); }
       if ('follow' in raw) { bool(raw.follow, `${w}.follow`); ctx.v5.add('click.follow'); }
+      if ('front' in raw) { bool(raw.front, `${w}.front`); ctx.v6.add('click.front'); }
       if ('selector' in raw) str(raw.selector, `${w}.selector`);
       if ('clickable' in raw) str(raw.clickable, `${w}.clickable`);
       if ('orText' in raw) rx(raw.orText, `${w}.orText`);
@@ -792,11 +795,12 @@ function checkPlan2(raw: unknown): void {
     for (const k of ['steps', 'runMs', 'tabs'] as const) if (k in l) int(l[k], `limits.${k}`, 1, PLAN2_CAPS[k]);
   }
   if (!Array.isArray(raw.steps) || !raw.steps.length) return bad('steps must be a non-empty list');
-  const ctx: Ctx = { ids: new Set(), inputs, vars: new Set(), hosts, used: new Set(), count: 0, posts: new Set(), v5: new Set() };
+  const ctx: Ctx = { ids: new Set(), inputs, vars: new Set(), hosts, used: new Set(), count: 0, posts: new Set(), v5: new Set(), v6: new Set() };
   for (const s of raw.steps as unknown[]) step(s, ctx, { each: 0, loop: 0 });
   if (ctx.v5.size && !(typeof raw.minInterpreter === 'number' && raw.minInterpreter >= SHOW_FOLLOW_SHOOT_INTERPRETER)) {
     bad(`${[...ctx.v5].join(', ')} need minInterpreter ${SHOW_FOLLOW_SHOOT_INTERPRETER} or higher`);
   }
+  if (ctx.v6.size && !(typeof raw.minInterpreter === 'number' && raw.minInterpreter >= FRONT_INTERPRETER)) bad(`${[...ctx.v6].join(', ')} need minInterpreter ${FRONT_INTERPRETER} or higher`);
   // An older extension knows only the legacy names: with minInterpreter it reports "extension too old", not "invalid".
   const named = [...ctx.posts].find(e => !LEGACY_ENDPOINTS.includes(e));
   if (named && !(typeof raw.minInterpreter === 'number' && raw.minInterpreter >= NAMED_ENDPOINTS_INTERPRETER)) bad(`a post to "${named}" needs minInterpreter ${NAMED_ENDPOINTS_INTERPRETER} or higher`);

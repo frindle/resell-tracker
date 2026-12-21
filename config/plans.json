@@ -1,5 +1,5 @@
 {
-  "version": 16,
+  "version": 17,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -1085,7 +1085,7 @@
     },
     "amazonEgift": {
       "format": 2,
-      "minInterpreter": 5,
+      "minInterpreter": 6,
       "hosts": [
         "www.amazon.com",
         "activationspot.com",
@@ -1156,8 +1156,53 @@
           "do": "click",
           "clickable": "Get your gift card",
           "follow": true,
-          "delayMs": 1000,
+          "front": true,
+          "delayMs": 3000,
           "else": "egift-not-found"
+        },
+        {
+          "id": "cardSoon",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "exists": "#cardNumber2"
+              },
+              {
+                "exists": ".gift-card-number > div"
+              },
+              {
+                "text": "Gift\\s*card\\s*viewing\\s*is\\s*temporarily\\s*unavailable|This\\s*request\\s*was\\s*blocked\\s*by\\s*our\\s*security\\s*service"
+              }
+            ]
+          },
+          "timeoutMs": 20000,
+          "optional": true
+        },
+        {
+          "id": "clickAgain",
+          "do": "if",
+          "when": {
+            "all": [
+              {
+                "url": "amazon\\.com/gc/"
+              },
+              {
+                "clickable": "Get your gift card"
+              }
+            ]
+          },
+          "then": [
+            {
+              "id": "getCardAgain",
+              "do": "click",
+              "clickable": "Get your gift card",
+              "follow": true,
+              "front": true,
+              "delayMs": 1000,
+              "optional": true
+            }
+          ]
         },
         {
           "id": "card",
