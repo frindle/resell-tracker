@@ -142,6 +142,20 @@ test('the plan reads the card on both issuers the gift link hands off to (activa
   assert.ok(plan.minInterpreter >= 5);
 });
 
+test('when the first click opens no tab, the plan clicks once more, only while the Amazon button is still there', () => {
+  type S = { id: string; do: string; timeoutMs?: number; optional?: boolean; follow?: boolean; when?: unknown; then?: S[] };
+  const steps = (JSON.parse(planText) as { plans: { amazonEgift: { steps: S[] } } }).plans.amazonEgift.steps;
+  const ids = steps.map((s) => s.id);
+  assert.deepEqual(ids.slice(ids.indexOf('getCard'), ids.indexOf('card') + 1), ['getCard', 'cardSoon', 'clickAgain', 'card']);
+  const soon = steps.find((s) => s.id === 'cardSoon')!;
+  assert.equal(soon.optional, true);
+  assert.ok(soon.timeoutMs! <= 30_000);
+  const again = steps.find((s) => s.id === 'clickAgain')!;
+  assert.ok(JSON.stringify(again.when).includes('amazon\\\\.com/gc/') && JSON.stringify(again.when).includes('Get your gift card'));
+  assert.equal(again.then!.length, 1);
+  assert.equal(again.then![0].follow, true);
+});
+
 test('a card with a code and no PIN is saved', async () => {
   const { deps, commits } = mk();
   const a = await saveAmazonEgift(deps, 1, 3, data({ pin: null }), [{ role: 'page', b64: PDF_B64 }]);
