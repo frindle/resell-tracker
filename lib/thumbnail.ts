@@ -1,4 +1,8 @@
 import { join, basename, extname } from 'path';
+import { readFile, mkdtemp, rm, writeFile } from 'fs/promises';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+import { tmpdir } from 'os';
 import sharp from 'sharp';
 import convertHeic from 'heic-convert';
 
@@ -33,7 +37,18 @@ export function unassignedThumbPath(filename: string): string {
   return join(UNASSIGNED_THUMB_DIR, basename(filename, extname(filename)) + '.jpg');
 }
 
+/** sharp has no PDF input, so the first page is rendered to a PNG with poppler's pdftoppm (installed in the image). */
+export async function pdfFirstPagePng(pdf: Buffer): Promise<Buffer> {
+  const dir = await mkdtemp(join(tmpdir(), 'pdfpage-'));
+  try {
+    await writeFile(join(dir, 'in.pdf'), pdf);
+    await promisify(execFile)('pdftoppm', ['-png', '-r', '200', '-f', '1', '-l', '1', '-singlefile', join(dir, 'in.pdf'), join(dir, 'out')], { timeout: 60_000 });
+    return await readFile(join(dir, 'out.png'));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
 async function toJpegSource(buffer: Buffer, mimeType: string): Promise<Buffer> {
+  if (mimeType === 'application/pdf') return pdfFirstPagePng(buffer);
   return mimeType === 'image/heic' || mimeType === 'image/heif'
     ? Buffer.from(await convertHeic({ buffer, format: 'JPEG', quality: 0.9 }))
     : buffer;
