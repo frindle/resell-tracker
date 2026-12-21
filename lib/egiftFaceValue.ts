@@ -10,3 +10,12 @@ export function faceValueFromTexts(texts: readonly string[]): number | null {
   }
   return seen.size === 1 ? [...seen][0] : null;
 }
+
+/**
+ * The value a held, captured card is released with, or null to keep it held. The read must confirm the code and show one
+ * amount; a card rebuilt with its order's shared face value (ensureLinkCard) must show that same amount.
+ */
+export function releaseValue(cardValue: number, verdict: string, read: number | null): number | null {
+  if (verdict !== 'CONFIRMED' || read == null) return null;
+  return cardValue === 0 || read === cardValue ? read : null;
+}
