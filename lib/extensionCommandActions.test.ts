@@ -104,3 +104,24 @@ test('retryQueuedMessage names the target the server used, not a guess', () => {
   assert.equal(retryQueuedMessage({ action: 'queued', id: 9, target: null }), 'Queued for a worker (#9)');
   assert.equal(retryQueuedMessage({}), 'Queued for a worker (#?)');
 });
+
+test('retry of a failed eGift capture re-reads its saved link; its scrubbed payload is never copied', () => {
+  for (const type of ['FETCH_AMAZON_EGIFT', 'FETCH_UBER_EGIFT']) {
+    const cmd: QueueRow = { id: 20, type, payload: '{"orderId":7,"linkId":3}', status: 'failed', targetBrowser: 'chrome' };
+    assert.deepEqual(planRetry(cmd, [cmd]), { kind: 'link', orderId: 7, linkId: 3 });
+  }
+});
+
+test('a captured eGift, or one whose payload lost its ids, is not retried from Sync Status', () => {
+  const done: QueueRow = { id: 21, type: 'FETCH_AMAZON_EGIFT', payload: '{"orderId":7,"linkId":3}', status: 'done', targetBrowser: 'chrome' };
+  assert.deepEqual(planRetry(done, [done]), { kind: 'unsupported' });
+  for (const payload of [null, '{}', '{"orderId":7}', 'not json', '{"orderId":"7","linkId":3}']) {
+    const cmd: QueueRow = { id: 22, type: 'FETCH_UBER_EGIFT', payload, status: 'failed', targetBrowser: 'chrome' };
+    assert.deepEqual(planRetry(cmd, [cmd]), { kind: 'unsupported' });
+  }
+});
+
+test('a pending eGift capture still has its link and keeps the usual queue rules', () => {
+  const cmd: QueueRow = { id: 23, type: 'FETCH_AMAZON_EGIFT', payload: '{"orderId":7,"linkId":3,"link":"x"}', status: 'pending', targetBrowser: 'chrome' };
+  assert.deepEqual(planRetry(cmd, [cmd]), { kind: 'already', id: 23 });
+});
