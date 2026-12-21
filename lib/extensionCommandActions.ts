@@ -54,7 +54,8 @@ export type RetryPlan =
   | { kind: 'already'; id: number }                              // pending copy exists on the target; just kick
   | { kind: 'retarget'; id: number; type: string; targetBrowser: string | null }
   | { kind: 'merge'; deleteId: number; keepId: number }          // drop this pending row, a copy exists on the target
-  | { kind: 'create'; type: string; payload: string | null; targetBrowser: string | null };
+  | { kind: 'create'; type: string; payload: string | null; targetBrowser: string | null }
+  | { kind: 'link'; orderId: number; linkId: number };            // an ended eGift capture: re-read its link (the payload lost the link)
 
 /** The target a retry of this row goes to (the row's own target when the type has no fixed worker, e.g. SYNC_BFMR). */
 export function retryTargetFor(cmd: Pick<QueueRow, 'type' | 'targetBrowser'>): string | null {
@@ -70,6 +71,15 @@ export function workerLabel(target: string | null | undefined): string {
 /** The one-line result of a successful retry, from the route's response body. */
 export function retryQueuedMessage(body: { action?: string; id?: number; target?: string | null }): string {
   return `${body.action === 'already-queued' ? 'Already queued for' : 'Queued for'} ${workerLabel(body.target)} (#${body.id ?? '?'})`;
+}
+
+const EGIFT_TYPES = new Set(['FETCH_AMAZON_EGIFT', 'FETCH_UBER_EGIFT']);
+const posInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0;
+function egiftIds(payload: string | null): { orderId: number; linkId: number } | null {
+  try {
+    const p = JSON.parse(payload ?? '') as { orderId?: unknown; linkId?: unknown } | null;
+    return p && posInt(p.orderId) && posInt(p.linkId) ? { orderId: p.orderId, linkId: p.linkId } : null;
+  } catch { return null; }
 }
 
 export function planRetry(cmd: QueueRow, pending: QueueRow[]): RetryPlan {
@@ -90,6 +100,13 @@ export function planRetry(cmd: QueueRow, pending: QueueRow[]): RetryPlan {
     const copy = others.find(onTarget);
     if (copy) return { kind: 'merge', deleteId: cmd.id, keepId: copy.id };
     return { kind: 'retarget', id: cmd.id, type, targetBrowser: target };
+  }
+
+  // An ended eGift capture's payload no longer has its link (a bearer secret), so a copy of it could only fail.
+  // A failed one is read again from its saved link; a captured card is re-read from the order's link list instead.
+  if (EGIFT_TYPES.has(cmd.type)) {
+    const p = egiftIds(cmd.payload);
+    return cmd.status === 'failed' && p ? { kind: 'link', ...p } : { kind: 'unsupported' };
   }
 
   // failed / done: queue fresh work unless a copy is already waiting.

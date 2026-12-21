@@ -4,6 +4,10 @@ import { prisma } from '@/lib/db';
 import { retryDedupeWhere } from '@/lib/extensionCommandDedupe';
 import { planRetry, retryTargetFor } from '@/lib/extensionCommandActions';
 import { kickSidecarPoll } from '@/lib/sidecarKick';
+import { retryMgcpLink } from '@/lib/mgcpLinkRetryDb';
+import { requireOrderUnlocked } from '@/lib/orderLock';
+import { getSessionUserId } from '@/lib/auth';
+import { queueUberForChrome } from '@/lib/uberHandoffDb';
 
 // POST /api/extension/commands/:id/retry -- the Sync Status popup's
 // "Retry" (Amazon goes back to the browser extension, the rest to the sidecar). Like the DELETE beside it this is a web-UI action: it is
@@ -42,6 +46,26 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
         if (upd.count === 0) return Response.json({ error: 'command is no longer pending' }, { status: 409 });
         kickSidecarPoll();
         return Response.json({ id: plan.id, action: 'retargeted', target });
+      }
+      case 'link': {
+        // Same rules as the order's link list: the user's own order, not locked.
+        const lock = await requireOrderUnlocked(plan.orderId, await getSessionUserId());
+        if (lock) return lock;
+        // The saved link is queued again (an Uber one for the extension, as the sidecar hand-off does).
+        let ok = false;
+        try {
+          ok = await retryMgcpLink(plan.orderId, plan.linkId);
+          if (ok && cmd.type === 'FETCH_UBER_EGIFT') await queueUberForChrome(plan.orderId);
+        } catch (e) {
+          // The error kind only: a database error may carry the decrypted link.
+          console.error('[egift-retry] failed', (e as { name?: string })?.name, (e as { code?: string })?.code);
+          return Response.json({ error: 'retry failed' }, { status: 500 });
+        }
+        if (!ok) return Response.json({ error: 'this gift card link cannot be retried' }, { status: 409 });
+        const row = await prisma.extensionCommand.findFirst({
+          where: { type: cmd.type, status: { in: ['pending', 'running'] }, payload: { contains: `"linkId":${plan.linkId},` } }, select: { id: true },
+        });
+        return Response.json({ id: row?.id, action: 'queued', target }, { status: 201 });
       }
       case 'create': {
         // Like POST /api/extension/commands, a pending or running copy (e.g.
