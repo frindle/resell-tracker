@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  onBlock, onSuccess, gateEgiftCommands, isSiteBlocked, parseBackoff, EMPTY_BACKOFF, BACKOFF_BASE_MS, BACKOFF_CAP_MS, CLAIM_GAP_MS, type EgiftBackoff,
+  onBlock, onSuccess, gateEgiftCommands, isSiteBlocked, parseBackoff, EMPTY_BACKOFF, BACKOFF_BASE_MS, BACKOFF_CAP_MS, CLAIM_GAP_MIN_MS, CLAIM_GAP_MAX_MS, type EgiftBackoff,
 } from './amazonEgiftBackoff.ts';
 import { FETCH_AMAZON_EGIFT, amazonEgiftCommand, queueEgiftLinks } from './amazonEgift.ts';
 
@@ -48,22 +48,30 @@ test('cooldown doubles from 1 h, is capped at 12 h, a block inside a cooldown is
 });
 
 test('a successful capture resets the count and the cooldown', () => {
-  const s = onSuccess({ blocks: 3, until: T0 + 1e6, lastClaim: T0 });
-  assert.deepEqual(s, { blocks: 0, until: 0, lastClaim: T0 });
+  const s = onSuccess({ blocks: 3, until: T0 + 1e6, lastClaim: T0, gap: 777 });
+  assert.deepEqual(s, { blocks: 0, until: 0, lastClaim: T0, gap: 777 });
   assert.equal(onSuccess(EMPTY_BACKOFF), EMPTY_BACKOFF);
 });
 
-test('the claim gate (one per 15 min): nothing during a cooldown, one per gap after it, other commands untouched', () => {
+test('the claim gate: nothing during a cooldown, then one per random 3-15 min gap, other commands untouched', () => {
   const cmds = [{ type: 'X', id: 0 }, { type: FETCH_AMAZON_EGIFT, id: 1 }, { type: FETCH_AMAZON_EGIFT, id: 2 }];
   const ids = (r: { cmds: { id: number }[] }) => r.cmds.map(c => c.id);
-  const cooling = { blocks: 1, until: T0 + BACKOFF_BASE_MS, lastClaim: 0 };
+  const cooling = { blocks: 1, until: T0 + BACKOFF_BASE_MS, lastClaim: 0, gap: 0 };
   assert.deepEqual(ids(gateEgiftCommands(cmds, FETCH_AMAZON_EGIFT, cooling, T0 + 1)), [0]);
   // The cooldown is over: the link's re-queued command is handed out, one only.
-  const open = gateEgiftCommands(cmds, FETCH_AMAZON_EGIFT, cooling, cooling.until);
+  const open = gateEgiftCommands(cmds, FETCH_AMAZON_EGIFT, cooling, cooling.until, () => 0.5);
   assert.deepEqual(ids(open), [0, 1]);
   assert.equal(open.state.lastClaim, cooling.until);
-  assert.deepEqual(ids(gateEgiftCommands(cmds, FETCH_AMAZON_EGIFT, open.state, cooling.until + CLAIM_GAP_MS - 1)), [0]);
-  assert.deepEqual(ids(gateEgiftCommands(cmds, FETCH_AMAZON_EGIFT, open.state, cooling.until + CLAIM_GAP_MS)), [0, 1]);
+  const mid = (CLAIM_GAP_MIN_MS + CLAIM_GAP_MAX_MS) / 2;
+  assert.equal(open.state.gap, mid);
+  assert.deepEqual(ids(gateEgiftCommands(cmds, FETCH_AMAZON_EGIFT, open.state, cooling.until + mid - 1)), [0]);
+  assert.deepEqual(ids(gateEgiftCommands(cmds, FETCH_AMAZON_EGIFT, open.state, cooling.until + mid)), [0, 1]);
+  // The draw spans the whole range, and a row saved before `gap` existed waits the minimum.
+  assert.equal(gateEgiftCommands(cmds, FETCH_AMAZON_EGIFT, EMPTY_BACKOFF, T0, () => 0).state.gap, CLAIM_GAP_MIN_MS);
+  assert.equal(gateEgiftCommands(cmds, FETCH_AMAZON_EGIFT, EMPTY_BACKOFF, T0, () => 1).state.gap, CLAIM_GAP_MAX_MS);
+  const old = { ...EMPTY_BACKOFF, lastClaim: T0 };
+  assert.deepEqual(ids(gateEgiftCommands(cmds, FETCH_AMAZON_EGIFT, old, T0 + CLAIM_GAP_MIN_MS - 1)), [0]);
+  assert.deepEqual(ids(gateEgiftCommands(cmds, FETCH_AMAZON_EGIFT, old, T0 + CLAIM_GAP_MIN_MS)), [0, 1]);
   assert.deepEqual(gateEgiftCommands([cmds[0]], FETCH_AMAZON_EGIFT, cooling, T0).state, cooling);
 });
 
@@ -81,5 +89,6 @@ test('after a block the pending link gets a fresh command (held by the gate unti
 test('a missing or broken state row reads as no blocks', () => {
   assert.deepEqual(parseBackoff(undefined), EMPTY_BACKOFF);
   assert.deepEqual(parseBackoff('nope'), EMPTY_BACKOFF);
-  assert.deepEqual(parseBackoff('{"blocks":2,"until":5,"lastClaim":-1}'), { blocks: 2, until: 5, lastClaim: 0 });
+  assert.deepEqual(parseBackoff('{"blocks":2,"until":5,"lastClaim":-1}'), { blocks: 2, until: 5, lastClaim: 0, gap: 0 });
+  assert.equal(parseBackoff('{"gap":900000}').gap, 900000);
 });
