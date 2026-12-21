@@ -25,9 +25,9 @@ async function loadCardsWhere(where: NonNullable<Parameters<typeof prisma.giftCa
     for (const a of attachments) byId.set(a.id, a);
     for (const l of photoLinks) if (l.attachment.orderId != null) byId.set(l.attachment.id, l.attachment);
     // Receipts are linked to the cards they cover but never sent: they carry
-    // the member number and payment card.
+    // the member number and payment card. An eGift PDF is sent as its first page.
     const photos = [...byId.values()]
-      .filter(a => a.mimeType.startsWith('image/') && a.receipt !== true)
+      .filter(a => (a.mimeType.startsWith('image/') || a.mimeType === 'application/pdf') && a.receipt !== true)
       .sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime() || x.id - y.id)
       .map(({ createdAt: _c, receipt: _r, ...a }) => ({ ...a, orderId: a.orderId as number }));
     return { ...c, photos };
