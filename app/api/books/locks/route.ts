@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
     const { month, force, reason } = await req.json();
     if (typeof month !== 'string' || !MONTH_RE.test(month)) return Response.json({ error: 'month must be YYYY-MM' }, { status: 400 });
     const r = await lockMonth(userId, month, await getGoLive(userId), { force: force === true, reason: typeof reason === 'string' ? reason : '' });
-    if (!r.ok) return Response.json({ error: 'this month does not tie yet', gate: r.gate }, { status: 409 });
+    if (!r.ok) return Response.json(r.gate.skipped ? { error: r.gate.skipped } : { error: 'this month does not tie yet', gate: r.gate }, { status: 409 });
     return Response.json(r);
   });
 }
