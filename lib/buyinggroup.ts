@@ -3,6 +3,7 @@ import { bgDealsForm, parseBgDeals, type BgDealsQuery } from '@/lib/bgDealsParse
 import { bgPageAll, bgListForm } from '@/lib/bgPaging';
 import type { BGActivity } from '@/lib/bgPaymentLedger';
 import { parseCommitmentsResponse } from '@/lib/bgCommitmentsResponse';
+import { fetchAllCommitments } from '@/lib/bgCommitmentPaging';
 import { BgAuthError, bgAuthReason, parseBgTokens, type BgTokenSet } from '@/lib/bgAuthTokens';
 import { editCommitmentForm, bgEditError, pickCommitmentToEdit, countProblem } from '@/lib/bgCommitmentEdit';
 
@@ -406,14 +407,8 @@ export async function saveCommitment(token: string, dealKey: string, itemKey: st
 export async function editCommitment(token: string, dealKey: string, itemKey: string, quantity: number, commitmentKey?: string): Promise<unknown> {
   let key = commitmentKey;
   if (!key) {
-    const byId = new Map<string, BGCommitment>();
-    for (let page = 1; page <= 50; page++) {
-      const { commitments, count } = await getCommitments(token, page, 100);
-      const fresh = commitments.filter(c => !byId.has(c.commitment_id));
-      for (const c of fresh) byId.set(c.commitment_id, c);
-      if (!fresh.length || (count != null && byId.size >= count)) break;
-    }
-    const pick = pickCommitmentToEdit([...byId.values()], dealKey, itemKey);
+    const { commitments, complete } = await fetchAllCommitments(p => getCommitments(token, p, 100));
+    const pick = pickCommitmentToEdit(commitments, dealKey, itemKey, complete);
     if ('error' in pick) throw new Error(`BuyingGroup edit_commitment: ${pick.error}`);
     const problem = countProblem(pick.rec, quantity);
     if (problem) throw new Error(`BuyingGroup edit_commitment: ${problem}`);
