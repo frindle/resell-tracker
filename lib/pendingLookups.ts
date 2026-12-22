@@ -1,4 +1,5 @@
-import { parseState, autoWillLook, autoNextAt } from './amazonVisitPlan.ts';
+import { parseState, autoWillLook, autoNextAt, visitHasNoJob } from './amazonVisitPlan.ts';
+import { allGiftCardsSubmitted, type GiftCardSubmission } from './orderDisplayStatus.ts';
 
 // Which orders are waiting on an automatic page scrape, so the order says so
 // instead of looking like the import failed. Pure: lib/pendingLookupsDb.ts
@@ -12,7 +13,12 @@ export type PendingLookup = {
   paused: boolean;
 };
 
-export type LookupOrder = { orderNumber: string | null; trackingNumbers: string | null; cancelled?: boolean };
+export type LookupOrder = {
+  orderNumber: string | null; trackingNumbers: string | null; cancelled?: boolean;
+  /** When given, an order a page visit has nothing to fill (see visitHasNoJob) shows no badge even if its entry is stale. */
+  cardId?: number | null; shippingAddress?: string | null; cost?: number; itemDescription?: string | null;
+  giftCards?: readonly GiftCardSubmission[];
+};
 
 const digits = (s: string | null | undefined) => String(s ?? '').replace(/\D/g, '');
 
@@ -29,7 +35,10 @@ export function pendingLookupsFor(
   for (const e of state.entries) {
     const key = digits(e.order);
     const o = wanted.get(key);
-    if (!o || o.cancelled || !autoWillLook(e)) continue;
+    if (!o || o.cancelled || !autoWillLook(e) || (o.cost != null && visitHasNoJob({
+      cardId: o.cardId ?? null, shippingAddress: o.shippingAddress ?? null, cost: o.cost, itemDescription: o.itemDescription ?? null,
+      trackingNumbers: o.trackingNumbers, cancelled: false, finished: allGiftCardsSubmitted(o.giftCards),
+    }))) continue;
     const kind = e.stages.includes('track') ? 'shipping' : 'order';
     if (kind === 'shipping' && String(o.trackingNumbers ?? '').trim()) continue;
     out.set(key, { kind, dueAt: e.dueAt ? autoNextAt(e, now) : null, paused: !!state.pausedAt });

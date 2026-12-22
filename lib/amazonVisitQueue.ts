@@ -3,11 +3,11 @@ import { trackingUserId } from '@/lib/amazonTracking';
 import { AMAZON_EXTENSION_TARGET } from '@/lib/amazonSync';
 import { withKeyedLock } from '@/lib/keyedLock';
 import { paymentStatus } from '@/lib/paymentStatus';
-import { displayPaymentStatus } from '@/lib/orderDisplayStatus';
+import { displayPaymentStatus, allGiftCardsSubmitted } from '@/lib/orderDisplayStatus';
 import {
   parseState, addVisits, pickAuto, pickClick, completeStage, markListRead, pauseAuto, resumeAuto,
   markRead, settleAutoRun, reopenOverdue, reopenOrders, overdueSince, CLICK_RECENT_READ_MS,
-  planAmazonVisit, pickPayments, paymentsPlanPayload, PAYMENTS_PAYLOAD_MARK, type VisitState, type Visit, type Stage,
+  planAmazonVisit, closeNoJobEntries, pickPayments, paymentsPlanPayload, PAYMENTS_PAYLOAD_MARK, type VisitState, type Visit, type Stage,
 } from '@/lib/amazonVisitPlan';
 
 // Database side of lib/amazonVisitPlan.ts. The pending list and the limits'
@@ -44,9 +44,9 @@ export async function queueEmailVisits(uid: number, hints: readonly EmailVisitHi
   if (!hints.length) return { queued: 0 };
   const rows = await prisma.order.findMany({
     where: { userId: uid, platform: 'Amazon', orderNumber: { in: [...new Set(hints.map(h => h.order))] } },
-    select: { orderNumber: true, cardId: true, shippingAddress: true, cost: true, itemDescription: true, trackingNumbers: true, cancelled: true },
+    select: { orderNumber: true, cardId: true, shippingAddress: true, cost: true, itemDescription: true, trackingNumbers: true, cancelled: true, giftCards: { select: { ccSubmittedAt: true, ccGiftCardId: true } } },
   });
-  const byNum = new Map(rows.map(r => [digits(r.orderNumber), r]));
+  const byNum = new Map(rows.map(r => [digits(r.orderNumber), { ...r, finished: allGiftCardsSubmitted(r.giftCards) }]));
   const adds: { order: string; url?: string | null; stages: Stage[] }[] = [];
   for (const h of hints) {
     const row = byNum.get(digits(h.order));
@@ -74,22 +74,15 @@ export async function queueDetailVisit(uid: number, order: string, link?: string
   return { queued: 1 };
 }
 
-/** Finishes stages the tracker no longer needs (order cancelled or gone, tracking arrived since). */
+/** Finishes stages the tracker no longer needs (order cancelled, gone, finished or digital with nothing to fill, tracking arrived since). */
 async function refresh(uid: number, state: VisitState): Promise<VisitState> {
   const open = state.entries.filter(e => e.stages.length);
   if (!open.length) return state;
   const rows = await prisma.order.findMany({
     where: { userId: uid, platform: 'Amazon', orderNumber: { in: open.map(e => e.order) } },
-    select: { orderNumber: true, cancelled: true, trackingNumbers: true },
+    select: { orderNumber: true, cancelled: true, trackingNumbers: true, cardId: true, shippingAddress: true, cost: true, itemDescription: true, giftCards: { select: { ccSubmittedAt: true, ccGiftCardId: true } } },
   });
-  const byNum = new Map(rows.map(r => [digits(r.orderNumber), r]));
-  let s = state;
-  for (const e of open) {
-    const row = byNum.get(digits(e.order));
-    if (!row || row.cancelled) s = completeStage(s, e.order, ['detail', 'track']);
-    else if (String(row.trackingNumbers ?? '').trim()) s = completeStage(s, e.order, ['track']);
-  }
-  return s;
+  return closeNoJobEntries(state, new Map(rows.map(r => [digits(r.orderNumber), { ...r, finished: allGiftCardsSubmitted(r.giftCards) }])));
 }
 
 async function visitCommandInFlight(now: Date): Promise<boolean> {
