@@ -23,6 +23,17 @@ test('endpoint ignoring page (repeats page 1) stops instead of looping', async (
   assert.equal(out.length, 25);
   assert.equal(n, 2);
 });
+test('a page repeated before BG\'s reported last page throws (BG ignored the page key), not a partial list', async () => {
+  await assert.rejects(bgPageAll(async () => ({ payload: { receipts: rows(25), pages: 3 } }), 'receipts', id), /stalled: page 2 of 3/);
+  await assert.rejects(bgPageAll(async () => ({ payload: { items: rows(25), pagination: { total_pages: 3 } } }), 'items', id), /stalled: page 2 of 3/);
+});
+test('pagination.total_pages ends paging like pages does', async () => {
+  const all = rows(50);
+  const calls: number[] = [];
+  const out = await bgPageAll(async (p) => { calls.push(p); return { payload: { items: all.slice((p - 1) * 25, p * 25), pagination: { total_pages: 2 } } }; }, 'items', id);
+  assert.equal(out.length, 50);
+  assert.deepEqual(calls, [1, 2]);
+});
 test('hitting maxPages with more pages left throws instead of returning a partial list', async () => {
   const all = rows(100);
   const fetch = async (p: number) => ({ payload: { receipts: all.slice((p - 1) * 25, p * 25), pages: 4 } });
@@ -43,6 +54,7 @@ test('bgListForm sends paging as multipart form fields, not JSON', async () => {
   const f = bgListForm(2, 25);
   assert.ok(f instanceof FormData);
   assert.equal(f.get('page'), '2');
+  assert.equal(f.get('page_num'), '2'); // the commitment list reads only page_num
   assert.equal(f.get('page_size'), '25');
   // fetch must derive a multipart Content-Type from it (BG ignores JSON paging)
   const ct = new Request('http://x', { method: 'POST', body: f }).headers.get('content-type') ?? '';
