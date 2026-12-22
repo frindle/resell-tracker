@@ -1137,16 +1137,19 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     const bfmrPaid = plan.remittances.filter(r => r.remittance.group === 'bfmr').map(r => r.id);
     if (bfmrPaid.length) {
       try {
-        await syncAfterBfmrPayment(async () => {
+        const ran = await syncAfterBfmrPayment(async () => {
           const keys = await prisma.setting.findMany({ where: { key: 'bfmr_api_key', value: { not: '' }, userId: { in: userIds } }, select: { userId: true } });
           for (const k of keys) {
             if (k.userId != null) await loopbackPost('/api/bfmr/sync-orders', k.userId, { items: [], fetch: true })
               .catch(e => console.warn('[bfmr-payment-email] sync failed:', String(e).slice(0, 160)));
           }
         });
-        await deleteCloudflareMessages(cf, bfmrPaid);
-        for (const id of bfmrPaid) cache.delete(id);
-        removed += bfmrPaid.length;
+        // Skipped by the debounce: keep the emails, so the first pass after the window syncs and deletes them.
+        if (ran) {
+          await deleteCloudflareMessages(cf, bfmrPaid);
+          for (const id of bfmrPaid) cache.delete(id);
+          removed += bfmrPaid.length;
+        }
       } catch (e) {
         console.error('[bfmr-payment-email] failed:', String(e).slice(0, 160));
       }
