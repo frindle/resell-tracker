@@ -4,9 +4,10 @@
 import { createHash } from 'node:crypto';
 import { tieToken } from '../cardTies.ts';
 import {
-  dayDiff, expectedChargeCents, namesOtherOrder, namesOtherShop, orderCovered, remainingChargeCents, retailerHit, retailerHit2,
+  LATE_CHARGE_MAX_DAYS, dayDiff, expectedChargeCents, namesOtherOrder, namesOtherShop, orderCovered, remainingChargeCents, retailerHit, retailerHit2,
   type CardLastFours, type MatchOrder,
 } from '../match.ts';
+import { fmtCents } from '../money.ts';
 import { findUncharged } from './uncharged.ts';
 
 export type AuditKind =
@@ -116,6 +117,15 @@ export function auditLinks(inp: AuditInput): Finding[] {
   const dayOf = (o: AuditOrder) => o.day ?? o.orderDate;
   const isOpen = (t: AuditTxn) => t.matchStatus === 'unmatched' || t.matchStatus === 'suggested';
   const tag = (o: AuditOrder) => `order #${o.id}`;
+  // One line per charge linked to the order: day, account, amount. The card must say this itself, not send the owner to the order page.
+  const chargeLines = (orderId: number) => inp.links.filter(l => l.kind === 'order_charge' && l.refId === orderId).map(l => {
+    const t = txnById.get(l.txnId);
+    return `  ${t?.postedDate ?? 'unknown day'}, ${acctById.get(t?.accountId ?? -1)?.name ?? 'unknown account'}, ${fmtCents(l.amountCents)}`;
+  }).join('\n');
+
+  // "Refunded" everywhere on a card means bank credits linked to the order: its returns' refund links plus its cancel refunds (credits only).
+  const refundedOf = (orderId: number) => (returnsOf.get(orderId) ?? []).reduce((n, r) => n + Math.max(0, refundedBy.get(r.id) ?? 0), 0)
+    + inp.links.filter(l => l.kind === 'order_cancel_refund' && l.refId === orderId && l.amountCents > 0).reduce((n, l) => n + l.amountCents, 0);
 
   const fingerprint = (txnIds: number[], orderIds: number[], returnIds: number[]): string => {
     const parts: string[] = [];
@@ -189,15 +199,14 @@ export function auditLinks(inp: AuditInput): Finding[] {
     if (charged <= 0) continue;
     const holders = inp.links.filter(l => l.kind === 'order_charge' && l.refId === o.id).map(l => l.txnId);
     if (o.cancelled) {
-      // Refunds linked to a return, plus a cancel refund (it links to the order itself, refId = order id). A partial one does not clear it.
-      const refundedCents = (returnsOf.get(o.id) ?? []).reduce((n, r) => n + Math.max(0, refundedBy.get(r.id) ?? 0), 0)
-        + inp.links.filter(l => l.kind === 'order_cancel_refund' && l.refId === o.id && l.amountCents > 0).reduce((n, l) => n + l.amountCents, 0);
-      if (refundedCents < charged - OVER_TOL) add({ kind: 'cancelled_charged', code: 'cancelled_charged', severity: 'problem', txnIds: holders, orderIds: [o.id], reason: `${tag(o)} is cancelled but still charged, with no refund linked.` });
+      // A partial refund does not clear it.
+      const refundedCents = refundedOf(o.id);
+      if (refundedCents < charged - OVER_TOL) add({ kind: 'cancelled_charged', code: 'cancelled_charged', severity: 'problem', txnIds: holders, orderIds: [o.id], reason: `${tag(o)} is cancelled but still charged: ${fmtCents(charged)} charged, ${fmtCents(refundedCents)} refunded so far. Link the refund credit when it posts, or ask the shop for it.\n${chargeLines(o.id)}` });
       continue;
     }
     const e = expectedChargeCents(o);
     if (charged > e.max + OVER_TOL) {
-      add({ kind: 'overcharged', code: (chargeRows.get(o.id) ?? 0) >= 2 ? 'double' : 'over', severity: 'problem', txnIds: holders, orderIds: [o.id], reason: `${tag(o)} is charged more than it is worth${(chargeRows.get(o.id) ?? 0) >= 2 ? ' (more than one charge linked)' : ''}.` });
+      add({ kind: 'overcharged', code: (chargeRows.get(o.id) ?? 0) >= 2 ? 'double' : 'over', severity: 'problem', txnIds: holders, orderIds: [o.id], reason: `${tag(o)} is charged more than it is worth: the order is ${e.exact ? fmtCents(e.max) : `${fmtCents(e.min)} before tax, at most ${fmtCents(e.max)} with tax`}, the linked charges total ${fmtCents(charged)} (${fmtCents(charged - e.max)} over${e.exact ? '' : ' even with the most tax'}). Unlink the wrong charge from its row, or ask the shop for the difference.\n${chargeLines(o.id)}` });
     }
   }
 
@@ -387,9 +396,24 @@ export function auditLinks(inp: AuditInput): Finding[] {
   };
   for (const u of unch.rows) {
     const po = orderOf.get(u.orderId);
-    if (po && isPending(po)) { add({ kind: 'uncharged_imported', code: 'pending', severity: 'check', orderIds: [u.orderId], reason: `order #${u.orderId} has a pending charge: wait for it to post.` }); continue; }
-    add({ kind: 'uncharged_imported', code: u.status, severity: 'check', orderIds: [u.orderId],
-      reason: u.status === 'none' ? `order #${u.orderId} has no card charge, though its card is imported.` : `order #${u.orderId} is charged short of its amount.` });
+    if (po && isPending(po)) continue; // resolves itself when the charge posts: nothing for the owner to do
+    if (u.status === 'none' || !po) { add({ kind: 'uncharged_imported', code: u.status, severity: 'check', orderIds: [u.orderId], reason: `order #${u.orderId} has no card charge, though its card is imported.` }); continue; }
+    const missing = u.expectedCents - u.chargedCents;
+    // An open row on the order's card that is the missing piece: offer to link it, like the split card does. Closest to the missing amount first.
+    const inLate = (o: AuditOrder, t: AuditTxn) => (d => d >= 0 && d <= LATE_CHARGE_MAX_DAYS)(dayDiff(dayOf(o), t.postedDate));
+    const rest = inp.txns.filter(t => t.amountCents < 0 && !t.pending && isOpen(t) && onCard(po, t.accountId) && plausible(po, t) && fits(po, -t.amountCents) && inLate(po, t))
+      .sort((x, y) => Math.abs(-x.amountCents - missing) - Math.abs(-y.amountCents - missing) || x.postedDate.localeCompare(y.postedDate)).slice(0, 3);
+    // Another short order on the same card that a row fits too: the owner has to pick.
+    const shared = new Set(rest.flatMap(t => unch.rows.filter(x => x.status === 'short' && x.orderId !== po.id).map(x => orderOf.get(x.orderId))
+      .filter((x): x is AuditOrder => !!x && onCard(x, t.accountId) && fits(x, -t.amountCents) && inLate(x, t)).map(x => x.id)));
+    const refunded = refundedOf(po.id);
+    const rowText = (t: AuditTxn) => `${t.postedDate}, ${acctById.get(t.accountId)?.name ?? 'unknown account'}, ${fmtCents(-t.amountCents)}`;
+    const why = rest.length > 0 ? `Likely the rest: ${rest.length === 1 ? 'an open bank row' : 'open bank rows'} ${expectedChargeCents(po).exact ? 'of the right amount' : 'that fit the missing amount with tax'} (${rest.map(rowText).join('; ')}) not linked yet.${shared.size > 0 ? ` ${rest.length === 1 ? 'It' : 'They'} also fit ${[...shared].map(id => `order #${id}`).join(', ')}, so check which order it belongs to before linking.` : ''} Link it below.`
+      : refunded > 0 ? `A refund of ${fmtCents(refunded)} is linked to it: if an item was cancelled before it was charged, the order's amount is too high and the charge is right. Fix the order's amount, or Mark reviewed.`
+      : `No open bank row of ${fmtCents(missing)} exists on its card, so the rest is not charged yet, or a gift card or promo paid it. If a gift card or promo paid it, Mark reviewed; otherwise wait for the charge.`;
+    add({ kind: 'uncharged_imported', code: 'short', severity: 'check', orderIds: [u.orderId], // the candidate rows stay out of txnIds: they feed the dismiss key, and a dismissal must hold when an unrelated row appears
+      reason: `order #${u.orderId} is charged short: its amount is ${fmtCents(u.expectedCents)}${expectedChargeCents(po).exact ? '' : ' before tax'}, the linked charges total ${fmtCents(u.chargedCents)}, ${fmtCents(missing)} is missing.\n${chargeLines(u.orderId)}\n${why}`,
+      actions: rest.map(t => ({ label: `Link ${rowText(t)} to ${tag(po)}`, steps: [linkStep(t.id, po.id)] })) });
   }
 
   // ---- accounts with rows but no ledger account ----

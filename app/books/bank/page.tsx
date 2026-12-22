@@ -82,9 +82,9 @@ export default function BankPage() {
     const ru = await api<{ rules: Rule[]; categories: string[] }>('/api/books/bank/rules');
     if (ru.ok) { setRules(ru.data.rules); setCats(ru.data.categories); }
     if (inReview) {
-      // Open rows only: the two open statuses, newest first, merged.
-      const open = await Promise.all(['unmatched', 'suggested'].map(st => api<Txn[]>(`/api/books/bank/transactions?${new URLSearchParams({ limit: '1000', status: st, ...(hidePending ? { hidePending: '1' } : {}) })}`)));
-      if (open.every(x => x.ok)) setRvRows(open.flatMap(x => x.data as unknown as Txn[]).sort((x, y) => (x.postedDate === y.postedDate ? y.id - x.id : x.postedDate < y.postedDate ? 1 : -1)));
+      // Open rows only (unmatched and suggested), newest first.
+      const open = await api<Txn[]>(`/api/books/bank/transactions?${new URLSearchParams({ limit: '1000', status: 'unmatched', ...(hidePending ? { hidePending: '1' } : {}) })}`);
+      if (open.ok) setRvRows((open.data as unknown as Txn[]).sort((x, y) => (x.postedDate === y.postedDate ? y.id - x.id : x.postedDate < y.postedDate ? 1 : -1)));
     }
   }, [fAcct, fStatus, hidePersonal, hidePending, inReview]);
   useEffect(() => { load(); }, [load]);
@@ -280,7 +280,7 @@ export default function BankPage() {
         <div className="flex gap-2 text-sm">
           <select className="input" value={fAcct} onChange={e => setFAcct(e.target.value)}><option value="">All accounts</option>{ov.accounts.filter(a => !a.hidden).map(a => <option key={a.id} value={a.id}>{a.name}{a.closedOn ? ' (closed)' : ''}</option>)}</select>
           <select className="input" value={fStatus} onChange={e => setFStatus(e.target.value)}>
-            <option value="">Any status</option>{['unmatched', 'suggested', 'matched', 'ignored'].map(s => <option key={s} value={s}>{s}</option>)}
+            <option value="">Any status</option>{['unmatched', 'suggested', 'matched', 'ignored'].map(s => <option key={s} value={s}>{s === 'unmatched' ? 'unmatched (with suggested)' : s}</option>)}
           </select>
           <label className="flex items-center gap-1 text-gray-300"><input type="checkbox" checked={hidePersonal} onChange={e => setHidePersonal(e.target.checked)} />Hide personal</label>
           <label className="flex items-center gap-1 text-gray-300"><input type="checkbox" checked={hidePending} onChange={e => setHidePending(e.target.checked)} />Hide pending</label>

@@ -11,9 +11,9 @@ const dir = mkdtempSync(path.join(tmpdir(), 'amzpay-db-'));
 process.env.DATABASE_URL = `file:${path.join(dir, 'test.db')}`;
 execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 'pipe' });
 
-const { prisma } = await import('../../db.ts');
+const { prisma, getSetting } = await import('../../db.ts');
 const svc = await import('./service.ts');
-const { recordPaymentsPage } = await import('../../amazonPaymentsCapture.ts');
+const { recordPaymentsPage, PAYMENTS_MISS_SETTING, PAYMENTS_STATUS_SETTING } = await import('../../amazonPaymentsCapture.ts');
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -134,7 +134,10 @@ test('a pasted page reports unsigned and unread-card rows, with rows stored and 
   const unsigned = 'November 21, 2026\nVisa ending in 1111\n$9.00\nOrder #111-0000000-0000032\n';
   const unread = 'November 22, 2026\nMastercard 2222\n-$25.00\nOrder #111-0000000-0000033\n';
   assert.deepEqual(await recordPaymentsPage(userId, good + unsigned + unread, now), { rows: 1, added: 1, skipped: 0, unsigned: 1, unreadCard: 1, reason: null });
+  assert.equal(await getSetting(userId, PAYMENTS_MISS_SETTING), null, 'a page with rows is not kept');
   assert.deepEqual(await recordPaymentsPage(userId, unsigned + unread, now), { rows: 0, added: 0, skipped: 0, unsigned: 1, unreadCard: 1, reason: 'no-rows' });
+  assert.equal((await getSetting(userId, PAYMENTS_MISS_SETTING))?.value, unsigned + unread, 'a page with no rows is kept for the parser fix');
+  assert.deepEqual(JSON.parse((await getSetting(userId, PAYMENTS_STATUS_SETTING))!.value), { at: now.toISOString(), reason: 'no-rows', rows: 0, skipped: 0, unsigned: 1, unreadCard: 1 });
 });
 
 test('a misread layout passes reason layout and skipped through the capture, with unsigned 0', async () => {

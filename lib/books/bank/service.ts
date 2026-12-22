@@ -1641,7 +1641,8 @@ export function txnListWhere(userId: number, f: { accountId?: number | null; sta
     userId,
     account: { hidden: false },
     ...(f.accountId ? { bankAccountId: f.accountId } : {}),
-    ...(f.status ? { matchStatus: f.status } : {}),
+    // 'unmatched' is the open list: a suggested row is still open, and the row's status says which it is.
+    ...(f.status ? { matchStatus: f.status === 'unmatched' ? { in: ['unmatched', 'suggested'] } : f.status } : {}),
     ...(f.hidePersonal ? { links: { none: { kind: 'personal' } } } : {}),
     ...(f.hidePending ? { pending: false } : {}),
   };
