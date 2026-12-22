@@ -32,6 +32,8 @@ export const SENSITIVE_SETTING_KEYS = new Set([
   'email_cf_token',
   // Where Costco eGift cards were sent (personal data, lib/egiftEmail.ts).
   'egift_default_email',
+  // The last Amazon "Your Payments" page that gave no rows: it shows the account's name and address (lib/amazonPaymentsCapture.ts).
+  'amazon_payments_last_miss',
 ]);
 
 function getKey(): Buffer | null {

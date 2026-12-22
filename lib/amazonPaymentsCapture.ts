@@ -6,13 +6,16 @@ import { runMatching } from './books/bank/service.ts';
 
 export const PAYMENTS_STATUS_SETTING = 'amazon_payments_status';
 export const PAYMENTS_SOURCE = 'extension-page';
+/** The last readable page that gave no rows (encrypted, lib/secrets.ts), so the parser can be fixed against the real layout. */
+export const PAYMENTS_MISS_SETTING = 'amazon_payments_last_miss';
 
 export type PaymentsResult = { rows: number; added: number; skipped: number; unsigned: number; unreadCard: number; reason: PaymentsReason | null };
 
 export async function recordPaymentsPage(userId: number, html: string, now = new Date()): Promise<PaymentsResult> {
   const p = parseAmazonPayments(html, now);
-  const status = JSON.stringify({ at: now.toISOString(), reason: p.reason, rows: p.rows.length });
+  const status = JSON.stringify({ at: now.toISOString(), reason: p.reason, rows: p.rows.length, skipped: p.skipped, unsigned: p.unsigned, unreadCard: p.unreadCard });
   await upsertSetting(userId, PAYMENTS_STATUS_SETTING, status);
+  if (!p.rows.length && (p.reason === 'no-rows' || p.reason === 'layout')) await upsertSetting(userId, PAYMENTS_MISS_SETTING, html);
   if (!p.rows.length) return { rows: 0, added: 0, skipped: p.skipped, unsigned: p.unsigned, unreadCard: p.unreadCard, reason: p.reason };
   // One by one: SQLite has no skipDuplicates; the unique key makes a repeated row a no-op.
   let count = 0;
