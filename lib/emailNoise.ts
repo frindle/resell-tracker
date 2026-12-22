@@ -35,6 +35,8 @@ export function classifyNonOrder(senders: readonly string[], rawSubject: string,
     if (/^new sign-in\b/.test(subject)) return note('sign-in');
     // Duplicates the API state the tracker already syncs.
     if (/^(?:cards|reservations|tracking) submitted$/.test(subject)) return note('group-status');
+    // "Payment <id> for $<amount> USD": the CardCenter payment sync (app/api/cardcenter/sync-payments) records that payment.
+    if (/^payment \S*\d\S* for \$? ?[\d,]+(?:\.\d\d)? [a-z]+$/.test(subject)) return note('group-status');
     // "Store: 15% off ..." gift-card promos.
     // A payment / payout / refund notice is never a promo, whatever figures it carries.
     if (/^[^:]{2,50}:\s.*(?:\d\s*%|\$\s*\d[\d,.]*\s*off\b|gift\s*card|\bfree\b|bonus|\boff\b|daily drop)/.test(subject) && !PAYMENT_WORDS.test(subject)) return note('promo');

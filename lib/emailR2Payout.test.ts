@@ -14,6 +14,7 @@ const mail = (from: string, subject: string, body: string) => [`From: ${from}`, 
   'Date: Mon, 30 Nov 2026 03:05:10 +0000', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '', body, ''].join('\r\n');
 const BFMR = 'BFMR <no-reply@mail.buyformeretail.com>';
 const BG = 'BuyingGroup <no-reply@buyinggroup.com>';
+const CC = 'CardCenter <x@cardcenter.cc>';
 const opts = { shared: true, bgReceipts: true, noise: true };
 const run = (from: string, name: string) => { const s = sample(name); return parseRawOrderEmail(mail(from, s.subject, s.body), `k-${name.slice(0, 8)}`, opts); };
 
@@ -27,6 +28,13 @@ test('a BFMR payment received mail is still a remittance, not noise (d)', async 
   const r = await run(BFMR, 'bacd33f917bd-triage-other-bacd33f9.txt');
   assert.equal(r?.noise, undefined);
   assert.ok(r?.remittance);
+});
+
+test('a CardCenter payment notice is group-status noise: the CardCenter payment sync records that payment (#622)', async () => {
+  const r = await run(CC, 'bacd33f917bd-triage-other-bacd33f9.txt');
+  assert.equal(r?.noise?.reason, 'group-status');
+  assert.equal(r?.remittance, undefined);
+  assert.equal(classifyNonOrder(['x@cardcenter.cc'], 'Payment issue on your account'), null);
 });
 
 test('BFMR payment-details changed and payout-account updated are held notices, never noise (d, c)', async () => {
