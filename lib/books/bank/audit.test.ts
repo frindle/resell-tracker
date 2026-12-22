@@ -416,3 +416,51 @@ test('a partial cancel refund does not clear cancelled_charged', () => {
   const fs = auditLinks(base({ txns: [t, cr], orders: [o], links: [link(t.id, 'order_charge', o.id, 10000), link(cr.id, 'order_cancel_refund', o.id, 3000)] }));
   assert.equal(of(fs, 'cancelled_charged').length, 1);
 });
+
+test('an overcharged order with unknown tax says before tax and at most with tax, not the window as its amount', () => {
+  const o = order({ subtotalAmount: null, taxAmount: null }), a = matched(-12000);
+  const f = of(auditLinks(base({ txns: [a], orders: [o], links: [link(a.id, 'order_charge', o.id, 12000)] })), 'overcharged')[0];
+  assert.match(f.reason, /\$100\.00 before tax, at most \$111\.50 with tax.*total \$120\.00 \(\$8\.50 over even with the most tax\)/);
+});
+
+test('a short charge: a linked cancel refund is named, a negative cancel link is ignored, a return not yet linked is not counted', () => {
+  const o = order(), paid = matched(-6000), cr = matched(1500), neg = matched(-500);
+  const ret = { id: 9, orderId: o.id, status: 'refunded', refundCents: 7000 };
+  const links = [link(paid.id, 'order_charge', o.id, 6000), link(cr.id, 'order_cancel_refund', o.id, 1500), link(neg.id, 'order_cancel_refund', o.id, -500)];
+  const u = of(auditLinks(base({ txns: [paid, cr, neg], orders: [o], returns: [ret], links })), 'uncharged_imported', 'short')[0];
+  assert.match(u.reason, /A refund of \$15\.00 is linked to it/);
+});
+
+test('a short charge with unknown tax says before tax and that the rows fit with tax; plural rows, closest first, at most three', () => {
+  const o = order({ subtotalAmount: null, taxAmount: null }), paid = matched(-6000);
+  const far = txn({ amountCents: -5100, postedDate: '2027-02-08' }), exact = txn({ amountCents: -4000, postedDate: '2027-02-12' });
+  const mid1 = txn({ amountCents: -4300, postedDate: '2027-02-09' }), mid2 = txn({ amountCents: -4300, postedDate: '2027-02-08' });
+  const u = of(auditLinks(base({ txns: [paid, far, exact, mid1, mid2], orders: [o], links: [link(paid.id, 'order_charge', o.id, 6000)] })), 'uncharged_imported', 'short')[0];
+  assert.match(u.reason, /\$100\.00 before tax/);
+  assert.match(u.reason, /open bank rows that fit the missing amount with tax/);
+  const labels = u.actions.filter(a => !a.dismiss).map(a => (a.steps[0].url.match(/(\d+)$/) ?? [])[1]);
+  assert.deepEqual(labels, [exact.id, mid2.id, mid1.id].map(String));
+});
+
+test('a row that fits two short orders on the card says so', () => {
+  const o1 = order(), o2 = order({ orderDate: '2027-02-06' }), p1 = matched(-6000), p2 = matched(-6000, { postedDate: '2027-02-08' });
+  const rest = txn({ amountCents: -4000, postedDate: '2027-02-12' });
+  const links = [link(p1.id, 'order_charge', o1.id, 6000), link(p2.id, 'order_charge', o2.id, 6000)];
+  const us = of(auditLinks(base({ txns: [p1, p2, rest], orders: [o1, o2], links })), 'uncharged_imported', 'short');
+  assert.equal(us.length, 2);
+  assert.match(us.find(u => u.orderIds[0] === o1.id)!.reason, new RegExp(`also fit order #${o2.id}.*check which order`));
+});
+
+test('the short card dismiss key does not change when an unrelated open row of the right amount appears', () => {
+  const o = order(), paid = matched(-6000), links = [link(paid.id, 'order_charge', o.id, 6000)];
+  const before = of(auditLinks(base({ txns: [paid], orders: [o], links })), 'uncharged_imported', 'short')[0];
+  const after = of(auditLinks(base({ txns: [paid, txn({ amountCents: -4000, postedDate: '2027-02-12' })], orders: [o], links })), 'uncharged_imported', 'short')[0];
+  assert.equal(after.key, before.key);
+  assert.equal(after.fingerprint, before.fingerprint);
+});
+
+test('a cancelled order with a partial refund says how much has been refunded so far', () => {
+  const o = order({ cancelled: true }), t = matched(-10000), cr = matched(3000);
+  const f = of(auditLinks(base({ txns: [t, cr], orders: [o], links: [link(t.id, 'order_charge', o.id, 10000), link(cr.id, 'order_cancel_refund', o.id, 3000)] })), 'cancelled_charged')[0];
+  assert.match(f.reason, /\$100\.00 charged, \$30\.00 refunded so far/);
+});
