@@ -42,6 +42,7 @@ import { ingestUberGiftEmails } from '@/lib/uberGiftIngestDb';
 import { ingestAmazonGiftEmails } from '@/lib/amazonGiftIngestDb';
 import { applyAmazonRewardEmails } from '@/lib/amazonRewardDb';
 import { recordRemittanceEmails } from '@/lib/remittanceRun';
+import { syncAfterBfmrPayment } from '@/lib/bfmrPaymentSync';
 import { backfillEgiftFromArchive, egiftBackfillLine, EGIFT_BACKFILL_KEY } from '@/lib/egiftBackfill';
 import { recordExpectedDeliveries, recordShippedEmails, type ExpectedObservation } from '@/lib/expectedDeliveryDb';
 import { refreshDeadline } from '@/lib/deliveryDeadlineDb';
@@ -1130,8 +1131,29 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
         console.error('[bg-receipt-email] inbox delete failed:', String(e).slice(0, 160));
       }
     }
-    // Group payment emails stay in the inbox (re-read until every tracking number resolves).
+    // Group payment emails stay in the inbox (re-read until every tracking number resolves), except BFMR's: those
+    // run one debounced BFMR sync (it stores the payment and marks the orders paid), then count as handled.
     await recordRemittanceEmails(plan.remittances).catch(e => console.error('[group-remittance] failed:', String(e).slice(0, 160)));
+    const bfmrPaid = plan.remittances.filter(r => r.remittance.group === 'bfmr').map(r => r.id);
+    if (bfmrPaid.length) {
+      try {
+        const ran = await syncAfterBfmrPayment(async () => {
+          const keys = await prisma.setting.findMany({ where: { key: 'bfmr_api_key', value: { not: '' }, userId: { in: userIds } }, select: { userId: true } });
+          for (const k of keys) {
+            if (k.userId != null) await loopbackPost('/api/bfmr/sync-orders', k.userId, { items: [], fetch: true })
+              .catch(e => console.warn('[bfmr-payment-email] sync failed:', String(e).slice(0, 160)));
+          }
+        });
+        // Skipped by the debounce: keep the emails, so the first pass after the window syncs and deletes them.
+        if (ran) {
+          await deleteCloudflareMessages(cf, bfmrPaid);
+          for (const id of bfmrPaid) cache.delete(id);
+          removed += bfmrPaid.length;
+        }
+      } catch (e) {
+        console.error('[bfmr-payment-email] failed:', String(e).slice(0, 160));
+      }
+    }
     // Costco eGift delivery emails: save the link, then queue the card scrape (counts only in the log).
     await ingestEgiftEmails(emails);
     // Uber gift-card receipts: save the redeem link, then queue the sidecar card capture (counts only in the log).
