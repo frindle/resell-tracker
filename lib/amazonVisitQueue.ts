@@ -7,7 +7,7 @@ import { displayPaymentStatus, allGiftCardsSubmitted } from '@/lib/orderDisplayS
 import {
   parseState, addVisits, pickAuto, pickClick, completeStage, markListRead, pauseAuto, resumeAuto,
   markRead, settleAutoRun, reopenOverdue, reopenOrders, overdueSince, CLICK_RECENT_READ_MS,
-  planAmazonVisit, visitHasNoJob, pickPayments, paymentsPlanPayload, PAYMENTS_PAYLOAD_MARK, type VisitState, type Visit, type Stage,
+  planAmazonVisit, closeNoJobEntries, pickPayments, paymentsPlanPayload, PAYMENTS_PAYLOAD_MARK, type VisitState, type Visit, type Stage,
 } from '@/lib/amazonVisitPlan';
 
 // Database side of lib/amazonVisitPlan.ts. The pending list and the limits'
@@ -82,14 +82,7 @@ async function refresh(uid: number, state: VisitState): Promise<VisitState> {
     where: { userId: uid, platform: 'Amazon', orderNumber: { in: open.map(e => e.order) } },
     select: { orderNumber: true, cancelled: true, trackingNumbers: true, cardId: true, shippingAddress: true, cost: true, itemDescription: true, giftCards: { select: { ccSubmittedAt: true, ccGiftCardId: true } } },
   });
-  const byNum = new Map(rows.map(r => [digits(r.orderNumber), r]));
-  let s = state;
-  for (const e of open) {
-    const row = byNum.get(digits(e.order));
-    if (!row || visitHasNoJob({ ...row, finished: allGiftCardsSubmitted(row.giftCards) })) s = completeStage(s, e.order, ['detail', 'track']);
-    else if (String(row.trackingNumbers ?? '').trim()) s = completeStage(s, e.order, ['track']);
-  }
-  return s;
+  return closeNoJobEntries(state, new Map(rows.map(r => [digits(r.orderNumber), { ...r, finished: allGiftCardsSubmitted(r.giftCards) }])));
 }
 
 async function visitCommandInFlight(now: Date): Promise<boolean> {

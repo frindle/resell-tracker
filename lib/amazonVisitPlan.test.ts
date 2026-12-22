@@ -6,7 +6,7 @@ import {
   pickPayments, paymentsPlanPayload, PAYMENTS_EVERY_MS, PAYMENTS_PLAN, PAYMENTS_URL, PAYMENTS_PAYLOAD_MARK,
   AUTO_MAX_ORDERS_PER_RUN, EMAIL_DELAY_MIN_MS, EMAIL_DELAY_MAX_MS, RECENT_VISIT_MS, CLICK_MAX_ORDERS, emptyState,
   AUTO_FAST_RUNS, AUTO_SLOW_AFTER_MS, AUTO_SLOW_RETRY_MS, FAIL_BACKOFF_MS, FAIL_QUICK_RETRIES, FAIL_SLOW_RETRY_MS, CLICK_RECENT_READ_MS,
-  visitHasNoJob, type VisitRow, type VisitState,
+  visitHasNoJob, closeNoJobEntries, type VisitRow, type VisitState,
 } from './amazonVisitPlan.ts';
 import { safeAmazonOrderLink } from './amazonOrderLink.ts';
 import { amazonOrderLink } from './emailParse.ts';
@@ -319,9 +319,14 @@ test('a digital gift card order is not asked to fill an address or tracking', ()
   assert.deepEqual(planAmazonVisit('shipped', egift).stages, []);
   assert.deepEqual(planAmazonVisit('ordered', { ...egift, cost: 0 }).reasons, ['cost']);
   assert.deepEqual(planAmazonVisit('ordered', { ...egift, cardId: null }).reasons, ['card']);
-  // a physical gift card ships to an address, so a missing address is still a gap
-  assert.deepEqual(planAmazonVisit('ordered', { ...egift, trackingNumbers: '1Z999' }).reasons, ['address']);
-  assert.deepEqual(planAmazonVisit('shipped', { ...full, shippingAddress: null }).stages, ['detail', 'track']);
+  // a digital order with tracking is still digital
+  assert.deepEqual(planAmazonVisit('shipped', { ...egift, trackingNumbers: '1Z999' }).stages, []);
+});
+test('a physical gift card (no eGift in the item) not yet scraped still gets its visit', () => {
+  const phys: VisitRow = { ...full, shippingAddress: null, itemDescription: 'Example Visa Gift Card' };
+  assert.deepEqual(planAmazonVisit('shipped', phys).stages, ['detail', 'track']);
+  assert.deepEqual(planAmazonVisit('ordered', phys).reasons, ['address']);
+  assert.equal(visitHasNoJob(phys), false);
 });
 test('a finished order is never planned, and has no job whatever queued it', () => {
   assert.deepEqual(planAmazonVisit('ordered', { ...full, cardId: null, finished: true }).stages, []);
@@ -330,4 +335,23 @@ test('a finished order is never planned, and has no job whatever queued it', () 
   assert.equal(visitHasNoJob({ ...egift, cost: 0 }), false);
   assert.equal(visitHasNoJob({ ...full, shippingAddress: null }), false);
   assert.equal(visitHasNoJob({ ...full, cancelled: true }), true);
+});
+
+test('closeNoJobEntries: a reopened entry of a finished or digital order is closed, a real gap stays open', () => {
+  const entry = (order: string) => ({ order, stages: ['detail' as const], done: [], autoTried: [], queuedAt: T0.toISOString(), dueAt: T0.toISOString() });
+  const state = { entries: [entry(N(1)), entry(N(2)), entry(N(3)), entry(N(4)), entry(N(5))] };
+  const key = (i: number) => N(i).replace(/\D/g, '');
+  const rows = new Map<string, VisitRow>([
+    [key(1), { ...full, cardId: null, finished: true }],
+    [key(2), egift],
+    [key(3), { ...egift, trackingNumbers: '1Z999' }],
+    [key(4), { ...full, cardId: null }],
+    // order 5 is gone
+  ]);
+  const left = closeNoJobEntries(state, rows).entries.map(e => e.stages.length);
+  assert.deepEqual(left, [0, 0, 0, 1, 0]);
+  // the Sync-click path: reopenOverdue re-queues the finished order, the same refresh closes it again
+  const reopened = reopenOverdue(closeNoJobEntries(state, rows), [N(1)], new Date(T0.getTime() + OVERDUE_REVISIT_MS * 2), mid);
+  assert.equal(reopened.entries[0].stages.length, 1);
+  assert.equal(closeNoJobEntries(reopened, rows).entries[0].stages.length, 0);
 });

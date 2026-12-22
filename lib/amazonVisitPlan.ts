@@ -76,13 +76,23 @@ export type VisitRow = {
   finished?: boolean;
 };
 
-/** A digital gift card order: no shipping address and no tracking number will ever exist, so no page visit can fill them. */
-export const isDigitalGift = (row: VisitRow): boolean =>
-  /gift\s*card|e-?gift/i.test(row.itemDescription ?? '') && !looksLikeAddress(row.shippingAddress ?? '') && !String(row.trackingNumbers ?? '').trim();
+/** A digital gift card order (the item says eGift or email delivery): no shipping address and no tracking number will ever exist, so no page visit can fill them. A plain "gift card" may be physical and is not matched. */
+export const isDigitalGift = (row: VisitRow): boolean => /e-?gift|email\s+delivery/i.test(row.itemDescription ?? '');
 
 /** Whether a page visit has nothing to do for this order, whatever queued it: cancelled, finished, or digital with nothing else missing. */
 export const visitHasNoJob = (row: VisitRow): boolean =>
   row.cancelled || !!row.finished || (isDigitalGift(row) && !planAmazonVisit('ordered', row).stages.length);
+
+/** Closes the open entries whose order a page visit cannot help any more (gone, cancelled, finished, digital with nothing to fill), and their track stage once tracking exists. `rows` is keyed by order number digits. */
+export function closeNoJobEntries(state: VisitState, rows: ReadonlyMap<string, VisitRow>): VisitState {
+  let s = state;
+  for (const e of state.entries.filter(x => x.stages.length)) {
+    const row = rows.get(digits(e.order));
+    if (!row || visitHasNoJob(row)) s = completeStage(s, e.order, ['detail', 'track']);
+    else if (String(row.trackingNumbers ?? '').trim()) s = completeStage(s, e.order, ['track']);
+  }
+  return s;
+}
 
 export type VisitDecision = { stages: Stage[]; reasons: string[] };
 
