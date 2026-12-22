@@ -150,6 +150,8 @@ export type LockResult = { ok: true; forced: boolean } | { ok: false; gate: Lock
  * is true and `reason` is non-empty; then it locks and an audit row ('lock_anyway') records the reason and what was open.
  */
 export async function lockMonth(userId: number, month: string, goLive: string, opts: { force?: boolean; reason?: string } = {}): Promise<LockResult> {
+  // The opening entry is dated the day before go-live; a lock there would push a re-saved opening into go-live's month.
+  if (month < goLive.slice(0, 7)) return { ok: false, gate: { month, ok: false, problems: [], shortfalls: [], skipped: 'months before go-live stay open (the opening entry lives there)' } };
   const gate = await lockGate(userId, month, goLive);
   const why = (opts.reason ?? '').trim();
   const upsert = prisma.periodLock.upsert({ where: { userId_month: { userId, month } }, create: { userId, month }, update: {} });

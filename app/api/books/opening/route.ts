@@ -42,6 +42,9 @@ export async function POST(req: NextRequest) {
       darkbloomCents: dollarsToCents(b.darkbloom),
       undepositedCents: dollarsToCents(b.undeposited),
     };
+    const dup = (ids: number[]) => new Set(ids).size !== ids.length;
+    if (dup(input.banks.map(x => x.accountId)) || dup(input.cards.map(x => x.cardId)) || dup(input.loans.map(x => x.loanId)))
+      return Response.json({ error: 'an account appears twice' }, { status: 400 });
     const accts = bankAccountIds(await new PrismaStore().listAccounts(userId));
     if (input.banks.some(x => !accts.has(x.accountId))) return Response.json({ error: 'unknown bank account' }, { status: 400 });
     const ownedIds = async (rows: Promise<{ id: number }[]>) => new Set((await rows).map(r => r.id));

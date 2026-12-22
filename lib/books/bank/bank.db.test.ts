@@ -546,6 +546,10 @@ test('lock gate: a month that does not tie is refused; Lock anyway needs a reaso
   const g3 = await post.lockGate(u3, '2027-03', '2027-01-01');
   assert.equal(g3.ok, true, JSON.stringify(g3));
   assert.deepEqual(await post.lockMonth(u3, '2027-03', '2027-01-01'), { ok: true, forced: false });
+  // a month before go-live never locks, even forced: the opening entry (dated 12-31) must not be redated into January
+  const early = await post.lockMonth(u3, '2026-12', '2027-01-01', { force: true, reason: 'tidy up' });
+  assert.equal(early.ok, false);
+  assert.equal(await prisma.periodLock.count({ where: { userId: u3, month: '2026-12' } }), 0);
   void t;
 });
 
