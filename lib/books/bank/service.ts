@@ -200,7 +200,9 @@ export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; m
     await upsertSetting(userId, REQ_LOG_KEY, JSON.stringify([...log, ...Array(result.requests).fill(now.getTime())]));
     const sum: SyncSummary = { inserted: 0, updated: 0, removed: 0, moved: 0, accounts: result.accounts.length, errors: result.errors, requests: result.requests };
     for (const a of result.accounts) {
-      const r = await ingestAccount(userId, conn.id, 'simplefin', 'simplefin', a, { windowStart: range.startDay, windowEnd: range.endDay });
+      // shortcut: pending rows older than the 30-day window are never re-checked, so one the bank drops after 31+ days stays stored, upgrade if that shows up.
+      // An account the same response names in an error may have an incomplete list: no window, so its pending rows are not cleared.
+      const r = await ingestAccount(userId, conn.id, 'simplefin', 'simplefin', a, errorNames(result.errors, a) ? null : { windowStart: range.startDay, windowEnd: range.endDay });
       sum.inserted += r.inserted; sum.updated += r.updated; sum.removed += r.removed; sum.moved += r.moved;
     }
     const back = await backfillHistory(userId, conn.id, accessUrl!, result.accounts.map(a => a.providerAccountId), range.startDay, [...log, ...Array(result.requests).fill(now.getTime())], now, opts);
@@ -220,10 +222,11 @@ export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; m
   });
 }
 
-const HISTORY_KEY = 'bank.simplefin.history';
+// v2: fetch every account's history once more, for the rows the old 5-day overlap missed (added late by the bank).
+const HISTORY_KEY = 'bank.simplefin.history.v2';
 
 /**
- * Every account's history reaches back to historyStart (2026-01-01). A sync fetches only a few days, so an account the
+ * Every account's history reaches back to historyStart (2026-01-01). A sync fetches only the last month, so an account the
  * bridge starts sending after the first sync, or one stored before this existed, would never get its older rows (card
  * payments from checking then have no other side and stay open). Once per account, fetch [historyStart, this sync's
  * window) for the ones that lack it; the setting records the first day fetched per account. When the budget is short or
@@ -233,12 +236,15 @@ async function backfillHistory(
   userId: number, connId: number, accessUrl: string, seen: string[], syncStart: string, log: number[], now: Date, opts: ClientOpts,
 ): Promise<{ inserted: number; requests: number }> {
   const none = { inserted: 0, requests: 0 };
+  // Stored as { done: id -> first day fetched, tries: id -> history attempts so far }.
   let covered: Record<string, string> = {};
+  let tries: Record<string, number> = {};
   try {
     const v = JSON.parse((await getSetting(userId, HISTORY_KEY))?.value ?? '{}');
-    if (v && typeof v === 'object' && !Array.isArray(v)) covered = Object.fromEntries(Object.entries(v).filter(([, d]) => typeof d === 'string' && DAY_RE.test(d as string))) as Record<string, string>;
+    if (v?.done && typeof v.done === 'object' && !Array.isArray(v.done)) covered = Object.fromEntries(Object.entries(v.done).filter(([, d]) => typeof d === 'string' && DAY_RE.test(d as string))) as Record<string, string>;
+    if (v?.tries && typeof v.tries === 'object' && !Array.isArray(v.tries)) tries = Object.fromEntries(Object.entries(v.tries).filter(([, n]) => Number.isInteger(n) && (n as number) > 0)) as Record<string, number>;
   } catch { /* unreadable: fetch again */ }
-  const save = (ids: string[], day: string) => upsertSetting(userId, HISTORY_KEY, JSON.stringify({ ...covered, ...Object.fromEntries(ids.map(id => [id, day])) }));
+  const save = (ids: string[], day: string) => upsertSetting(userId, HISTORY_KEY, JSON.stringify({ done: { ...covered, ...Object.fromEntries(ids.map(id => [id, day])) }, tries }));
   // This sync's own window already reaches back far enough (the first sync): record it.
   const reached = seen.filter(id => !covered[id] || covered[id] > syncStart);
   if (reached.length) { await save(reached, syncStart); for (const id of reached) covered[id] = syncStart; }
@@ -265,12 +271,23 @@ async function backfillHistory(
     // sync, whose window reaches today (this one ends where that one starts, so it would wrongly clear its edge).
     inserted += (await ingestAccount(userId, connId, 'simplefin', 'simplefin', a, null)).inserted;
   }
-  // Done unless the bridge reported a problem with that account (or left it out while reporting one); those try again.
-  const returned = new Set(res.accounts.map(a => a.providerAccountId));
-  const retry = gap.accountIds.filter(id => res.errors.some(e => e.accountId === id) || (!returned.has(id) && res.errors.length > 0));
+  // Done for an account that came back with rows and no error naming it, its connection or the whole bridge (no ids).
+  // One left out, empty or with an error tries again next sync, at most 3 completed pulls in all (a dormant account stays
+  // empty). A pull that throws is not counted: it is retried next sync, as before.
+  const withRows = new Set(res.accounts.filter(a => a.transactions.length > 0 && !errorNames(res.errors, a)).map(a => a.providerAccountId));
+  const wide = res.errors.some(e => e.accountId == null && e.connId == null);
+  const open = gap.accountIds.filter(id => !withRows.has(id) || wide);
+  for (const id of open) tries[id] = (tries[id] ?? 0) + 1;
+  const gaveUp = open.filter(id => tries[id] >= 3);
+  const retry = open.filter(id => tries[id] < 3);
   await save(gap.accountIds.filter(id => !retry.includes(id)), gap.startDay);
-  console.log(`[bank/sync] history from ${gap.startDay} for ${gap.accountIds.length} account(s): ${inserted} row(s)${retry.length ? `, ${retry.length} to retry` : ''}`);
+  console.log(`[bank/sync] history from ${gap.startDay} for ${gap.accountIds.length} account(s): ${inserted} row(s)${retry.length ? `, ${retry.length} to retry` : ''}${gaveUp.length ? `, gave up on ${gaveUp.length} after 3 attempts` : ''}`);
   return { inserted, requests: res.requests };
+}
+
+/** An error in the same response names this account, or its connection without naming an account: its list may be incomplete. */
+function errorNames(errors: FeedError[], a: BankAcctIn): boolean {
+  return errors.some(e => e.accountId === a.providerAccountId || (e.accountId == null && e.connId != null && e.connId === a.connId));
 }
 
 /**

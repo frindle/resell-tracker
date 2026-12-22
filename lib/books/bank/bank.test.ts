@@ -155,7 +155,7 @@ test('request budget and sync window', () => {
   assert.equal(first.endDay, '2026-11-13');
   assert.equal(first.startDay, '2025-11-12');
   const next = syncRange(new Date(now - 86400000), new Date(now));
-  assert.equal(next.startDay, '2026-11-06'); // 1 day + 5 days overlap
+  assert.equal(next.startDay, '2026-10-12'); // 1 day + 30 days overlap: a row the bank adds weeks late is still fetched
   assert.equal(dateWindows(next.startDay, next.endDay).length, 1);
 });
 
