@@ -938,3 +938,15 @@ test('List filter: unmatched lists the suggested rows too, suggested only those'
   assert.deepEqual(await ids('unmatched'), [open.id, sugg.id]);
   assert.deepEqual(await ids('suggested'), [sugg.id]);
 });
+
+test('Accepting a stored order_set whose cents no longer sum to the charge is refused with 409', async () => {
+  const { mapped, row } = await setup3();
+  const o1 = await prisma.order.create({ data: { userId: u3, platform: 'Acme', orderNumber: 'SET-1', orderDate: new Date('2027-02-09T20:00:00Z'), cost: 50, subtotalAmount: 50, taxAmount: 0 } });
+  const o2 = await prisma.order.create({ data: { userId: u3, platform: 'Acme', orderNumber: 'SET-2', orderDate: new Date('2027-02-09T20:00:00Z'), cost: 70, subtotalAmount: 70, taxAmount: 0 } });
+  const t = await row(mapped.id, 'os1', -12000); // the sets below total 120.00, not 120.00 + the stale part
+  const sets = [[{ orderId: o1.id, cents: 5000 }, { orderId: o2.id, cents: 7000 }]];
+  await prisma.bankTransaction.update({ where: { id: t.id }, data: { matchStatus: 'suggested', suggestion: JSON.stringify({ kind: 'order_set', sets, exact: true }) } });
+  await prisma.bankTransaction.update({ where: { id: t.id }, data: { amountCents: -12500 } });
+  await assert.rejects(svc.applyMatchAction(u3, t.id, { action: 'accept' }), (e: { status?: number }) => e.status === 409);
+  assert.equal(await prisma.bankMatch.count({ where: { txnId: t.id } }), 0);
+});

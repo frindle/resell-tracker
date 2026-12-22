@@ -540,6 +540,14 @@ async function runMatchingInner(userId: number) {
   const setClaims = new Map<number, number>();
   for (const sg of sug.values()) if (sg.kind === 'order_set') for (const p of sg.sets.flat()) setClaims.set(p.orderId, (setClaims.get(p.orderId) ?? 0) + 1);
   for (const sg of sug.values()) if (sg.kind === 'order') for (const o of sg.orderIds) setClaims.set(o, (setClaims.get(o) ?? 0) + 1);
+  // Orders other suggestion kinds point at count too, so a set never links an order another row is still offered.
+  const claim = (o: number | null | undefined) => { if (o != null) setClaims.set(o, (setClaims.get(o) ?? 0) + 1); };
+  for (const sg of sug.values()) {
+    if (sg.kind === 'split') claim(sg.orderId);
+    else if (sg.kind === 'named_order') claim(sg.fitOrderId);
+    else if (sg.kind === 'receipt_split') claim(sg.orderId);
+    else if (sg.kind === 'personal_order') sg.orderIds.forEach(claim);
+  }
   for (const [id, sg] of [...sug]) {
     const t = hitTxn.get(id);
     if (sg.kind !== 'order_set' || !sg.exact || !t || ruled.has(id) || noRule.has(id) || sg.sets[0].some(p => setClaims.get(p.orderId) !== 1)) continue;
@@ -1053,6 +1061,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         const ids = act.action === 'accept' ? act.orderIds : undefined;
         const pick = ids ? os.sets?.find(x => sameSet(x.map(p => p.orderId), ids)) : os.sets?.length === 1 ? os.sets[0] : undefined;
         if (!pick) throw new HttpError(400, 'choose one of the suggested sets of orders');
+        if (pick.reduce((x, p) => x + p.cents, 0) !== abs) throw new HttpError(409, 'that suggestion no longer fits this charge');
         for (const p of pick) await assertOrderOpen(userId, p.orderId);
         await writeLinks(t.id, userId, orderSetLinks(t.id, pick), 'matched', undefined, 'user', true);
       } else if (s.kind === 'receipt_split' && s.orderId != null) {
