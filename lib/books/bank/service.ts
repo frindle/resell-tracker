@@ -220,10 +220,11 @@ export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; m
   });
 }
 
-const HISTORY_KEY = 'bank.simplefin.history';
+// v2: fetch every account's history once more, for the rows the old 5-day overlap missed (added late by the bank).
+const HISTORY_KEY = 'bank.simplefin.history.v2';
 
 /**
- * Every account's history reaches back to historyStart (2026-01-01). A sync fetches only a few days, so an account the
+ * Every account's history reaches back to historyStart (2026-01-01). A sync fetches only the last month, so an account the
  * bridge starts sending after the first sync, or one stored before this existed, would never get its older rows (card
  * payments from checking then have no other side and stay open). Once per account, fetch [historyStart, this sync's
  * window) for the ones that lack it; the setting records the first day fetched per account. When the budget is short or

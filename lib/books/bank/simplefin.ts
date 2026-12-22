@@ -14,7 +14,8 @@
 //    through the day). Going over adds warnings to the errors array, going well over disables the Access Token.
 //    GET /accounts (all) and GET /accounts?account=... have separate quotas.
 //  - Each request's date range is limited to 90 days. Available history depends on the institution.
-//  - Overlap windows by about 5 days so boundary transactions are not missed; fetch at an odd minute, not on the hour.
+//  - Overlap windows by 30 days: a bank can add a row days or weeks after the date it carries, and a 5-day overlap never
+//    fetched those. One request covers 90 days, so the wider window costs no extra requests. Fetch at an odd minute.
 //
 // The Access URL is a credential. It is never logged, never put in an Error message, never returned by a route.
 import { laDay } from '../dates.ts';
@@ -23,7 +24,7 @@ import type { BankAcctIn, BankTxnIn, FeedError } from './types.ts';
 
 export const MAX_DAYS_PER_REQUEST = 90;
 export const DAILY_REQUEST_BUDGET = 24;
-export const OVERLAP_DAYS = 5;
+export const OVERLAP_DAYS = 30;
 
 export class SimpleFinError extends Error {
   status: number | null;
