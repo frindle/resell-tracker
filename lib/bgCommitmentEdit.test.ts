@@ -35,6 +35,9 @@ test('no open commitment, two open ones, or no key: an error, never a guess', ()
   const two = pickCommitmentToEdit([rec(), rec({ key: 'key-b' })], 'deal-1', 'item-1');
   assert.ok('error' in two && two.error.startsWith('2 active'));
   assert.deepEqual(pickCommitmentToEdit([rec({ key: '' })], 'deal-1', 'item-1'), { error: 'the BG commitment has no key' });
+  // One visible match on a partial list may not be the only one: refuse rather than edit it.
+  const partialList = pickCommitmentToEdit([rec()], 'deal-1', 'item-1', false);
+  assert.ok('error' in partialList && partialList.error.includes('incomplete commitment list'));
 });
 
 test('count rules match BG\'s form: whole, not below fulfilled, editable and open only', () => {

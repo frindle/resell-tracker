@@ -43,7 +43,9 @@ export function bgEditError(res: unknown): string | null {
 }
 
 /** The one open commitment for that deal item, or why there isn't exactly one. */
-export function pickCommitmentToEdit<T extends EditableCommitment>(list: readonly T[], dealKey: string, itemKey: string): { rec: T } | { error: string } {
+export function pickCommitmentToEdit<T extends EditableCommitment>(list: readonly T[], dealKey: string, itemKey: string, complete = true): { rec: T } | { error: string } {
+  // A partial list can hide a second open commitment for the item, so never pick from one.
+  if (!complete) return { error: 'BG returned an incomplete commitment list; pass the commitment key' };
   const open = list.filter(c => c.deal?.key === dealKey && c.item?.key === itemKey && typeof c.status === 'string' && OPEN.has(c.status));
   if (!open.length) return { error: 'no active BG commitment for that deal item' };
   if (open.length > 1) return { error: `${open.length} active BG commitments for that deal item; pass the commitment key` };

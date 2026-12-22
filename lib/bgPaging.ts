@@ -23,8 +23,15 @@ export async function bgPageAll<T>(
     const items = (Array.isArray(raw) ? raw : []) as T[];
     const before = byId.size;
     for (const row of items) byId.set(idOf(row), row);
-    if (items.length === 0 || byId.size === before) { ended = true; break; }
-    const pages = typeof payload.pages === 'number' ? payload.pages : null;
+    const pagination = (payload.pagination ?? {}) as Record<string, unknown>;
+    const pages = typeof payload.pages === 'number' ? payload.pages
+      : typeof pagination.total_pages === 'number' ? pagination.total_pages : null;
+    if (items.length === 0) { ended = true; break; }
+    if (byId.size === before) {
+      // A repeat before BG's own last page means BG ignored the page key: what we have is partial, not the end.
+      if (pages != null && page < pages) throw new Error(`BG paging stalled: page ${page} of ${pages} repeated earlier rows`);
+      ended = true; break;
+    }
     if (pages != null && page >= pages) { ended = true; break; }
   }
   // Out of pages with more left: a silent stop would hand callers a partial list that looks complete.
@@ -36,10 +43,13 @@ export async function bgPageAll<T>(
 // multipart form, as buyinggroup.com's own client sends it. Since ~2026-09-24
 // a JSON body's page/page_size are ignored -- every request came back as page
 // 1 of 25 rows, so syncs never saw anything older than the newest 25 (order
-// 665's June receipt, and the commitments outage).
+// 665's June receipt, and the commitments outage). The commitment list reads
+// only `page_num` (2026-12-21 probe: page=2 returned page 1 again, page_num=2
+// returned rows 101-200 of 260), so both keys are sent.
 export function bgListForm(page: number, pageSize: number): FormData {
   const f = new FormData();
   f.set('page', String(page));
+  f.set('page_num', String(page));
   f.set('page_size', String(pageSize));
   return f;
 }
