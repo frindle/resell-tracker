@@ -176,22 +176,21 @@ test('blocked and rule-ignored orders are in no group', () => {
   assert.deepEqual([g.dispute.length, g.manual.length, g.review.length], [0, 0, 0]);
 });
 
-test('no action orders: no lines, digest unchanged', () => {
+test('no action orders: no lines, nothing sent', () => {
   const counts: DigestCounts = { ordersAdded: {}, addedWithoutCard: 0, syncRuns: 0, syncOrdersChanged: 0, cardsSubmitted: 0, waitingToShip: 0, pastShipBy: 0, unseenErrors: 0 };
   const g = classifyActionOrders([base], none, NOW);
-  assert.deepEqual(buildDigestLines({ ...counts, actions: g }), buildDigestLines(counts));
+  assert.deepEqual(buildDigestLines({ ...counts, actions: g }), { lines: [], needsYou: false });
 });
 
-test('digest: action lines go first, the total stays within the queue limit, and a dispute needs Penn', () => {
+test('digest: only the alert lines are sent, the total stays within the queue limit, and a dispute needs Penn', () => {
   const counts: DigestCounts = { ordersAdded: { Acme: 2 }, addedWithoutCard: 1, syncRuns: 3, syncOrdersChanged: 4, cardsSubmitted: 1, waitingToShip: 2, pastShipBy: 0, unseenErrors: 2 };
   const g = classifyActionOrders([o(1, { buyerMismatch: true }), o(2, { buyerId: null, buyerName: null, trackingNumbers: 'T' }), o(3, { belowCostAlert: 'x' })], none, NOW);
   const { lines, needsYou } = buildDigestLines({ ...counts, actions: g });
   assert.ok(lines[0].startsWith('ALERT 1 order in dispute with the group'));
   assert.ok(lines[1].startsWith('ALERT 1 order needs handling by hand'));
-  assert.ok(lines[2].startsWith('Needs a look'));
-  assert.equal(lines[3], '2 new orders (Acme); 1 new order with no card set; 3 syncs updated 4 orders; 1 gift card submitted to CardCenter; 2 waiting on tracking; 2 unread API errors.');
+  assert.equal(lines.length, 2);
   assert.ok(lines.length <= MAX_LINES);
   assert.equal(needsYou, true);
   const review = buildDigestLines({ ...counts, actions: classifyActionOrders([o(3, { belowCostAlert: 'x' })], none, NOW) });
-  assert.equal(review.needsYou, false);
+  assert.deepEqual(review, { lines: [], needsYou: false });
 });

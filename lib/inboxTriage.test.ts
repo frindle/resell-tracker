@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { senderDomain, redactForTriage, parseTriageResult, matchesIgnoreRule, normalizeDomain, safeIgnoreRule, cleanRuleSubject, planAutoTriage, isPendingRow, submitErrorKind, submitStep, cutChars, triageRef, triageDigestLine, TRIAGE_SYSTEM, dataUnused, heldCancel, triageMatched, triageCandidates, recognizedIds, triageGroup, safeIngestKind, guardRefund, isReviewReportable, reviewReportCutoff, reportSignalFor, REVIEW_REPORT_WAIT_MS, handledByGiftIngest } from './inboxTriage.ts';
+import { senderDomain, redactForTriage, parseTriageResult, matchesIgnoreRule, normalizeDomain, safeIgnoreRule, cleanRuleSubject, planAutoTriage, isPendingRow, submitErrorKind, submitStep, cutChars, triageRef, TRIAGE_SYSTEM, dataUnused, heldCancel, triageMatched, triageCandidates, recognizedIds, triageGroup, safeIngestKind, guardRefund, isReviewReportable, reviewReportCutoff, reportSignalFor, REVIEW_REPORT_WAIT_MS, handledByGiftIngest } from './inboxTriage.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 import { lineLooksPrivate, MAX_LINE_CHARS } from './digestPrivate.ts';
 
@@ -329,21 +329,6 @@ test('triageRef fits the queue ref rule and is stable', () => {
   assert.equal(ref, triageRef('msg-1'));
   assert.notEqual(ref, triageRef('msg-2'));
   assert.match(triageRef('x'.repeat(500) + ' <odd/id>'), /^[A-Za-z0-9._:-]{1,64}$/);
-});
-
-test('triageDigestLine: reports what handled itself and what is left, and asks for nothing', () => {
-  assert.equal(triageDigestLine({ found: 0, ignore: 0, ingest: 0, review: 0 }), null);
-  assert.equal(triageDigestLine({ found: 5, ignore: 3, ingest: 2, review: 0 }), 'Inbox triage handled itself: 3 dismissed, 2 queued for a parser.');
-  assert.equal(triageDigestLine({ found: 4, ignore: 3, ingest: 0, review: 1 }), 'Inbox triage handled itself: 3 dismissed, 1 left for review.');
-  assert.equal(triageDigestLine({ found: 1, ignore: 0, ingest: 0, review: 1 }), 'Inbox triage handled itself: 1 left for review.');
-});
-
-test('triageDigestLine passes the queue privacy check and fits', () => {
-  for (const c of [{ found: 3, ignore: 2, ingest: 1, review: 0 }, { found: 99999, ignore: 33333, ingest: 33333, review: 33333 }]) {
-    const line = triageDigestLine(c)!;
-    assert.equal(lineLooksPrivate(line), false, line);
-    assert.ok(Array.from(line).length <= MAX_LINE_CHARS);
-  }
 });
 
 const rrow = (fromDomain: string, ruleFromDomain: string | null, ruleSubject: string | null = null) => ({ fromDomain, ruleFromDomain, ruleSubject });

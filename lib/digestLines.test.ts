@@ -8,50 +8,25 @@ const none: DigestCounts = {
   cardsSubmitted: 0, waitingToShip: 0, pastShipBy: 0, unseenErrors: 0,
 };
 
-test('a quiet day is one line and does not need Penn', () => {
-  assert.deepEqual(buildDigestLines(none), { lines: ['No new orders.'], needsYou: false });
+test('a quiet day sends no lines and does not need Penn', () => {
+  assert.deepEqual(buildDigestLines(none), { lines: [], needsYou: false });
 });
 
-test('a busy day folds the routine counts into one line, biggest platform first', () => {
-  const { lines, needsYou } = buildDigestLines({
-    ordersAdded: { Lenovo: 1, Walmart: 3, Amazon: 0 }, addedWithoutCard: 2, syncRuns: 12, syncOrdersChanged: 9,
+test('routine counts, payout notes, inbox triage and the review line are never sent', () => {
+  const g: ActionGroups = { dispute: [], manual: [], review: [{ orderId: 3, orderNumber: null, platform: 'Acme', group: 'BFMR', amount: 5, ageDays: 2, code: 'below_cost', reason: '', action: '' }] };
+  const r = buildDigestLines({
+    ordersAdded: { Lenovo: 1, Walmart: 3 }, addedWithoutCard: 2, syncRuns: 12, syncOrdersChanged: 9,
     cardsSubmitted: 4, waitingToShip: 3, pastShipBy: 0, unseenErrors: 5,
+    payout: { lines: [], notes: ['5 BG payout requests open'], alert: false },
+    triage: { found: 5, ignore: 3, ingest: 0, review: 2 },
+    actions: g,
   });
-  assert.deepEqual(lines, [
-    '4 new orders (Walmart 3, Lenovo 1); 2 new orders with no card set; 12 syncs updated 9 orders; 4 gift cards submitted to CardCenter; 3 waiting on tracking; 5 unread API errors.',
-  ]);
-  assert.equal(needsYou, false);
+  assert.deepEqual(r, { lines: [], needsYou: false });
 });
 
-test('singular wording and a single platform', () => {
-  const { lines } = buildDigestLines({ ...none, ordersAdded: { Walmart: 1 }, syncRuns: 1, syncOrdersChanged: 1, cardsSubmitted: 1 });
-  assert.deepEqual(lines, ['1 new order (Walmart); 1 sync updated 1 order; 1 gift card submitted to CardCenter.']);
-});
-
-test('routine parts spill into a second line, never a third', () => {
-  const platforms = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`Platform${String.fromCharCode(65 + i)}`, 1]));
-  const { lines } = buildDigestLines({
-    ordersAdded: platforms, addedWithoutCard: 2, syncRuns: 12, syncOrdersChanged: 9, cardsSubmitted: 4, waitingToShip: 3, pastShipBy: 0, unseenErrors: 5,
-    payout: { lines: [], notes: ['2 BG payout requests made', '5 BG payout requests open'], alert: false },
-  });
-  assert.equal(lines.length, 2);
-  for (const l of lines) assert.ok(Array.from(l).length <= 200 && !l.startsWith('ALERT '), l);
-  assert.ok(lines[1].endsWith('5 BG payout requests open.'));
-});
-
-test('inbox triage is a routine line, never an ALERT, even with emails left for review', () => {
-  const quiet = buildDigestLines({ ...none, unseenErrors: 1, triage: { found: 5, ignore: 3, ingest: 2, review: 0 } });
-  assert.deepEqual(quiet.lines, ['No new orders; 1 unread API error; inbox triage handled itself: 3 dismissed, 2 queued for a parser.']);
-  assert.equal(quiet.needsYou, false);
-  const review = buildDigestLines({ ...none, triage: { found: 3, ignore: 1, ingest: 0, review: 2 } });
-  assert.deepEqual(review.lines, ['No new orders; inbox triage handled itself: 1 dismissed, 2 left for review.']);
-  assert.equal(review.needsYou, false);
-  assert.deepEqual(buildDigestLines({ ...none, triage: { found: 0, ignore: 0, ingest: 0, review: 0 } }).lines, ['No new orders.']);
-});
-
-test('an order past its ship-by date is an ALERT line and needs Penn', () => {
+test('an order past its ship-by date is the only line, an ALERT, and needs Penn', () => {
   const { lines, needsYou } = buildDigestLines({ ...none, waitingToShip: 3, pastShipBy: 1 });
-  assert.deepEqual(lines, ['ALERT 1 order past the ship-by date with no tracking.', 'No new orders; 3 waiting on tracking.']);
+  assert.deepEqual(lines, ['ALERT 1 order past the ship-by date with no tracking.']);
   assert.equal(needsYou, true);
 });
 
@@ -67,12 +42,12 @@ test('needs_you is true exactly when an ALERT line is sent', () => {
   }
   for (const x of [{}, { waitingToShip: 2 }, { payout: { lines: [], notes: ['5 BG payout requests open'], alert: false } }] as Array<Partial<DigestCounts>>) {
     const r = buildDigestLines({ ...none, ...x });
-    assert.ok(!r.lines.some(l => l.startsWith('ALERT ')));
+    assert.deepEqual(r.lines, []);
     assert.equal(r.needsYou, false);
   }
 });
 
-test('the 11-29 digest: alerts first, one routine line', () => {
+test('the 11-29 digest: only alerts, within the limits', () => {
   const item = (orderId: number, platform: string, group: string, ageDays: number, code: ActionItem['code'], amount: number): ActionItem =>
     ({ orderId, orderNumber: null, platform, group, amount, ageDays, code, reason: '', action: '' });
   const g: ActionGroups = {
@@ -87,13 +62,9 @@ test('the 11-29 digest: alerts first, one routine line', () => {
     payout: { lines: ['ALERT BG payout: 1 request voided.', 'ALERT BG payout: 2 requests still REQUESTED after 14 days.'], notes: ['5 BG payout requests open'], alert: true },
     triage: { found: 2, ignore: 0, ingest: 0, review: 2 },
   });
-  console.log(lines.join('\n'));
-  assert.ok(lines.length <= MAX_LINES);
-  assert.ok(lines.every(l => Array.from(l).length <= 200 && !lineLooksPrivate(l)));
-  const firstRoutine = lines.findIndex(l => !l.startsWith('ALERT '));
-  assert.ok(lines.slice(0, firstRoutine).length >= 5 && lines.slice(firstRoutine).every(l => !l.startsWith('ALERT ')));
-  assert.equal(lines.length - firstRoutine, 1);
-  assert.equal(lines[lines.length - 1], '2 new orders (Amazon 1, Walmart 1); 27 syncs updated 69 orders; 3 waiting on tracking; inbox triage handled itself: 2 left for review; 5 BG payout requests open.');
+  assert.ok(lines.length >= 5 && lines.length <= MAX_LINES);
+  assert.ok(lines.every(l => l.startsWith('ALERT ') && Array.from(l).length <= 200 && !lineLooksPrivate(l)));
+  assert.ok(lines.includes('ALERT BG payout: 1 request voided.'));
   assert.equal(needsYou, true);
 });
 
@@ -109,36 +80,31 @@ test('a line the queue would call private is rewritten or dropped, not sent', ()
     '12 runs, 99999 orders', 'count 1,000', 'v1.5 shipped', '12.5 hours', 'item12.50', '12.50x',
     'usdc', 'dollarstore', 'Euro shop', 'No new orders.', 'Order syncs: 3 runs, 12 orders added or updated.',
   ]) assert.equal(lineLooksPrivate(l), false, l);
-  // A platform name the queue would refuse drops the breakdown, keeps the count.
-  assert.deepEqual(buildDigestLines({ ...none, ordersAdded: { 'Shop 1234567': 2 } }).lines, ['2 new orders.']);
-  assert.deepEqual(buildDigestLines({ ...none, ordersAdded: { 'A@b': 1, Walmart: 2 } }).lines, ['3 new orders.']);
-  for (const l of buildDigestLines({ ...none, ordersAdded: { 'Gift $ shop': 1 }, syncRuns: 2, syncOrdersChanged: 5 }).lines) {
-    assert.equal(lineLooksPrivate(l), false, l);
-  }
+  // An alert line the queue would refuse is dropped; the clean one is kept.
+  const payout = { lines: ['ALERT Shop 1234567 stuck.', 'ALERT A@b stuck.', 'ALERT Gift $ shop stuck.', 'ALERT Walmart stuck.'], alert: true };
+  assert.deepEqual(buildDigestLines({ ...none, payout }).lines, ['ALERT Walmart stuck.']);
 });
 
 test('a line is tested as cut, so a cut never ends on a refused word', () => {
   // [kept by the cut, cut off]: the whole name is clear, the cut ends on a refused word or amount.
   for (const [kept, rest] of [[' Eur', 'ostar'], [' dollar', 'store'], [' usd', 'c shop'], [' 12.50', '5']]) {
-    const head = '1 new order (';
+    const head = 'ALERT BG payout (';
     const name = 'x'.repeat(200 - head.length - kept.length) + kept + rest;
     const full = `${head}${name}).`;
     assert.equal(lineLooksPrivate(full), false, full);
     assert.equal(lineLooksPrivate(full.slice(0, 200)), true, kept);
-    const tail = kept + rest;
-    const { lines } = buildDigestLines({ ...none, ordersAdded: { [name]: 1 } });
-    for (const l of lines) {
-      assert.ok(Array.from(l).length <= 200, l);
-      assert.equal(lineLooksPrivate(l), false, l);
-    }
-    assert.deepEqual(lines, ['1 new order.'], tail);
+    const r = buildDigestLines({ ...none, payout: { lines: [full], alert: true } });
+    assert.deepEqual(r, { lines: [], needsYou: false }, kept);
   }
-  // A platform that stays clear when cut keeps its breakdown.
-  assert.deepEqual(buildDigestLines({ ...none, ordersAdded: { Walmart: 1 } }).lines, ['1 new order (Walmart).']);
+  // A line that stays clear when cut is kept, cut to 200.
+  const { lines } = buildDigestLines({ ...none, payout: { lines: [`ALERT ${'x'.repeat(300)}`], alert: true } });
+  assert.equal(lines.length, 1);
+  assert.ok(Array.from(lines[0]).length <= 200);
 });
 
 test('a cut never splits a surrogate pair', () => {
-  const { lines } = buildDigestLines({ ...none, ordersAdded: { ['x'.repeat(186) + '\u{1F600}'.repeat(20)]: 1 } });
+  const { lines } = buildDigestLines({ ...none, payout: { lines: ['ALERT ' + 'x'.repeat(180) + '\u{1F600}'.repeat(20)], alert: true } });
+  assert.equal(lines.length, 1);
   for (const l of lines) {
     assert.ok(Array.from(l).length <= 200);
     assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(l), false);
@@ -146,8 +112,8 @@ test('a cut never splits a surrogate pair', () => {
 });
 
 test('never more than the queue allows', () => {
-  const { lines } = buildDigestLines({ ...none, ordersAdded: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`P${String.fromCharCode(65 + (i % 26))}${i}`, 1])) });
-  assert.ok(lines.length <= MAX_LINES);
+  const { lines } = buildDigestLines({ ...none, payout: { lines: Array.from({ length: 40 }, (_, i) => `ALERT BG payout ${String.fromCharCode(65 + (i % 26))}${i} stuck.`), alert: true } });
+  assert.equal(lines.length, MAX_LINES);
   for (const l of lines) assert.ok(Array.from(l).length <= 200);
 });
 
@@ -228,7 +194,7 @@ test('DIGEST_LINK_BASE adds link fields only when it is a bare http(s) origin', 
 });
 
 test('the bank audit adds one alert line with counts only, and nothing when both are 0', () => {
-  assert.deepEqual(buildDigestLines({ ...none, bankAudit: { unexplained: 0, problems: 0 } }), { lines: ['No new orders.'], needsYou: false });
+  assert.deepEqual(buildDigestLines({ ...none, bankAudit: { unexplained: 0, problems: 0 } }), { lines: [], needsYou: false });
   const { lines, needsYou } = buildDigestLines({ ...none, bankAudit: { unexplained: 2, problems: 1 } });
   assert.equal(lines.filter(l => l.includes('Bank audit')).length, 1);
   assert.ok(lines.includes('ALERT Bank audit: 2 unexplained charges, 1 link problem.'));
