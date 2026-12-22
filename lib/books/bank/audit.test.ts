@@ -363,12 +363,41 @@ test('three rows across two feeds of one card that add up to the order are a sug
   assert.equal(of(fs, 'uncharged_imported').length, 0);
 });
 
-test('an order whose only candidate is pending is waiting, not missing', () => {
+test('an order whose only candidate is pending is waiting: no card is raised', () => {
   const o = order(), p = txn({ amountCents: -10000, pending: true });
-  const fs = auditLinks(base({ txns: [p], orders: [o] }));
-  const u = of(fs, 'uncharged_imported');
-  assert.deepEqual(u.map(f => f.code), ['pending']);
-  assert.match(u[0].reason, /wait/);
+  assert.equal(of(auditLinks(base({ txns: [p], orders: [o] })), 'uncharged_imported').length, 0);
+});
+
+test('a short charge names the amounts, the linked charges and offers the open row that is the rest', () => {
+  const o = order(), paid = matched(-6000), rest = txn({ amountCents: -4000, postedDate: '2027-02-12' });
+  const fs = auditLinks(base({ txns: [paid, rest], orders: [o], links: [link(paid.id, 'order_charge', o.id, 6000)] }));
+  const u = of(fs, 'uncharged_imported', 'short');
+  assert.equal(u.length, 1);
+  assert.match(u[0].reason, /amount is \$100\.00.*total \$60\.00, \$40\.00 is missing/);
+  assert.match(u[0].reason, /2027-02-07, Card one, \$60\.00/);
+  assert.match(u[0].reason, /Likely the rest.*2027-02-12, Card one, \$40\.00/);
+  assert.deepEqual(u[0].actions.filter(a => !a.dismiss).map(a => a.steps), [[{ method: 'PATCH', url: `/api/books/bank/transactions/${rest.id}`, body: { action: 'link', orderId: o.id } }]]);
+});
+
+test('a short charge with no open row of the missing amount says so and offers no link; a pending rest is not raised', () => {
+  const o = order(), paid = matched(-6000), other = txn({ amountCents: -1234, postedDate: '2027-02-12' });
+  const links = [link(paid.id, 'order_charge', o.id, 6000)];
+  const u = of(auditLinks(base({ txns: [paid, other], orders: [o], links })), 'uncharged_imported', 'short');
+  assert.equal(u.length, 1);
+  assert.match(u[0].reason, /No open bank row of \$40\.00/);
+  assert.equal(u[0].actions.filter(a => !a.dismiss).length, 0);
+  const pend = txn({ amountCents: -4000, pending: true, postedDate: '2027-02-12' });
+  assert.equal(of(auditLinks(base({ txns: [paid, pend], orders: [o], links })), 'uncharged_imported').length, 0);
+});
+
+test('overcharged and cancelled_charged cards carry the amounts and the charges', () => {
+  const o = order(), a = matched(-10000), b = matched(-10000, { postedDate: '2027-02-08' });
+  const over = of(auditLinks(base({ txns: [a, b], orders: [o], links: [link(a.id, 'order_charge', o.id, 10000), link(b.id, 'order_charge', o.id, 10000)] })), 'overcharged')[0];
+  assert.match(over.reason, /order is \$100\.00.*total \$200\.00 \(\$100\.00 over\)/);
+  assert.match(over.reason, /2027-02-08, Card one, \$100\.00/);
+  const c = order({ cancelled: true }), t = matched(-10000);
+  const can = of(auditLinks(base({ txns: [t], orders: [c], links: [link(t.id, 'order_charge', c.id, 10000)] })), 'cancelled_charged')[0];
+  assert.match(can.reason, /\$100\.00 charged, \$0\.00 refunded/);
 });
 
 test('card ties: a charge on a bank account tied to the order card is no cross_card and no cross_card_fit; an untied account still is', () => {
@@ -386,4 +415,52 @@ test('a partial cancel refund does not clear cancelled_charged', () => {
   const o = order({ cancelled: true }), t = matched(-10000), cr = matched(3000);
   const fs = auditLinks(base({ txns: [t, cr], orders: [o], links: [link(t.id, 'order_charge', o.id, 10000), link(cr.id, 'order_cancel_refund', o.id, 3000)] }));
   assert.equal(of(fs, 'cancelled_charged').length, 1);
+});
+
+test('an overcharged order with unknown tax says before tax and at most with tax, not the window as its amount', () => {
+  const o = order({ subtotalAmount: null, taxAmount: null }), a = matched(-12000);
+  const f = of(auditLinks(base({ txns: [a], orders: [o], links: [link(a.id, 'order_charge', o.id, 12000)] })), 'overcharged')[0];
+  assert.match(f.reason, /\$100\.00 before tax, at most \$111\.50 with tax.*total \$120\.00 \(\$8\.50 over even with the most tax\)/);
+});
+
+test('a short charge: a linked cancel refund is named, a negative cancel link is ignored, a return not yet linked is not counted', () => {
+  const o = order(), paid = matched(-6000), cr = matched(1500), neg = matched(-500);
+  const ret = { id: 9, orderId: o.id, status: 'in_transit', refundCents: 7000 }; // a refunded one raises its own return_no_link card, which hides this one
+  const links = [link(paid.id, 'order_charge', o.id, 6000), link(cr.id, 'order_cancel_refund', o.id, 1500), link(neg.id, 'order_cancel_refund', o.id, -500)];
+  const u = of(auditLinks(base({ txns: [paid, cr, neg], orders: [o], returns: [ret], links })), 'uncharged_imported', 'short')[0];
+  assert.match(u.reason, /A refund of \$15\.00 is linked to it/);
+});
+
+test('a short charge with unknown tax says before tax and that the rows fit with tax; plural rows, closest first, at most three', () => {
+  const o = order({ subtotalAmount: null, taxAmount: null }), paid = matched(-6000);
+  const far = txn({ amountCents: -5100, postedDate: '2027-02-08' }), exact = txn({ amountCents: -4000, postedDate: '2027-02-12' });
+  const mid1 = txn({ amountCents: -4300, postedDate: '2027-02-09' }), mid2 = txn({ amountCents: -4300, postedDate: '2027-02-08' });
+  const u = of(auditLinks(base({ txns: [paid, far, exact, mid1, mid2], orders: [o], links: [link(paid.id, 'order_charge', o.id, 6000)] })), 'uncharged_imported', 'short')[0];
+  assert.match(u.reason, /\$100\.00 before tax/);
+  assert.match(u.reason, /open bank rows that fit the missing amount with tax/);
+  const labels = u.actions.filter(a => !a.dismiss).map(a => (a.steps[0].url.match(/(\d+)$/) ?? [])[1]);
+  assert.deepEqual(labels, [exact.id, mid2.id, mid1.id].map(String));
+});
+
+test('a row that fits two short orders on the card says so', () => {
+  const o1 = order(), o2 = order({ orderDate: '2027-02-06' }), p1 = matched(-6000), p2 = matched(-6000, { postedDate: '2027-02-08' });
+  const rest = txn({ amountCents: -4000, postedDate: '2027-02-12' });
+  const links = [link(p1.id, 'order_charge', o1.id, 6000), link(p2.id, 'order_charge', o2.id, 6000)];
+  const us = of(auditLinks(base({ txns: [p1, p2, rest], orders: [o1, o2], links })), 'uncharged_imported', 'short');
+  assert.equal(us.length, 2);
+  assert.match(us.find(u => u.orderIds[0] === o1.id)!.reason, new RegExp(`also fit order #${o2.id}.*check which order`));
+});
+
+test('the short card dismiss key does not change when an unrelated open row of the right amount appears', () => {
+  const o = order(), paid = matched(-6000), links = [link(paid.id, 'order_charge', o.id, 6000)];
+  const before = of(auditLinks(base({ txns: [paid], orders: [o], links })), 'uncharged_imported', 'short')[0];
+  const after = of(auditLinks(base({ txns: [paid, txn({ amountCents: -4000, postedDate: '2027-02-12' })], orders: [o], links })), 'uncharged_imported', 'short')[0];
+  assert.equal(after.key, before.key);
+  assert.equal(after.fingerprint, before.fingerprint);
+});
+
+test('a cancelled order with a partial refund says how much has been refunded so far', () => {
+  const o = order({ cancelled: true }), t = matched(-10000), cr = matched(3000);
+  const f = of(auditLinks(base({ txns: [t, cr], orders: [o], links: [link(t.id, 'order_charge', o.id, 10000), link(cr.id, 'order_cancel_refund', o.id, 3000)] })), 'cancelled_charged')[0];
+  assert.match(f.reason, /\$100\.00 charged, \$30\.00 refunded so far/);
 });
