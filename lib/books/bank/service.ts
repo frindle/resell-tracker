@@ -200,6 +200,7 @@ export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; m
     await upsertSetting(userId, REQ_LOG_KEY, JSON.stringify([...log, ...Array(result.requests).fill(now.getTime())]));
     const sum: SyncSummary = { inserted: 0, updated: 0, removed: 0, moved: 0, accounts: result.accounts.length, errors: result.errors, requests: result.requests };
     for (const a of result.accounts) {
+      // shortcut: pending rows older than the 30-day window are never re-checked, so one the bank drops after 31+ days stays stored, upgrade if that shows up.
       const r = await ingestAccount(userId, conn.id, 'simplefin', 'simplefin', a, { windowStart: range.startDay, windowEnd: range.endDay });
       sum.inserted += r.inserted; sum.updated += r.updated; sum.removed += r.removed; sum.moved += r.moved;
     }
@@ -266,9 +267,10 @@ async function backfillHistory(
     // sync, whose window reaches today (this one ends where that one starts, so it would wrongly clear its edge).
     inserted += (await ingestAccount(userId, connId, 'simplefin', 'simplefin', a, null)).inserted;
   }
-  // Done unless the bridge reported a problem with that account (or left it out while reporting one); those try again.
-  const returned = new Set(res.accounts.map(a => a.providerAccountId));
-  const retry = gap.accountIds.filter(id => res.errors.some(e => e.accountId === id) || (!returned.has(id) && res.errors.length > 0));
+  // Done only for an account that came back with rows and no problem; one with a bridge/connection error (accountId null
+  // counts for all), left out, or empty tries again next sync.
+  const withRows = new Set(res.accounts.filter(a => a.transactions.length > 0).map(a => a.providerAccountId));
+  const retry = gap.accountIds.filter(id => !withRows.has(id) || res.errors.some(e => e.accountId === id || e.accountId == null));
   await save(gap.accountIds.filter(id => !retry.includes(id)), gap.startDay);
   console.log(`[bank/sync] history from ${gap.startDay} for ${gap.accountIds.length} account(s): ${inserted} row(s)${retry.length ? `, ${retry.length} to retry` : ''}`);
   return { inserted, requests: res.requests };

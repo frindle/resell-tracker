@@ -882,7 +882,7 @@ test('an account the bridge starts sending later gets its history back to 2026-0
   assert.ok(urls.length > 1 && urls.every(u => !u.includes('account=')));
   assert.deepEqual(await days('H1'), ['2026-02-10', '2026-11-18']);
   // a card shows up a day later: this sync's short window, then its history in its own requests
-  // h2p: a hold on the first day of this sync's window, which the history requests (end exclusive) leave out: it stays
+  // h2p: a hold dated inside the 30-day overlap, so this sync's short window brings it in (the history requests end before that window)
   accts.push({ id: 'H2', txns: [{ id: 'h2a', day: '2026-03-05', amount: '-70.00' }, { id: 'h2p', day: '2026-11-14', amount: '-9.00', pending: true }, { id: 'h2b', day: '2026-11-19', amount: '-8.00' }] });
   urls.length = 0;
   const t1 = new Date(t0.getTime() + 86400_000);
@@ -909,6 +909,34 @@ test('an account the bridge starts sending later gets its history back to 2026-0
   await prisma.bankConnection.updateMany({ where: { userId: u4 }, data: { lastSyncAt: last } });
   await svc.syncAllBankUsers(later, { fetch: dated }); // already tried this slot
   assert.equal((await conn()).lastSyncAt!.getTime(), last.getTime());
+});
+
+test('history pull is not marked done for an account that came back empty or with a bridge error; it is retried', async () => {
+  const u5 = (await prisma.user.create({ data: { name: 'five' } })).id;
+  await upsertSetting(u5, 'accounting.enabled', 'true');
+  let fail = true;
+  let histCalls = 0;
+  const f = async (url: string, init?: { method?: string }) => {
+    if (init?.method === 'POST') return resp(200, ACCESS);
+    const hist = new URL(url).searchParams.getAll('account').length > 0;
+    if (hist) histCalls++;
+    const bad = hist && fail;
+    const txns = hist && !bad ? [{ id: 'r1', posted: E('2026-03-05'), amount: '-1.00', description: 'FAKE r1' }] : [];
+    return resp(200, JSON.stringify({ errlist: bad ? [{ code: 'gen.api', msg: 'bridge down' }] : [], connections: [], accounts: [
+      { id: 'R1', name: 'Fake R1', conn_id: 'C9', currency: 'USD', balance: '0.00', 'balance-date': E('2026-11-19'), transactions: txns }] }));
+  };
+  await svc.connectSimpleFin(u5, TOKEN, { fetch: f });
+  await svc.syncSimpleFin(u5, { fetch: f, now: new Date('2026-11-19T20:00:00Z') }); // first sync: its own window counts as the history
+  await prisma.setting.deleteMany({ where: { userId: u5, key: 'bank.simplefin.history.v2' } }); // as after the v2 key change
+  await svc.syncSimpleFin(u5, { fetch: f, now: new Date('2026-11-20T20:00:00Z') });
+  assert.equal(histCalls, 1);
+  await svc.syncSimpleFin(u5, { fetch: f, now: new Date('2026-11-21T02:00:00Z') });
+  assert.equal(histCalls, 2); // the failed pull was not marked done
+  fail = false;
+  await svc.syncSimpleFin(u5, { fetch: f, now: new Date('2026-11-21T10:00:00Z') });
+  assert.equal(histCalls, 3);
+  await svc.syncSimpleFin(u5, { fetch: f, now: new Date('2026-11-21T20:00:00Z') });
+  assert.equal(histCalls, 3); // done now
 });
 
 test('paidBy: a helper pays the order, so group and gift card rules step aside; unchanged when null', async () => {
