@@ -28,6 +28,12 @@ test('a BuyingGroup "<word> update" notice that asks for nothing is promo noise'
   assert.equal(classifyNonOrder(BG, s.subject, s.body)?.reason, 'promo');
 });
 
+test('a BuyingGroup holiday warehouse hours notice is policy noise; a payout or commitment subject is not', () => {
+  assert.equal(classifyNonOrder(BG, '🎄 Holiday Warehouse Hours 🎄', 'Dec 24 open until 12 PM\nDec 25 closed')?.reason, 'policy');
+  assert.equal(classifyNonOrder(BG, 'Holiday hours: payouts delayed', ''), null);
+  assert.equal(classifyNonOrder(BG, 'Holiday hours and commitment deadlines', ''), null);
+});
+
 test('a BuyingGroup payout or payment is never noise, even from a digest-looking mail', () => {
   const digest = sample('b20d7748fed9-unparsed-buyinggroup-b20d7748.txt').body;
   assert.equal(classifyNonOrder(BG, 'Payout sent', 'Payment Sent\nTotal 3 $120.00\n' + digest), null);

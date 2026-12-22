@@ -61,6 +61,8 @@ export function classifyNonOrder(senders: readonly string[], rawSubject: string,
     // (it only advertises payouts), a "thank you ... from all of us at" note, the how-it-works guide ("... on deals ... request a payout").
     // Never next to a sent-payment table.
     if (BG_NEWSLETTER_BODY.test(body) && !BFMR_PAID_BODY.test(body) && !PAYMENT_WORDS.test(subject) && !/receipt|commitment|claim/.test(subject)) return note('promo');
+    // Holiday and closure notices ("... holiday warehouse hours ...").
+    if (/\bholiday\b.*\bhours\b/.test(subject) && !PAYMENT_WORDS.test(subject) && !/receipt|commitment|claim/.test(subject)) return note('policy');
     return null;
   }
   if (onDomain(senders, 'walmart.com') || onDomain(senders, 'medallia.com')) {
