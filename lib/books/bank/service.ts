@@ -536,6 +536,15 @@ async function runMatchingInner(userId: number) {
     if (!t || sg.orderCents + sg.personalCents !== Math.abs(t.amountCents)) continue;
     try { await writeLinks(t.id, userId, receiptSplitLinks(t.id, sg), 'matched', undefined, 'auto:receipt_total', true); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
   }
+  // A charge that is to the cent the sum of several orders' exact amounts (one set, none of its orders offered to another row) links at once.
+  const setClaims = new Map<number, number>();
+  for (const sg of sug.values()) if (sg.kind === 'order_set') for (const p of sg.sets.flat()) setClaims.set(p.orderId, (setClaims.get(p.orderId) ?? 0) + 1);
+  for (const sg of sug.values()) if (sg.kind === 'order') for (const o of sg.orderIds) setClaims.set(o, (setClaims.get(o) ?? 0) + 1);
+  for (const [id, sg] of [...sug]) {
+    const t = hitTxn.get(id);
+    if (sg.kind !== 'order_set' || !sg.exact || !t || ruled.has(id) || noRule.has(id) || sg.sets[0].some(p => setClaims.get(p.orderId) !== 1)) continue;
+    try { await writeLinks(t.id, userId, orderSetLinks(t.id, sg.sets[0]), 'matched', undefined, 'auto:order_set', true); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
+  }
   // A charge whose description carries its order's number (Walmart's descriptor does) links at once: one order, not late,
   // and no other open row offered that order.
   for (const [id, orderId] of orderNumberAutoPicks(sug)) {
@@ -558,6 +567,7 @@ async function runMatchingInner(userId: number) {
       if (rid === self) continue;
       if (g.kind === 'order') g.orderIds.forEach(o => out.add(o));
       else if (g.kind === 'split') out.add(g.orderId);
+      else if (g.kind === 'order_set') g.sets.flat().forEach(x => out.add(x.orderId));
       else if (g.kind === 'named_order') out.add(g.fitOrderId);
     }
     return out;
@@ -845,6 +855,9 @@ function receiptSplitLinks(txnId: number, s: { orderId: number; orderCents: numb
   return links;
 }
 
+/** One charge for several orders: one order_charge link per order. */
+const orderSetLinks = (txnId: number, set: { orderId: number; cents: number }[]): Link[] => set.map(p => ({ txnId, kind: 'order_charge', refId: p.orderId, amountCents: p.cents }));
+
 /**
  * The TOTAL read off each receipt photo on these orders: photos OCR took for a receipt, or marked as one, and never
  * marked not a receipt. A photo with no TOTAL read is left out.
@@ -1035,6 +1048,13 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         const rows = await prisma.bankTransaction.findMany({ where: { userId, id: { in: pick } } });
         if (rows.length !== pick.length || !rows.every(open)) throw new HttpError(409, 'one of those charges is no longer open');
         for (const r of rows) await writeLinks(r.id, userId, [{ txnId: r.id, kind: 'order_charge', refId: s.orderId, amountCents: Math.abs(r.amountCents) }], 'matched');
+      } else if (s.kind === 'order_set') {
+        const os = s as unknown as Extract<Suggestion, { kind: 'order_set' }>;
+        const ids = act.action === 'accept' ? act.orderIds : undefined;
+        const pick = ids ? os.sets?.find(x => sameSet(x.map(p => p.orderId), ids)) : os.sets?.length === 1 ? os.sets[0] : undefined;
+        if (!pick) throw new HttpError(400, 'choose one of the suggested sets of orders');
+        for (const p of pick) await assertOrderOpen(userId, p.orderId);
+        await writeLinks(t.id, userId, orderSetLinks(t.id, pick), 'matched', undefined, 'user', true);
       } else if (s.kind === 'receipt_split' && s.orderId != null) {
         const rs = s as unknown as Extract<Suggestion, { kind: 'receipt_split' }>;
         if (rs.orderCents + rs.personalCents !== abs) throw new HttpError(409, 'that suggestion no longer fits this charge');
@@ -1640,7 +1660,8 @@ export function txnListWhere(userId: number, f: { accountId?: number | null; sta
     userId,
     account: { hidden: false },
     ...(f.accountId ? { bankAccountId: f.accountId } : {}),
-    ...(f.status ? { matchStatus: f.status } : {}),
+    // 'unmatched' is the open list: a suggested row is still open, and the row's status says which it is.
+    ...(f.status ? { matchStatus: f.status === 'unmatched' ? { in: ['unmatched', 'suggested'] } : f.status } : {}),
     ...(f.hidePersonal ? { links: { none: { kind: 'personal' } } } : {}),
     ...(f.hidePending ? { pending: false } : {}),
   };

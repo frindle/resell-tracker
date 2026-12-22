@@ -925,3 +925,16 @@ test('paidBy: a helper pays the order, so group and gift card rules step aside; 
   assert.match(svc.saleMarkRefusal({ ...so, paidBy: null }, 0)!, /group marks it paid/);
   assert.match(svc.saleMarkRefusal({ ...so, bgExpectedPayout: null, bfmrStatus: null, platform: 'CardCenter' }, 2)!, /gift card/);
 });
+
+test('List filter: unmatched lists the suggested rows too, suggested only those', async () => {
+  const { mapped, row } = await setup3();
+  const open = await row(mapped.id, 'uo1', -150);
+  const sugg = await row(mapped.id, 'uo2', -250);
+  const done = await row(mapped.id, 'uo3', -350);
+  await prisma.bankTransaction.update({ where: { id: sugg.id }, data: { matchStatus: 'suggested' } });
+  await prisma.bankTransaction.update({ where: { id: done.id }, data: { matchStatus: 'matched' } });
+  const ids = async (status: string) =>
+    (await prisma.bankTransaction.findMany({ where: svc.txnListWhere(u3, { accountId: mapped.id, status }) })).map(r => r.id).sort((x, y) => x - y);
+  assert.deepEqual(await ids('unmatched'), [open.id, sugg.id]);
+  assert.deepEqual(await ids('suggested'), [sugg.id]);
+});

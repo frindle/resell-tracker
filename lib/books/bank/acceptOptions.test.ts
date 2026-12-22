@@ -119,3 +119,9 @@ test('a deposit or cashback suggestion with no options, or a kind this build doe
   assert.deepEqual(acceptOptions({ kind: 'deposit', buyerId: 1, aliased: true } as unknown as Suggestion, fmt), []);
   assert.deepEqual(acceptOptions({ kind: 'some_new_kind' } as unknown as Suggestion, fmt), []);
 });
+
+test('order set: one option per set, sending its order ids', () => {
+  const sets = [[{ orderId: 1, cents: 500 }, { orderId: 2, cents: 700 }], [{ orderId: 2, cents: 700 }, { orderId: 3, cents: 500 }]];
+  assert.deepEqual(acceptOptions({ kind: 'order_set', sets: [sets[0]], exact: true }, fmt).map(x => [x.label, x.body]), [['Accept 2 orders', { action: 'accept', orderIds: [1, 2] }]]);
+  assert.deepEqual(acceptOptions({ kind: 'order_set', sets, exact: false }, fmt).map(x => x.label), ['Accept #1+#2', 'Accept #2+#3']);
+});

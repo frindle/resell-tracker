@@ -106,11 +106,37 @@ test('part-paid order: only what is left is offered, and a paid-up order is offe
   assert.deepEqual(suggestSplits(two, acct, [{ ...o, linkedCents: 10000 }], fours), []);
 });
 
-test('one charge is never split across several orders', () => {
-  const a = ord({ id: 1, platform: 'Costco', cost: 50, subtotalAmount: 50, taxAmount: 0 });
-  const b = ord({ id: 2, platform: 'Costco', cost: 70, subtotalAmount: 70, taxAmount: 0 });
-  const s = suggestAll([tx({ id: 1, amountCents: -12000, postedDate: '2027-02-03' })], acct, [a, b], fours);
-  assert.equal(s.size, 0);
+test('order set: one charge that is the sum of two orders of its shop is suggested, exact amounts are certain', () => {
+  const a = ord({ id: 1, platform: 'Costco', cost: 50, subtotalAmount: 50, taxAmount: 0, orderDate: '2027-02-03' });
+  const b = ord({ id: 2, platform: 'Costco', cost: 70, subtotalAmount: 70, taxAmount: 0, orderDate: '2027-02-03' });
+  const t = tx({ id: 1, amountCents: -12000, postedDate: '2027-02-03', description: 'COSTCO WHSE#0001 TOWN' });
+  assert.deepEqual(suggestAll([t], acct, [a, b], fours).get(1), { kind: 'order_set', sets: [[{ orderId: 1, cents: 5000 }, { orderId: 2, cents: 7000 }]], exact: true });
+  // another shop's name, another card, the wrong sum: nothing
+  assert.equal(suggestAll([{ ...t, description: 'ACME STORE' }], acct, [a, b], fours).size, 0);
+  assert.equal(suggestAll([t], acct, [a, { ...b, cardId: 8 }], fours).size, 0);
+  assert.equal(suggestAll([{ ...t, amountCents: -12100 }], acct, [a, b], fours).size, 0);
+});
+
+test('order set: inexact amounts share the charge inside each order tax window; two sets that fit are both offered, not exact', () => {
+  const o = (id: number, cost: number) => ord({ id, platform: 'Costco', cost, subtotalAmount: null, taxAmount: null, orderDate: '2027-02-03' });
+  const t = tx({ id: 1, amountCents: -12500, postedDate: '2027-02-03', description: 'COSTCO WHSE#0001' });
+  const one = suggestAll([t], acct, [o(1, 50), o(2, 70)], fours).get(1);
+  assert.equal(one?.kind, 'order_set');
+  if (one?.kind === 'order_set') {
+    assert.equal(one.exact, false);
+    assert.equal(one.sets[0].reduce((x, p) => x + p.cents, 0), 12500);
+    assert.ok(one.sets[0].every(p => p.cents >= (p.orderId === 1 ? 5000 : 7000)));
+  }
+  const two = suggestAll([{ ...t, amountCents: -12000 }], acct, [o(1, 50), o(2, 70), o(3, 40)], fours).get(1);
+  assert.equal(two?.kind === 'order_set' && two.sets.length, 2);
+});
+
+test('order set: an order a 1:1 charge takes is not offered to a set', () => {
+  const a = ord({ id: 1, platform: 'Costco', cost: 50, subtotalAmount: 50, taxAmount: 0, orderDate: '2027-02-03' });
+  const b = ord({ id: 2, platform: 'Costco', cost: 70, subtotalAmount: 70, taxAmount: 0, orderDate: '2027-02-03' });
+  const s = suggestAll([tx({ id: 1, amountCents: -5000, postedDate: '2027-02-03', description: 'COSTCO WHSE#0001' }), tx({ id: 2, amountCents: -12000, postedDate: '2027-02-03', description: 'COSTCO WHSE#0001' })], acct, [a, b], fours);
+  assert.equal(s.get(1)?.kind, 'order');
+  assert.notEqual(s.get(2)?.kind, 'order_set');
 });
 
 // ---- refunds and pairs ----

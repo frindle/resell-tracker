@@ -19,6 +19,7 @@ export function orderIdsOf(sg: unknown, links: { kind: string; refId: number }[]
   if (g?.kind === 'cancel_refund' && Array.isArray(g.orders)) for (const o of g.orders as { orderId?: unknown }[]) ids.push(o?.orderId);
   if (g?.kind === 'split' || g?.kind === 'receipt_split') ids.push(g.orderId);
   if (g?.kind === 'named_order') ids.push(g.orderId, g.fitOrderId);
+  if (g?.kind === 'order_set' && Array.isArray(g.sets)) for (const set of g.sets as { orderId?: unknown }[][]) for (const p of set) ids.push(p?.orderId);
   if (g?.kind === 'refund' && Array.isArray(g.returns)) for (const r of g.returns as { orderId?: unknown }[]) ids.push(r?.orderId);
   if (g?.kind === 'cashback' && Array.isArray(g.options)) for (const o of g.options as { units?: { orderId?: unknown }[] }[]) for (const u of o?.units ?? []) ids.push(u?.orderId);
   if (g?.kind === 'deposit' && Array.isArray(g.options)) for (const o of g.options as { parts?: { orderId?: unknown }[] }[]) for (const p of o?.parts ?? []) ids.push(p?.orderId);
