@@ -425,7 +425,7 @@ test('an overcharged order with unknown tax says before tax and at most with tax
 
 test('a short charge: a linked cancel refund is named, a negative cancel link is ignored, a return not yet linked is not counted', () => {
   const o = order(), paid = matched(-6000), cr = matched(1500), neg = matched(-500);
-  const ret = { id: 9, orderId: o.id, status: 'refunded', refundCents: 7000 };
+  const ret = { id: 9, orderId: o.id, status: 'in_transit', refundCents: 7000 }; // a refunded one raises its own return_no_link card, which hides this one
   const links = [link(paid.id, 'order_charge', o.id, 6000), link(cr.id, 'order_cancel_refund', o.id, 1500), link(neg.id, 'order_cancel_refund', o.id, -500)];
   const u = of(auditLinks(base({ txns: [paid, cr, neg], orders: [o], returns: [ret], links })), 'uncharged_imported', 'short')[0];
   assert.match(u.reason, /A refund of \$15\.00 is linked to it/);
