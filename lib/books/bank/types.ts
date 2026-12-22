@@ -19,6 +19,7 @@ export type BankAcctIn = {
   balanceCents: number | null;
   balanceDate: string | null;
   transactions: BankTxnIn[];
+  connId?: string | null; // the bridge connection it belongs to (SimpleFIN conn_id); files have none
 };
 
 export type FeedError = { code: string; msg: string; connId: string | null; accountId: string | null; connName?: string | null; firstSeenAt?: string };

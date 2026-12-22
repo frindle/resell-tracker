@@ -161,7 +161,7 @@ export function normalizeAccountSet(body: unknown): { accounts: BankAcctIn[]; er
     accounts.push({
       providerAccountId: a.id, name, orgName: org, currency: typeof a.currency === 'string' && a.currency ? a.currency : 'USD',
       kind: kindGuess(name, org), last4: last4Guess(name), balanceCents: decimalToCents(a.balance as string),
-      balanceDate: balDate, transactions: txns,
+      balanceDate: balDate, transactions: txns, connId: typeof a.conn_id === 'string' ? a.conn_id : null,
     });
   }
   return { accounts, errors };

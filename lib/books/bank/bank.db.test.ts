@@ -914,7 +914,13 @@ test('an account the bridge starts sending later gets its history back to 2026-0
 test('history pull: retried on a bridge-wide error or an empty answer, at most 3 attempts, done at once with rows and no error', async () => {
   const u5 = (await prisma.user.create({ data: { name: 'five' } })).id;
   await upsertSetting(u5, 'accounting.enabled', 'true');
-  let mode: 'wideError' | 'empty' | 'rows' = 'wideError';
+  let mode: 'wideError' | 'empty' | 'rows' | 'acctError' | 'connError' | 'otherConn' = 'wideError';
+  const ERRS: Record<string, unknown[]> = {
+    wideError: [{ code: 'gen.api', msg: 'bridge down' }],
+    acctError: [{ code: 'act.api', msg: 'account stale', account_id: 'R1' }],
+    connError: [{ code: 'con.auth', msg: 'sign in again', conn_id: 'C9' }],
+    otherConn: [{ code: 'con.auth', msg: 'sign in again', conn_id: 'C8' }],
+  };
   let histCalls = 0;
   const f = async (url: string, init?: { method?: string }) => {
     if (init?.method === 'POST') return resp(200, ACCESS);
@@ -923,7 +929,7 @@ test('history pull: retried on a bridge-wide error or an empty answer, at most 3
     if (hist && q.get('start-date') === String(Date.parse('2026-01-01T00:00:00Z') / 1000)) histCalls++; // one per pull; a pull is split into several requests
     const rows = hist && mode !== 'empty';
     const txns = rows ? [{ id: 'r1', posted: E('2026-03-05'), amount: '-1.00', description: 'FAKE r1' }] : [];
-    return resp(200, JSON.stringify({ errlist: hist && mode === 'wideError' ? [{ code: 'gen.api', msg: 'bridge down' }] : [], connections: [], accounts: [
+    return resp(200, JSON.stringify({ errlist: hist ? (ERRS[mode] ?? []) : [], connections: [], accounts: [
       { id: 'R1', name: 'Fake R1', conn_id: 'C9', currency: 'USD', balance: '0.00', 'balance-date': E('2026-11-19'), transactions: txns }] }));
   };
   await svc.connectSimpleFin(u5, TOKEN, { fetch: f });
@@ -940,6 +946,15 @@ test('history pull: retried on a bridge-wide error or an empty answer, at most 3
   mode = 'rows';
   await at(48); assert.equal(histCalls, 4);
   await at(54); assert.equal(histCalls, 4);
+  // with rows: an error naming the account, or its connection without an account, holds it open; another connection's does not
+  let h = 54;
+  for (const [m, pulls] of [['acctError', 2], ['connError', 2], ['otherConn', 1]] as const) {
+    await prisma.setting.deleteMany({ where: { userId: u5, key: 'bank.simplefin.history.v2' } });
+    mode = m;
+    const before = histCalls;
+    await at(h += 12); await at(h += 12); // 12h apart: two pulls stay inside the 24-a-day request budget
+    assert.equal(histCalls - before, pulls, m);
+  }
 });
 
 test('paidBy: a helper pays the order, so group and gift card rules step aside; unchanged when null', async () => {
