@@ -72,7 +72,7 @@ export type ParsedEmailOrder = {
   bgExpiry?: BgExpiry; // a BuyingGroup deal-expired notice (only when the caller asks for them)
   bgUploadDeadline?: BgUploadDeadline; // a BuyingGroup "Tracking Upload Deadline" reminder: held once as an alert, nothing written
   bfmrNotice?: true; // a BFMR notice no consumer reads (deadline digest, payment details changed, support reply): held once as an alert, nothing written
-  retailNotice?: true; // an Amazon / Walmart notice no consumer reads (delivery notice, return-pickup reminder): held once as an alert, nothing written
+  retailNotice?: true; // an Amazon / Walmart notice no consumer reads (delivery notice, return-pickup reminder, Amazon Pay receipt): held once as an alert, nothing written
   bgPriceChange?: BgPriceChange; // a BuyingGroup "Commitment Price Change Scheduled" notice (same)
   bgReceipt?: BgReceipt; // a BuyingGroup.com receipt email (only when the caller asks for them)
   remittance?: RemittanceParse; // a buying group's payment email: amount, payment id, tracking numbers with values (same flag)

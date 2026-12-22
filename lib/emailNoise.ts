@@ -152,5 +152,6 @@ export function parseRetailNotice(platform: string, kind: string, rawSubject: st
   // A return reminder mentions the refund to come, so the order parser may read it as a refund with no amount: still no money moved.
   if (platform === 'Walmart' && /^reminder:? your return will be\b/.test(subject)) return kind === 'other' || kind === 'refund';
   if (kind !== 'other') return false;
-  return (platform === 'Amazon' && /^delivery\b/.test(subject)) || (platform === 'Walmart' && /^delivery items\b/.test(subject));
+  // "Your payment to <merchant> is complete" is an Amazon Pay receipt: money moved and nothing here reads it, so a person sees it once.
+  return (platform === 'Amazon' && /^(?:delivery\b|your payment to .+ is complete$)/.test(subject)) || (platform === 'Walmart' && /^delivery items\b/.test(subject));
 }

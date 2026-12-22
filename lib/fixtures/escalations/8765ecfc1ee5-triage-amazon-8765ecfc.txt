@@ -1,0 +1,27 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: amazon
+Subject: your payment to <w>+ is complete
+
+hi <w>+
+we have processed your payment of <money> <w> the payment <w>+ thank you for <w>+
+<w>+
+<w>+ <email>
+<w>+ <money> <w>
+payment <w>+ <n>
+payment date <w>+ <n>+ at <n> <w>+
+<w>+ payment <w> <n>
+see your <w> details <w>
+<w> was your <w>+
+<w>
+<url>
+<w>
+<url>
+<w>
+<url>
+<w>+ support
+<w> orders and <w> to check all your <w>+ sign in to your <w>+ <url> with your <w>+ and <w> if you have <w>
+<w>+ now
+<url>
+<n> <w>+ or <w>+ and all <w>+ are <w> of <w>+ or <w>+ <n> <w>+ <n>
+by <w>+ you <w> to <w>+ notice <url> and <w> of <w> <url> <w>+ or <w>+ and all <w>+ are <w> of <w>+ or
+<w>

@@ -43,6 +43,13 @@ test('Amazon delivery notices and Walmart return reminders / deliverable-items n
   }
 });
 
+test('an Amazon Pay receipt (a payment to another merchant, which nothing reads) is a held notice (#624)', async () => {
+  const r = await run(AMZ, '8765ecfc1ee5-triage-amazon-8765ecfc.txt');
+  assert.equal(r?.kind, 'other');
+  assert.equal(r?.retailNotice, true);
+  assert.equal(parseRetailNotice('Walmart', 'other', 'Your payment to Word is complete'), false);
+});
+
 test('a retail notice is held once as an alert and writes nothing', async () => {
   const r = (await run(AMZ, 'dda2947396c5-triage-amazon-dda29473.txt'))!;
   const ctx: PlanContext = { rules: [{ userId: 1, pattern: 'sam@orders.example.test' }], onlyUserId: null, knownOrders: () => new Set(), shippingRules: () => [], now: Date.parse('2026-12-01T00:00:00Z') };
