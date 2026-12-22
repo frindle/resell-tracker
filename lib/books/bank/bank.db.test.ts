@@ -882,8 +882,8 @@ test('an account the bridge starts sending later gets its history back to 2026-0
   assert.ok(urls.length > 1 && urls.every(u => !u.includes('account=')));
   assert.deepEqual(await days('H1'), ['2026-02-10', '2026-11-18']);
   // a card shows up a day later: this sync's short window, then its history in its own requests
-  // h2p: a hold dated inside the 30-day overlap, so this sync's short window brings it in (the history requests end before that window)
-  accts.push({ id: 'H2', txns: [{ id: 'h2a', day: '2026-03-05', amount: '-70.00' }, { id: 'h2p', day: '2026-11-14', amount: '-9.00', pending: true }, { id: 'h2b', day: '2026-11-19', amount: '-8.00' }] });
+  // h2p: a hold dated on the first day of the 30-day live window for an 11-20 sync, so only the live window brings it in (the history requests end the day before)
+  accts.push({ id: 'H2', txns: [{ id: 'h2a', day: '2026-03-05', amount: '-70.00' }, { id: 'h2p', day: '2026-10-20', amount: '-9.00', pending: true }, { id: 'h2b', day: '2026-11-19', amount: '-8.00' }] });
   urls.length = 0;
   const t1 = new Date(t0.getTime() + 86400_000);
   const s1 = await svc.syncSimpleFin(u4, { fetch: dated, now: t1 });
@@ -892,7 +892,7 @@ test('an account the bridge starts sending later gets its history back to 2026-0
   assert.ok(hist.length >= 1 && hist.every(u => /account=H2(&|$)/.test(u) && !u.includes('account=H1')));
   assert.match(hist[0], new RegExp(`start-date=${Date.parse('2026-01-01T00:00:00Z') / 1000}`));
   assert.equal(s1.requests, urls.length);
-  assert.deepEqual(await days('H2'), ['2026-03-05', '2026-11-14', '2026-11-19']);
+  assert.deepEqual(await days('H2'), ['2026-03-05', '2026-10-20', '2026-11-19']);
   // done once: the next sync asks for no history
   urls.length = 0;
   await svc.syncSimpleFin(u4, { fetch: dated, now: new Date(t1.getTime() + 6 * 3600_000) });
@@ -911,32 +911,35 @@ test('an account the bridge starts sending later gets its history back to 2026-0
   assert.equal((await conn()).lastSyncAt!.getTime(), last.getTime());
 });
 
-test('history pull is not marked done for an account that came back empty or with a bridge error; it is retried', async () => {
+test('history pull: retried on a bridge-wide error or an empty answer, at most 3 attempts, done at once with rows and no error', async () => {
   const u5 = (await prisma.user.create({ data: { name: 'five' } })).id;
   await upsertSetting(u5, 'accounting.enabled', 'true');
-  let fail = true;
+  let mode: 'wideError' | 'empty' | 'rows' = 'wideError';
   let histCalls = 0;
   const f = async (url: string, init?: { method?: string }) => {
     if (init?.method === 'POST') return resp(200, ACCESS);
-    const hist = new URL(url).searchParams.getAll('account').length > 0;
-    if (hist) histCalls++;
-    const bad = hist && fail;
-    const txns = hist && !bad ? [{ id: 'r1', posted: E('2026-03-05'), amount: '-1.00', description: 'FAKE r1' }] : [];
-    return resp(200, JSON.stringify({ errlist: bad ? [{ code: 'gen.api', msg: 'bridge down' }] : [], connections: [], accounts: [
+    const q = new URL(url).searchParams;
+    const hist = q.getAll('account').length > 0;
+    if (hist && q.get('start-date') === String(Date.parse('2026-01-01T00:00:00Z') / 1000)) histCalls++; // one per pull; a pull is split into several requests
+    const rows = hist && mode !== 'empty';
+    const txns = rows ? [{ id: 'r1', posted: E('2026-03-05'), amount: '-1.00', description: 'FAKE r1' }] : [];
+    return resp(200, JSON.stringify({ errlist: hist && mode === 'wideError' ? [{ code: 'gen.api', msg: 'bridge down' }] : [], connections: [], accounts: [
       { id: 'R1', name: 'Fake R1', conn_id: 'C9', currency: 'USD', balance: '0.00', 'balance-date': E('2026-11-19'), transactions: txns }] }));
   };
   await svc.connectSimpleFin(u5, TOKEN, { fetch: f });
   await svc.syncSimpleFin(u5, { fetch: f, now: new Date('2026-11-19T20:00:00Z') }); // first sync: its own window counts as the history
   await prisma.setting.deleteMany({ where: { userId: u5, key: 'bank.simplefin.history.v2' } }); // as after the v2 key change
-  await svc.syncSimpleFin(u5, { fetch: f, now: new Date('2026-11-20T20:00:00Z') });
-  assert.equal(histCalls, 1);
-  await svc.syncSimpleFin(u5, { fetch: f, now: new Date('2026-11-21T02:00:00Z') });
-  assert.equal(histCalls, 2); // the failed pull was not marked done
-  fail = false;
-  await svc.syncSimpleFin(u5, { fetch: f, now: new Date('2026-11-21T10:00:00Z') });
-  assert.equal(histCalls, 3);
-  await svc.syncSimpleFin(u5, { fetch: f, now: new Date('2026-11-21T20:00:00Z') });
-  assert.equal(histCalls, 3); // done now
+  const at = (h: number) => svc.syncSimpleFin(u5, { fetch: f, now: new Date(Date.parse('2026-11-20T00:00:00Z') + h * 3600_000) });
+  await at(20); assert.equal(histCalls, 1); // rows, but a bridge-wide error: attempt 1
+  mode = 'empty';
+  await at(30); assert.equal(histCalls, 2); // empty, no error: attempt 2
+  await at(36); assert.equal(histCalls, 3); // attempt 3, then given up
+  await at(42); assert.equal(histCalls, 3);
+  // an account with rows and no error is done after one pull
+  await prisma.setting.deleteMany({ where: { userId: u5, key: 'bank.simplefin.history.v2' } });
+  mode = 'rows';
+  await at(48); assert.equal(histCalls, 4);
+  await at(54); assert.equal(histCalls, 4);
 });
 
 test('paidBy: a helper pays the order, so group and gift card rules step aside; unchanged when null', async () => {
