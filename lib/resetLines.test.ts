@@ -142,12 +142,12 @@ const none: DigestCounts = {
   cardsSubmitted: 0, waitingToShip: 0, pastShipBy: 0, unseenErrors: 0,
 };
 
-test('the digest keeps its count lines and adds the reset lines within the queue limits', () => {
+test('the digest sends only the reset lines within the queue limits', () => {
   const orders = [amazon('2026-11-09T20:00:00Z', 'Widget'), walmart('2026-11-15T21:15:00Z')];
   const { lines } = buildDigestLines({ ...none, ordersAdded: { Walmart: 2 }, resets: { day: D, orders } });
-  assert.deepEqual(lines, ['2 new orders (Walmart).', 'Amazon limits reset today: 1 product.', 'Widget 12:00 PM', 'Walmart order slots free today: 1:15 PM.']);
-  // Without resets the digest is unchanged.
-  assert.deepEqual(buildDigestLines(none).lines, ['No new orders.']);
+  assert.deepEqual(lines, ['Amazon limits reset today: 1 product.', 'Widget 12:00 PM', 'Walmart order slots free today: 1:15 PM.']);
+  // Without resets a quiet day sends nothing.
+  assert.deepEqual(buildDigestLines(none).lines, []);
   // A quiet day still lists resets, and the total never passes the queue's cap.
   const big = Array.from({ length: 60 }, (_, i) => amazon('2026-11-09T20:00:00Z', `Item${String.fromCharCode(65 + (i % 26))}${i % 7} Gear`));
   const busy = buildDigestLines({

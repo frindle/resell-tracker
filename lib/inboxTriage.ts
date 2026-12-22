@@ -558,20 +558,6 @@ export function triageRef(messageId: string): string {
   return `triage:${createHash('sha1').update(String(messageId)).digest('hex').slice(0, 20)}`;
 }
 
-/**
- * The digest line for inbox triage, or null when there is nothing to say. It reports what handled itself and what is
- * left for an assistant to read; it never asks the owner to do anything. Counts only, so the queue accepts it.
- */
-export function triageDigestLine(c: { found: number; ignore: number; ingest: number; review: number }): string | null {
-  if (c.ignore <= 0 && c.ingest <= 0 && c.review <= 0) return null;
-  const parts: string[] = [];
-  if (c.ignore > 0) parts.push(`${c.ignore} dismissed`);
-  if (c.ingest > 0) parts.push(`${c.ingest} queued for a parser`);
-  if (c.review > 0) parts.push(`${c.review} left for review`);
-  const line = `Inbox triage handled itself: ${parts.join(', ')}.`;
-  return Array.from(line).length > MAX_LINE_CHARS ? cutLine(line) : line;
-}
-
 /** Review mail is reported only after this long undecided, so a person or the paid fallback had a chance first. */
 export const REVIEW_REPORT_WAIT_MS = 24 * 60 * 60 * 1000;
 
