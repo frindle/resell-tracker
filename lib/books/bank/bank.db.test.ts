@@ -951,7 +951,7 @@ test('history pull: retried on a bridge-wide error or an empty answer, at most 3
   for (const [m, pulls] of [['acctError', 2], ['connError', 2], ['otherConn', 1]] as const) {
     await prisma.setting.deleteMany({ where: { userId: u5, key: 'bank.simplefin.history.v2' } });
     mode = m;
-    const before = histCalls;
+    const before: number = histCalls; // annotated: the strict assert in the loop makes TS infer it circularly (TS7022)
     await at(h += 12); await at(h += 12); // 12h apart: two pulls stay inside the 24-a-day request budget
     assert.equal(histCalls - before, pulls, m);
   }
