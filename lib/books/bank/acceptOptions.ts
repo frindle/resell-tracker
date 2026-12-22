@@ -5,7 +5,6 @@ export type Suggestion =
   | { kind: 'transfer'; txnId: number } | { kind: 'card_payment'; accountId: number; before: boolean } | { kind: 'card_side'; paymentTxnId: number } | { kind: 'order'; orderIds: number[]; late?: boolean } | { kind: 'darkbloom_cost'; orderIds: number[]; exact: boolean } | { kind: 'personal_order'; orderIds: number[]; numbers: (string | null)[]; exact: boolean }
   | { kind: 'split'; orderId: number; subsets: number[][]; amounts: Record<string, number> }
   | { kind: 'receipt_split'; orderId: number; orderCents: number; personalCents: number; certain: boolean; from: 'total' | 'warehouse'; bare?: true }
-  | { kind: 'order_set'; sets: { orderId: number; cents: number }[][]; exact: boolean }
   | { kind: 'refund'; returns: { returnId: number; orderId: number; partial?: boolean }[] }
   | { kind: 'pair'; txnId: number }
   | { kind: 'cancel_refund'; orders: { orderId: number; darkbloom: boolean }[] }
@@ -67,8 +66,6 @@ export function acceptOptions(sg: Suggestion | null | undefined, fmt: (cents: nu
       return sg.subsets.map((sub, i) => ({
         key: `s${i}`, label: `Accept ${sub.length} charges (${fmt(sub.reduce((x, id) => x + (sg.amounts[String(id)] ?? 0), 0))})`, body: { action: 'accept', txnIds: sub },
       }));
-    case 'order_set':
-      return sg.sets.map((set, i) => ({ key: `m${i}`, label: sg.sets.length > 1 ? `Accept ${set.map(p => `#${p.orderId}`).join('+')}` : `Accept ${set.length} orders`, body: { action: 'accept', orderIds: set.map(p => p.orderId) } }));
     case 'receipt_split':
       return [{ key: 'one', label: `Accept (${fmt(sg.orderCents)} order, ${fmt(sg.personalCents)} personal)`, body: plain }];
     case 'refund':

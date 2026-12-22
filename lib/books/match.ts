@@ -667,47 +667,6 @@ export function suggestSplits(
   return out;
 }
 
-// ---- Rule 2b2: one charge, several orders ----
-
-export type OrderSetPart = { orderId: number; cents: number };
-export type OrderSetSuggestion = { txnId: number; sets: OrderSetPart[][]; exact: boolean };
-
-/**
- * One charge that pays several orders at once (a Costco trip placed as two orders): open orders from the charge's shop on its
- * card, 0-7 days before the posting, whose amounts still to be charged add up (exact, or inside the tax window) to the charge.
- * Sets of 2 or more orders. Each order's cents: its low amount, the rest of the charge shared out within its tax window.
- * Two or three different sets are all reported (the user picks); more than SPLIT_MAX_OPTIONS is a guess, nothing is suggested.
- * `exact`: one set only and every order's amount exact, so the sum is certain. More than 8 candidate orders: no search.
- * `claimedTxnIds` and `takenOrderIds` are left out.
- */
-export function suggestOrderSets(
-  txns: MatchTxn[], accounts: MatchAccount[], orders: MatchOrder[], cardLastFours: CardLastFours,
-  takenOrderIds: Set<number> = new Set(),
-): OrderSetSuggestion[] {
-  const acct = new Map(accounts.map(a => [a.id, a]));
-  const out: OrderSetSuggestion[] = [];
-  for (const t of txns) {
-    if (!open(t) || t.amountCents >= 0) continue;
-    const a = acct.get(t.accountId);
-    if (!a || (a.creditCardId == null && !a.last4 && !hasTie(a, cardLastFours))) continue;
-    const charge = -t.amountCents;
-    const cand = orders.filter(o => !o.cancelled && o.cardId != null && !takenOrderIds.has(o.id) && !orderCovered(o)
-      && sameCard(a, o.cardId, cardLastFours) && inChargeWindow(o, t) && retailerHit(o.platform, t.description) && !namesOtherOrder(o.orderNumber, o.platform, t.description)
-      && remainingChargeCents(o).min < charge);
-    if (cand.length < 2 || cand.length > SPLIT_MAX_CHARGES) continue;
-    const subs = subsetsInRange(cand, o => remainingChargeCents(o).min, 0, charge, 2)
-      .filter(sub => charge <= sub.reduce((x, o) => x + remainingChargeCents(o).max, 0));
-    if (subs.length === 0 || subs.length > SPLIT_MAX_OPTIONS) continue;
-    const sets = subs.map(sub => {
-      const mins = sub.map(o => remainingChargeCents(o).min);
-      const extra = allocateDeposit(charge - mins.reduce((x, y) => x + y, 0), sub.map(o => ({ orderId: o.id, openCents: remainingChargeCents(o).max - remainingChargeCents(o).min }))) ?? [];
-      return sub.map((o, i) => ({ orderId: o.id, cents: mins[i] + (extra.find(p => p.orderId === o.id)?.cents ?? 0) })).sort((x, y) => x.orderId - y.orderId);
-    });
-    out.push({ txnId: t.id, sets, exact: sets.length === 1 && subs[0].every(o => remainingChargeCents(o).exact) });
-  }
-  return out;
-}
-
 // ---- Rule 3: refunds to returns, and charge-and-refund pairs ----
 
 export type RefundSuggestion = { txnId: number; candidates: { returnId: number; orderId: number; partial: boolean }[] };
@@ -1556,8 +1515,6 @@ export type Suggestion =
   | { kind: 'personal_order'; orderIds: number[]; numbers: (string | null)[]; exact: boolean }
   /** Several charges for one order. `subsets` are alternatives (more than one means the user picks). `amounts`: txnId -> cents. */
   | { kind: 'split'; orderId: number; subsets: number[][]; amounts: Record<number, number> }
-  /** One charge for several orders (suggestOrderSets): each set is an alternative, `cents` per order. `exact`: one set, every amount exact. */
-  | { kind: 'order_set'; sets: OrderSetPart[][]; exact: boolean }
   /** A whole store receipt (suggestReceiptCharges): `orderCents` to the order, `personalCents` Personal. `certain` links without asking. */
   | { kind: 'receipt_split'; orderId: number; orderCents: number; personalCents: number; certain: boolean; from: 'total' | 'warehouse'; bare?: true }
   /** A refund; `partial` when the credit is only part of what is left of that return's refund. */
@@ -1665,13 +1622,9 @@ export function suggestAll(
       if (!prev) out.set(id, { kind: 'split', orderId: s.orderId, subsets: s.subsets, amounts });
     }
   }
-  // 2b2. one charge for several orders of the shop on the same card (an order already offered a 1:1 charge is left to that)
-  for (const s of suggestOrderSets(left(), accounts, orders, cardLastFours, noSplit)) {
-    out.set(s.txnId, { kind: 'order_set', sets: s.sets, exact: s.exact });
-  }
   // 2c. late charges: exact amount and shop, 8-21 days after the order, for charges nothing above claimed
   const offered = new Set([...takenOrderIds, ...suggestedOrders]);
-  for (const v of out.values()) { if (v.kind === 'split') offered.add(v.orderId); if (v.kind === 'order_set') v.sets.forEach(x => x.forEach(p => offered.add(p.orderId))); }
+  for (const v of out.values()) if (v.kind === 'split') offered.add(v.orderId);
   for (const s of suggestLateCharges(left(), accounts, orders, cardLastFours, offered)) {
     out.set(s.txnId, { kind: 'order', orderIds: s.candidates.map(c => c.orderId), late: true });
   }
