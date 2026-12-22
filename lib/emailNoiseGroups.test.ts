@@ -67,3 +67,12 @@ test('other BigSky and BFMR mail is still not a notice', () => {
   assert.equal(parseBfmrNotice(['no-reply@mail.buyformeretail.com'], 'Payment details changed', ''), true);
   assert.equal(parseBfmrNotice(['x@unknown.example.test'], 'Your receipt', 'payment sent'), false);
 });
+
+test('the BuyingGroup holiday thank-you note stays noise when it says you were paid; a payment table or payout subject next to it is not', () => {
+  const s = sample('f254cb989888-unparsed-buyinggroup-f254cb98.txt');
+  const paidNote = s.body.replace('you <w> paid and', "you've been paid and");
+  assert.equal(classifyNonOrder(BG, s.subject, paidNote)?.reason, 'promo');
+  assert.equal(classifyNonOrder(BG, s.subject, 'Payment Sent\nTotal 2 $120.00\n' + paidNote), null);
+  assert.equal(classifyNonOrder(BG, 'Your payout was sent', paidNote), null);
+  assert.equal(classifyNonOrder(BG, 'Your payout', "Payment details\nyou've been paid and your payout is today"), null);
+});

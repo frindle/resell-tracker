@@ -19,9 +19,12 @@ const PAYMENT_WORDS = /\b(?:payouts?|payments?|paid|refund(?:ed)?|received)\b/;
 
 const BFMR_DEAL_BLAST = /\bour payout (?:for|on) the following deals?\b|\badded a new deal\b/i;
 // The payment table's "Total 3 $1,234.50" row counts too: a real payment can carry a new-deal footer.
-const BFMR_PAID_BODY = /\bpayment sent\b|\btotal paid\b|\byou(?:'ve| have) been paid\b|^\s*total\s+(?:\d+\s*)?\$\s*[\d,]/im;
+const BFMR_PAID_TABLE = /\bpayment sent\b|\btotal paid\b|^\s*total\s+(?:\d+\s*)?\$\s*[\d,]/im;
+const BFMR_PAID_BODY = new RegExp(`${BFMR_PAID_TABLE.source}|\\byou(?:'ve| have) been paid\\b`, 'im');
 
 const BG_NEWSLETTER_BODY = /\bhere are our [^\n]{1,30}deals for today\b|\bthank you\b[\s\S]*\bfrom all of us at\b|\bon deals\b[\s\S]*\brequest a payout\b/i;
+// The holiday thank-you note ("today we ... to thank you", "from our ... to your ...", "from all of us at"); it may say you were paid, so only a payment table blocks it.
+const BG_HOLIDAY_BODY = /\btoday we\b[^\n]*\bthank you\b[\s\S]*\bfrom our\b[\s\S]*\bfrom all of us at\b/i;
 // BFMR's policy / community letters ("thank you to our ..." more than once, no money anywhere).
 const BFMR_LETTER_BODY = /\bthank you to this\b[\s\S]*\bthank you to our\b/i;
 
@@ -60,7 +63,7 @@ export function classifyNonOrder(senders: readonly string[], rawSubject: string,
     // Newsletters the subject does not give away, known by their body: the daily "here are our ... deals for today" digest
     // (it only advertises payouts), a "thank you ... from all of us at" note, the how-it-works guide ("... on deals ... request a payout").
     // Never next to a sent-payment table.
-    if (BG_NEWSLETTER_BODY.test(body) && !BFMR_PAID_BODY.test(body) && !PAYMENT_WORDS.test(subject) && !/receipt|commitment|claim/.test(subject)) return note('promo');
+    if ((BG_NEWSLETTER_BODY.test(body) && !BFMR_PAID_BODY.test(body) || BG_HOLIDAY_BODY.test(body) && !BFMR_PAID_TABLE.test(body)) && !PAYMENT_WORDS.test(subject) && !/receipt|commitment|claim/.test(subject)) return note('promo');
     return null;
   }
   if (onDomain(senders, 'walmart.com') || onDomain(senders, 'medallia.com')) {
