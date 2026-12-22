@@ -6,7 +6,7 @@ import {
   pickPayments, paymentsPlanPayload, PAYMENTS_EVERY_MS, PAYMENTS_PLAN, PAYMENTS_URL, PAYMENTS_PAYLOAD_MARK,
   AUTO_MAX_ORDERS_PER_RUN, EMAIL_DELAY_MIN_MS, EMAIL_DELAY_MAX_MS, RECENT_VISIT_MS, CLICK_MAX_ORDERS, emptyState,
   AUTO_FAST_RUNS, AUTO_SLOW_AFTER_MS, AUTO_SLOW_RETRY_MS, FAIL_BACKOFF_MS, FAIL_QUICK_RETRIES, FAIL_SLOW_RETRY_MS, CLICK_RECENT_READ_MS,
-  type VisitRow, type VisitState,
+  visitHasNoJob, type VisitRow, type VisitState,
 } from './amazonVisitPlan.ts';
 import { safeAmazonOrderLink } from './amazonOrderLink.ts';
 import { amazonOrderLink } from './emailParse.ts';
@@ -311,4 +311,23 @@ test('payments plan run: once a day, never while paused', () => {
   // The payload is the plan with its fixed page.
   assert.deepEqual(JSON.parse(paymentsPlanPayload()), { plan: PAYMENTS_PLAN, inputs: { pageUrl: PAYMENTS_URL } });
   assert.ok(paymentsPlanPayload().includes(PAYMENTS_PAYLOAD_MARK));
+});
+
+const egift: VisitRow = { ...full, shippingAddress: null, itemDescription: 'Example eGift Card' };
+test('a digital gift card order is not asked to fill an address or tracking', () => {
+  assert.deepEqual(planAmazonVisit('ordered', egift).stages, []);
+  assert.deepEqual(planAmazonVisit('shipped', egift).stages, []);
+  assert.deepEqual(planAmazonVisit('ordered', { ...egift, cost: 0 }).reasons, ['cost']);
+  assert.deepEqual(planAmazonVisit('ordered', { ...egift, cardId: null }).reasons, ['card']);
+  // a physical gift card ships to an address, so a missing address is still a gap
+  assert.deepEqual(planAmazonVisit('ordered', { ...egift, trackingNumbers: '1Z999' }).reasons, ['address']);
+  assert.deepEqual(planAmazonVisit('shipped', { ...full, shippingAddress: null }).stages, ['detail', 'track']);
+});
+test('a finished order is never planned, and has no job whatever queued it', () => {
+  assert.deepEqual(planAmazonVisit('ordered', { ...full, cardId: null, finished: true }).stages, []);
+  assert.equal(visitHasNoJob({ ...full, cardId: null, finished: true }), true);
+  assert.equal(visitHasNoJob(egift), true);
+  assert.equal(visitHasNoJob({ ...egift, cost: 0 }), false);
+  assert.equal(visitHasNoJob({ ...full, shippingAddress: null }), false);
+  assert.equal(visitHasNoJob({ ...full, cancelled: true }), true);
 });

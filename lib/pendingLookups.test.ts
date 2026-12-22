@@ -62,3 +62,14 @@ test('labels', () => {
   assert.equal(pendingLookupLabel({ ...base, paused: true }, 'long', NOW), 'Shipping Scrape Paused: click Sync Amazon');
   assert.equal(pendingLookupLabel({ ...base, paused: true }, 'short', NOW), 'Scrape Paused');
 });
+
+test('a stale entry of a finished or digital gift card order shows no badge; real gaps still do', () => {
+  const json = st([entry({ stages: ['detail'] })]);
+  const row = { cardId: 1, shippingAddress: null, cost: 10, itemDescription: 'Example eGift Card' };
+  assert.equal(get(json, [ord(row)]), undefined);
+  assert.ok(get(json, [ord({ ...row, cost: 0 })]));
+  assert.ok(get(json, [ord({ ...row, itemDescription: 'Example Thing' })]));
+  const done = [{ ccSubmittedAt: '2026-01-01T00:00:00Z', ccGiftCardId: 'x' }];
+  assert.equal(get(json, [ord({ ...row, itemDescription: 'Example Thing', cardId: null, giftCards: done })]), undefined);
+  assert.ok(get(json, [ord({ ...row, itemDescription: 'Example Thing', cardId: null, giftCards: [{ ccSubmittedAt: null }] })]));
+});

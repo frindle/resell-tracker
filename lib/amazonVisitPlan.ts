@@ -72,7 +72,17 @@ export type VisitRow = {
   cancelled: boolean;
   /** Delivered already (a delivered email was imported). */
   delivered?: boolean;
+  /** Every gift card is already submitted to CardCenter (the order reads Processed): nothing is left to read. */
+  finished?: boolean;
 };
+
+/** A digital gift card order: no shipping address and no tracking number will ever exist, so no page visit can fill them. */
+export const isDigitalGift = (row: VisitRow): boolean =>
+  /gift\s*card|e-?gift/i.test(row.itemDescription ?? '') && !looksLikeAddress(row.shippingAddress ?? '') && !String(row.trackingNumbers ?? '').trim();
+
+/** Whether a page visit has nothing to do for this order, whatever queued it: cancelled, finished, or digital with nothing else missing. */
+export const visitHasNoJob = (row: VisitRow): boolean =>
+  row.cancelled || !!row.finished || (isDigitalGift(row) && !planAmazonVisit('ordered', row).stages.length);
 
 export type VisitDecision = { stages: Stage[]; reasons: string[] };
 
@@ -94,13 +104,14 @@ export type VisitJudge = (ctx: { kind: string; row: VisitRow; rule: VisitDecisio
 export function planAmazonVisit(kind: string, row: VisitRow, judge?: VisitJudge): VisitDecision {
   const none: VisitDecision = { stages: [], reasons: [] };
   if (kind !== 'ordered' && kind !== 'shipped') return none;
-  if (row.cancelled) return none;
+  if (row.cancelled || row.finished) return none;
+  const digital = isDigitalGift(row);
   const reasons: string[] = [];
   if (row.cardId == null) reasons.push('card');
-  if (!looksLikeAddress(row.shippingAddress ?? '')) reasons.push('address');
+  if (!digital && !looksLikeAddress(row.shippingAddress ?? '')) reasons.push('address');
   if (!(row.cost > 0)) reasons.push('cost');
   if (isReplaceableDescription(row.itemDescription) || isItemSummary(row.itemDescription)) reasons.push('item');
-  const needsTracking = kind === 'shipped' && !row.delivered && !String(row.trackingNumbers ?? '').trim();
+  const needsTracking = kind === 'shipped' && !digital && !row.delivered && !String(row.trackingNumbers ?? '').trim();
   if (needsTracking) reasons.push('tracking');
   const stages: Stage[] = needsTracking ? ['detail', 'track'] : reasons.length ? ['detail'] : [];
   const rule = { stages, reasons };

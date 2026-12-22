@@ -31,7 +31,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function EditOrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ from?: string }> }) {
   const [{ id }, { from }] = await Promise.all([params, searchParams]);
-  const order = await prisma.order.findUnique({ where: { id: parseInt(id) }, include: { buyer: { select: { name: true } }, giftCards: { select: { value: true, ccSubmittedAt: true } }, commissions: { select: { amountCents: true } } } });
+  const order = await prisma.order.findUnique({ where: { id: parseInt(id) }, include: { buyer: { select: { name: true } }, giftCards: { select: { value: true, ccSubmittedAt: true, ccGiftCardId: true } }, commissions: { select: { amountCents: true } } } });
   if (!order) notFound();
   const isCardCenter = /cardcenter/i.test(order.buyer?.name ?? '');
   const isBuyingGroup = /buying\s*group/i.test(order.buyer?.name ?? '');
