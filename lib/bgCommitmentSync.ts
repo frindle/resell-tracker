@@ -1,6 +1,7 @@
 import { prisma, getSetting } from '@/lib/db';
 import { getBgAccessToken } from '@/lib/bgAuth';
 import { getCommitments, getDeals } from '@/lib/buyinggroup';
+import { fetchAllCommitments } from '@/lib/bgCommitmentPaging';
 import { checkSyncGuard } from '@/lib/bgSyncGuard';
 import { sameTerms, unitPrice, parseCommitmentTerms, commitmentFulfilledAt, type PriceTerms } from '@/lib/bgPriceChange';
 import { repriceCommitmentOrders, notifyPriceChange, worthTelling } from '@/lib/commitmentReprice';
@@ -21,25 +22,13 @@ export async function syncBgCommitments(uid: number): Promise<Response> {
     return Response.json({ error: `BG auth failed: ${String(e)}` }, { status: 401 });
   }
 
-  // Paginate through all commitments. BG's get_commitments takes page +
-  // page_size; loop until we've fetched everything reported in count.
-  const commitments: Awaited<ReturnType<typeof getCommitments>>['commitments'] = [];
+  // count is null when BG's response carries no total (current paginated format), so the end is an empty page.
+  let commitments: Awaited<ReturnType<typeof getCommitments>>['commitments'];
+  let complete: boolean;
   try {
-    // count is null when BG's response carries no total (current paginated
-    // format): page until an empty page or one that adds no new commitment
-    // (guards against BG ignoring `page` and returning page 1 forever).
-    const seen = new Set<string>();
-    let page = 1;
-    while (true) {
-      const { commitments: batch, count } = await getCommitments(token, page, 100);
-      const fresh = batch.filter(c => !seen.has(c.commitment_id));
-      for (const c of fresh) seen.add(c.commitment_id);
-      commitments.push(...fresh);
-      if (batch.length === 0 || fresh.length === 0) break;
-      if (count != null && commitments.length >= count) break;
-      page++;
-      if (page > 50) break; // safety cap — 5000 commitments shouldn't be possible
-    }
+    const all = await fetchAllCommitments(p => getCommitments(token, p, 100));
+    ({ commitments, complete } = all);
+    if (!complete) console.warn(`[bg/sync-commitments] paging incomplete (no end signal after page ${all.stalledAt}); got ${commitments.length}`);
   } catch (e) {
     return Response.json({ error: `BG fetch failed: ${String(e)}` }, { status: 502 });
   }
@@ -166,7 +155,8 @@ export async function syncBgCommitments(uid: number): Promise<Response> {
   // Catch the inverse: rows we had locally that BG didn't return this sync.
   // That's the most likely cause of "I edited the count but it didn't update"
   // — BG silently stops returning the commitment (status filter? expiry?).
-  const missing = existing.filter(e => !seenCmIds.has(e.commitmentId));
+  // Only judged after a complete fetch: a partial list would call every unfetched row missing.
+  const missing = complete ? existing.filter(e => !seenCmIds.has(e.commitmentId)) : [];
   if (missing.length > 0) {
     console.log(`[bg/sync-commitments] ${missing.length} commitment(s) MISSING from BG response`);
     if (process.env.LOG_LEVEL === 'debug') {
