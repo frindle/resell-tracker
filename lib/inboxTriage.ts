@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { MAX_LINE_CHARS, cutLine } from './digestPrivate.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
+import { isCashstarSender } from './cashstarGift.ts';
 
 // Inbox triage: mail the app did not recognize, mail it recognized but reads nothing from (dataUnused: kind 'other',
 // and refunds the import only holds), cancel emails it did not apply (heldCancel) and a store's questions (heldAsk), is
@@ -23,6 +24,7 @@ import type { ParsedEmailOrder } from './emailMessage.ts';
  *   returnLabel      -> applyWalmartReturnLabels
  *   amazonReturn     -> queueAmazonReturnLabelFetches
  *   amazonReturnEvent-> applyAmazonReturnEvents
+ *   cashstarGift     -> ingestCashstarGiftEmails (Best Buy eGift mail from CashStar)
  * Not payloads for a kind 'other' or 'refund' row, because the plan holds it as "needs-review" before any of them is read:
  * tracking, expected, cancel, refund (a Walmart refund the plan acts on is deleted from the inbox and cache before triage runs; one it holds stays and is judged), delay, extraOrders, orderLink, merchandiseSubtotal, itemDescription, cost, and
  * `payment` (only read with kind 'payment'). If the plan ever reads one of these for 'other' or 'refund', add it here.
@@ -32,7 +34,7 @@ import type { ParsedEmailOrder } from './emailMessage.ts';
 export function dataUnused(row: ParsedEmailOrder): boolean {
   if (row.kind !== 'other' && row.kind !== 'refund') return false;
   return !(row.noise || row.bgReceipt || row.bgExpiry || row.bgPriceChange || row.bgUploadDeadline || row.bfmrNotice || row.retailNotice || row.remittance
-    || row.egiftDelivery || row.returnLabel || row.amazonReturn || row.amazonReturnEvent);
+    || row.egiftDelivery || row.returnLabel || row.amazonReturn || row.amazonReturnEvent || (row.cashstarGift && row.cashstarGift.kind !== 'other'));
 }
 
 /**
@@ -561,9 +563,9 @@ export function triageRef(messageId: string): string {
 /** Review mail is reported only after this long undecided, so a person or the paid fallback had a chance first. */
 export const REVIEW_REPORT_WAIT_MS = 24 * 60 * 60 * 1000;
 
-/** Amazon eGift mail (the gift email, the buyer's "were sent" confirmation): lib/amazonGiftIngest.ts reads it, so it never needs a parser or a report. */
+/** Amazon eGift mail (the gift email, the buyer's "were sent" confirmation) and CashStar's Best Buy eGift mail: lib/amazonGiftIngest.ts and lib/cashstarGiftIngest.ts read it, so it never needs a parser or a report. */
 export function handledByGiftIngest(from: string, subject: string): boolean {
-  return /@(?:[a-z0-9-]+\.)*gift-cards\.amazon\.com\b/i.test(from)
+  return isCashstarSender(from) || /@(?:[a-z0-9-]+\.)*gift-cards\.amazon\.com\b/i.test(from)
     || (/@(?:[a-z0-9-]+\.)*amazon\.com\b/i.test(from) && /^your gift cards? (?:were|was) sent/i.test(subject.trim()));
 }
 

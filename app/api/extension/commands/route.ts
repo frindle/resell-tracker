@@ -21,6 +21,7 @@ import { materializeWalmartDeliveryRechecks } from '@/lib/walmartDeliveryRecheck
 import { reapStuckReturnLabelFetches } from '@/lib/amazonReturnLabelDb';
 import { FETCH_AMAZON_EGIFT, scrubEgiftPayload } from '@/lib/amazonEgift';
 import { FETCH_UBER_EGIFT } from '@/lib/uberEgift';
+import { FETCH_CASHSTAR_EGIFT } from '@/lib/cashstarEgift';
 import { queueUberForChrome } from '@/lib/uberHandoffDb';
 import { gateEgiftClaims } from '@/lib/amazonEgiftBackoffDb';
 import { kickSidecarPoll } from '@/lib/sidecarKick';
@@ -58,7 +59,7 @@ export async function GET(req: NextRequest) {
       orderBy: { createdAt: 'desc' },
       take: 20,
     });
-    return Response.json(commands.map(c => (c.type === FETCH_AMAZON_EGIFT || c.type === FETCH_UBER_EGIFT ? { ...c, payload: scrubEgiftPayload(c.payload) } : c)));
+    return Response.json(commands.map(c => (c.type === FETCH_AMAZON_EGIFT || c.type === FETCH_UBER_EGIFT || c.type === FETCH_CASHSTAR_EGIFT ? { ...c, payload: scrubEgiftPayload(c.payload) } : c)));
   }
   // This is the poller-claim path a real browser extension could otherwise
   // reach: proxy.ts only classifies a request as "extension traffic" (and

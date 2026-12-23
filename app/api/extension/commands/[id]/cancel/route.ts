@@ -3,6 +3,7 @@ import type { NextRequest } from 'next/server';
 import { prisma } from '@/lib/db';
 import { canCancel } from '@/lib/extensionCommandActions';
 import { FETCH_AMAZON_EGIFT, scrubEgiftPayload } from '@/lib/amazonEgift';
+import { FETCH_CASHSTAR_EGIFT } from '@/lib/cashstarEgift';
 import { queueNextAmazonEgift } from '@/lib/amazonGiftIngestDb';
 
 // POST /api/extension/commands/:id/cancel -- the Sync Status popup's "Cancel".
@@ -21,7 +22,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     });
     if (res.count === 0) return Response.json({ error: 'command already ended' }, { status: 409 });
     // Same follow-up as a worker-reported failure: drop the eGift link, free its link row, queue the next capture.
-    if (cmd.type === FETCH_AMAZON_EGIFT) {
+    if (cmd.type === FETCH_AMAZON_EGIFT || cmd.type === FETCH_CASHSTAR_EGIFT) {
       const scrubbed = scrubEgiftPayload(cmd.payload);
       if (scrubbed !== cmd.payload) await prisma.extensionCommand.update({ where: { id: cmd.id }, data: { payload: scrubbed } });
       try {

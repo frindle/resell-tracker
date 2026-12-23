@@ -10,6 +10,10 @@ export const AMAZON_EGIFT_PLAN = 'amazonEgift';
 const LINK_RE = /^https:\/\/www\.amazon\.com\/gc\/n\/[A-Za-z0-9_-]+$/;
 export const isAmazonEgiftLink = (link: string) => LINK_RE.test(link);
 
+/** What differs between the eGift plans that share one handler: the command type, the link shape, the log tag and the saved file's name. */
+export type EgiftKind = { type: string; linkRe: RegExp; tag: string; file: string };
+const AMAZON_KIND: EgiftKind = { type: FETCH_AMAZON_EGIFT, linkRe: LINK_RE, tag: 'amazon-egift', file: 'amazon-egift' };
+
 /** The command for one link. Key order is fixed: hasPendingScrape finds it by its `{"orderId":N,` prefix. */
 export function amazonEgiftCommand(orderId: number, linkId: number, link: string) {
   return { type: FETCH_AMAZON_EGIFT, targetBrowser: 'chrome', payload: JSON.stringify({ orderId, linkId, link }) };
@@ -33,14 +37,14 @@ type Cmd = { type: string; payload: string | null; status: string } | null;
 const int = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0;
 
 /** The result must come from a running amazonEgift command for the same order and link. Returns an error text, or null. */
-export function checkAmazonEgiftCommand(row: Cmd, data: Record<string, unknown>): string | null {
+export function checkAmazonEgiftCommand(row: Cmd, data: Record<string, unknown>, kind: EgiftKind = AMAZON_KIND): string | null {
   if (!row) return 'unknown command';
   if (row.status !== 'running') return 'command is not running';
-  if (row.type !== FETCH_AMAZON_EGIFT) return 'command is for another plan';
+  if (row.type !== kind.type) return 'command is for another plan';
   let p: Record<string, unknown> | null = null;
   try { p = row.payload ? JSON.parse(row.payload) : null; } catch { return 'command payload is not valid'; }
   if (!p || typeof p !== 'object' || !int(p.orderId) || !int(p.linkId)) return 'command payload is not valid';
-  if (typeof p.link !== 'string' || !LINK_RE.test(p.link)) return 'link is not valid';
+  if (typeof p.link !== 'string' || !kind.linkRe.test(p.link)) return 'link is not valid';
   if (data.orderId !== p.orderId || data.linkId !== p.linkId) return 'ids do not match the command';
   return null;
 }
@@ -63,10 +67,10 @@ const PIN_RE = /^[A-Za-z0-9]{2,32}$/;
 
 /** Saves what the plan read onto the order's pending card, as POST /api/extension/mgcp does for a link with a card. */
 export async function saveAmazonEgift(
-  deps: EgiftDeps, userId: number, commandId: number | null, data: Record<string, unknown>, files: readonly { role: string; b64: string }[],
+  deps: EgiftDeps, userId: number, commandId: number | null, data: Record<string, unknown>, files: readonly { role: string; b64: string }[], kind: EgiftKind = AMAZON_KIND,
 ): Promise<Answer> {
   const row = commandId == null ? null : await deps.findCommand(commandId);
-  const wrong = checkAmazonEgiftCommand(row, data);
+  const wrong = checkAmazonEgiftCommand(row, data, kind);
   if (wrong) return { status: 400, json: { error: wrong } };
   const orderId = data.orderId as number;
   const linkId = data.linkId as number;
@@ -80,7 +84,7 @@ export async function saveAmazonEgift(
   const numBad = vc ? !/^[A-Za-z0-9-]{8,64}$/.test(cardNumber) : !NUM_RE.test(cardNumber) || (cardNumber.match(/\d/g) ?? []).length < 4;
   const pinBad = vc ? !!pin : !!pin && (!PIN_RE.test(pin) || !/\d/.test(pin));
   if (numBad || pinBad) {
-    console.error(`[amazon-egift] refused${vc ? ' (vcdelivery)' : ''}: ${numBad ? `cardNumber ${shape(cardNumber)}` : ''}${numBad && pinBad ? '; ' : ''}${pinBad ? `pin ${shape(pin)}` : ''}`);
+    console.error(`[${kind.tag}] refused${vc ? ' (vcdelivery)' : ''}: ${numBad ? `cardNumber ${shape(cardNumber)}` : ''}${numBad && pinBad ? '; ' : ''}${pinBad ? `pin ${shape(pin)}` : ''}`);
     return { status: 400, json: { error: 'card fields are not valid' } };
   }
   if (!(await deps.orderVisibleTo(orderId, userId))) return { status: 404, json: { error: 'Not found' } };
@@ -94,7 +98,7 @@ export async function saveAmazonEgift(
     const bad = uploadProblem(bytes);
     if (bad) return { status: 400, json: { error: `page: ${bad}` } };
     const type = sniffUpload(bytes)!;
-    saved.push({ filename: await deps.saveFile(orderId, bytes, type.ext), originalName: `amazon-egift${type.ext}`, mimeType: type.mime });
+    saved.push({ filename: await deps.saveFile(orderId, bytes, type.ext), originalName: `${kind.file}${type.ext}`, mimeType: type.mime });
   }
   // merchant and value are ignored for a card that exists (it keeps the brand and face value from the email).
   const giftCardId = await deps.commitCapture({ orderId, linkId, merchant: '', value: 0, giftCardId: link.giftCardId, cardNumber, pin: pin || null, files: saved });

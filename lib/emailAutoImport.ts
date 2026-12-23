@@ -4,7 +4,7 @@ import { scheduleBooksReconcile } from '@/lib/books/service';
 import { cloudflareCreds, INBOX_MODE_KEY } from '@/lib/emailCreds';
 import { extractLabelPdf } from '@/lib/walmartLabelPdf';
 import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessages, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
-import { mergeEmailImportRows } from '@/lib/emailParse';
+import { mergeEmailImportRows, routeEmail } from '@/lib/emailParse';
 import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, sendActionNeededAlerts, parseMissLine, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type AddressUpdateEmail, addressUpdateBuyer, type BgExpiryEmail, type BgPriceChangeEmail, type OrderEvidence } from '@/lib/emailAutoImportPlan';
 import type { ParsedEmailOrder } from '@/lib/emailMessage';
 import { carrierKey } from '@/lib/carrierQueue';
@@ -40,6 +40,7 @@ import { applyAmazonReturnEvents, deleteUndeliverableReturns, defaultDeps as ret
 import { ingestEgiftEmails, sweepEgiftScrapes } from '@/lib/egiftIngestDb';
 import { ingestUberGiftEmails } from '@/lib/uberGiftIngestDb';
 import { ingestAmazonGiftEmails } from '@/lib/amazonGiftIngestDb';
+import { ingestCashstarGiftEmails } from '@/lib/cashstarGiftIngestDb';
 import { applyAmazonRewardEmails } from '@/lib/amazonRewardDb';
 import { recordRemittanceEmails } from '@/lib/remittanceRun';
 import { syncAfterBfmrPayment } from '@/lib/bfmrPaymentSync';
@@ -1159,6 +1160,8 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     // Uber gift-card receipts: save the redeem link, then queue the sidecar card capture (counts only in the log).
     await ingestUberGiftEmails(emails);
     await ingestAmazonGiftEmails(emails);
+    // CashStar Best Buy eGift mail: the receipt makes the order, the delivery stores the link and card. Owner by the plan's own routing.
+    await ingestCashstarGiftEmails(emails, e => routeEmail(senderRules, e, { onlyUserId: userIds.length === 1 ? userIds[0] : null }).userId);
     // Gift Card Reward credits go on after the import above, so an order made in this same poll is already there.
     await applyAmazonRewardEmails(emails);
     // The label PDF is not in the cached rows: re-read the raw message for it, only when it is not saved yet.

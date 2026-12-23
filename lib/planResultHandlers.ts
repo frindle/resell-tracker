@@ -5,6 +5,7 @@ import { CARRIER_PAGE_MAX_TEXT, saveCarrierPage } from '@/lib/carrierPageSave';
 import { checkCarrierPlanCommand } from '@/lib/carrierPlan';
 import { carrierKey } from '@/lib/carrierQueue';
 import { saveAmazonEgift } from '@/lib/amazonEgift';
+import { CASHSTAR_KIND } from '@/lib/cashstarEgift';
 import { saveUberEgift } from '@/lib/uberEgift';
 import { readFaceValueInBackground } from '@/lib/egiftFaceValueDb';
 import { commitMgcpCapture, saveOrderFile } from '@/lib/mgcpCaptureDb';
@@ -21,6 +22,14 @@ export const PLAN_RESULT_HANDLERS: PlanResultRegistry = {
     commitCapture: commitMgcpCapture,
     afterCapture: (orderId, giftCardId, image) => readFaceValueInBackground(orderId, giftCardId, image),
   }, ctx.userId, ctx.commandId, ctx.data, ctx.files),
+  // A CashStar Best Buy eGift page read by the cashstarEgift plan: the Amazon handler with the CashStar link and command type. No face-value read: the card keeps the email's.
+  cashstarEgift: ctx => saveAmazonEgift({
+    findCommand: id => prisma.extensionCommand.findUnique({ where: { id }, select: { type: true, payload: true, status: true } }),
+    orderVisibleTo: async (orderId, userId) => !!(await prisma.order.findFirst({ where: { id: orderId, userId }, select: { id: true } })),
+    findLink: (orderId, linkId) => prisma.orderMgcpLink.findFirst({ where: { id: linkId, orderId }, select: { status: true, giftCardId: true } }),
+    saveFile: saveOrderFile,
+    commitCapture: commitMgcpCapture,
+  }, ctx.userId, ctx.commandId, ctx.data, ctx.files, CASHSTAR_KIND),
   // An Uber eGift card page read by the uberEgift plan: stores a new card on the order like POST /api/extension/mgcp.
   uberEgift: ctx => saveUberEgift({
     findCommand: id => prisma.extensionCommand.findUnique({ where: { id }, select: { type: true, payload: true, status: true } }),

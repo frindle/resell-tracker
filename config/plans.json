@@ -1,5 +1,5 @@
 {
-  "version": 17,
+  "version": 18,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -1470,11 +1470,150 @@
           ]
         }
       ]
+    },
+    "cashstarEgift": {
+      "format": 2,
+      "minInterpreter": 5,
+      "hosts": [
+        "bestbuy.cashstar.com"
+      ],
+      "inputs": {
+        "orderId": {
+          "type": "number",
+          "min": 1,
+          "max": 2147483647
+        },
+        "linkId": {
+          "type": "number",
+          "min": 1,
+          "max": 2147483647
+        },
+        "link": {
+          "type": "url",
+          "path": "^/gift-card/view/[A-Za-z0-9_-]+/?$"
+        }
+      },
+      "limits": {
+        "runMs": 900000
+      },
+      "steps": [
+        {
+          "id": "open",
+          "do": "open",
+          "url": "{link}"
+        },
+        {
+          "id": "ready",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "text": "\\b\\d{4}(?:[ -]?\\d{4}){3}\\b"
+              },
+              {
+                "text": "\\b(?:view|show|reveal|see)\\b[^\\n]{0,30}\\bgift\\s*cards?\\b"
+              }
+            ]
+          },
+          "show": true,
+          "showAfterMs": 20000,
+          "timeoutMs": 600000,
+          "else": "no-open-button"
+        },
+        {
+          "id": "landing",
+          "do": "if",
+          "when": {
+            "not": {
+              "text": "\\b\\d{4}(?:[ -]?\\d{4}){3}\\b"
+            }
+          },
+          "then": [
+            {
+              "id": "openCard",
+              "do": "click",
+              "text": "^\\s*(?:view|show|reveal|see)\\b.{0,30}\\bgift\\s*cards?\\b",
+              "follow": true,
+              "else": "no-open-button"
+            }
+          ]
+        },
+        {
+          "id": "card",
+          "do": "wait",
+          "until": {
+            "text": "\\b\\d{4}(?:[ -]?\\d{4}){3}\\b"
+          },
+          "show": true,
+          "showAfterMs": 20000,
+          "timeoutMs": 600000,
+          "else": "page-timeout"
+        },
+        {
+          "id": "codes",
+          "do": "read",
+          "into": "codes",
+          "required": true,
+          "else": "card-unparsed",
+          "fields": {
+            "cardNumber": {
+              "regex": "(\\b\\d{4}(?:[ -]?\\d{4}){3}\\b)"
+            },
+            "pin": {
+              "regex": "\\bPIN\\b\\D{0,10}(\\d{4,8})\\b"
+            },
+            "title": {
+              "selector": "title"
+            }
+          }
+        },
+        {
+          "id": "shot",
+          "do": "shoot",
+          "optional": true,
+          "into": "cardShot"
+        },
+        {
+          "id": "shotFallback",
+          "do": "if",
+          "when": {
+            "not": {
+              "var": "cardShot"
+            }
+          },
+          "then": [
+            {
+              "id": "page",
+              "do": "pdf",
+              "into": "cardShot"
+            }
+          ]
+        },
+        {
+          "id": "post",
+          "do": "post",
+          "to": "result",
+          "data": {
+            "orderId": "{orderId}",
+            "linkId": "{linkId}",
+            "cardNumber": "{codes.cardNumber}",
+            "pin": "{codes.pin}",
+            "title": "{codes.title}"
+          },
+          "files": [
+            {
+              "role": "page",
+              "from": "cardShot"
+            }
+          ]
+        }
+      ]
     }
   },
   "commands": {
     "FETCH_RETURN_LABEL": "amazonReturnLabel",
     "FETCH_AMAZON_EGIFT": "amazonEgift",
-    "FETCH_UBER_EGIFT": "uberEgift"
+    "FETCH_UBER_EGIFT": "uberEgift",
+    "FETCH_CASHSTAR_EGIFT": "cashstarEgift"
   }
 }

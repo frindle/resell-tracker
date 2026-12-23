@@ -277,6 +277,9 @@ test('reaper: only FETCH_RETURN_LABEL, only running, only past 15 minutes', () =
   assert.equal(matches(w, row('FETCH_AMAZON_EGIFT', 'running', 90)), true);
   assert.equal(matches(w, row('FETCH_AMAZON_EGIFT', 'running', 30)), false);
   assert.equal(matches(w, row('FETCH_AMAZON_EGIFT', 'pending', 90)), false);
+  assert.equal(matches(w, row('FETCH_CASHSTAR_EGIFT', 'running', 90)), true);
+  assert.equal(matches(w, row('FETCH_CASHSTAR_EGIFT', 'running', 30)), false);
+  assert.equal(matches(w, row('FETCH_CASHSTAR_EGIFT', 'pending', 90)), false);
 });
 
 const IMG_OK = 'https://trans-qrcode-images-na.s3.amazonaws.com/qr/abc.png';

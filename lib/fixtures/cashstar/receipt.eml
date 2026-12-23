@@ -1,0 +1,60 @@
+From: Best Buy Gift Cards <bestbuygiftcards@cashstar.com>
+To: buyer@orders.example.com
+Subject: Here is your Best Buy® e-gift card receipt
+Date: Thu, 15 Jan 2026 04:56:02 -0000
+Message-ID: <receipt.fixture@email-od.com>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="----=_cashstar_fixture_receipt"
+
+------=_cashstar_fixture_receipt
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 8bit
+
+Hello Test Buyer,
+
+The following e-gift card(s) from Best Buy&reg; have been created:
+
+e-gift card Details:
+--------------------
+Your order number: TESTORDERXQ1
+
+To: buyer@orders.example.com
+From: Test Buyer
+Amount: $100.00 USD
+Purchase Date: 15 Jan 2026
+Delivery Date: 15 Jan 2026
+--------------------
+
+
+Credit card charge will read as: BESTBUY CASHSTAR EGIFT.
+
+Purchase Total: $100.00
+
+
+You Paid: $95.00
+
+
+
+Commonly asked questions available or have a question? Customer support tools can help. Copy and paste this URL into your web browser: http://bestbuy.cashstar.com/self_service/v2/register/
+
+Need another Best Buy&reg; e-gift card? Shop Now:
+https://bestbuy.cashstar.com
+
+Thank you,
+
+Best Buy&reg; e-gift card Team
+
+
+
+
+
+
+Best Buy&reg; e-gift card, Powered by CashStar.
+
+------=_cashstar_fixture_receipt
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: 8bit
+
+<html><body> Please review the details of your order inside. <table><tr><td><table><div><tr><td><table><tr><td><div><table><tr><td><a href="https://www.bestbuy.com/"></a></td></tr></table></div></td></tr></table></td></tr></div><tr><td><table><tr><td><table><tr><td><table><tr><td> Please review the details of your order inside. </td><td><table><tr><td>Order Number: TESTORDERXQ1 </td></tr><tr><td>Hello Test Buyer,<br> Thank you for your Best Buy® e-gift cards purchase. Your order is currently being processed. You'll hear from us as soon as there’s an update. Below are the details of your order:</td></tr><tr><td><table><tr><td> To: buyer@orders.example.com<br> From: buyer@orders.example.com<br> Purchase Date: January 15, 2026<br> Delivery Date: January 15, 2026<br> Amount: $100.00 USD </td></tr></table></td></tr><tr><td><table><tr><td> Purchase Total: $100.00 USD<br> You Paid: $95.00 USD<br> Credit Card used: Visa<br>XXXX-XXXX-XXXX-0000 </td></tr></table></td></tr><tr><td>For your convenience, if your order is completed, we'll let you know when each Best Buy e-gift cards has been viewed.</td></tr><tr><td>If you have any questions, please visit <a href="http://bestbuy.cashstar.com/self_service/v2/register/">Customer Support</a> for guidance.</td></tr><tr><td>Sincerely,</td></tr><tr><td>Best Buy e-gift cards Team</td></tr></table></td></tr></table></td></tr></table></td></tr></table></td></tr><tr><td><table><tr><div><tr><td><table><tr><td><div><table><tr><td><a href="https://www.bestbuy.com/site/misc/deal-of-the-day/yjufqb470369258147.c">Deal of the Day</a></td></tr></table></div><div><table><tr><td><a href="https://www.bestbuy.com/site/misc/mobile-app/xitepa581470369258.c">Mobile App</a></td></tr></table></div><div><table><tr><td><a href="https://www.bestbuy.com/site/misc/whsdozkvg-rcnyjuf/vgrcny703692581470.c">Credit Cards</a></td></tr></table></div><div><table><tr><td><a href="https://www.bestbuy.com/support">Support Center</a></td></tr></table></div></td></tr></table></td></tr><tr><td><table><tr><td> Follow us and share your story </td><td><a href="https://click.example.com/c"></a><a href="https://click.example.com/c"></a><a href="https://click.example.com/c"></a><a href="https://click.example.com/c"></a><a href="https://click.example.com/c"></a></td></tr></table></td></tr><tr><td><table><tr><td><div><table><tr><td><a href="http://bestbuy.cashstar.com/about/faq/">FAQs</a></td></tr></table></div><div><table><tr><td><a href="http://bestbuy.cashstar.com/self_service/v2/register/">Customer Support</a></td></tr></table></div><div><table><tr><td><a href="http://bestbuy.cashstar.com/about/ufqbm_xit_epalwhsdoz">Terms and Conditions</a></td></tr></table></div><div><table><tr><td><a href="http://bestbuy.cashstar.com/about/privacy_policy/">Privacy Policy</a></td></tr></table></div></td></tr></table></td></tr><tr><td><table><tr><td><p>© 2026 Best Buy All rights reserved.</p></td></tr></table></td></tr></div></tr></table></td></tr></table></td></tr></table></body></html>
+
+------=_cashstar_fixture_receipt--

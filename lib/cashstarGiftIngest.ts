@@ -1,0 +1,77 @@
+// CashStar Best Buy e-gift mail (lib/cashstarGift.ts) into orders and pending cards. Pure: every effect is a dep.
+//   receipt  -> one order (platform "Best Buy", the CashStar order number), created here and never by the generic importer,
+//               which keys orders by digits only and would merge two letter-heavy CashStar numbers;
+//   delivery -> pairs with the unique order placed seconds before (the delivery names no order), then stores the link and
+//               a pending card. Gift mail stays in the inbox for 30 days, so every step is safe to run again.
+// Counts only; nothing here returns, logs or throws a link.
+
+import type { CashstarGiftMail } from './cashstarGift.ts';
+
+export const BEST_BUY = 'Best Buy';
+/** Delivery pairs with an order placed up to 15 minutes before it, or 5 after (clock skew). */
+export const PAIR_BEFORE_MS = 15 * 60_000;
+export const PAIR_AFTER_MS = 5 * 60_000;
+/** The order's item text; the delivery pairs on its face value. */
+export const cashstarItem = (face: number) => `Best Buy eGift Card $${face.toFixed(2)}`;
+
+export type CashstarItem = { mail: CashstarGiftMail; owner: number | null };
+export type CashstarOrder = { id: number; orderedAt: Date };
+export type CashstarGiftDeps = {
+  orderExists: (userId: number, orderNumber: string) => Promise<boolean>;
+  createOrder: (userId: number, o: { orderNumber: string; face: number; paid: number; at: Date; last4?: string }) => Promise<void>;
+  /** Any stored link with this exact link, for any order. */
+  linkStored: (link: string) => Promise<boolean>;
+  /** The user's Best Buy orders with this cost and face text, ordered within the window, that have no link yet. */
+  candidates: (userId: number, q: { face: number; paid: number; from: Date; to: Date }) => Promise<CashstarOrder[]>;
+  storeCard: (orderId: number, face: number, link: string) => Promise<void>;
+};
+export type CashstarCounts = { receipts: number; created: number; deliveries: number; stored: number; alreadyStored: number; noMatch: number; notMine: number; failed: number };
+
+/** The one candidate nearest the delivery, or null when there is none or two are equally near. */
+export function nearestOrder(cands: readonly CashstarOrder[], at: Date): CashstarOrder | null {
+  const d = (o: CashstarOrder) => Math.abs(o.orderedAt.getTime() - at.getTime());
+  const sorted = [...cands].sort((a, b) => d(a) - d(b));
+  return sorted.length && (sorted.length === 1 || d(sorted[0]) !== d(sorted[1])) ? sorted[0] : null;
+}
+
+export async function ingestCashstarGifts(
+  items: readonly CashstarItem[],
+  deps: CashstarGiftDeps,
+  opts: { userId?: number | null } = {},
+): Promise<CashstarCounts> {
+  const c: CashstarCounts = { receipts: 0, created: 0, deliveries: 0, stored: 0, alreadyStored: 0, noMatch: 0, notMine: 0, failed: 0 };
+  const mine = (it: CashstarItem): it is CashstarItem & { owner: number } => {
+    if (it.owner != null && (opts.userId == null || it.owner === opts.userId)) return true;
+    c.notMine++;
+    return false;
+  };
+  // Receipts first, so a delivery in the same batch finds its order.
+  for (const it of items) {
+    const m = it.mail;
+    if (m.kind !== 'receipt') continue;
+    c.receipts++;
+    if (!mine(it)) continue;
+    try {
+      if (await deps.orderExists(it.owner, m.orderNumber)) continue;
+      await deps.createOrder(it.owner, { orderNumber: m.orderNumber, face: m.face, paid: m.paid, at: new Date(m.at), ...(m.last4 ? { last4: m.last4 } : {}) });
+      c.created++;
+    } catch { c.failed++; } // the error text is not needed: count only
+  }
+  for (const it of items) {
+    const m = it.mail;
+    if (m.kind !== 'delivery') continue;
+    c.deliveries++;
+    if (!mine(it)) continue;
+    try {
+      // Before pairing: a stored link must never pair to a second identical order.
+      if (await deps.linkStored(m.link)) { c.alreadyStored++; continue; }
+      const at = new Date(m.at);
+      // shortcut: one card per delivery; a multi-card order has no sample, so it finds no unique order and waits as noMatch (a mail with several links is kind 'other' and never reaches here).
+      const order = nearestOrder(await deps.candidates(it.owner, { face: m.face, paid: m.paid, from: new Date(at.getTime() - PAIR_BEFORE_MS), to: new Date(at.getTime() + PAIR_AFTER_MS) }), at);
+      if (!order) { c.noMatch++; continue; }
+      await deps.storeCard(order.id, m.face, m.link);
+      c.stored++;
+    } catch { c.failed++; }
+  }
+  return c;
+}

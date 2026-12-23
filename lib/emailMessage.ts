@@ -15,8 +15,9 @@ import { chooseEmailDate, emailDeliveredAt, type DateSource } from './orderedAt.
 import { extractUberRedeemLink, UBER_URL_RE } from './uberGiftIngest.ts';
 import type { AmazonReward } from './amazonReward.ts';
 import { parseAmazonGiftMail, AMAZON_GC_URL_RE, type AmazonGiftMail } from './amazonGiftIngest.ts';
+import { parseCashstarGiftMail, isCashstarSender, CASHSTAR_URL_RE, type CashstarGiftMail } from './cashstarGift.ts';
 import { deliveryRecipient, extractEgiftDelivery, type EgiftDelivery } from './egiftDelivery.ts';
-import { parseOrderEmail, isOrderEmail, isGroupSender, GROUP_SENDER, type ActionInfo, htmlToText, plainTextWithMarkup, emailAddresses, parseHeaderDate, orderNumberFromLinks, trackingFromLinks, carriesOrderTracking, itemFromImageAlts, type ExtraOrder, type CancelInfo, type RefundInfo, type DelayInfo, type EmailKind, type EmailPlatform, type ParsedOrderFields } from './emailParse.ts';
+import { parseOrderEmail, unwrapReverseAlias, isOrderEmail, isGroupSender, GROUP_SENDER, type ActionInfo, htmlToText, plainTextWithMarkup, emailAddresses, parseHeaderDate, orderNumberFromLinks, trackingFromLinks, carriesOrderTracking, itemFromImageAlts, type ExtraOrder, type CancelInfo, type RefundInfo, type DelayInfo, type EmailKind, type EmailPlatform, type ParsedOrderFields } from './emailParse.ts';
 
 // Gmail messages are identified by numeric IMAP UID, Cloudflare ones by the
 // worker's string key.
@@ -91,6 +92,8 @@ export type ParsedEmailOrder = {
   readonly uberRedeemLink?: string;
   // Amazon-bought eGift mail (the gift email with its gc/n link, or the buyer's confirmation): NON-ENUMERABLE too; read by lib/amazonGiftIngestDb.
   readonly amazonGift?: AmazonGiftMail;
+  // CashStar Best Buy eGift mail (receipt, delivery with its view link, or other): NON-ENUMERABLE too; read by lib/cashstarGiftIngestDb.
+  readonly cashstarGift?: CashstarGiftMail;
 };
 
 /** The Los Angeles calendar day of a time, YYYY-MM-DD. */
@@ -103,9 +106,10 @@ function withEgiftDelivery<T extends object>(row: T, d: EgiftDelivery | null): T
   return row;
 }
 
-function withUberLink<T extends object>(row: T, link: string | null, gift: AmazonGiftMail | null = null): T {
+function withUberLink<T extends object>(row: T, link: string | null, gift: AmazonGiftMail | null = null, cashstar: CashstarGiftMail | null = null): T {
   if (link) Object.defineProperty(row, 'uberRedeemLink', { value: link, enumerable: false });
   if (gift) Object.defineProperty(row, 'amazonGift', { value: gift, enumerable: false });
+  if (cashstar) Object.defineProperty(row, 'cashstarGift', { value: cashstar, enumerable: false });
   return row;
 }
 
@@ -199,10 +203,16 @@ export async function parseRawOrderEmail(
   const uberLink = p.platform === 'Uber' ? extractUberRedeemLink(html, plain, htmlText) : null;
   const amazonGift = p.platform === 'Amazon'
     ? parseAmazonGiftMail({ from: `${p.from} ${p.senders.join(' ')}`, subject: p.subject, html, text: plain || htmlText, at: (parsed.date ?? new Date()).toISOString() }) : null;
+  // CashStar's Best Buy eGift mail never goes through the order importer (it keys orders by digits, CashStar's numbers are mostly letters):
+  // the generic parse of its order number, cost and kind is dropped, so it is no order email (isOrderEmail) and lib/cashstarGiftIngest makes the order.
+  const cashstarFrom = originalFrom ?? unwrapReverseAlias(parsed.from?.value?.[0]?.address ?? '');
+  const cashstarGift = isCashstarSender(cashstarFrom)
+    ? parseCashstarGiftMail({ from: cashstarFrom, html, text: plain || htmlText, at: (parsed.date ?? new Date()).toISOString() }) : null;
+  if (cashstarGift) p = { ...p, orderNumber: '', cost: 0, itemDescription: '', kind: 'other' };
   // Mail the parser positively knows is not an order. Nothing of its body is kept.
   if (opts.shared && opts.noise) {
     const noise = classifyNonOrder(p.senders, p.subject, p.body);
-    if (noise && !uberLink && !amazonGift && !p.amazonReward) return { ...bare(p.platform), noise };
+    if (noise && !uberLink && !amazonGift && !cashstarGift && !p.amazonReward) return { ...bare(p.platform), noise };
   }
   if (opts.shared && isGroupSender(p.senders)) {
     const date0 = parsed.date ?? null;
@@ -248,7 +258,7 @@ export async function parseRawOrderEmail(
   const amazonReturnEvent = p.platform === 'Amazon' && !p.cancel?.undeliverable
     ? parseAmazonReturnEvent({ subject: p.subject, body: parsed.text || p.body, html, messageId: parsed.messageId ?? String(id), receivedAt: parsed.date ?? new Date() })
     : null;
-  if (opts.shared && !isOrderEmail(p) && !egift && !uberLink && !amazonGift) return null;
+  if (opts.shared && !isOrderEmail(p) && !egift && !uberLink && !amazonGift && !cashstarGift) return null;
 
   // A forward's own Date is when it was forwarded; the retailer's is in the
   // forwarded header block. Ignore one that is later than the forward.
@@ -286,7 +296,7 @@ export async function parseRawOrderEmail(
     recipients,
     senders: p.senders,
     // The delivery link is a secret and this snippet goes to the browser: cut it out before slicing.
-    rawSnippet: p.body.replace(EGIFT_URL_RE, '[eGift link]').replace(UBER_URL_RE, '[Uber link]').replace(AMAZON_GC_URL_RE, '[Amazon link]').replace(/\s+/g, ' ').trim().slice(0, 300),
+    rawSnippet: p.body.replace(EGIFT_URL_RE, '[eGift link]').replace(UBER_URL_RE, '[Uber link]').replace(AMAZON_GC_URL_RE, '[Amazon link]').replace(CASHSTAR_URL_RE, '[CashStar link]').replace(/\s+/g, ' ').trim().slice(0, 300),
     ...(p.cancel ? { cancel: p.cancel } : {}),
     ...(p.refund ? { refund: p.refund } : {}),
     ...(p.delay ? { delay: p.delay } : {}),
@@ -302,5 +312,5 @@ export async function parseRawOrderEmail(
     ...(amazonReturn ? { amazonReturn } : {}),
     ...(amazonReturnEvent ? { amazonReturnEvent } : {}),
     ...(!returnLabel && !amazonReturn && !amazonReturnEvent && parseRetailNotice(p.platform, p.kind, p.subject) ? { retailNotice: true as const } : {}),
-  }, egift ? { ...egift, ...(deliveredAt ? { deliveredAt } : {}) } : null), uberLink, amazonGift);
+  }, egift ? { ...egift, ...(deliveredAt ? { deliveredAt } : {}) } : null), uberLink, amazonGift, cashstarGift);
 }
