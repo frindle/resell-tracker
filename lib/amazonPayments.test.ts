@@ -216,3 +216,36 @@ test('no-break spaces around a non-card line are folded to plain spaces, so the 
     assert.deepEqual(p.rows.map(r => r.orderNumber), ['111-0000000-0000001'], JSON.stringify(sp));
   }
 });
+
+// The page as the extension reads it in Dec 2026: one date per row, joined to the merchant by "·", then the card, the
+// order, the signed amount and the status. Invented cards, orders and amounts.
+const DATED_ROWS = [
+  'Your Payments', 'Transactions', 'View gift card activity to see gift card refunds.',
+  'Dec 1, 2026·Amazon.com', 'Prime Visa••••1111', 'Order #111-0000000-0000031', '-$40.00', 'Pending',
+  'Nov 30, 2026·AMZN Mktp US', 'Store Card••••2222', 'Order #111-0000000-0000032', '-$25.50', 'Charged',
+  'Nov 29, 2026·pay.amazon.com', 'Store Card••••2222', 'Order #P01-0000000-0000033', '-$9.99', 'Charged',
+  'Nov 28, 2026·AMZN Mktp US', 'Store Card••••2222', 'Order #111-0000000-0000034', '+$12.00', 'Refunded',
+  'Nov 27, 2026·AMAZON RETAIL', 'Rewards Visa••••3333', 'Order #111-0000000-0000035', '-$1,200.00', 'Charged',
+  'Back to top', 'Pending charges can change', '© 1996-2026, Amazon.com, Inc. or its affiliates',
+];
+
+test('one date per row ("Nov 30, 2026·AMZN Mktp US"): rows are read, a pending one waits, an Amazon Pay order is skipped', () => {
+  const p = parseAmazonPayments(DATED_ROWS.join('\n'), NOW);
+  assert.equal(p.reason, null);
+  assert.deepEqual(p.rows, [
+    { orderNumber: '111-0000000-0000032', chargedAt: '2026-11-30', amountCents: 2550, cardLast4: '2222', status: 'charged' },
+    { orderNumber: '111-0000000-0000034', chargedAt: '2026-11-28', amountCents: 1200, cardLast4: '2222', status: 'refunded' },
+    { orderNumber: '111-0000000-0000035', chargedAt: '2026-11-27', amountCents: 120000, cardLast4: '3333', status: 'charged' },
+  ]);
+  assert.deepEqual([p.skipped, p.unsigned, p.unreadCard], [1, 0, 0]);
+  // a page of only pending rows stores nothing yet
+  assert.equal(parseAmazonPayments(DATED_ROWS.slice(0, 8).join('\n'), NOW).reason, 'no-rows');
+});
+
+test('a date with other text after it, or not at the start of its line, is not a heading', () => {
+  const one = (head: string) => parseAmazonPayments(`${head}\nStore Card••••2222\nOrder #111-0000000-0000036\n-$5.00\nCharged`, NOW);
+  assert.equal(one('Nov 26, 2026 · AMZN Mktp US').rows[0]?.chargedAt, '2026-11-26');
+  assert.equal(one('Thursday, Nov 26, 2026·AMZN Mktp US').rows[0]?.chargedAt, '2026-11-26');
+  assert.equal(one('Nov 26, 2026 AMZN Mktp US').rows.length, 0);
+  assert.equal(one('Shipped Nov 26, 2026·AMZN Mktp US').rows.length, 0);
+});

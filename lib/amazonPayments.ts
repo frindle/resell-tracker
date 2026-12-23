@@ -1,7 +1,9 @@
 // Parser for Amazon's "Your Payments" transactions page
 // (https://www.amazon.com/cpe/yourpayments/transactions, or ?transactionTag=<order#> for one order).
 // Pure: page HTML (or its text) in, charge rows out. The page lists, under a date heading, each charge or refund with
-// the card ("Visa ending in 1234"), the amount and the order number ("Order #111-0000000-0000001").
+// the card ("Visa ending in 1234"), the amount and the order number ("Order #111-0000000-0000001"). The page as captured
+// in Dec 2026 dates every row instead: "Dec 5, 2026·AMZN Mktp US", the card ("Prime Visa••••1234"), the order, the
+// signed amount and the status (Pending, Charged, Refunded).
 //
 // A checkpoint, sign-in or "are you human" page yields no rows and a fixed reason. Nothing here tries to get past one,
 // and callers must not retry in a loop (lib/books/bank/amazonCharges.ts records the reason and stops).
@@ -64,8 +66,10 @@ export function paymentsBlock(text: string, html = ''): 'checkpoint' | 'sign-in'
 /**
  * Rows from the page. Under each date heading, a row starts at its card marker and runs to the next one; it needs exactly
  * one order number, an amount and the card. A row naming several orders (one charge for many) cannot be attributed to
- * one order, so it is counted in `skipped`; an amount with no sign (and no "Refund") is counted in `unsigned`; a day with
- * an order or amount but no card marker (a card shown as "Mastercard 2222") is counted in `unreadCard`, one per order. "Refund" in the row text makes it a refund; the amount is stored positive.
+ * one order, so it is counted in `skipped` (so is an order number that is not Amazon's, like an Amazon Pay one); a row
+ * whose status line says Pending is left for a later day, not counted; an amount with no sign (and no "Refund") is counted
+ * in `unsigned`; a day with an order or amount but no card marker (a card shown as "Mastercard 2222") is counted in
+ * `unreadCard`, one per order. "Refund" in the row text makes it a refund; the amount is stored positive.
  */
 export function parseAmazonPayments(page: string, now: Date = new Date()): PaymentsParse {
   // A tag name followed by a space, "/" or ">": bounded per "<", so a page of "<a<a<a..." stays linear.
@@ -78,11 +82,14 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
   // Split into sections at each date heading.
   const heads: { at: number; end: number; iso: string | null }[] = [];
   for (const m of text.matchAll(DATE_RE)) {
-    // A heading is a line that is only the date.
+    // A heading is a line that is only the date, or the date, "·" and the merchant (one date per row). The merchant is
+    // left out of the row.
     const ls = text.lastIndexOf('\n', m.index!) + 1;
-    const le = text.indexOf('\n', m.index!); const line = text.slice(ls, le < 0 ? text.length : le).trim();
-    if (line.replace(/^(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?\.?,?\s+/i, '').replace(/[,.]/g, '') !== m[0].replace(/[,.]/g, '').trim()) continue;
-    heads.push({ at: ls, end: m.index! + m[0].length, iso: dateIso(m[1], Number(m[2]), m[3] ? Number(m[3]) : null, now) });
+    const le = text.indexOf('\n', m.index!); const lineEnd = le < 0 ? text.length : le;
+    const rest = text.slice(ls, lineEnd).trim().replace(/^(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?\.?,?\s+/i, '').replace(/[,.]/g, '');
+    const date = m[0].replace(/[,.]/g, '').trim();
+    if (rest !== date && !(rest.startsWith(date) && /^\s*·/.test(rest.slice(date.length)))) continue;
+    heads.push({ at: ls, end: lineEnd, iso: dateIso(m[1], Number(m[2]), m[3] ? Number(m[3]) : null, now) });
   }
   const rows: PaymentRow[] = [];
   const seen = new Set<string>();
@@ -103,6 +110,9 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
     starts.forEach((c, j) => {
       if (c[1] == null && c[2] == null) return; // a non-card cut
       const seg = sec.slice(c.index!, j + 1 < starts.length ? starts[j + 1].index! : sec.length);
+      // Read once Amazon shows it Charged: a pending date or amount can still change, and a stale copy beside the final
+      // row would make their bank row fit two charges, so it would never be linked.
+      if (/^[ \t]*Pending[ \t]*$/im.test(seg)) return;
       const orders = [...new Set([...seg.matchAll(ORDER_RE)].map(o => o[1]))];
       const amts = [...seg.matchAll(new RegExp(AMOUNT_RE.source, 'g'))];
       const amt = amts[0];
