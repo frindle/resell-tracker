@@ -32,6 +32,37 @@ test('the plan takes the link only as a bestbuy.cashstar.com view url', () => {
   for (const bad of ['http://bestbuy.cashstar.com/gift-card/view/X1/', 'https://bestbuy.cashstar.com/self_service/login/X1/', 'https://evil.example/gift-card/view/X1/', 'https://bestbuy.cashstar.com.evil.example/gift-card/view/X1/']) assert.equal(ok(bad), false, bad);
 });
 
+test('the card number is found with spaces, non-breaking spaces, line breaks (one box per group), hyphens or none', () => {
+  type Step = { id: string; until?: { text?: string }; fields?: Record<string, { regex?: string }> };
+  const steps = (JSON.parse(planText) as { plans: Record<string, { steps: Step[] }> }).plans.cashstarEgift.steps;
+  // The extension compiles plan regexes with the 'i' flag and tests them against the page's innerText.
+  const rx = (src: string | undefined) => new RegExp(String(src), 'i'); // nosemgrep
+  const card = rx(steps.find(s => s.id === 'card')?.until?.text);
+  const fields = steps.find(s => s.id === 'codes')?.fields;
+  const num = rx(fields?.cardNumber?.regex);
+  for (const shown of [CARD, '1111 2222 3333 4444', '1111\n2222\n3333\n4444', '1111-2222-3333-4444', '1111222233334444']) {
+    const page = `Your gift card\n${shown}\nPIN\n5678`;
+    assert.equal(card.test(page), true, JSON.stringify(shown));
+    assert.equal(num.exec(page)?.[1], shown);
+  }
+  assert.equal(rx(fields?.pin?.regex).exec(`${CARD}\nPIN\n5678`)?.[1], '5678');
+  // The same separator throughout: a 4-digit number on the line before (a year) is not glued onto the card number.
+  assert.equal(num.exec(`Valid through\n2030\n${CARD}`)?.[1], CARD);
+  assert.equal(card.test('1111 2222 3333 444'), false);
+});
+
+test('the open button is found as gift card, e-gift card (CashStar mails) or eGift card (Best Buy receipts)', () => {
+  type Step = { id: string; until?: { any?: { text?: string }[] }; then?: { text?: string }[] };
+  const steps = (JSON.parse(planText) as { plans: Record<string, { steps: Step[] }> }).plans.cashstarEgift.steps;
+  const ready = steps.find(s => s.id === 'ready')?.until?.any?.map(c => new RegExp(String(c.text), 'i')) ?? []; // nosemgrep
+  const click = new RegExp(String(steps.find(s => s.id === 'landing')?.then?.[0]?.text), 'i');
+  for (const label of ['View your gift card', 'View My e-gift cards', 'View eGift Card', 'Reveal eGift card']) {
+    assert.equal(ready.some(r => r.test(`Hello\n${label}\nPrint`)), true, label);
+    assert.equal(click.test(label), true, label);
+  }
+  for (const label of ['Your Best Buy eGift Card', 'View regift cards']) assert.equal(click.test(label), false, label);
+});
+
 test('the command is chrome, keys in fixed order; the link is scrubbed once finished', () => {
   const c = cashstarEgiftCommand(5, 9, LINK);
   assert.deepEqual([c.type, c.targetBrowser], ['FETCH_CASHSTAR_EGIFT', 'chrome']);
