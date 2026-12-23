@@ -238,8 +238,9 @@ test('one date per row ("Nov 30, 2026·AMZN Mktp US"): rows are read, a pending 
     { orderNumber: '111-0000000-0000035', chargedAt: '2026-11-27', amountCents: 120000, cardLast4: '3333', status: 'charged' },
   ]);
   assert.deepEqual([p.skipped, p.unsigned, p.unreadCard], [1, 0, 0]);
-  // a page of only pending rows stores nothing yet
-  assert.equal(parseAmazonPayments(DATED_ROWS.slice(0, 8).join('\n'), NOW).reason, 'no-rows');
+  // a page of only pending rows stores nothing yet, and is not reported as a miss
+  const early = parseAmazonPayments(DATED_ROWS.slice(0, 8).join('\n'), NOW);
+  assert.deepEqual([early.rows.length, early.reason, early.skipped], [0, null, 0]);
 });
 
 test('a date with other text after it, or not at the start of its line, is not a heading', () => {

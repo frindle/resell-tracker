@@ -67,7 +67,7 @@ export function paymentsBlock(text: string, html = ''): 'checkpoint' | 'sign-in'
  * Rows from the page. Under each date heading, a row starts at its card marker and runs to the next one; it needs exactly
  * one order number, an amount and the card. A row naming several orders (one charge for many) cannot be attributed to
  * one order, so it is counted in `skipped` (so is an order number that is not Amazon's, like an Amazon Pay one); a row
- * whose status line says Pending is left for a later day, not counted; an amount with no sign (and no "Refund") is counted
+ * whose status line says Pending is left for a later day, not counted (a page of only those is not a miss); an amount with no sign (and no "Refund") is counted
  * in `unsigned`; a day with an order or amount but no card marker (a card shown as "Mastercard 2222") is counted in
  * `unreadCard`, one per order. "Refund" in the row text makes it a refund; the amount is stored positive.
  */
@@ -93,7 +93,7 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
   }
   const rows: PaymentRow[] = [];
   const seen = new Set<string>();
-  let skipped = 0, unsigned = 0, unreadCard = 0, misordered = false;
+  let skipped = 0, unsigned = 0, unreadCard = 0, misordered = false, pending = 0;
   heads.forEach((h, i) => {
     const sec = text.slice(h.end, i + 1 < heads.length ? heads[i + 1].at : text.length);
     const cardStarts = [...sec.matchAll(CARD_RE)];
@@ -112,7 +112,7 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
       const seg = sec.slice(c.index!, j + 1 < starts.length ? starts[j + 1].index! : sec.length);
       // Read once Amazon shows it Charged: a pending date or amount can still change, and a stale copy beside the final
       // row would make their bank row fit two charges, so it would never be linked.
-      if (/^[ \t]*Pending[ \t]*$/im.test(seg)) return;
+      if (/^[ \t]*Pending[ \t]*$/im.test(seg)) { pending++; return; }
       const orders = [...new Set([...seg.matchAll(ORDER_RE)].map(o => o[1]))];
       const amts = [...seg.matchAll(new RegExp(AMOUNT_RE.source, 'g'))];
       const amt = amts[0];
@@ -135,5 +135,6 @@ export function parseAmazonPayments(page: string, now: Date = new Date()): Payme
     });
   });
   if (misordered) return { rows: [], reason: 'layout', skipped: skipped + unsigned + unreadCard + rows.length, unsigned: 0, unreadCard: 0 }; // a misread layout: nothing is kept, so a sign or a card is not the issue
-  return { rows, reason: rows.length ? null : 'no-rows', skipped, unsigned, unreadCard };
+  // Only pending rows is a healthy page read too early, not a miss (no reason, so its page is not kept as the last miss).
+  return { rows, reason: rows.length || pending ? null : 'no-rows', skipped, unsigned, unreadCard };
 }
