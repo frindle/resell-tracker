@@ -13,7 +13,9 @@ const STATUS_TEXT: Record<string, string> = {
 
 // MGCP card links are secrets: the browser only ever sees a fixed mask, never
 // the link itself (only the sidecar can read them back). Each link is one card.
-export default function MgcpLinks({ orderId }: { orderId: number }) {
+// canAdd is false for e-gift links (Amazon, Uber, CashStar): they come from their emails, so the list only offers
+// Retry, and the panel is hidden while the order has none.
+export default function MgcpLinks({ orderId, canAdd }: { orderId: number; canAdd: boolean }) {
   const url = `/api/orders/${orderId}/mgcp-links`;
   const [links, setLinks] = useState<Link[]>([]);
   const [input, setInput] = useState('');
@@ -87,44 +89,52 @@ export default function MgcpLinks({ orderId }: { orderId: number }) {
 
   const btn = 'text-xs px-2 py-1 rounded border border-gray-700 text-gray-300 hover:bg-gray-800 disabled:opacity-50';
 
+  if (!canAdd && links.length === 0) return null;
+
   return (
     <div className="space-y-2">
-      <h3 className="text-sm font-semibold text-gray-300">MGCP card links</h3>
+      <h3 className="text-sm font-semibold text-gray-300">{canAdd ? 'MGCP card links' : 'Gift card links'}</h3>
       {links.length > 0 && (
         <ul className="space-y-1">
           {links.map((l, i) => (
             <li key={l.id} className="flex flex-wrap items-center gap-2 text-sm text-gray-400">
               <span>#{i + 1} {l.masked}</span>
               <span className={l.status === 'failed' ? 'text-red-400' : l.status === 'captured' ? 'text-green-400' : ''}>
-                {STATUS_TEXT[l.status] ?? l.status}
+                {/* Only the sidecar scrape retries a failed link on its own; an e-gift one waits for Retry. */}
+                {!canAdd && l.status === 'failed' ? 'Failed' : STATUS_TEXT[l.status] ?? l.status}
               </span>
               {l.giftCardId != null && (l.status === 'failed' || l.status === 'captured') && (
                 <button type="button" className={btn} disabled={busy} onClick={() => retry(l.id)}>Retry</button>
               )}
-              {l.status !== 'captured' && (
+              {/* An e-gift link cannot be added back here, so it is not removed here either. */}
+              {canAdd && l.status !== 'captured' && (
                 <button type="button" className={btn} disabled={busy} onClick={() => remove(l.id)}>Remove</button>
               )}
             </li>
           ))}
         </ul>
       )}
-      <textarea
-        value={input}
-        onChange={e => setInput(e.target.value)}
-        rows={3}
-        placeholder={'One link per line\nhttps://www.mygiftcardsplus.com/card?c=...'}
-        autoComplete="off"
-        spellCheck={false}
-        className="w-full bg-gray-900 border border-gray-700 rounded px-2 py-1 text-sm"
-      />
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={btn} disabled={busy || candidates.length === 0} onClick={add}>
-          Add {candidates.length > 1 ? `${candidates.length} links` : 'link'}
-        </button>
-        <button type="button" className={btn} disabled={busy || open === 0} onClick={scrape}>
-          Scrape {open} card{open === 1 ? '' : 's'}
-        </button>
-      </div>
+      {canAdd && (
+        <>
+          <textarea
+            value={input}
+            onChange={e => setInput(e.target.value)}
+            rows={3}
+            placeholder={'One link per line\nhttps://www.mygiftcardsplus.com/card?c=...'}
+            autoComplete="off"
+            spellCheck={false}
+            className="w-full bg-gray-900 border border-gray-700 rounded px-2 py-1 text-sm"
+          />
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={btn} disabled={busy || candidates.length === 0} onClick={add}>
+              Add {candidates.length > 1 ? `${candidates.length} links` : 'link'}
+            </button>
+            <button type="button" className={btn} disabled={busy || open === 0} onClick={scrape}>
+              Scrape {open} card{open === 1 ? '' : 's'}
+            </button>
+          </div>
+        </>
+      )}
       {msg && <p className="text-xs text-gray-400">{msg}</p>}
       {error && <p className="text-xs text-red-400">{error}</p>}
     </div>
