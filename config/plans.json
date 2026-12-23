@@ -1511,7 +1511,7 @@
                 "text": "\\b\\d{4}([\\s-]{0,3})\\d{4}\\1\\d{4}\\1\\d{4}\\b"
               },
               {
-                "text": "\\b(?:view|show|reveal|see)\\b[^\\n]{0,30}\\bgift\\s*cards?\\b"
+                "text": "\\b(?:view|show|reveal|see)\\b[^\\n]{0,30}\\be?gift\\s*cards?\\b"
               }
             ]
           },
@@ -1532,7 +1532,7 @@
             {
               "id": "openCard",
               "do": "click",
-              "text": "^\\s*(?:view|show|reveal|see)\\b.{0,30}\\bgift\\s*cards?\\b",
+              "text": "^\\s*(?:view|show|reveal|see)\\b.{0,30}\\be?gift\\s*cards?\\b",
               "follow": true,
               "else": "no-open-button"
             }

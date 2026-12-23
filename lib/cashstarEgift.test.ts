@@ -51,6 +51,18 @@ test('the card number is found with spaces, non-breaking spaces, line breaks (on
   assert.equal(card.test('1111 2222 3333 444'), false);
 });
 
+test('the open button is found as gift card, e-gift card (CashStar mails) or eGift card (Best Buy receipts)', () => {
+  type Step = { id: string; until?: { any?: { text?: string }[] }; then?: { text?: string }[] };
+  const steps = (JSON.parse(planText) as { plans: Record<string, { steps: Step[] }> }).plans.cashstarEgift.steps;
+  const ready = steps.find(s => s.id === 'ready')?.until?.any?.map(c => new RegExp(String(c.text), 'i')) ?? [];
+  const click = new RegExp(String(steps.find(s => s.id === 'landing')?.then?.[0]?.text), 'i');
+  for (const label of ['View your gift card', 'View My e-gift cards', 'View eGift Card', 'Reveal eGift card']) {
+    assert.equal(ready.some(r => r.test(`Hello\n${label}\nPrint`)), true, label);
+    assert.equal(click.test(label), true, label);
+  }
+  for (const label of ['Your Best Buy eGift Card', 'View regift cards']) assert.equal(click.test(label), false, label);
+});
+
 test('the command is chrome, keys in fixed order; the link is scrubbed once finished', () => {
   const c = cashstarEgiftCommand(5, 9, LINK);
   assert.deepEqual([c.type, c.targetBrowser], ['FETCH_CASHSTAR_EGIFT', 'chrome']);
