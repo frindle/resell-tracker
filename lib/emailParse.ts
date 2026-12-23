@@ -17,7 +17,7 @@ import { isPayPalSender, parsePayPalReceipt, type PayPalReceipt } from './paypal
 export type EmailPlatform = 'Amazon' | 'Walmart' | 'BuyingGroup' | 'Costco' | 'Lenovo' | 'Target' | 'Uber' | 'Unknown';
 // 'payment' is a PayPal receipt: it says which card paid, not what was ordered.
 // 'action-needed' is a store asking the owner a question ("keep or cancel your order"): it never changes the order.
-export type EmailKind = 'ordered' | 'shipped' | 'delivered' | 'cancelled' | 'refund' | 'delayed' | 'address-updated' | 'payment' | 'action-needed' | 'other';
+export type EmailKind = 'ordered' | 'shipped' | 'delivered' | 'cancelled' | 'refund' | 'delayed' | 'address-updated' | 'payment' | 'action-needed' | 'other' | 'receipt';
 
 // BFMR mails from buyformeretail.com as well as bfmr.com (its payment emails come from the former).
 export const GROUP_SENDER = /@(?:[a-z0-9-]+\.)*(?:bigskybuyers|buyinggroup|bfmr|buyformeretail)\.com$/i;
@@ -270,6 +270,7 @@ function emailKindOf(head: string): EmailKind {
   // Costco's "Manage Your Order" is a gift-delivery notice with no figures.
   if (/\bmanage your order\b/.test(head)) return 'other';
   if (/\bordered\b|\border confirm|\bthanks for your order|\bthank you for your order|\byour order\b|\border (?:placed|received)\b|\byour .*order\b|\border of\b/.test(head)) return 'ordered';
+  if (/\breceipt\b/.test(head)) return 'receipt';
   return 'other';
 }
 
@@ -1356,7 +1357,7 @@ function costcoSubtotalField(platform: EmailPlatform, kind: EmailKind, body: str
 
 /** True when the message looks like a retailer order email (or a PayPal receipt) worth listing. */
 export function isOrderEmail(p: Pick<ParsedOrderFields, 'platform' | 'orderNumber'> & { kind?: EmailKind }): boolean {
-  return p.platform !== 'Unknown' || !!p.orderNumber || p.kind === 'payment';
+  return p.platform !== 'Unknown' || !!p.orderNumber || p.kind === 'payment' || p.kind === 'receipt';
 }
 
 // ---------------------------------------------------------------------------
