@@ -1,5 +1,5 @@
 {
-  "version": 18,
+  "version": 19,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -1508,10 +1508,10 @@
           "until": {
             "any": [
               {
-                "text": "\\b\\d{4}(?:[ -]?\\d{4}){3}\\b"
+                "text": "\\b\\d{4}([\\s-]{0,3})\\d{4}\\1\\d{4}\\1\\d{4}\\b"
               },
               {
-                "text": "\\b(?:view|show|reveal|see)\\b[^\\n]{0,30}\\bgift\\s*cards?\\b"
+                "text": "\\b(?:view|show|reveal|see)\\b[^\\n]{0,30}\\be?gift\\s*cards?\\b"
               }
             ]
           },
@@ -1525,14 +1525,14 @@
           "do": "if",
           "when": {
             "not": {
-              "text": "\\b\\d{4}(?:[ -]?\\d{4}){3}\\b"
+              "text": "\\b\\d{4}([\\s-]{0,3})\\d{4}\\1\\d{4}\\1\\d{4}\\b"
             }
           },
           "then": [
             {
               "id": "openCard",
               "do": "click",
-              "text": "^\\s*(?:view|show|reveal|see)\\b.{0,30}\\bgift\\s*cards?\\b",
+              "text": "^\\s*(?:view|show|reveal|see)\\b.{0,30}\\be?gift\\s*cards?\\b",
               "follow": true,
               "else": "no-open-button"
             }
@@ -1542,7 +1542,7 @@
           "id": "card",
           "do": "wait",
           "until": {
-            "text": "\\b\\d{4}(?:[ -]?\\d{4}){3}\\b"
+            "text": "\\b\\d{4}([\\s-]{0,3})\\d{4}\\1\\d{4}\\1\\d{4}\\b"
           },
           "show": true,
           "showAfterMs": 20000,
@@ -1557,7 +1557,7 @@
           "else": "card-unparsed",
           "fields": {
             "cardNumber": {
-              "regex": "(\\b\\d{4}(?:[ -]?\\d{4}){3}\\b)"
+              "regex": "(\\b\\d{4}([\\s-]{0,3})\\d{4}\\2\\d{4}\\2\\d{4}\\b)"
             },
             "pin": {
               "regex": "\\bPIN\\b\\D{0,10}(\\d{4,8})\\b"
