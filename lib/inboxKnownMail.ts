@@ -22,10 +22,12 @@ const SNS_CANCEL = /subscribe\s*(?:&|&amp;|and)\s*save.{0,60}?cancel\w*/i;
 const ACCOUNT_CHANGED = /\b(?:account|profile|password|e-?mail(?: address)?|phone(?: number)?|security (?:info(?:rmation)?|settings?)|sign-?in (?:info(?:rmation)?|settings?))(?: (?:information|details|settings))? (?:was |were |has been |have been |is |are )?(?:changed|updated|modified|reset)\b/i;
 const SIGNIN_CODE = /\b(?:sign-?in|log-?in|login|verification|security|one-time|2-step|two-step)\s+(?:code|passcode|pin)\b/i;
 const MIN_RULE_SUBJECT = 8;
-// Buying-group mail that reaches triage as "other" (a forward) and asks the owner to look: a payment to verify, a receipt, an approved
+// Buying-group mail that reaches triage as "other" (a forward) and asks the owner to look: a payment to verify, a payment sent, a receipt, an approved
 // reservation, a comment asking for tracking or a cancel, a tracking-update request, a deal update. No consumer reads these yet.
 const GROUP_NOTICE_BODY = [
   /\bpayment you need to verify\b/i,
+  // A payment-sent notice that points to the account's payment details page; it names no amount.
+  /\blogin\W+to\W+your\W+account\W+and\W+\w+\W+to\W+payment\W+details\b/i,
   /\bhas approved the following\b[\s\S]*\bquantity\b/i,
   /\bhave not been submitted\b/i,
   /\bon this deal\b[\s\S]*\bverify\s+your address\b/i,

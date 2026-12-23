@@ -61,7 +61,7 @@ const sample = (name: string) => {
 
 test('forwarded buying-group notices that ask the owner to look are held, never noise', () => {
   for (const f of [
-    '1016405f03a9-triage-other-1016405f.txt', 'd77cdee75d36-triage-other-d77cdee7.txt', 'a66b91bc9fcc-triage-other-a66b91bc.txt',
+    '1016405f03a9-triage-other-1016405f.txt', '1016405f03a9-triage-other-1016405f-9255bc12.txt', 'd77cdee75d36-triage-other-d77cdee7.txt', 'a66b91bc9fcc-triage-other-a66b91bc.txt',
     '67f7bd490d8e-triage-other-67f7bd49.txt', '4f5234bddd39-triage-other-4f5234bd.txt', '3720e47cb350-triage-other-3720e47c.txt', '1f3ee6025377-triage-other-1f3ee602.txt',
   ]) {
     const { subject, body } = sample(f);
