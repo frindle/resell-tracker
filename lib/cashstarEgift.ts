@@ -14,7 +14,10 @@ export const CASHSTAR_KIND: EgiftKind = { type: FETCH_CASHSTAR_EGIFT, linkRe: CA
 
 /** The command for one link. Key order is fixed (amazonEgiftLinkMarker and amazonEgiftPayloadPrefix find it by text). The email, when there is one, fills the page's e-gift security form. */
 export function cashstarEgiftCommand(orderId: number, linkId: number, link: string, email?: string | null) {
-  return { type: FETCH_CASHSTAR_EGIFT, targetBrowser: 'chrome', payload: JSON.stringify({ orderId, linkId, link, ...(email ? { email } : {}) }) };
+  const ok = !!email && email.length <= 200 && PLAN_EMAIL_RE.test(email);
+  return { type: FETCH_CASHSTAR_EGIFT, targetBrowser: 'chrome', payload: JSON.stringify({ orderId, linkId, link, ...(ok ? { email } : {}) }) };
 }
+/** The plan's email input (config/plans.json, type id: 200 characters at most). An address it would reject is left out, so the capture still runs. */
+const PLAN_EMAIL_RE = /^[^@\s]{1,64}@[^@\s]{1,190}$/;
 /** Texts a command for this link carries, with its link (pending, running) or without it (finished: the routes scrub it). */
 export const cashstarEgiftLinkMarkers = (linkId: number) => [`"linkId":${linkId},`, `"linkId":${linkId}}`];

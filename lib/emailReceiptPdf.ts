@@ -11,6 +11,9 @@ const MAX_BODY_CHARS = 30_000;
 export function receiptBodyText(text: string): string {
   return text
     .replace(/(?:https?:\/\/|www\.)\S+/gi, '[link]')
+    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*/gi, '[link]')
+    .replace(/\b(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{20,}/gi, '[code]')
+    .replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\u2026/g, '...')
     .replace(/\r\n?/g, '\n')
     .replace(/[^\n\x20-\x7e\xa0-\xff]/g, c => (/\s/.test(c) ? ' ' : '?'))
     .replace(/\n{3,}/g, '\n\n')

@@ -168,7 +168,7 @@ export function classifyText(text: string): Verdict {
   if (/signed out|sign-?in\b|log ?in\b|not logged|unauthori[sz]ed|session expired|sessionexpired|forbidden|\b40[13]\b/.test(t)) return { cls: 'auth' };
   if (/captcha|bot-check|block page|\bblocked\b|robot/.test(t)) return { cls: 'captcha' };
   if (/rate.?limit|too many|\b429\b/.test(t)) return { cls: 'rate-limit' };
-  if (/email-rejected/.test(t)) return { cls: 'account' };
+  if (/email-rejected|email-gate/.test(t)) return { cls: 'account' };
   if (/already (?:running|going)|is active|run-busy|tab closed|tab-gone|restarted|tab failed to open|chrome-error|error-page|permission|navigated|unknown command|econn|etimedout|enotfound|fetch failed|socket hang up|database|sqlite|p10\d\d/.test(t)) return { cls: 'ignore' };
   if (/bad payload|bad orderid|bad rmaid|bad labelurl|labelurl|store not supported|no usable items|no (?:amazon )?order numbers|command is for another user|no-link|dryrun needs|save-failed|tracker answered|info-http-\d+/.test(t)) return { cls: 'logic', component: 'cmd-payload' };
   if (/total-mismatch|out-of-sequence/.test(t)) return { cls: 'logic' };

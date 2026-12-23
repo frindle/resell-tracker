@@ -84,6 +84,9 @@ test('the email is in the payload only when there is one, after the link; marker
   const plan = (JSON.parse(planText) as { plans: Record<string, { inputs: never }> }).plans.cashstarEgift;
   assert.equal(checkInputs(plan as never, JSON.parse(c.payload)).ok, true);
   assert.equal(checkInputs(plan as never, { orderId: 5, linkId: 9, link: LINK, email: 'bad address@x' }).ok, false);
+  const long = `${'a'.repeat(65)}@example.test`;   // valid for the app, too long for the plan input
+  assert.equal(cashstarEgiftCommand(5, 9, LINK, long).payload, cashstarEgiftCommand(5, 9, LINK).payload);
+  assert.equal(checkInputs(plan as never, JSON.parse(cashstarEgiftCommand(5, 9, LINK, long).payload)).ok, true);
 });
 
 test('a link without the trailing slash, or on another path, is not a CashStar link', () => {

@@ -62,6 +62,7 @@ test('command failures: people-needed ones are human, noise is dropped, code one
   assert.equal(plan?.component, 'plan-egift');
   assert.equal(plan?.step, 'openDelivery');
   assert.equal(classifyCommandFailure('SCRAPE_EGIFT', { error: 'email-rejected', runner: 'plan v3' })?.errorClass, 'account');
+  assert.equal(classifyCommandFailure('FETCH_CASHSTAR_EGIFT', { error: 'email-gate at afterGate', runner: 'plan v20' })?.errorClass, 'account');
   // A one-word error is not a free pass: a word outside the vocabulary never leaves, digits never leave.
   const word = classifyCommandFailure('TRACK_AMAZON', { error: 'Smithson-4471' });
   assert.equal(word?.code, '<w>-0');
