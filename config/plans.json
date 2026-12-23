@@ -1,5 +1,5 @@
 {
-  "version": 20,
+  "version": 21,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -686,6 +686,17 @@
           ]
         },
         {
+          "id": "scroll1",
+          "do": "scroll",
+          "to": "bottom"
+        },
+        {
+          "id": "settle1",
+          "do": "pause",
+          "minMs": 1500,
+          "maxMs": 3000
+        },
+        {
           "id": "read1",
           "do": "read",
           "fields": {
@@ -706,24 +717,10 @@
           }
         },
         {
-          "id": "last1",
-          "do": "if",
-          "when": {
-            "not": {
-              "clickable": "Next"
-            }
-          },
-          "then": [
-            {
-              "id": "stop1",
-              "do": "stop"
-            }
-          ]
-        },
-        {
           "id": "next1",
           "do": "click",
-          "clickable": "Next"
+          "clickable": "Next",
+          "optional": true
         },
         {
           "id": "spaceNext1",
@@ -780,6 +777,17 @@
           ]
         },
         {
+          "id": "scroll2",
+          "do": "scroll",
+          "to": "bottom"
+        },
+        {
+          "id": "settle2",
+          "do": "pause",
+          "minMs": 1500,
+          "maxMs": 3000
+        },
+        {
           "id": "read2",
           "do": "read",
           "fields": {
@@ -800,24 +808,10 @@
           }
         },
         {
-          "id": "last2",
-          "do": "if",
-          "when": {
-            "not": {
-              "clickable": "Next"
-            }
-          },
-          "then": [
-            {
-              "id": "stop2",
-              "do": "stop"
-            }
-          ]
-        },
-        {
           "id": "next2",
           "do": "click",
-          "clickable": "Next"
+          "clickable": "Next",
+          "optional": true
         },
         {
           "id": "spaceNext2",
@@ -874,6 +868,17 @@
           ]
         },
         {
+          "id": "scroll3",
+          "do": "scroll",
+          "to": "bottom"
+        },
+        {
+          "id": "settle3",
+          "do": "pause",
+          "minMs": 1500,
+          "maxMs": 3000
+        },
+        {
           "id": "read3",
           "do": "read",
           "fields": {
@@ -894,24 +899,10 @@
           }
         },
         {
-          "id": "last3",
-          "do": "if",
-          "when": {
-            "not": {
-              "clickable": "Next"
-            }
-          },
-          "then": [
-            {
-              "id": "stop3",
-              "do": "stop"
-            }
-          ]
-        },
-        {
           "id": "next3",
           "do": "click",
-          "clickable": "Next"
+          "clickable": "Next",
+          "optional": true
         },
         {
           "id": "spaceNext3",
@@ -968,6 +959,17 @@
           ]
         },
         {
+          "id": "scroll4",
+          "do": "scroll",
+          "to": "bottom"
+        },
+        {
+          "id": "settle4",
+          "do": "pause",
+          "minMs": 1500,
+          "maxMs": 3000
+        },
+        {
           "id": "read4",
           "do": "read",
           "fields": {
@@ -988,24 +990,10 @@
           }
         },
         {
-          "id": "last4",
-          "do": "if",
-          "when": {
-            "not": {
-              "clickable": "Next"
-            }
-          },
-          "then": [
-            {
-              "id": "stop4",
-              "do": "stop"
-            }
-          ]
-        },
-        {
           "id": "next4",
           "do": "click",
-          "clickable": "Next"
+          "clickable": "Next",
+          "optional": true
         },
         {
           "id": "spaceNext4",
@@ -1060,6 +1048,17 @@
               "code": "checkpoint"
             }
           ]
+        },
+        {
+          "id": "scroll5",
+          "do": "scroll",
+          "to": "bottom"
+        },
+        {
+          "id": "settle5",
+          "do": "pause",
+          "minMs": 1500,
+          "maxMs": 3000
         },
         {
           "id": "read5",

@@ -67,3 +67,22 @@ test('each page wait sees the card styles and order numbers the parser reads, no
     assert.doesNotMatch('Your Payments Transactions', re);
   }
 });
+
+test('each page is scrolled to the bottom and settles before it is read, and a missing Next neither fails nor stops the run', () => {
+  // The page's next-page control shows no words, so a stop on "no clickable Next" ended every run after page 1. Every
+  // click is optional instead (the click finds a control by its full name), and a list that loads rows as it scrolls
+  // is read again after each scroll: rows already stored are skipped.
+  type S = { id?: string; do: string; to?: string; optional?: boolean; when?: unknown; then?: S[]; else?: S[] };
+  const top = plan.steps as S[];
+  const at = (id: string) => top.findIndex(s => s.id === id);
+  for (let n = 1; n <= PAYMENTS_PAGES; n++) {
+    const [c, sc, se, r] = [at(`checkpoint${n}`), at(`scroll${n}`), at(`settle${n}`), at(`read${n}`)];
+    assert.ok(c >= 0 && c < sc && sc < se && se < r, `page ${n}: checkpoint, scroll, settle, read`);
+    assert.equal(top[sc].to, 'bottom');
+    assert.equal(top[se].do, 'pause');
+  }
+  const all = walk(plan.steps) as S[];
+  for (const c of all.filter(s => s.do === 'click')) assert.equal(c.optional, true);
+  assert.equal(all.some(s => s.do === 'stop'), false);
+  assert.equal(all.filter(s => s.do === 'if').some(s => JSON.stringify(s.when).includes('clickable')), false);
+});
