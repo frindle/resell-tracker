@@ -36,7 +36,7 @@ test('the card number is found with spaces, non-breaking spaces, line breaks (on
   type Step = { id: string; until?: { text?: string }; fields?: Record<string, { regex?: string }> };
   const steps = (JSON.parse(planText) as { plans: Record<string, { steps: Step[] }> }).plans.cashstarEgift.steps;
   // The extension compiles plan regexes with the 'i' flag and tests them against the page's innerText.
-  const rx = (src: string | undefined) => new RegExp(String(src), 'i');
+  const rx = (src: string | undefined) => new RegExp(String(src), 'i'); // nosemgrep
   const card = rx(steps.find(s => s.id === 'card')?.until?.text);
   const fields = steps.find(s => s.id === 'codes')?.fields;
   const num = rx(fields?.cardNumber?.regex);
@@ -54,7 +54,7 @@ test('the card number is found with spaces, non-breaking spaces, line breaks (on
 test('the open button is found as gift card, e-gift card (CashStar mails) or eGift card (Best Buy receipts)', () => {
   type Step = { id: string; until?: { any?: { text?: string }[] }; then?: { text?: string }[] };
   const steps = (JSON.parse(planText) as { plans: Record<string, { steps: Step[] }> }).plans.cashstarEgift.steps;
-  const ready = steps.find(s => s.id === 'ready')?.until?.any?.map(c => new RegExp(String(c.text), 'i')) ?? [];
+  const ready = steps.find(s => s.id === 'ready')?.until?.any?.map(c => new RegExp(String(c.text), 'i')) ?? []; // nosemgrep
   const click = new RegExp(String(steps.find(s => s.id === 'landing')?.then?.[0]?.text), 'i');
   for (const label of ['View your gift card', 'View My e-gift cards', 'View eGift Card', 'Reveal eGift card']) {
     assert.equal(ready.some(r => r.test(`Hello\n${label}\nPrint`)), true, label);
