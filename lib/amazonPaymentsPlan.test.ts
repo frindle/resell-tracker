@@ -69,10 +69,10 @@ test('each page wait sees the card styles and order numbers the parser reads, no
 });
 
 test('each page is scrolled to the bottom and settles before it is read, and a missing Next neither fails nor stops the run', () => {
-  // The page's next-page control shows no words, so a stop on "no clickable Next" ended every run after page 1. Every
-  // click is optional instead (the click finds a control by its full name), and a list that loads rows as it scrolls
-  // is read again after each scroll: rows already stored are skipped.
-  type S = { id?: string; do: string; to?: string; optional?: boolean; when?: unknown; then?: S[]; else?: S[] };
+  // The page's next-page control shows no words, and a click finds a control by a selector or by its visible text only.
+  // So Next is found by its attributes or its exact text. A missed Next is optional: the same list is read again after
+  // a scroll (a list that loads rows as it scrolls grows), and rows already stored are skipped.
+  type S = { id?: string; do: string; to?: string; optional?: boolean; selector?: string; clickable?: string; orText?: string; when?: unknown; then?: (S & { value?: unknown })[]; else?: S[] };
   const top = plan.steps as S[];
   const at = (id: string) => top.findIndex(s => s.id === id);
   for (let n = 1; n <= PAYMENTS_PAGES; n++) {
@@ -82,7 +82,24 @@ test('each page is scrolled to the bottom and settles before it is read, and a m
     assert.equal(top[se].do, 'pause');
   }
   const all = walk(plan.steps) as S[];
-  for (const c of all.filter(s => s.do === 'click')) assert.equal(c.optional, true);
+  for (const c of all.filter(s => s.do === 'click')) {
+    assert.equal(c.optional, true);
+    // A substring match would take "Nextdoor" or "Next day delivery": the text must be the whole label.
+    assert.equal('clickable' in c, false);
+    const re = new RegExp(c.orText ?? '^$', 'i');
+    for (const t of ['Next', 'Next page', ' Next Page › ']) assert.match(t, re);
+    for (const t of ['Nextdoor', 'Next day delivery', 'Previous page']) assert.doesNotMatch(t, re);
+    // The click refuses a control with no name, and a refused click fails the run: every candidate carries one.
+    for (const part of (c.selector ?? '').split(/,\s*/)) assert.match(part, /aria-label|title|aria-labelledby/, part);
+  }
   assert.equal(all.some(s => s.do === 'stop'), false);
   assert.equal(all.filter(s => s.do === 'if').some(s => JSON.stringify(s.when).includes('clickable')), false);
+  // Page 1's probes only note which kind of pager the page has (a step id in the run's trace), after the post.
+  const probes = top.filter(s => /^probe/.test(s.id ?? ''));
+  assert.ok(probes.length > 0);
+  for (const p of probes) {
+    assert.ok(at(p.id!) > at('post1') && at(p.id!) < at('next1'), `${p.id} sits between post1 and next1`);
+    assert.equal(p.else, undefined);
+    assert.ok((p.then ?? []).length === 1 && p.then!.every(t => t.do === 'set' && t.value === true), `${p.id} only sets a flag`);
+  }
 });

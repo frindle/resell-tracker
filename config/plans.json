@@ -717,9 +717,145 @@
           }
         },
         {
+          "id": "probePpw",
+          "do": "if",
+          "when": {
+            "exists": "input[name*=\"NextPageNavigationEvent\"]"
+          },
+          "then": [
+            {
+              "id": "seenPpw",
+              "do": "set",
+              "into": "seenPpw",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "probeAriaNext",
+          "do": "if",
+          "when": {
+            "exists": "[aria-label*=\"next\" i]"
+          },
+          "then": [
+            {
+              "id": "seenAriaNext",
+              "do": "set",
+              "into": "seenAriaNext",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "probeTitleNext",
+          "do": "if",
+          "when": {
+            "exists": "[title*=\"next\" i]"
+          },
+          "then": [
+            {
+              "id": "seenTitleNext",
+              "do": "set",
+              "into": "seenTitleNext",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "probeRelNext",
+          "do": "if",
+          "when": {
+            "exists": "a[rel=\"next\"], link[rel=\"next\"]"
+          },
+          "then": [
+            {
+              "id": "seenRelNext",
+              "do": "set",
+              "into": "seenRelNext",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "probePager",
+          "do": "if",
+          "when": {
+            "exists": "[class*=\"paginat\" i], [class*=\"pager\" i], [aria-label*=\"pagination\" i], [data-testid*=\"paginat\" i], [data-testid*=\"next\" i]"
+          },
+          "then": [
+            {
+              "id": "seenPager",
+              "do": "set",
+              "into": "seenPager",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "probeKat",
+          "do": "if",
+          "when": {
+            "exists": "kat-pagination, kat-button, kat-link"
+          },
+          "then": [
+            {
+              "id": "seenKat",
+              "do": "set",
+              "into": "seenKat",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "probeMore",
+          "do": "if",
+          "when": {
+            "exists": "button[aria-label*=\"more\" i], [role=\"button\"][aria-label*=\"more\" i], [aria-label*=\"older\" i], [aria-label*=\"load\" i]"
+          },
+          "then": [
+            {
+              "id": "seenMore",
+              "do": "set",
+              "into": "seenMore",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "probeNextText",
+          "do": "if",
+          "when": {
+            "text": "\\bnext\\b"
+          },
+          "then": [
+            {
+              "id": "seenNextText",
+              "do": "set",
+              "into": "seenNextText",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "probeMoreText",
+          "do": "if",
+          "when": {
+            "text": "\\b(?:load|show|see|view) (?:more|older)\\b"
+          },
+          "then": [
+            {
+              "id": "seenMoreText",
+              "do": "set",
+              "into": "seenMoreText",
+              "value": true
+            }
+          ]
+        },
+        {
           "id": "next1",
           "do": "click",
-          "clickable": "Next",
+          "selector": "input[name*=\"NextPageNavigationEvent\"][aria-labelledby]:not([disabled]), button[aria-label*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"]), a[aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), [role=\"button\"][aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), button[title*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"])",
+          "orText": "^\\s*next(\\s+page)?\\s*[\u203a>\u00bb\u2192]?\\s*$",
           "optional": true
         },
         {
@@ -810,7 +946,8 @@
         {
           "id": "next2",
           "do": "click",
-          "clickable": "Next",
+          "selector": "input[name*=\"NextPageNavigationEvent\"][aria-labelledby]:not([disabled]), button[aria-label*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"]), a[aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), [role=\"button\"][aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), button[title*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"])",
+          "orText": "^\\s*next(\\s+page)?\\s*[\u203a>\u00bb\u2192]?\\s*$",
           "optional": true
         },
         {
@@ -901,7 +1038,8 @@
         {
           "id": "next3",
           "do": "click",
-          "clickable": "Next",
+          "selector": "input[name*=\"NextPageNavigationEvent\"][aria-labelledby]:not([disabled]), button[aria-label*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"]), a[aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), [role=\"button\"][aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), button[title*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"])",
+          "orText": "^\\s*next(\\s+page)?\\s*[\u203a>\u00bb\u2192]?\\s*$",
           "optional": true
         },
         {
@@ -992,7 +1130,8 @@
         {
           "id": "next4",
           "do": "click",
-          "clickable": "Next",
+          "selector": "input[name*=\"NextPageNavigationEvent\"][aria-labelledby]:not([disabled]), button[aria-label*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"]), a[aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), [role=\"button\"][aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), button[title*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"])",
+          "orText": "^\\s*next(\\s+page)?\\s*[\u203a>\u00bb\u2192]?\\s*$",
           "optional": true
         },
         {
