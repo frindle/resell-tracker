@@ -17,10 +17,17 @@ export function brandFromTitle(title: string | null | undefined): string {
   return canonicalGiftBrand(s || 'Gift card');
 }
 
+/** The face value in an order title such as "Best Buy eGift Card $500": 0 unless it names exactly one amount. */
+export function valueFromTitle(title: string | null | undefined): number {
+  const amounts = new Set([...String(title ?? '').matchAll(/\$\s?(\d[\d,]*(?:\.\d{2})?)/g)].map(m => Number(m[1].replace(/,/g, ''))));
+  return amounts.size === 1 ? [...amounts][0] : 0;
+}
+
 /**
  * The link's card id. A link whose card was deleted (giftCardId has no foreign key) gets a fresh card, the way ingest
  * makes one: brand from the order title. Its face value is the one the order's other cards all share (an eGift order is
- * one denomination; order.cost is the whole order, never one card), else 0. Either way the card stays on hold
+ * one denomination; order.cost is the whole order, never one card), else the one dollar amount in the title (a CashStar
+ * order is "Best Buy eGift Card $500"), else 0. Either way the card stays on hold
  * (AWAITING_CODE_SOURCE) until the captured image is read (lib/egiftFaceValue.ts).
  */
 export async function ensureLinkCard(
@@ -31,7 +38,7 @@ export async function ensureLinkCard(
   const values = await tx.giftCard.findMany({ where: { orderId, value: { gt: 0 } }, select: { value: true }, distinct: ['value'] });
   const card = await tx.giftCard.create({
     data: {
-      orderId, merchant: brandFromTitle(o?.itemDescription), value: values.length === 1 ? values[0].value : 0,
+      orderId, merchant: brandFromTitle(o?.itemDescription), value: values.length === 1 ? values[0].value : valueFromTitle(o?.itemDescription),
       cardNumber: code?.cardNumber ?? '', pin: code?.pin ?? null, codeSource: AWAITING_CODE_SOURCE,
     },
   });

@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ensureLinkCard, brandFromTitle, type CardTx } from './mgcpLinkCard.ts';
+import { ensureLinkCard, brandFromTitle, valueFromTitle, type CardTx } from './mgcpLinkCard.ts';
 
-function fakeTx(existing: number[], siblingValues: number[] = []) {
+function fakeTx(existing: number[], siblingValues: number[] = [], title = 'Instacart eGift Card') {
   const made: Record<string, unknown>[] = [];
   const tx: CardTx = {
     giftCard: {
@@ -10,7 +10,7 @@ function fakeTx(existing: number[], siblingValues: number[] = []) {
       findMany: async () => [...new Set(siblingValues.filter(v => v > 0))].map(value => ({ value })),
       create: async ({ data }) => { made.push(data); return { id: 900 + made.length }; },
     },
-    order: { findUnique: async () => ({ itemDescription: 'Instacart eGift Card' }) },
+    order: { findUnique: async () => ({ itemDescription: title }) },
   };
   return { tx, made };
 }
@@ -56,4 +56,21 @@ test('other cards at different values leave a rebuilt card at 0', async () => {
 test('brand comes from the order title', () => {
   assert.equal(brandFromTitle('Under Armour eGift Card'), 'Under Armour');
   assert.equal(brandFromTitle(null), 'Gift card');
+});
+
+test('a deleted CashStar card is made again at the face value in its order title', async () => {
+  const { tx, made } = fakeTx([], [], 'Best Buy eGift Card $500');
+  await ensureLinkCard(tx, 1200, 410);
+  assert.equal(made[0].merchant, 'Best Buy');
+  assert.equal(made[0].value, 500);
+  assert.ok(made[0].codeSource, 'still on hold until its code is read');
+});
+
+test('the title value is used only when the title names exactly one amount', () => {
+  assert.equal(valueFromTitle('Best Buy eGift Card $500'), 500);
+  assert.equal(valueFromTitle('Apple Gift Card $1,000.00'), 1000);
+  assert.equal(valueFromTitle('Target $50 eGift x 4 ($50 each)'), 50);
+  assert.equal(valueFromTitle('$500 card for $475'), 0);
+  assert.equal(valueFromTitle('Instacart eGift Card'), 0);
+  assert.equal(valueFromTitle(null), 0);
 });
