@@ -1570,7 +1570,16 @@
                 "text": "\\b\\d{4}([\\s-]{0,3})\\d{4}\\1\\d{4}\\1\\d{4}\\b"
               },
               {
-                "text": "\\b(?:view|show|reveal|see)\\b[^\\n]{0,30}\\be?gift\\s*cards?\\b"
+                "all": [
+                  {
+                    "not": {
+                      "exists": "#challenge-email"
+                    }
+                  },
+                  {
+                    "text": "\\b(?:view|show|reveal|see)\\b[^\\n]{0,30}\\be?gift\\s*cards?\\b"
+                  }
+                ]
               }
             ]
           },
