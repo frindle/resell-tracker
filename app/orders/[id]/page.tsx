@@ -111,8 +111,9 @@ export default async function EditOrderPage({ params, searchParams }: { params: 
         <OrderAttachments orderId={order.id} />
         {/* Costco eGift delivery links only exist for Costco gift-card orders sold to CardCenter. */}
         {isCardCenter && order.platform.toLowerCase() === 'costco' && <EgiftLink orderId={order.id} />}
-        {/* MyGiftCardsPlus card links: one link per card, scraped by the sidecar. */}
-        {isCardCenter && order.platform.toLowerCase() === 'mgcp' && <MgcpLinks orderId={order.id} />}
+        {/* Gift card links, one per card. MyGiftCardsPlus ones are pasted here and scraped by the sidecar; the e-gift
+            ones (Amazon, Uber, CashStar) come from their emails and are listed for Retry. */}
+        {isCardCenter && <MgcpLinks orderId={order.id} canAdd={order.platform.toLowerCase() === 'mgcp'} />}
         <CostcoReceiptLinker orderId={order.id} orderDate={order.orderDate.toISOString()} />
       </div>
       {isCardCenter && (
