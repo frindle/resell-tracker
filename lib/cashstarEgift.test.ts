@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { validatePlanFile } from './stepPlan.ts';
+import { checkInputs } from './plan2.ts';
+import { isExtensionCommandType } from './extensionCommandTypes.ts';
+import { scrubEgiftPayload, checkAmazonEgiftCommand, saveAmazonEgift, queueEgiftLinks, type EgiftDeps } from './amazonEgift.ts';
+import { cashstarEgiftCommand, cashstarEgiftLinkMarkers, isCashstarEgiftLink, FETCH_CASHSTAR_EGIFT, CASHSTAR_KIND } from './cashstarEgift.ts';
+
+// Synthetic values only.
+const LINK = 'https://bestbuy.cashstar.com/gift-card/view/FAKETOKEN0001/';
+const CARD = '1111 2222 3333 4444';
+const PDF_B64 = Buffer.from('%PDF-1.4 test').toString('base64');
+const planText = readFileSync(new URL('../config/plans.json', import.meta.url), 'utf8');
+
+test('the plan validates, uses the lowest interpreter that has its steps, and FETCH_CASHSTAR_EGIFT maps to it', () => {
+  const r = validatePlanFile(JSON.parse(planText));
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  if (!r.ok) return;
+  const plan = r.file.plans2?.cashstarEgift;
+  assert.ok(plan);
+  assert.equal(plan.minInterpreter, 5);
+  assert.deepEqual(plan.hosts, ['bestbuy.cashstar.com']);
+  assert.equal(r.file.commands?.[FETCH_CASHSTAR_EGIFT], 'cashstarEgift');
+  assert.equal(isExtensionCommandType(FETCH_CASHSTAR_EGIFT), true);
+});
+
+test('the plan takes the link only as a bestbuy.cashstar.com view url', () => {
+  const plan = (JSON.parse(planText) as { plans: Record<string, { inputs: never }> }).plans.cashstarEgift;
+  const ok = (link: string) => checkInputs(plan as never, { orderId: 1, linkId: 2, link }).ok;
+  assert.equal(ok(LINK), true);
+  for (const bad of ['http://bestbuy.cashstar.com/gift-card/view/X1/', 'https://bestbuy.cashstar.com/self_service/login/X1/', 'https://evil.example/gift-card/view/X1/', 'https://bestbuy.cashstar.com.evil.example/gift-card/view/X1/']) assert.equal(ok(bad), false, bad);
+});
+
+test('the command is chrome, keys in fixed order; the link is scrubbed once finished', () => {
+  const c = cashstarEgiftCommand(5, 9, LINK);
+  assert.deepEqual([c.type, c.targetBrowser], ['FETCH_CASHSTAR_EGIFT', 'chrome']);
+  assert.equal(c.payload, JSON.stringify({ orderId: 5, linkId: 9, link: LINK }));
+  const out = scrubEgiftPayload(c.payload) as string;
+  assert.deepEqual(JSON.parse(out), { orderId: 5, linkId: 9 });
+  assert.ok(cashstarEgiftLinkMarkers(9).some(m => c.payload.includes(m)));
+  assert.ok(cashstarEgiftLinkMarkers(9).some(m => out.includes(m)));
+  assert.equal(cashstarEgiftLinkMarkers(9).some(m => cashstarEgiftCommand(5, 99, LINK).payload.includes(m)), false);
+});
+
+test('a link without the trailing slash, or on another path, is not a CashStar link', () => {
+  assert.equal(isCashstarEgiftLink(LINK), true);
+  assert.equal(isCashstarEgiftLink(LINK.slice(0, -1)), false);
+  assert.equal(isCashstarEgiftLink('https://www.amazon.com/gc/n/TESTID0001'), false);
+});
+
+const row = (over: Partial<{ type: string; payload: string | null; status: string }> = {}) => ({ type: FETCH_CASHSTAR_EGIFT, payload: cashstarEgiftCommand(5, 9, LINK).payload as string | null, status: 'running', ...over });
+const data = (over: Record<string, unknown> = {}) => ({ orderId: 5, linkId: 9, cardNumber: CARD, pin: '1234', ...over });
+
+function mk(o: { cmd?: ReturnType<typeof row> | null } = {}) {
+  const commits: Parameters<EgiftDeps['commitCapture']>[0][] = [];
+  const deps: EgiftDeps = {
+    findCommand: async () => (o.cmd === undefined ? row() : o.cmd),
+    orderVisibleTo: async () => true,
+    findLink: async () => ({ status: 'pending', giftCardId: 77 }),
+    saveFile: async (_i, _b, ext) => `stored${ext}`,
+    commitCapture: async a => { commits.push(a); return a.giftCardId ?? 1; },
+  };
+  return { deps, commits };
+}
+
+test('the handler accepts a good result and refuses a wrong type, wrong ids and bad card fields', async () => {
+  assert.equal(checkAmazonEgiftCommand(row(), data(), CASHSTAR_KIND), null);
+  assert.ok(checkAmazonEgiftCommand(row({ type: 'FETCH_AMAZON_EGIFT' }), data(), CASHSTAR_KIND));
+  assert.ok(checkAmazonEgiftCommand(row(), data({ orderId: 6 }), CASHSTAR_KIND));
+  assert.ok(checkAmazonEgiftCommand(row(), data({ linkId: 10 }), CASHSTAR_KIND));
+  const ok = mk();
+  const a = await saveAmazonEgift(ok.deps, 1, 3, data(), [{ role: 'page', b64: PDF_B64 }], CASHSTAR_KIND);
+  assert.ok(a.status < 400);
+  assert.equal(ok.commits.length, 1);
+  for (const d of [data({ cardNumber: '' }), data({ cardNumber: '<b>x</b>' }), data({ pin: 'a b!' }), data({ cardNumber: LINK })]) {
+    const m = mk();
+    const r = await saveAmazonEgift(m.deps, 1, 3, d, [], CASHSTAR_KIND);
+    assert.ok(r.status >= 400);
+    assert.equal(m.commits.length, 0);
+    assert.ok(!JSON.stringify(r).includes('FAKETOKEN'));
+  }
+  // A CashStar result needs a CashStar command.
+  const wrong = mk({ cmd: row({ type: 'FETCH_AMAZON_EGIFT' }) });
+  assert.ok((await saveAmazonEgift(wrong.deps, 1, 3, data(), [], CASHSTAR_KIND)).status >= 400);
+});
+
+test('a link is queued once; a link with any earlier command (even a failed one) is not queued again', async () => {
+  const queued: number[] = [];
+  const history = new Set([3]);
+  const pending = [{ id: 2, orderId: 9, link: LINK }, { id: 3, orderId: 9, link: LINK }];
+  const run = () => queueEgiftLinks({ pending: async () => pending, isActive: async id => history.has(id), queue: async (_o, l) => { queued.push(l); history.add(l); } });
+  assert.equal(await run(), 1);
+  assert.equal(await run(), 0);
+  assert.deepEqual(queued, [2]);
+});

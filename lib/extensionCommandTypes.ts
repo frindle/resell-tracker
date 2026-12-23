@@ -35,6 +35,8 @@ export const EXTENSION_COMMAND_TYPES = [
   'FETCH_RETURN_LABEL',
   // One Amazon eGift link read by the signed amazonEgift plan (lib/amazonEgift.ts); the payload is the plan's inputs, link included until the command ends.
   'FETCH_AMAZON_EGIFT',
+  // One CashStar Best Buy eGift link read by the signed cashstarEgift plan (lib/cashstarEgift.ts); same payload rule as Amazon's.
+  'FETCH_CASHSTAR_EGIFT',
   // One Uber eGift link read by the signed uberEgift plan (lib/uberEgift.ts), queued when the sidecar hands an order over.
   'FETCH_UBER_EGIFT',
   // Runs a named format-2 plan with typed inputs ({plan, inputs}); the result posts to /api/extension/plan-result. The Track Carrier lookups queue it (lib/carrierQueue.ts) for an extension that runs the trackCarrier plan.

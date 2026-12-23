@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ingestCashstarGifts, nearestOrder, cashstarItem, type CashstarGiftDeps, type CashstarItem, type CashstarOrder } from './cashstarGiftIngest.ts';
+
+const LINK = 'https://bestbuy.cashstar.com/gift-card/view/FAKETOKEN0001/';
+const T = new Date('2026-01-15T05:00:00Z');
+const at = (s: number) => new Date(T.getTime() + s * 1000);
+const receipt = (owner: number | null = 1, orderNumber = 'ABCDEF123456'): CashstarItem => ({ owner, mail: { kind: 'receipt', orderNumber, face: 100, paid: 95, at: T.toISOString() } });
+const delivery = (owner: number | null = 1): CashstarItem => ({ owner, mail: { kind: 'delivery', link: LINK, face: 100, paid: 95, at: at(6).toISOString() } });
+
+function mk(o: { cands?: CashstarOrder[]; stored?: boolean; existing?: boolean; throws?: boolean } = {}) {
+  const log = { created: [] as string[], cards: [] as [number, number][], windows: [] as { from: Date; to: Date }[] };
+  const deps: CashstarGiftDeps = {
+    orderExists: async () => !!o.existing || log.created.length > 0,
+    createOrder: async (_u, x) => { if (o.throws) throw new Error(LINK); log.created.push(x.orderNumber); },
+    linkStored: async () => !!o.stored,
+    candidates: async (_u, q) => { log.windows.push(q); return o.cands ?? []; },
+    storeCard: async (id, face) => { log.cards.push([id, face]); },
+  };
+  return { deps, log };
+}
+
+test('item text is the money format the face pairs on', () => assert.equal(cashstarItem(100), 'Best Buy eGift Card $100.00'));
+
+test('a receipt creates one order, and a second run creates none', async () => {
+  const { deps, log } = mk();
+  const c1 = await ingestCashstarGifts([receipt()], deps);
+  const c2 = await ingestCashstarGifts([receipt()], deps);
+  assert.deepEqual([c1.created, c2.created, log.created.length], [1, 0, 1]);
+});
+
+test('an existing order is left alone', async () => {
+  const { deps, log } = mk({ existing: true });
+  assert.equal((await ingestCashstarGifts([receipt()], deps)).created, 0);
+  assert.equal(log.created.length, 0);
+});
+
+test('mail that is not this user\'s is counted and skipped', async () => {
+  const { deps, log } = mk({ cands: [{ id: 1, orderedAt: T }] });
+  const c = await ingestCashstarGifts([receipt(null), receipt(2), delivery(null), delivery(2)], deps, { userId: 1 });
+  assert.equal(c.notMine, 4);
+  assert.deepEqual([log.created.length, log.cards.length, log.windows.length], [0, 0, 0]);
+});
+
+test('a delivery pairs with the one candidate, in the 15 minute before / 5 minute after window', async () => {
+  const { deps, log } = mk({ cands: [{ id: 7, orderedAt: T }] });
+  const c = await ingestCashstarGifts([delivery()], deps);
+  assert.deepEqual(log.cards, [[7, 100]]);
+  assert.equal(c.stored, 1);
+  const d = at(6).getTime();
+  assert.deepEqual([log.windows[0].from.getTime(), log.windows[0].to.getTime()], [d - 15 * 60_000, d + 5 * 60_000]);
+});
+
+test('two candidates: the nearest wins; an exact tie or none is noMatch', async () => {
+  const near = mk({ cands: [{ id: 1, orderedAt: at(-600) }, { id: 2, orderedAt: at(1) }] });
+  await ingestCashstarGifts([delivery()], near.deps);
+  assert.deepEqual(near.log.cards, [[2, 100]]);
+  const tie = mk({ cands: [{ id: 1, orderedAt: at(-4) }, { id: 2, orderedAt: at(16) }] });
+  assert.equal((await ingestCashstarGifts([delivery()], tie.deps)).noMatch, 1);
+  assert.equal(tie.log.cards.length, 0);
+  const none = mk();
+  assert.equal((await ingestCashstarGifts([delivery()], none.deps)).noMatch, 1);
+  assert.equal(nearestOrder([], T), null);
+});
+
+test('a stored link is skipped even when another identical order exists', async () => {
+  const { deps, log } = mk({ stored: true, cands: [{ id: 9, orderedAt: T }] });
+  const c = await ingestCashstarGifts([delivery()], deps);
+  assert.deepEqual([c.alreadyStored, c.stored, log.cards.length, log.windows.length], [1, 0, 0, 0]);
+});
+
+test('receipts run before deliveries; a failure is counted and never carries the link', async () => {
+  const { deps } = mk({ throws: true });
+  const c = await ingestCashstarGifts([delivery(), receipt()], deps);
+  assert.equal(c.failed, 1);
+  assert.ok(!JSON.stringify(c).includes('cashstar'));
+});

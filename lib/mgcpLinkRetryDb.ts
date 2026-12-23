@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/db';
 import { decryptSetting } from '@/lib/secrets';
 import { amazonEgiftCommand, amazonEgiftLinkMarker, FETCH_AMAZON_EGIFT, isAmazonEgiftLink } from '@/lib/amazonEgift';
+import { cashstarEgiftCommand, FETCH_CASHSTAR_EGIFT, isCashstarEgiftLink } from '@/lib/cashstarEgift';
 import { AWAITING_CODE_SOURCE } from '@/lib/giftCardReview';
 import { ensureLinkCard } from '@/lib/mgcpLinkCard';
 
@@ -25,6 +26,13 @@ export function retryMgcpLink(orderId: number, linkId: number): Promise<boolean>
       where: { type: FETCH_AMAZON_EGIFT, status: { in: ['pending', 'running'] }, payload: { contains: amazonEgiftLinkMarker(linkId) } }, select: { id: true },
     });
     if (isAmazonEgiftLink(link) && !queued) await tx.extensionCommand.create({ data: amazonEgiftCommand(orderId, linkId, link) });
+    // A CashStar link is queued only here (a person's retry): the sync queues it once, because its page sits behind a bot check.
+    if (isCashstarEgiftLink(link)) {
+      const waiting = await tx.extensionCommand.findFirst({
+        where: { type: FETCH_CASHSTAR_EGIFT, status: { in: ['pending', 'running'] }, payload: { contains: amazonEgiftLinkMarker(linkId) } }, select: { id: true },
+      });
+      if (!waiting) await tx.extensionCommand.create({ data: cashstarEgiftCommand(orderId, linkId, link) });
+    }
     return true;
   });
 }

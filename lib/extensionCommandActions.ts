@@ -29,7 +29,7 @@ const COSTCO_TYPES: ReadonlySet<string> = new Set(COSTCO_COMMAND_TYPES);
  * for it has run, so a failed label fetch (e.g. a new page format, fixed in a
  * later extension) is only fetched again through this Retry.
  */
-const RETRY_ONLY_TYPES = new Set(['SYNC_BFMR', 'SCRAPE_EGIFT', 'FETCH_RETURN_LABEL', 'FETCH_AMAZON_EGIFT', 'FETCH_UBER_EGIFT']);
+const RETRY_ONLY_TYPES = new Set(['SYNC_BFMR', 'SCRAPE_EGIFT', 'FETCH_RETURN_LABEL', 'FETCH_AMAZON_EGIFT', 'FETCH_CASHSTAR_EGIFT', 'FETCH_UBER_EGIFT']);
 
 /** Where a retry of this type runs: the browser extension for Amazon and Costco, the sidecar for its own types, else null (keep the row's target). */
 export function retryTarget(type: string): string | null {
@@ -73,7 +73,7 @@ export function retryQueuedMessage(body: { action?: string; id?: number; target?
   return `${body.action === 'already-queued' ? 'Already queued for' : 'Queued for'} ${workerLabel(body.target)} (#${body.id ?? '?'})`;
 }
 
-const EGIFT_TYPES = new Set(['FETCH_AMAZON_EGIFT', 'FETCH_UBER_EGIFT']);
+const EGIFT_TYPES = new Set(['FETCH_AMAZON_EGIFT', 'FETCH_CASHSTAR_EGIFT', 'FETCH_UBER_EGIFT']);
 const posInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0;
 function egiftIds(payload: string | null): { orderId: number; linkId: number } | null {
   try {

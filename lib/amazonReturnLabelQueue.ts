@@ -53,6 +53,7 @@ export const stuckFetchWhere = (now: Date) => ({
   OR: [
     { type: FETCH_RETURN_LABEL, updatedAt: { lt: stuckFetchCutoff(now) } },
     { type: 'FETCH_AMAZON_EGIFT', updatedAt: { lt: new Date(now.getTime() - FETCH_AMAZON_EGIFT_MAX_RUNNING_MS) } },
+    { type: 'FETCH_CASHSTAR_EGIFT', updatedAt: { lt: new Date(now.getTime() - FETCH_AMAZON_EGIFT_MAX_RUNNING_MS) } },
   ],
 });
 

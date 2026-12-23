@@ -1,0 +1,53 @@
+From: Best Buy Gift Cards <bestbuygiftcards@cashstar.com>
+To: buyer@orders.example.com
+Subject: Here is your e-gift cards from Best Buy®!
+Date: Thu, 15 Jan 2026 04:56:04 -0000
+Message-ID: <delivery.fixture@email-od.com>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="----=_cashstar_fixture_delivery"
+
+------=_cashstar_fixture_delivery
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 8bit
+
+Hello Test Buyer,
+
+Thank you for your purchase of an e-gift card from Best Buy&reg;.
+
+To access your e-gift card, copy and paste the following address into your web browser:
+https://bestbuy.cashstar.com/gift-card/view/FAKEtoken0000000000000001/
+
+e-gift card Details
+-------------------
+To: buyer@orders.example.com
+Purchase Date: 15 Jan 2026
+From: Test Buyer
+Delivery Date: 15 Jan 2026
+Amount: $100.00 USD
+
+You Paid: $95.00
+
+-------------------
+
+If you have any questions or concerns, e-mail us at cashstarsupport@bhn.com or call 855-820-0485 from 8 a.m. – 11 p.m. ET 7 days a week.
+
+Thank you,
+
+Best Buy&reg; e-gift card Team
+
+
+
+To purchase another Best Buy e-gift card visit:
+https://bestbuy.cashstar.com
+
+
+
+Best Buy&reg; e-gift card, Powered by CashStar.
+
+------=_cashstar_fixture_delivery
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: 8bit
+
+<html><body><table><tr><td><table><div><tr><td><table><tr><td><div><table><tr><td><a href="https://www.bestbuy.com/"></a></td></tr></table></div></td></tr></table></td></tr></div><tr><td><table><tr><td><table><tr><td><table><tr><td><table><tr><td>Hello Test Buyer,</td></tr><tr><td>Thank you for your purchase of an e-gift cards from Best Buy®.</td></tr><tr><td><a href="https://bestbuy.cashstar.com/gift-card/view/FAKEtoken0000000000000001/"> View My e-gift cards </a></td></tr><tr><td>If the button above is not clickable, please copy and paste the following URL into the 'Address' field of your web browser:</td></tr><tr><td>https://bestbuy.cashstar.com/gift-card/view/FAKEtoken0000000000000001/</td></tr><tr><td>e-gift cards Details:</td></tr><tr><td><table><tr><td>To: buyer@orders.example.com</td><td>Purchase Date: 15 Jan 2026</td></tr><tr><td>Amount: $100.00 USD</td><td>Delivery Date: 15 Jan 2026</td></tr><tr><td>You Paid: $95.00</td></tr></table></td></tr><tr><td>For assistance with redeeming or using your gift card, please contact Best Buy Customer Support:<br>Phone: 1-888-237-8289</td></tr><tr><td>Thank you,</td></tr><tr><td>Best Buy® e-gift card Team</td></tr><tr><td><a href="https://bestbuy.cashstar.com">Purchase a Best Buy® e-gift cards today.</a></td></tr></table></td></tr></table></td></tr></table></td></tr></table></td></tr><tr><td><table><tr><div><tr><td><table><tr><td><div><table><tr><td><a href="https://www.bestbuy.com/site/misc/deal-of-the-day/yjufqb470369258147.c">Deal of the Day</a></td></tr></table></div><div><table><tr><td><a href="https://www.bestbuy.com/site/misc/mobile-app/xitepa581470369258.c">Mobile App</a></td></tr></table></div><div><table><tr><td><a href="https://www.bestbuy.com/site/misc/whsdozkvg-rcnyjuf/vgrcny703692581470.c">Credit Cards</a></td></tr></table></div><div><table><tr><td><a href="https://www.bestbuy.com/support">Support Center</a></td></tr></table></div></td></tr></table></td></tr><tr><td><table><tr><td> Follow us and share your story </td><td><a href="https://click.example.com/c"></a><a href="https://click.example.com/c"></a><a href="https://click.example.com/c"></a><a href="https://click.example.com/c"></a><a href="https://click.example.com/c"></a></td></tr></table></td></tr><tr><td><table><tr><td><div><table><tr><td><a href="http://bestbuy.cashstar.com/about/faq/">FAQs</a></td></tr></table></div><div><table><tr><td><a href="http://bestbuy.cashstar.com/self_service/v2/register/">Customer Support</a></td></tr></table></div><div><table><tr><td><a href="http://bestbuy.cashstar.com/about/ufqbm_xit_epalwhsdoz">Terms and Conditions</a></td></tr></table></div><div><table><tr><td><a href="http://bestbuy.cashstar.com/about/privacy_policy/">Privacy Policy</a></td></tr></table></div></td></tr></table></td></tr><tr><td><table><tr><td><p>© 2026 Best Buy All rights reserved.</p></td></tr></table></td></tr></div></tr></table></td></tr></table></td></tr></table></body></html>
+
+------=_cashstar_fixture_delivery--

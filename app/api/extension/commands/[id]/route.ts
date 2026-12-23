@@ -10,6 +10,7 @@ import { egiftCommandEnded } from '@/lib/egiftShadowDb';
 import { reportTrackFailure } from '@/lib/amazonTrackingQueue';
 import { FETCH_AMAZON_EGIFT, scrubEgiftPayload } from '@/lib/amazonEgift';
 import { FETCH_UBER_EGIFT } from '@/lib/uberEgift';
+import { FETCH_CASHSTAR_EGIFT } from '@/lib/cashstarEgift';
 import { queueNextAmazonEgift } from '@/lib/amazonGiftIngestDb';
 import { isSiteBlocked } from '@/lib/amazonEgiftBackoff';
 import { recordEgiftBlock, resetEgiftBlocks } from '@/lib/amazonEgiftBackoffDb';
@@ -44,14 +45,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     },
   });
   // The eGift link is a bearer secret: once the command ends it is dropped from the row. A failed read is left for a person to retry.
-  if ((command.type === FETCH_AMAZON_EGIFT || command.type === FETCH_UBER_EGIFT) && (status === 'done' || status === 'failed')) {
+  if ((command.type === FETCH_AMAZON_EGIFT || command.type === FETCH_UBER_EGIFT || command.type === FETCH_CASHSTAR_EGIFT) && (status === 'done' || status === 'failed')) {
     const scrubbed = scrubEgiftPayload(command.payload);
     if (scrubbed !== command.payload) {
       await prisma.extensionCommand.update({ where: { id: command.id }, data: { payload: scrubbed } });
       command.payload = scrubbed;
     }
-    if (status === 'done' && !alreadyEnded) await resetEgiftBlocks().catch(() => {});
-    if (status === 'failed' && !alreadyEnded && isSiteBlocked(result)) {
+    // The shared cooldown is Amazon's. A CashStar bot check needs a person: its link is failed (below) so Retry can queue it again.
+    const backoff = command.type !== FETCH_CASHSTAR_EGIFT;
+    if (backoff && status === 'done' && !alreadyEnded) await resetEgiftBlocks().catch(() => {});
+    if (backoff && status === 'failed' && !alreadyEnded && isSiteBlocked(result)) {
       waitingOutBlock = true;
       // Reported once, when the cooldown first reaches its cap; the link is never failed for a block.
       if (await recordEgiftBlock().catch(() => false)) reportCommandFailure(command.type, result);

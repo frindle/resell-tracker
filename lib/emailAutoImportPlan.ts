@@ -304,6 +304,8 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     if (email.returnLabel) continue;
     // An Amazon Gift Card Reward email is only a credit on its order (lib/amazonRewardDb.ts): never an order, never held.
     if (email.amazonReward) continue;
+    // CashStar Best Buy eGift mail is read by lib/cashstarGiftIngestDb (order, link, card): never imported by this plan, never held.
+    if (email.cashstarGift) continue;
     const r = routeEmail(ctx.rules, email, { onlyUserId: ctx.onlyUserId });
     // A BuyingGroup notice names its commitment, so the commitment's owner is
     // the user whatever address BuyingGroup sent it to.

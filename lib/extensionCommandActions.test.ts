@@ -106,7 +106,7 @@ test('retryQueuedMessage names the target the server used, not a guess', () => {
 });
 
 test('retry of a failed eGift capture re-reads its saved link; its scrubbed payload is never copied', () => {
-  for (const type of ['FETCH_AMAZON_EGIFT', 'FETCH_UBER_EGIFT']) {
+  for (const type of ['FETCH_AMAZON_EGIFT', 'FETCH_UBER_EGIFT', 'FETCH_CASHSTAR_EGIFT']) {
     const cmd: QueueRow = { id: 20, type, payload: '{"orderId":7,"linkId":3}', status: 'failed', targetBrowser: 'chrome' };
     assert.deepEqual(planRetry(cmd, [cmd]), { kind: 'link', orderId: 7, linkId: 3 });
   }
