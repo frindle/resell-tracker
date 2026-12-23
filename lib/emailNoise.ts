@@ -17,7 +17,8 @@ const onDomain = (senders: readonly string[], d: string) => domains(senders).som
 
 const PAYMENT_WORDS = /\b(?:payouts?|payments?|paid|refund(?:ed)?|received)\b/;
 
-const BFMR_DEAL_BLAST = /\bour payout (?:for|on) the following deals?\b|\badded a new deal\b/i;
+// "the following deal", "the following two deals".
+const BFMR_DEAL_BLAST = /\bour payout (?:for|on) the following (?:\S+\s+)?deals?\b|\badded a new deal\b/i;
 // The payment table's "Total 3 $1,234.50" row counts too: a real payment can carry a new-deal footer.
 const BFMR_PAID_BODY = /\bpayment sent\b|\btotal paid\b|\byou(?:'ve| have) been paid\b|^\s*total\s+(?:\d+\s*)?\$\s*[\d,]/im;
 
@@ -53,6 +54,10 @@ export function classifyNonOrder(senders: readonly string[], rawSubject: string,
     if (/\bnotice for this\b/.test(subject) && !PAYMENT_WORDS.test(subject)) return note('policy');
     // A community letter from the team: thanks and a statement, nothing to import.
     if (BFMR_LETTER_BODY.test(body) && !BFMR_PAID_BODY.test(body) && !PAYMENT_WORDS.test(subject)) return note('policy');
+    // A thank-you letter from the team (its subject may open with emoji).
+    // A thank-you for tracking, cards, an order or a payment stays a real email.
+    if (/^\W*thank you for\b/.test(subject) && !/\b(?:tracking|cards?|reservations?|submit\w*|orders?|items?)\b/.test(subject)
+      && !PAYMENT_WORDS.test(subject) && !BFMR_PAID_BODY.test(body)) return note('policy');
     return null;
   }
   if (onDomain(senders, 'buyinggroup.com')) {
