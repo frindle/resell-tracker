@@ -26,7 +26,7 @@ const PROMO = [
   'e55804d5cfc1-unparsed-buyformeretail-e55804d5.txt', 'fa6c12f91bc8-unparsed-buyformeretail-fa6c12f9.txt',
   '4b994cfbcc3d-unparsed-buyformeretail-4b994cfb.txt', '92f5584efa1f-unparsed-buyformeretail-92f5584e.txt',
   'f148ced410c5-unparsed-buyformeretail-f148ced4.txt', 'fc3dd94e4140-unparsed-buyformeretail-fc3dd94e.txt',
-  '98634b91fc3d-unparsed-buyformeretail-98634b91.txt',
+  '98634b91fc3d-unparsed-buyformeretail-98634b91.txt', 'fa6c12f91bc8-unparsed-buyformeretail-fa6c12f9-1b7572d9.txt',
 ];
 const NOTICE = [
   '347d381a3556-unparsed-buyformeretail-347d381a.txt', 'd9c655178467-unparsed-buyformeretail-d9c65517.txt',
@@ -41,6 +41,20 @@ test('BFMR deal blasts, payout-up/down ads included, are noise', async () => {
 
 test('a BFMR holiday notice is noise (policy)', async () => {
   assert.equal((await run('990865851cc7-unparsed-buyformeretail-99086585.txt'))?.noise?.reason, 'policy');
+});
+
+test('a BFMR thank-you letter is noise (policy); a thank-you for tracking or money is not', async () => {
+  const f = '7280353e787e-unparsed-buyformeretail-7280353e-cf1f58ea.txt';
+  const r = await run(f);
+  assert.equal(r?.noise?.reason, 'policy');
+  assert.equal(r?.bfmrNotice, undefined);
+  const senders = ['no-reply@mail.buyformeretail.com'];
+  const { body } = sample(f);
+  assert.equal(classifyNonOrder(senders, '🎁 Thank you for word the word a word! 🎁', body)?.reason, 'policy');
+  for (const s of ['Thank you for submitting your tracking', 'Thank you for your payment', 'Thank you for your patience: payouts delayed', 'Thank you for your order']) {
+    assert.equal(classifyNonOrder(senders, s, body), null, s);
+  }
+  assert.equal(classifyNonOrder(senders, 'Thank you for word the word a word', 'Payment Sent\nTotal 3 $120.00\n' + body), null);
 });
 
 test('BFMR deadline digests, payment-details changes and support replies are recognized notices', async () => {
