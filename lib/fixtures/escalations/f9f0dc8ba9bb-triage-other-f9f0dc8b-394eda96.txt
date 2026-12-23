@@ -1,0 +1,22 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: other
+Subject: here is your <w>+ card receipt
+
+hello <w>+
+the following <w>+ from <w>+ have been <w>
+<w> card details
+your order number <n>
+to <email>
+from <w>+
+<w> <money> <w>
+<w> date <n> <w> <n>
+delivery date <n> <w> <n>
+<w> card <w> will <w> as <w>+
+<w> total <money>
+you paid <money>
+<w>+ available or have a <w>+ support <w> can help <w> and <w> this <w>+ your <w>+ <url>
+need <w>+ card <w> now
+<url>
+thank you
+<w>+ card team
+<w>+ card <w> by <w>
