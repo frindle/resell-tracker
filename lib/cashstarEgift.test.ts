@@ -74,6 +74,18 @@ test('the command is chrome, keys in fixed order; the link is scrubbed once fini
   assert.equal(cashstarEgiftLinkMarkers(9).some(m => cashstarEgiftCommand(5, 99, LINK).payload.includes(m)), false);
 });
 
+test('the email is in the payload only when there is one, after the link; markers and the scrub still work', () => {
+  const email = 'someone@example.test';
+  assert.equal(cashstarEgiftCommand(5, 9, LINK, null).payload, cashstarEgiftCommand(5, 9, LINK).payload);
+  const c = cashstarEgiftCommand(5, 9, LINK, email);
+  assert.equal(c.payload, JSON.stringify({ orderId: 5, linkId: 9, link: LINK, email }));
+  assert.ok(cashstarEgiftLinkMarkers(9).some(m => c.payload.includes(m)));
+  assert.deepEqual(JSON.parse(scrubEgiftPayload(c.payload) as string), { orderId: 5, linkId: 9 });
+  const plan = (JSON.parse(planText) as { plans: Record<string, { inputs: never }> }).plans.cashstarEgift;
+  assert.equal(checkInputs(plan as never, JSON.parse(c.payload)).ok, true);
+  assert.equal(checkInputs(plan as never, { orderId: 5, linkId: 9, link: LINK, email: 'bad address@x' }).ok, false);
+});
+
 test('a link without the trailing slash, or on another path, is not a CashStar link', () => {
   assert.equal(isCashstarEgiftLink(LINK), true);
   assert.equal(isCashstarEgiftLink(LINK.slice(0, -1)), false);

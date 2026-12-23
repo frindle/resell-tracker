@@ -1,5 +1,5 @@
 {
-  "version": 19,
+  "version": 20,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -1491,6 +1491,11 @@
         "link": {
           "type": "url",
           "path": "^/gift-card/view/[A-Za-z0-9_-]+/?$"
+        },
+        "email": {
+          "type": "id",
+          "pattern": "^[^@\\s]{1,64}@[^@\\s]{1,190}$",
+          "optional": true
         }
       },
       "limits": {
@@ -1512,6 +1517,9 @@
               },
               {
                 "text": "\\b(?:view|show|reveal|see)\\b[^\\n]{0,30}\\be?gift\\s*cards?\\b"
+              },
+              {
+                "exists": "#challenge-email"
               }
             ]
           },
@@ -1519,6 +1527,52 @@
           "showAfterMs": 20000,
           "timeoutMs": 600000,
           "else": "no-open-button"
+        },
+        {
+          "id": "gate",
+          "do": "if",
+          "when": {
+            "all": [
+              {
+                "exists": "#challenge-email"
+              },
+              {
+                "var": "email"
+              }
+            ]
+          },
+          "then": [
+            {
+              "id": "gateEmail",
+              "do": "fill",
+              "selector": "#challenge-email",
+              "value": "{email}"
+            },
+            {
+              "id": "gateSubmit",
+              "do": "click",
+              "selector": "#challenge-submit-button",
+              "follow": true
+            }
+          ]
+        },
+        {
+          "id": "afterGate",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "text": "\\b\\d{4}([\\s-]{0,3})\\d{4}\\1\\d{4}\\1\\d{4}\\b"
+              },
+              {
+                "text": "\\b(?:view|show|reveal|see)\\b[^\\n]{0,30}\\be?gift\\s*cards?\\b"
+              }
+            ]
+          },
+          "show": true,
+          "showAfterMs": 20000,
+          "timeoutMs": 600000,
+          "else": "email-gate"
         },
         {
           "id": "landing",

@@ -1,5 +1,5 @@
 // CashStar Best Buy e-gift cards, read by the signed cashstarEgift plan (config/plans.json). Same shape as lib/amazonEgift.ts, which
-// holds the shared handler: the command is FETCH_CASHSTAR_EGIFT and its payload IS the plan's inputs: { orderId, linkId, link }.
+// holds the shared handler: the command is FETCH_CASHSTAR_EGIFT and its payload IS the plan's inputs: { orderId, linkId, link, email? }.
 // The link is a bearer secret: it lives in the payload only while the command is pending or running (the commands routes blank it
 // afterwards), and no value here is logged, returned or put in an error text.
 
@@ -12,9 +12,9 @@ export const isCashstarEgiftLink = (link: string) => CASHSTAR_LINK_RE.test(link)
 /** Passed to saveAmazonEgift / checkAmazonEgiftCommand so the one handler serves this plan. */
 export const CASHSTAR_KIND: EgiftKind = { type: FETCH_CASHSTAR_EGIFT, linkRe: CASHSTAR_LINK_RE, tag: 'cashstar-egift', file: 'cashstar-egift' };
 
-/** The command for one link. Key order is fixed (amazonEgiftLinkMarker and amazonEgiftPayloadPrefix find it by text). */
-export function cashstarEgiftCommand(orderId: number, linkId: number, link: string) {
-  return { type: FETCH_CASHSTAR_EGIFT, targetBrowser: 'chrome', payload: JSON.stringify({ orderId, linkId, link }) };
+/** The command for one link. Key order is fixed (amazonEgiftLinkMarker and amazonEgiftPayloadPrefix find it by text). The email, when there is one, fills the page's e-gift security form. */
+export function cashstarEgiftCommand(orderId: number, linkId: number, link: string, email?: string | null) {
+  return { type: FETCH_CASHSTAR_EGIFT, targetBrowser: 'chrome', payload: JSON.stringify({ orderId, linkId, link, ...(email ? { email } : {}) }) };
 }
 /** Texts a command for this link carries, with its link (pending, running) or without it (finished: the routes scrub it). */
 export const cashstarEgiftLinkMarkers = (linkId: number) => [`"linkId":${linkId},`, `"linkId":${linkId}}`];

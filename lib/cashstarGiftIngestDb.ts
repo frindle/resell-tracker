@@ -8,6 +8,7 @@ import { AWAITING_CODE_SOURCE } from '@/lib/giftCardReview';
 import { loadImportCards } from '@/lib/importCardLoad';
 import { queueEgiftLinks } from '@/lib/amazonEgift';
 import { cashstarEgiftCommand, cashstarEgiftLinkMarkers, FETCH_CASHSTAR_EGIFT, isCashstarEgiftLink } from '@/lib/cashstarEgift';
+import { egiftEmailForOrder } from '@/lib/egiftEmailDb';
 import type { CashstarGiftMail } from '@/lib/cashstarGift';
 import { BEST_BUY, cashstarItem, ingestCashstarGifts, type CashstarGiftDeps } from '@/lib/cashstarGiftIngest';
 
@@ -83,6 +84,6 @@ async function queuePending(): Promise<number> {
     isActive: async (id) => !!(await prisma.extensionCommand.findFirst({
       where: { type: FETCH_CASHSTAR_EGIFT, OR: cashstarEgiftLinkMarkers(id).map(m => ({ payload: { contains: m } })) }, select: { id: true },
     })),
-    queue: async (o, l, link) => { await prisma.extensionCommand.create({ data: cashstarEgiftCommand(o, l, link) }); },
+    queue: async (o, l, link) => { await prisma.extensionCommand.create({ data: cashstarEgiftCommand(o, l, link, await egiftEmailForOrder(o)) }); },
   });
 }
