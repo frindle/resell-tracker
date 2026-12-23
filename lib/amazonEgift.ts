@@ -22,13 +22,13 @@ export function amazonEgiftCommand(orderId: number, linkId: number, link: string
 export const amazonEgiftLinkMarker = (linkId: number) => `"linkId":${linkId},`;
 export const amazonEgiftPayloadPrefix = (orderId: number) => `{"orderId":${orderId},`;
 
-/** The payload text without its link, for a finished command. Anything that is not an object comes back as it was. */
+/** The payload text without its link (and the CashStar plan's email), for a finished command. Anything that is not an object comes back as it was. */
 export function scrubEgiftPayload(payload: string | null): string | null {
   if (!payload) return payload;
   try {
     const p = JSON.parse(payload) as Record<string, unknown> | null;
     if (!p || typeof p !== 'object' || Array.isArray(p) || !('link' in p)) return payload;
-    const { link: _link, ...rest } = p;
+    const { link: _link, email: _email, ...rest } = p;
     return JSON.stringify(rest);
   } catch { return payload; }
 }

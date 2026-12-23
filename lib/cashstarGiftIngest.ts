@@ -14,7 +14,8 @@ export const PAIR_AFTER_MS = 5 * 60_000;
 /** The order's item text; the delivery pairs on its face value. */
 export const cashstarItem = (face: number) => `Best Buy eGift Card $${face.toFixed(2)}`;
 
-export type CashstarItem = { mail: CashstarGiftMail; owner: number | null };
+/** `loadRaw` re-reads the mail's raw message (for the receipt PDF); without it no receipt is saved. */
+export type CashstarItem = { mail: CashstarGiftMail; owner: number | null; loadRaw?: () => Promise<Buffer | null> };
 export type CashstarOrder = { id: number; orderedAt: Date };
 export type CashstarGiftDeps = {
   orderExists: (userId: number, orderNumber: string) => Promise<boolean>;
@@ -24,8 +25,10 @@ export type CashstarGiftDeps = {
   /** The user's Best Buy orders with this cost and face text, ordered within the window, that have no link yet. */
   candidates: (userId: number, q: { face: number; paid: number; from: Date; to: Date }) => Promise<CashstarOrder[]>;
   storeCard: (orderId: number, face: number, link: string) => Promise<void>;
+  /** Saves the receipt PDF on the user's existing order, once. True when one was saved; false when there is no such order or it has one already. */
+  saveReceipt: (userId: number, orderNumber: string, loadRaw: () => Promise<Buffer | null>) => Promise<boolean>;
 };
-export type CashstarCounts = { receipts: number; created: number; deliveries: number; stored: number; alreadyStored: number; noMatch: number; notMine: number; failed: number };
+export type CashstarCounts = { receipts: number; created: number; deliveries: number; stored: number; alreadyStored: number; noMatch: number; notMine: number; failed: number; receiptsSaved: number; receiptFailed: number };
 
 /** The one candidate nearest the delivery, or null when there is none or two are equally near. */
 export function nearestOrder(cands: readonly CashstarOrder[], at: Date): CashstarOrder | null {
@@ -39,7 +42,7 @@ export async function ingestCashstarGifts(
   deps: CashstarGiftDeps,
   opts: { userId?: number | null } = {},
 ): Promise<CashstarCounts> {
-  const c: CashstarCounts = { receipts: 0, created: 0, deliveries: 0, stored: 0, alreadyStored: 0, noMatch: 0, notMine: 0, failed: 0 };
+  const c: CashstarCounts = { receipts: 0, created: 0, deliveries: 0, stored: 0, alreadyStored: 0, noMatch: 0, notMine: 0, failed: 0, receiptsSaved: 0, receiptFailed: 0 };
   const mine = (it: CashstarItem): it is CashstarItem & { owner: number } => {
     if (it.owner != null && (opts.userId == null || it.owner === opts.userId)) return true;
     c.notMine++;
@@ -52,10 +55,15 @@ export async function ingestCashstarGifts(
     c.receipts++;
     if (!mine(it)) continue;
     try {
-      if (await deps.orderExists(it.owner, m.orderNumber)) continue;
-      await deps.createOrder(it.owner, { orderNumber: m.orderNumber, face: m.face, paid: m.paid, at: new Date(m.at), ...(m.last4 ? { last4: m.last4 } : {}) });
-      c.created++;
-    } catch { c.failed++; } // the error text is not needed: count only
+      if (!(await deps.orderExists(it.owner, m.orderNumber))) {
+        await deps.createOrder(it.owner, { orderNumber: m.orderNumber, face: m.face, paid: m.paid, at: new Date(m.at), ...(m.last4 ? { last4: m.last4 } : {}) });
+        c.created++;
+      }
+    } catch { c.failed++; continue; } // the error text is not needed: count only
+    // Own count: a receipt that cannot be saved never stops the orders or deliveries.
+    if (it.loadRaw) {
+      try { if (await deps.saveReceipt(it.owner, m.orderNumber, it.loadRaw)) c.receiptsSaved++; } catch { c.receiptFailed++; }
+    }
   }
   for (const it of items) {
     const m = it.mail;

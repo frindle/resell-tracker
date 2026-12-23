@@ -8,14 +8,15 @@ const at = (s: number) => new Date(T.getTime() + s * 1000);
 const receipt = (owner: number | null = 1, orderNumber = 'ABCDEF123456'): CashstarItem => ({ owner, mail: { kind: 'receipt', orderNumber, face: 100, paid: 95, at: T.toISOString() } });
 const delivery = (owner: number | null = 1): CashstarItem => ({ owner, mail: { kind: 'delivery', link: LINK, face: 100, paid: 95, at: at(6).toISOString() } });
 
-function mk(o: { cands?: CashstarOrder[]; stored?: boolean; existing?: boolean; throws?: boolean } = {}) {
-  const log = { created: [] as string[], cards: [] as [number, number][], windows: [] as { from: Date; to: Date }[] };
+function mk(o: { cands?: CashstarOrder[]; stored?: boolean; existing?: boolean; throws?: boolean; receiptThrows?: boolean } = {}) {
+  const log = { created: [] as string[], cards: [] as [number, number][], receipts: [] as string[], windows: [] as { from: Date; to: Date }[] };
   const deps: CashstarGiftDeps = {
     orderExists: async () => !!o.existing || log.created.length > 0,
     createOrder: async (_u, x) => { if (o.throws) throw new Error(LINK); log.created.push(x.orderNumber); },
     linkStored: async () => !!o.stored,
     candidates: async (_u, q) => { log.windows.push(q); return o.cands ?? []; },
     storeCard: async (id, face) => { log.cards.push([id, face]); },
+    saveReceipt: async (_u, n, load) => { if (o.receiptThrows) throw new Error(LINK); if (!(await load())) return false; log.receipts.push(n); return true; },
   };
   return { deps, log };
 }
@@ -74,4 +75,38 @@ test('receipts run before deliveries; a failure is counted and never carries the
   const c = await ingestCashstarGifts([delivery(), receipt()], deps);
   assert.equal(c.failed, 1);
   assert.ok(!JSON.stringify(c).includes('cashstar'));
+});
+
+const raw = async () => Buffer.from('x');
+const withRaw = (it: CashstarItem): CashstarItem => ({ ...it, loadRaw: raw });
+
+test('the receipt is saved for a new order and for an order made on an earlier sync', async () => {
+  const fresh = mk();
+  const c1 = await ingestCashstarGifts([withRaw(receipt())], fresh.deps);
+  assert.deepEqual([c1.created, c1.receiptsSaved, fresh.log.receipts], [1, 1, ['ABCDEF123456']]);
+  const old = mk({ existing: true });
+  const c2 = await ingestCashstarGifts([withRaw(receipt())], old.deps);
+  assert.deepEqual([c2.created, c2.receiptsSaved, old.log.receipts], [0, 1, ['ABCDEF123456']]);
+});
+
+test('without a loader nothing is saved; mail that is not this user\'s saves nothing', async () => {
+  const a = mk();
+  assert.equal((await ingestCashstarGifts([receipt()], a.deps)).receiptsSaved, 0);
+  const b = mk();
+  await ingestCashstarGifts([withRaw(receipt(2))], b.deps, { userId: 1 });
+  assert.equal(b.log.receipts.length, 0);
+});
+
+test('a receipt save error is its own count: the order is still made and the delivery still pairs', async () => {
+  const { deps, log } = mk({ receiptThrows: true, cands: [{ id: 7, orderedAt: T }] });
+  const c = await ingestCashstarGifts([withRaw(receipt()), delivery()], deps);
+  assert.deepEqual([c.created, c.receiptFailed, c.failed, c.stored], [1, 1, 0, 1]);
+  assert.deepEqual(log.cards, [[7, 100]]);
+  assert.ok(!JSON.stringify(c).includes('cashstar'));
+});
+
+test('an order that cannot be created gets no receipt', async () => {
+  const { deps, log } = mk({ throws: true });
+  const c = await ingestCashstarGifts([withRaw(receipt())], deps);
+  assert.deepEqual([c.failed, c.receiptsSaved, log.receipts.length], [1, 0, 0]);
 });

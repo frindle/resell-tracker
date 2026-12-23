@@ -63,6 +63,20 @@ test('the open button is found as gift card, e-gift card (CashStar mails) or eGi
   for (const label of ['Your Best Buy eGift Card', 'View regift cards']) assert.equal(click.test(label), false, label);
 });
 
+test('past the email form means the card number, or the view text once the form is gone', () => {
+  type Cond = { text?: string; exists?: string; not?: Cond; any?: Cond[]; all?: Cond[] };
+  const steps = (JSON.parse(planText) as { plans: Record<string, { steps: { id: string; until?: Cond }[] }> }).plans.cashstarEgift.steps;
+  const until = steps.find(s => s.id === 'afterGate')?.until;
+  assert.ok(until);
+  // The extension's evaluator in small: text is a case-insensitive regex on the page text, exists a selector on the page.
+  const holds = (c: Cond, page: { text: string; ids: string[] }): boolean =>
+    c.any ? c.any.some(x => holds(x, page)) : c.all ? c.all.every(x => holds(x, page)) : c.not ? !holds(c.not, page)
+      : c.exists ? page.ids.includes(c.exists) : new RegExp(String(c.text), 'i').test(page.text); // nosemgrep
+  assert.equal(holds(until, { text: 'e-gift card security\nView your e-gift card', ids: ['#challenge-email'] }), false);
+  assert.equal(holds(until, { text: 'View your e-gift card', ids: [] }), true);
+  assert.equal(holds(until, { text: `Your gift card\n${CARD}`, ids: ['#challenge-email'] }), true);
+});
+
 test('the command is chrome, keys in fixed order; the link is scrubbed once finished', () => {
   const c = cashstarEgiftCommand(5, 9, LINK);
   assert.deepEqual([c.type, c.targetBrowser], ['FETCH_CASHSTAR_EGIFT', 'chrome']);
@@ -72,6 +86,21 @@ test('the command is chrome, keys in fixed order; the link is scrubbed once fini
   assert.ok(cashstarEgiftLinkMarkers(9).some(m => c.payload.includes(m)));
   assert.ok(cashstarEgiftLinkMarkers(9).some(m => out.includes(m)));
   assert.equal(cashstarEgiftLinkMarkers(9).some(m => cashstarEgiftCommand(5, 99, LINK).payload.includes(m)), false);
+});
+
+test('the email is in the payload only when there is one, after the link; markers and the scrub still work', () => {
+  const email = 'someone@example.test';
+  assert.equal(cashstarEgiftCommand(5, 9, LINK, null).payload, cashstarEgiftCommand(5, 9, LINK).payload);
+  const c = cashstarEgiftCommand(5, 9, LINK, email);
+  assert.equal(c.payload, JSON.stringify({ orderId: 5, linkId: 9, link: LINK, email }));
+  assert.ok(cashstarEgiftLinkMarkers(9).some(m => c.payload.includes(m)));
+  assert.deepEqual(JSON.parse(scrubEgiftPayload(c.payload) as string), { orderId: 5, linkId: 9 });
+  const plan = (JSON.parse(planText) as { plans: Record<string, { inputs: never }> }).plans.cashstarEgift;
+  assert.equal(checkInputs(plan as never, JSON.parse(c.payload)).ok, true);
+  assert.equal(checkInputs(plan as never, { orderId: 5, linkId: 9, link: LINK, email: 'bad address@x' }).ok, false);
+  const long = `${'a'.repeat(65)}@example.test`;   // valid for the app, too long for the plan input
+  assert.equal(cashstarEgiftCommand(5, 9, LINK, long).payload, cashstarEgiftCommand(5, 9, LINK).payload);
+  assert.equal(checkInputs(plan as never, JSON.parse(cashstarEgiftCommand(5, 9, LINK, long).payload)).ok, true);
 });
 
 test('a link without the trailing slash, or on another path, is not a CashStar link', () => {
