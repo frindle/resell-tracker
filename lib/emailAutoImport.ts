@@ -1161,7 +1161,10 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     await ingestUberGiftEmails(emails);
     await ingestAmazonGiftEmails(emails);
     // CashStar Best Buy eGift mail: the receipt makes the order, the delivery stores the link and card. Owner by the plan's own routing.
-    await ingestCashstarGiftEmails(emails, e => routeEmail(senderRules, e, { onlyUserId: userIds.length === 1 ? userIds[0] : null }).userId);
+    await ingestCashstarGiftEmails(emails, e => routeEmail(senderRules, e, { onlyUserId: userIds.length === 1 ? userIds[0] : null }).userId, {
+      // The receipt PDF is made from the raw message, which the cached rows do not hold.
+      loadRaw: e => fetchCloudflareRaw(cf, String(e.uid)),
+    });
     // Gift Card Reward credits go on after the import above, so an order made in this same poll is already there.
     await applyAmazonRewardEmails(emails);
     // The label PDF is not in the cached rows: re-read the raw message for it, only when it is not saved yet.

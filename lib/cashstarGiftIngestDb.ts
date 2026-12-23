@@ -1,3 +1,6 @@
+import { writeFile, mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { prisma } from '@/lib/db';
 import { encryptSetting, decryptSetting } from '@/lib/secrets';
 import { hashMgcpLink } from '@/lib/mgcpLinkApi';
@@ -9,11 +12,15 @@ import { loadImportCards } from '@/lib/importCardLoad';
 import { queueEgiftLinks } from '@/lib/amazonEgift';
 import { cashstarEgiftCommand, cashstarEgiftLinkMarkers, FETCH_CASHSTAR_EGIFT, isCashstarEgiftLink } from '@/lib/cashstarEgift';
 import { egiftEmailForOrder } from '@/lib/egiftEmailDb';
+import { emailReceiptPdf } from '@/lib/emailReceiptPdf';
+import { sha256 } from '@/lib/walmartLabelPdf';
 import type { CashstarGiftMail } from '@/lib/cashstarGift';
 import { BEST_BUY, cashstarItem, ingestCashstarGifts, type CashstarGiftDeps } from '@/lib/cashstarGiftIngest';
 
 // prisma wiring for lib/cashstarGiftIngest.ts. Safe on every run: an order exists once, a link is stored once.
 // Receipt mail outlives the order: a deleted order's number is in BfmrSkip (both delete routes write it), so it does not come back on the next sync.
+
+const FILES_DIR = '/data/files';
 
 const deps: CashstarGiftDeps = {
   orderExists: async (userId, orderNumber) =>
@@ -51,6 +58,28 @@ const deps: CashstarGiftDeps = {
       await tx.orderMgcpLink.create({ data: { orderId, linkEnc: encryptSetting(link), linkHash: hashMgcpLink(link), giftCardId: card.id } });
     });
   },
+  saveReceipt: async (userId, orderNumber, loadRaw) => {
+    // The real row, not orderExists: an order the user deleted stays deleted and gets no file.
+    const order = await prisma.order.findFirst({ where: { userId, platform: BEST_BUY, orderNumber }, select: { id: true, orderDate: true } });
+    if (!order) return false;
+    const sourceKey = `cashstar-receipt:${orderNumber}`;
+    if (await prisma.orderAttachment.findFirst({ where: { orderId: order.id, sourceKey }, select: { id: true } })) return false;
+    const raw = await loadRaw();
+    const pdf = raw && await emailReceiptPdf(raw);
+    if (!pdf) return false;
+    const filename = `${randomUUID()}.pdf`;
+    const dir = join(FILES_DIR, String(order.id));
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, filename), pdf);
+    // receipt: true keeps it out of what is sent to CardCenter.
+    await prisma.orderAttachment.create({
+      data: {
+        orderId: order.id, userId, filename, originalName: `Best Buy receipt ${order.orderDate.toISOString().slice(0, 10)}.pdf`,
+        mimeType: 'application/pdf', contentSha256: sha256(pdf), sourceKey, receipt: true,
+      },
+    });
+    return true;
+  },
 };
 
 /**
@@ -60,13 +89,13 @@ const deps: CashstarGiftDeps = {
 export async function ingestCashstarGiftEmails<E extends { cashstarGift?: CashstarGiftMail }>(
   emails: readonly E[],
   owner: (email: E) => number | null,
-  opts: { userId?: number | null } = {},
+  opts: { userId?: number | null; loadRaw?: (email: E) => Promise<Buffer | null> } = {},
 ): Promise<void> {
-  const items = emails.flatMap(e => (e.cashstarGift && e.cashstarGift.kind !== 'other' ? [{ mail: e.cashstarGift, owner: owner(e) }] : []));
+  const items = emails.flatMap(e => (e.cashstarGift && e.cashstarGift.kind !== 'other' ? [{ mail: e.cashstarGift, owner: owner(e), ...(opts.loadRaw ? { loadRaw: () => opts.loadRaw!(e) } : {}) }] : []));
   if (!items.length) return;
   try {
     const c = await withKeyedLock('cashstar-gift-ingest', async () => {
-      const counts = await ingestCashstarGifts(items, deps, opts);
+      const counts = await ingestCashstarGifts(items, deps, { userId: opts.userId });
       return { ...counts, queued: await queuePending() };
     });
     console.log(`[cashstar-gift-ingest] ${Object.entries(c).map(([k, v]) => `${k}=${v}`).join(' ')}`);
