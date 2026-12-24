@@ -108,6 +108,18 @@ test('unconfirmed cancel subject: held, reported by shape, order untouched', asy
   assert.ok(!r.lines.some(l => /action=cancel/.test(l)), 'no cancel was applied');
 });
 
+test('a partial cancel stays partial after a person lowers the order cost to what is left', async () => {
+  const o = await makeOrder('111-9990001-4445556', 80);
+  const raw = mail('Items canceled', 'Some items in your order were canceled.\r\nOrder #\r\n111-9990001-4445556\r\n\r\nRefund total: $40.00\r\n');
+  const first = await run('p2', raw);
+  assert.ok(first.lines.some(l => /action=partial-cancel/.test(l)), 'half the cost: partial');
+  await prisma.order.update({ where: { id: o.id }, data: { cost: 40 } });
+  const second = await run('p2', raw, true);
+  assert.ok(second.lines.some(l => /action=partial-cancel/.test(l)), 'still partial');
+  assert.equal((await snap(o.id)).cancelled, false, 'the kept item is not cancelled');
+  inbox.delete('p2');
+});
+
 test('a held partial-cancel email that applied nothing is read again, not marked acted', async () => {
   const o = await makeOrder('111-9990001-1112223', 80);
   const raw = mail('Item canceled', 'Your order has been cancelled for some items. The remaining items will still ship.\r\nOrder #\r\n111-9990001-1112223\r\nRefund total: $20.00\r\n');

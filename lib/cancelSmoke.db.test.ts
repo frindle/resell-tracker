@@ -851,6 +851,27 @@ test('7 the refund email for an item already cancelled in part is not a second p
   assert.equal(r.stillInInbox, true, 'held for a person, never deleted');
 });
 
+for (const [name, text] of [['with the cancel reason', CANCEL_TEXT(50)], ['with no reason', 'Your refund of $50.00 is on its way to your card.']] as const) {
+  test(`7 the refund email for a partial cancel (${name}) never cancels the order after a person lowers its cost to what is left`, async () => {
+    await mode(true);
+    const c = await commitment(6);
+    const { o, number } = await order({ cost: 100, bg: [{ c: c.row, qty: 4 }] });
+    await deliver({ order: number, item: 'Acme Kettle', qty: 2, amount: 50 });
+    const bgCount = await count(c.row.id);
+    await prisma.order.update({ where: { id: o.id }, data: { cost: 50 } });
+    const r = await deliverRefund(number, text, { item: 'Acme Kettle', date: 'Wed, 25 Nov 2026 15:00:00 +0000' });
+    const st = await state(o.id);
+    assert.equal(st.cancelled, false, 'the kept units are not cancelled');
+    assert.equal(st.cost, 50);
+    assert.deepEqual(st.bgLinks, [{ quantity: 2, commitmentId: c.row.id }], 'the link is cut once');
+    assert.equal(bgEdits(r.requests).length, 0, 'no second BG edit');
+    assert.equal(await count(c.row.id), bgCount);
+    // A cancel email (not a refund) for all that is left still cancels it.
+    await deliver({ order: number, item: 'Acme Kettle', qty: 2, amount: 50, whole: true, date: 'Thu, 26 Nov 2026 15:00:00 +0000' });
+    assert.equal((await state(o.id)).cancelled, true);
+  });
+}
+
 test('7 the cancel email after a refund email already cut the item is held, not a second cut', async () => {
   await mode(true);
   const c = await commitment(6);
