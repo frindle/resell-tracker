@@ -36,8 +36,13 @@ export async function logApiCall(input: {
   }
 }
 
-// CardCenter's requests and answers carry the login and full card codes, so only the address, status and timing are kept.
-const hasPrivateBody = (url: string): boolean => new URL(url).hostname.endsWith('cardcenter.cc');
+// CardCenter's requests and answers carry the login and full card codes; the sign-in, token and profile calls of the
+// other sites carry passwords, tokens and API keys. Only the address, status and timing of those are kept.
+const PRIVATE_PATH = /\/(login|user\/profile|get-amazon-extensions-token)$|\/(token|auth)\//;
+const hasPrivateBody = (url: string): boolean => {
+  const { hostname, pathname } = new URL(url);
+  return hostname.endsWith('cardcenter.cc') || PRIVATE_PATH.test(pathname);
+};
 
 // Thin wrapper around fetch() that logs the call (request/response body,
 // status, timing) via logApiCall before returning the real Response,

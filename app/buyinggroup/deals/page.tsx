@@ -400,7 +400,7 @@ export default function BgDealsPage() {
                 <th className="hidden sm:table-cell px-4 py-2 text-left">Stores</th>
                 <th className="px-4 py-2 text-right">Price</th>
                 <th className="px-4 py-2 text-right">Commission</th>
-                <th className="hidden md:table-cell px-4 py-2 text-right">Your Cost</th>
+                <th className="hidden md:table-cell px-4 py-2 text-right">BG pays</th>
                 <th className="px-4 py-2 text-center">Status</th>
                 <th className="px-4 py-2 rounded-tr-lg"></th>
               </tr>
@@ -416,9 +416,9 @@ export default function BgDealsPage() {
               const expires = fmtExpiry(deal.expiry_day);
               const price = parseFloat(deal.price);
               const commission = parseFloat(deal.commission);
-              const yourCost = isNaN(price) || isNaN(commission) ? null : price - commission;
+              const bgPays = isNaN(price) || isNaN(commission) ? null : price + commission;
               const onlineStores = getOnlineStores(deal);
-              const dealValue = yourCost !== null ? yourCost : price || null;
+              const dealValue = price || null;
 
               return (
                 <tbody key={deal.key} className="border-t border-gray-800">
@@ -448,9 +448,7 @@ export default function BgDealsPage() {
                     <td className="px-4 py-2.5 text-right font-mono text-xs text-gray-300">{fmt(deal.price)}</td>
                     <td className="px-4 py-2.5 text-right font-mono text-xs text-green-400">{fmt(deal.commission)}</td>
                     <td className="hidden md:table-cell px-4 py-2.5 text-right font-mono text-xs">
-                      {yourCost !== null ? (
-                        <span className={yourCost <= 0 ? 'text-green-400' : 'text-gray-300'}>{fmt(yourCost)}</span>
-                      ) : '—'}
+                      {bgPays !== null ? <span className="text-gray-300">{fmt(bgPays)}</span> : '—'}
                     </td>
                     <td className="px-4 py-2.5 text-center text-xs">
                       {isCommitted ? (
@@ -490,7 +488,7 @@ export default function BgDealsPage() {
                                   const msg = actionMsg[item.key] ?? '';
                                   const cost = parseFloat(item.current_cost);
                                   const comm = parseFloat(item.commission);
-                                  const net = isNaN(cost) || isNaN(comm) ? null : cost - comm;
+                                  const itemPays = isNaN(cost) || isNaN(comm) ? null : cost + comm;
                                   return (
                                     <div key={item.key} className={`flex items-center gap-4 rounded-lg px-3 py-2 ${item.in_stock ? 'bg-green-950/30 border border-green-900/50' : 'bg-gray-900/40 border border-gray-800'}`}>
                                       {item.item_image_new && (
@@ -503,14 +501,14 @@ export default function BgDealsPage() {
                                         <div className="flex gap-3 mt-1 text-xs">
                                           <span className="text-gray-400">Cost <span className="font-mono text-white">{fmt(item.current_cost)}</span></span>
                                           <span className="text-gray-400">Commission <span className="font-mono text-green-400">{fmt(item.commission)}</span></span>
-                                          {net !== null && <span className="text-gray-400">Net <span className={`font-mono ${net <= 0 ? 'text-green-400' : 'text-gray-200'}`}>{fmt(net)}</span></span>}
+                                          {itemPays !== null && <span className="text-gray-400">BG pays <span className="font-mono text-gray-200">{fmt(itemPays)}</span></span>}
                                           {item.limit_user && <span className="text-yellow-400">limit {item.limit_user}/user</span>}
                                         </div>
                                         {/* Cashback rates for commit items — show per online store */}
                                         {onlineStores.length > 0 && (
                                           <div className="flex flex-wrap gap-1 mt-2" onClick={e => e.stopPropagation()}>
                                             {onlineStores.map(s => (
-                                              <StoreRateBadge key={s.store_slug} store={s} portalRates={portalRates} ignoredPortals={ignoredPortals} dealValue={net ?? dealValue} />
+                                              <StoreRateBadge key={s.store_slug} store={s} portalRates={portalRates} ignoredPortals={ignoredPortals} dealValue={cost || dealValue} />
                                             ))}
                                           </div>
                                         )}

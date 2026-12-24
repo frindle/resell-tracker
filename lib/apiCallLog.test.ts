@@ -27,3 +27,25 @@ test('CardCenter calls are logged without their bodies', async () => {
   assert.ok(!JSON.stringify(g.rows[0]).includes('made-up-code'));
   assert.ok(JSON.stringify(g.rows[1]).includes('made-up-code'));
 });
+
+test('sign-in, token and profile calls are logged without their bodies, other calls with them', async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => new Response('{"access":"made-up-token"}')) as typeof fetch;
+  const secret = [
+    'https://api.prod.buyinggroup.com/v2/token/get',
+    'https://api.prod.buyinggroup.com/v2/token/refresh',
+    'https://www.bfmr.com/api/login',
+    'https://www.bfmr.com/api/user/profile?_ts=1',
+    'https://www.bfmr.com/api/get-amazon-extensions-token?_ts=1',
+    'https://www.bigskybuyers.com/api/auth/sign-in/email-otp',
+  ];
+  const plain = ['https://www.bfmr.com/api/my-tracker?page=1', 'https://api.prod.buyinggroup.com/v1/order/add_trackings'];
+  g.rows = [];
+  try {
+    for (const url of [...secret, ...plain]) await loggedFetch({ group: 'X', userId: null }, url, { method: 'POST', body: 'made-up-password' });
+    await new Promise(r => setTimeout(r, 20));
+  } finally { globalThis.fetch = real; }
+  const kept = g.rows.filter(r => /made-up/.test(JSON.stringify(r))).map(r => r.endpoint);
+  assert.equal(g.rows.length, secret.length + plain.length);
+  assert.deepEqual(kept, plain);
+});
