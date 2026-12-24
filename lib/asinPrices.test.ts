@@ -24,14 +24,14 @@ test('indexAsinPrices matches BFMR and BG deals by ASIN', () => {
     { title: 'No payout', payout_price: 0, items: [{ retailer_links: [{ retailer: 'Amazon', identifier_id: 'B000TEST01' }] }] },
   ];
   const bg = [
-    { title: 'Widget BG', price: '41.50', commission: '48', deal_item: [{ item_stores: [{ link: 'https://www.amazon.com/dp/B000TEST01' }, { link: 'https://www.target.com/p/x' }] }] },
-    { title: 'Other', price: '5', commission: '6', deal_item: [{ item_stores: [{ link: 'https://www.amazon.com/dp/B000TEST02' }] }] },
+    { title: 'Widget BG', price: '48.50', commission: '1.00', deal_item: [{ item_stores: [{ link: 'https://www.amazon.com/dp/B000TEST01' }, { link: 'https://www.target.com/p/x' }] }] },
+    { title: 'Other', price: '5', commission: '0.00', deal_item: [{ item_stores: [{ link: 'https://www.amazon.com/dp/B000TEST02' }] }] },
   ];
   const idx = indexAsinPrices(bfmr, bg);
   assert.deepEqual(idx.get('B000TEST01'), [
     { group: 'BFMR', title: 'Widget', payout: 50, retail: 40 },
-    { group: 'BG', title: 'Widget BG', payout: 48, retail: 41.5 },
+    { group: 'BG', title: 'Widget BG', payout: 49.5, retail: 48.5 },
   ]);
-  assert.equal(idx.get('B000TEST02')?.length, 1);
+  assert.deepEqual(idx.get('B000TEST02'), [{ group: 'BG', title: 'Other', payout: 5, retail: 5 }]);
   assert.equal(idx.has('B000TEST09'), false);
 });
