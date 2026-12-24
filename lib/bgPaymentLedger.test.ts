@@ -1,7 +1,7 @@
 // Unit tests for the BG payment -> receipts ledger. Made-up ids and amounts only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ledgerFromFeed, buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, uniqueSubset, receiptCreditsOf, orderCentsOfReceipts, paymentBonusCents, bgTime, type ReceiptCredit } from './bgPaymentLedger.ts';
+import { bonusRowsApart, ledgerFromFeed, buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, uniqueSubset, receiptCreditsOf, orderCentsOfReceipts, paymentBonusCents, bgTime, type ReceiptCredit } from './bgPaymentLedger.ts';
 
 const t = (s: string) => bgTime(s)!;
 const cr = (receiptId: string, cents: number, at: string): ReceiptCredit => ({ receiptId, cents, at: t(at) });
@@ -206,4 +206,20 @@ test('ledgerFromFeed: a receipt with no credit is not held', () => {
 test('ledgerFromFeed: an unusable feed gives a null ledger', () => {
   assert.equal(ledgerFromFeed([], [bgPay('P1', '1.00', 'SENT', '2027-03-01 12:00:00')]).ledger, null); // no credits
   assert.equal(ledgerFromFeed([row('1', '1.00', '2027-03-01 08:00:00')], [bgPay('P1', 'x', 'SENT', 'nope')]).ledger, null); // unreadable payment
+});
+
+test('bonusRowsApart: a late bonus does not hold its paid-out receipt, requested or not', () => {
+  const sent = bgPay('P1', '60.07', 'SENT', '2027-03-01 12:00:00');
+  const requested = bgPay('P2', '10.10', 'REQUESTED', '2027-03-03 12:00:00');
+  const rows = [row('7', '60.07', '2027-03-01 08:00:00'), row('7', '0.05', '2027-03-02 08:00:00'), row('8', '10.05', '2027-03-02 09:00:00')];
+  for (const pays of [[sent, requested], [sent]]) {
+    assert.deepEqual(heldOf(ledgerFromFeed(rows, pays), pays), ['7', '8']); // what the sync sees, unchanged
+    assert.deepEqual(heldOf(ledgerFromFeed(bonusRowsApart(rows), pays), pays), ['7-bonus', '8']);
+  }
+});
+
+test('bonusRowsApart: 10 cents is a bonus, 11 is not; a row with no reference stays without one', () => {
+  const at = '2027-03-01 08:00:00';
+  const rows = [row('1', '0.10', at), row('2', '0.11', at), { type: 'Receipt', amount: '0.05', created_dt: at }];
+  assert.deepEqual(bonusRowsApart(rows).map(r => r.reference_id), ['R-1-bonus', 'R-2', undefined]);
 });

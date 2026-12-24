@@ -182,6 +182,13 @@ export function heldReceiptKeys(ledger: PaymentLedger, openPaymentIds: ReadonlyS
   return held;
 }
 
+/**
+ * The feed with every row of 10 cents or less (a tracking bonus) under a reference no receipt has: it still adds up in the ledger, but a
+ * late bonus no longer makes its paid-out receipt held. For display only; the sync holds such receipts.
+ */
+export const bonusRowsApart = (rows: BGActivity[]): BGActivity[] =>
+  rows.map(r => r.reference_id && (toCents(r.amount) ?? 0) <= 10 ? { ...r, reference_id: `${r.reference_id}-bonus` } : r);
+
 type FeedPayment = BgPay & { amount?: unknown; created_dt?: unknown };
 /**
  * The ledger for an activity feed and the account's payments (voided ones dropped). ledger is null when the feed is unusable: no

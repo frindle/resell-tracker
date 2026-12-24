@@ -90,12 +90,13 @@ export default function BuyingGroupPage() {
           .sort((a, b) => new Date(String(b.modified_dt ?? b.created_dt ?? 0)).getTime() - new Date(String(a.modified_dt ?? a.created_dt ?? 0)).getTime());
         let accumulatedCents = 0;
         const requestedCents = Math.round(requestedTotal * 100);
-        const credited = new Set<string>(held ?? []);
-        for (const r of held ? [] : paidSorted) {
-          if (accumulatedCents >= requestedCents) break;
+        const credited = new Set<string>();
+        for (const r of paidSorted) {
           const amt = parseFloat(String(r.total_paid ?? r.total ?? 0)) || 0;
           const amtCents = Math.round(amt * 100);
           if (amtCents <= 0) continue; // nothing credited: not held
+          if (held) { if (held.includes(r.receipt_id)) credited.add(r.receipt_id); continue; }
+          if (accumulatedCents >= requestedCents) break;
           if (accumulatedCents + amtCents <= requestedCents + 1) {
             credited.add(r.receipt_id);
             accumulatedCents += amtCents;
@@ -190,7 +191,7 @@ export default function BuyingGroupPage() {
   const FILTERS: { key: Filter; label: string }[] = [
     { key: 'all',    label: 'All' },
     { key: 'unpaid', label: 'Unpaid' },
-    { key: 'paid',   label: 'Paid' },
+    { key: 'paid',   label: 'Paid / Credited' },
   ];
 
   if (error === 'not_configured') {
