@@ -20,6 +20,8 @@ const unfold = (line: string, key: string): string => {
 
 type Result = { method: string; result: string; domains: string[]; headerFrom: string | null };
 
+const QUOTED_ADDRESS_RE = /"[\w.%+/=-]+@[\w.-]+"/y;
+
 /**
  * Split an Authentication-Results value on ';' the RFC 8601 way: a ';' inside a quoted string or a (nested) comment
  * does not split. Comments are dropped; quoted strings are kept but their content is masked (so nothing inside can be
@@ -39,7 +41,14 @@ function segments(value: string): string[] | null {
       else cur += '_';
     } else if (depth > 0) {
       if (c === '\\') { if (i + 1 >= value.length) return null; i++; }
-      else if (c === '"') return null; // a quote inside a comment is plain text to RFC 8601 but not to sloppy readers
+      else if (c === '"') {
+        // A quote inside a comment is plain text to RFC 8601 but not to sloppy readers: only one around a plain address
+        // (Walmart's bounce sender in the SPF comment) reads the same to both, so anything else is refused.
+        QUOTED_ADDRESS_RE.lastIndex = i;
+        const quotedAddress = QUOTED_ADDRESS_RE.exec(value);
+        if (!quotedAddress) return null;
+        i += quotedAddress[0].length - 1;
+      }
       else if (c === '(') depth++;
       else if (c === ')') depth--;
       if (depth === 0) cur += ' ';

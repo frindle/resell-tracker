@@ -1,0 +1,44 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: walmart
+Subject: canceled delivery of <w>+ <n> <w> <n> item
+
+to <email> <w>+ by <w>
+from <email>
+<w>+
+<n> <w> email
+<n> <w>+
+<n>
+removed <n> tracking <w>+
+<n>
+you <w> be <w> for these items
+<w>+
+<n>
+<url>
+order date <w>+ <n>+
+order number <n>
+<n>
+your delivery was canceled <w>
+as requested <w> canceled your delivery order
+you <w> be <w>+ the <w> hold
+<n>
+and <w> your <w>
+you can <w> items from your order details
+<w> order
+<n>
+items canceled
+<n>
+<n> items
+<n>
+quantity <n> item <w>+ <n> <w> <n>+ <w>+ <n> <w>
+<n> <w>+ <n>+ <w>+ <n> <w>+ <n>+
+<w> of <w> <n> <w>+
+<n>
+<w> hold <w>
+payment card <w>
+<n>
+<w> ending in <n>
+<money>
+we <w> the <w> hold on this payment <w> and <w> your <w> if
+the hold <w> contact your <w> for help <w> more
+<n>
+<w>+ with the <w>+

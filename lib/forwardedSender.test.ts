@@ -252,6 +252,14 @@ test('spoof: a quote inside a comment makes the whole header untrusted (smugglin
   assert.equal(run([RCV, mxOf(`dkim=pass header.d=${D} (q"); dmarc=pass header.from=${D}`), SENDER, FWD, ORIG_TO]), null);
 });
 
+test('a quoted plain address inside an SPF comment (Walmart bounce sender) is still trusted; anything else in the quotes is not', () => {
+  const walmart = (local: string, dkim = 'pass') => run([RCV, MX, h('X-AnonAddy-Original-Sender', 'help@walmart.com'), FWD_OF(
+    `f; dkim=${dkim} header.d=walmart.com header.s=s1 header.b=abc; spf=pass (f: domain of "${local}" designates 203.0.113.9 as permitted sender) smtp.mailfrom="${local}"; dmarc=pass (policy=reject) header.from=walmart.com`), ORIG_TO]);
+  assert.equal(walmart('bounce-1_a=b.example@mail.walmart.com'), 'help@walmart.com');
+  assert.equal(walmart('bounce-1_a=b.example@mail.walmart.com', 'fail'), null);
+  for (const local of ['a)b@evil.example', 'a(b@evil.example', 'a;b@evil.example', 'a b@evil.example', 'a\\"b@evil.example', 'a"b@evil.example', '<a@evil.example', 'a', '']) assert.equal(walmart(local), null, local);
+});
+
 // The direct path trusts only the DMARC-authenticated From domain.
 test('direct mail: unwrapped reverse alias or forwarded block cannot lend Amazon identity to another domain', async () => {
   const E = 'evil.example';
