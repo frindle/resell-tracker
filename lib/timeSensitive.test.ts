@@ -23,6 +23,22 @@ test('items are listed soonest first, past-window ones dropped, and the line pas
   assert.ok(lines.every(l => !lineLooksPrivate(l)));
 });
 
+test('a unit BigSky did not count is listed however old the scan is', () => {
+  const lines = timeSensitiveLines([
+    { orderId: 5, kind: 'short_count', since: ago(20), units: 1 },
+    { orderId: 6, kind: 'short_count', since: ago(0), units: 2 },
+    { orderId: 7, kind: 'short_pay', since: ago(20) },
+  ], NOW);
+  assert.deepEqual(lines, ['ALERT Time-sensitive, soonest first: #5 1 unit missing at BigSky (scanned 20d ago), #6 2 units missing at BigSky (scanned 0d ago).']);
+  assert.ok(lines.every(l => !lineLooksPrivate(l)));
+});
+
+test('old short counts never push out a deadline', () => {
+  const old = Array.from({ length: 5 }, (_, i) => ({ orderId: 10 + i, kind: 'short_count' as const, since: ago(40 + i), units: 1 }));
+  const lines = timeSensitiveLines([...old, { orderId: 99, kind: 'short_pay', since: ago(14) }], NOW);
+  assert.match(lines[0], /^ALERT Time-sensitive, soonest first: #99 short pay \(0d left to dispute\), #14 /);
+});
+
 test('nothing open gives no lines; a long list spills to a second line and then "and N more"', () => {
   assert.deepEqual(timeSensitiveLines([{ orderId: 1, kind: 'short_pay', since: ago(40) }], NOW), []);
   const many = Array.from({ length: 30 }, (_, i) => ({ orderId: 100 + i, kind: 'short_pay' as const, since: ago(1) }));

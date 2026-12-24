@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planRefundChecks, refundCheckOrdersOf, REFUND_CHECK_PURPOSE } from './walmartRefundCheck.ts';
+import { planRefundChecks, refundCheckOrdersOf, REFUND_CHECK_PURPOSE, SHORT_COUNT_PURPOSE } from './walmartRefundCheck.ts';
 import { planAutoImport, type PlanContext } from './emailAutoImportPlan.ts';
 import { emailKind } from './emailParse.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
@@ -77,4 +77,14 @@ test('a number shared by a cancelled order and a live one is not cancelled: its 
   assert.equal(plan.refundDone.length, 0, 'not applied');
   assert.deepEqual(plan.refundChecks, [{ id: 'm:r', userId: 1, order: ORDER }]);
   assert.equal(plan.held.length, 1);
+});
+
+test('short-count reads: once a day per order, only that purpose counts', () => {
+  const at = new Date(NOW);
+  const payload = (purpose: string) => JSON.stringify({ orderNumbers: [ORDER], purpose });
+  assert.deepEqual(refundCheckOrdersOf(payload(SHORT_COUNT_PURPOSE), SHORT_COUNT_PURPOSE), [ORDER]);
+  assert.deepEqual(refundCheckOrdersOf(payload(REFUND_CHECK_PURPOSE), SHORT_COUNT_PURPOSE), []);
+  const sent = [{ createdAt: new Date(NOW - 3_600_000), orderNumbers: [ORDER] }];
+  assert.deepEqual(planRefundChecks([ORDER, '100000000000001'], sent, at), ['100000000000001']);
+  assert.deepEqual(planRefundChecks([ORDER], [{ createdAt: new Date(NOW - 25 * 3_600_000), orderNumbers: [ORDER] }], at), [ORDER]);
 });

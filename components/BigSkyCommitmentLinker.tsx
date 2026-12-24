@@ -177,7 +177,12 @@ export default function BigSkyCommitmentLinker({ orderId, itemDescription }: { o
                     <div className="text-sm text-white truncate">{l.commitment.itemName || l.commitment.itemUpc}</div>
                     <div className="text-xs text-gray-500">
                       qty {l.quantity} · {money(l.commitment.dealPrice * l.quantity)} expected · expires {fmtDate(l.commitment.dealExpiration)}
-                      {l.scanned && <span className="text-emerald-400"> · scanned</span>}
+                      {l.scanned && (() => {
+                        const got = data.filled.filter(f => f.commitment.itemUpc === l.commitment.itemUpc).reduce((s, f) => s + f.quantity, 0);
+                        return got > 0 && got < l.quantity
+                          ? <span className="text-amber-400 font-medium"> · {got} of {l.quantity} received, {money(l.commitment.dealPrice * (l.quantity - got))} missing</span>
+                          : <span className="text-emerald-400"> · scanned</span>;
+                      })()}
                     </div>
                   </div>
                   {!l.scanned && (() => {

@@ -433,9 +433,15 @@ async function extractDetailInBrowser() {
 
   // Each fulfillment group's status type as the page's own order data gives it (CANCELLED, RETURN, DELIVERED ...).
   let groupStatuses = [];
+  let expectedText = '';
   if (ndOrder) {
     const groupsKey0 = Object.keys(ndOrder).find(k => k.startsWith('groups_'));
     groupStatuses = (groupsKey0 && Array.isArray(ndOrder[groupsKey0]) ? ndOrder[groupsKey0] : []).map(g => String(g?.status?.statusType ?? '').toUpperCase());
+    // What the page says of groups still on their way ("Arriving Dec 28"); the import reads a date from it, none when there is none.
+    expectedText = (groupsKey0 && Array.isArray(ndOrder[groupsKey0]) ? ndOrder[groupsKey0] : [])
+      .filter(g => String(g?.status?.statusType ?? '').toUpperCase() !== 'DELIVERED' && !/CANCEL|RETURN|REFUND/i.test(String(g?.status?.statusType ?? '')))
+      .flatMap(g => (Array.isArray(g?.status?.message?.parts) ? g.status.message.parts : []).map(x => String(x?.text ?? '')))
+      .join(' ').trim().slice(0, 200);
     const allItems = (groupsKey0 && Array.isArray(ndOrder[groupsKey0]) ? ndOrder[groupsKey0] : [])
       .filter(g => !/CANCEL|RETURN|REFUND/i.test(String(g?.status?.statusType ?? '')))
       .flatMap(g => (Array.isArray(g?.items) ? g.items : []));
@@ -609,7 +615,7 @@ async function extractDetailInBrowser() {
 
   return {
     address, tracking: [...numbers], isStoreDelivery, isDelivered, deliveredText, orderDate, cost, taxAmount, itemDescription, hasInternalTracking,
-    paymentLast4, quantity, pageOrderIds, groupStatuses, deliveryPhotoUrl, deliveryPhotoBase64, deliveryPhotoMime, photoHints,
+    paymentLast4, quantity, pageOrderIds, groupStatuses, expectedText, deliveryPhotoUrl, deliveryPhotoBase64, deliveryPhotoMime, photoHints,
   };
 }
 
@@ -883,6 +889,7 @@ function walmartRowFromDetail(orderNumber, detail) {
   if (d.paymentLast4) row.paymentLast4 = d.paymentLast4;
   if (d.quantity) row.quantity = d.quantity;
   if (d.isDelivered && d.deliveredText) row.deliveredText = d.deliveredText;
+  if (d.expectedText) row.expectedText = d.expectedText;
   applyTax(row, d.taxAmount);
   return row;
 }
