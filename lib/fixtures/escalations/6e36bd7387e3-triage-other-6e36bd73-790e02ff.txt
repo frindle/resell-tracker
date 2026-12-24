@@ -1,0 +1,38 @@
+Format: lower-cased, punctuation removed (the real text has both). <w> any word, <n> any token with a digit, <money>, <date>, <url>, <email>; "+" means one or more.
+Sender group: other
+Subject: card issue <w>
+
+to <email> <w>+ by <w>
+from <email>
+<w>+
+<n> <w> email
+<n> <w>+
+<n>
+<w>+
+an issue has been <w> with <w> <money> <w> card <n>
+<n>
+<w>+ card <w> can be <w>+ here are the <w> you
+need to <w> to resolve this issue
+<n> <w>+ the <w>+ or <w> card and verify that the <w>
+and <w> are <w>
+<n> if you <w> a
+<w> and <w> the <w> you should be all <w> if the <w> is already
+<w>+ to <w> <n>
+<n> verify the <w> balance by <w> the <w>+ or <w>+
+if the <w> card balance is still <w>+ a <w>
+<n> on the card and <w>+
+from there <w>+ or card
+<w>+ if the card has been <w> or <w>+
+<w> to <w> <n>
+<n> <w> <n> a card <w> and
+<w> of <w> to the card this will <w> us to <w>+
+<w>+ the card as the <w>+ we <w> request
+<w>+ later on <w> a <w>+ for the card
+please <w> these <w>+ have <w>+
+that <w>+ it <w> to <w>+ if the process is <w> on hold for
+<w>+
+if you have any <w>+ this process please <w>+ to <w> reply or
+<w> on the card <n> thanks
+<w>+ <n> <w>+ <n> <w>+ <n>
+<w> or update your notification <w>
+<w>

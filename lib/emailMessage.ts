@@ -3,7 +3,7 @@ import { parseBgReceipt, type BgReceipt } from './bgReceiptEmail.ts';
 import { parseRemittanceEmail, type RemittanceParse } from './remittanceParse.ts';
 import { REMITTANCE_PARSERS } from './remittanceParsers.ts';
 import type { PayPalReceipt } from './paypalReceipt.ts';
-import { classifyNonOrder, parseBgExpiry, parseBgUploadDeadline, parseBfmrNotice, parseRetailNotice, type NoiseClass, type BgExpiry, type BgUploadDeadline } from './emailNoise.ts';
+import { classifyNonOrder, parseBgExpiry, parseBgUploadDeadline, parseBfmrNotice, parseCardIssue, parseRetailNotice, type NoiseClass, type BgExpiry, type BgUploadDeadline } from './emailNoise.ts';
 import { parseBgPriceChange, type BgPriceChange } from './bgPriceChange.ts';
 import { parseWalmartReturnLabel, type WalmartReturnLabel } from './walmartReturnLabel.ts';
 import { trustedForwardFromParsed, directDmarcPassFromParsed } from './forwardedSender.ts';
@@ -72,6 +72,8 @@ export type ParsedEmailOrder = {
   noise?: NoiseClass; // positively not an order (only when the caller asks): safe to delete
   bgExpiry?: BgExpiry; // a BuyingGroup deal-expired notice (only when the caller asks for them)
   bgUploadDeadline?: BgUploadDeadline; // a BuyingGroup "Tracking Upload Deadline" reminder: held once as an alert, nothing written
+  cardIssue?: true; // a CardCenter "Card issue" mail: one priority push to the owner, and lib/cardcenterIssue.ts attaches the card's photo and receipt
+  ccCardId?: string; // CardCenter's id of that card, when the mail gives it
   bfmrNotice?: true; // a BFMR notice no consumer reads (deadline digest, payment details changed, support reply): held once as an alert, nothing written
   retailNotice?: true; // an Amazon / Walmart notice no consumer reads (delivery notice, return-pickup reminder, Amazon Pay receipt): held once as an alert, nothing written
   bgPriceChange?: BgPriceChange; // a BuyingGroup "Commitment Price Change Scheduled" notice (same)
@@ -214,6 +216,9 @@ export async function parseRawOrderEmail(
     const noise = classifyNonOrder(p.senders, p.subject, p.body);
     if (noise && !uberLink && !amazonGift && !cashstarGift && !p.amazonReward) return { ...bare(p.platform), noise };
   }
+  // CardCenter reports a card problem: pushed once to the owner by the plan (not a group-sender notice, so it sits outside that block).
+  const cardIssue = opts.shared ? parseCardIssue(p.senders, p.subject, html) : null;
+  if (cardIssue) return { ...bare(p.platform), cardIssue: true, ...cardIssue };
   if (opts.shared && isGroupSender(p.senders)) {
     const date0 = parsed.date ?? null;
     // BuyingGroup receipts are handed to the receipt sync, never imported.

@@ -48,7 +48,7 @@ export type ShippedEmail = { userId: number; platform: string; order: string; da
 export type CancelEmail = { id: string; userId: number; platform: string; order: string; amount: number; whole: boolean; /** Item name(s) the email gives, to fill an order that has none. */ item?: string; /** The email's date, for the order note a partial cancel leaves. */ date?: string; /** Amazon could not deliver the package: the item never arrived. */ undeliverable?: boolean; /** A Walmart refund email read as a cancel: logged as [email-refund], and an order already cancelled is held, not released again. */ refund?: boolean; /** The email names only some of the order: it never cancels the whole order (lib/emailAutoImport.ts applyPartialCancel cuts the named item). */ partial?: boolean };
 
 /** A store asking the owner to answer. `userId` is null when no user claims the email. `deadline` is '' when the email gives none. */
-export type ActionNeededEmail = { id: string; userId: number | null; platform: string; order: string; deadline: string };
+export type ActionNeededEmail = { id: string; userId: number | null; platform: string; order: string; deadline: string; /** CardCenter card problem: no order number, its own push text. */ cardIssue?: true; /** CardCenter's id of that card. */ ccCardId?: string };
 
 /** A cancel email not applied and not settled by later mail: held, sent to inbox triage, and reported (counts and shapes only) so its wording can be read. */
 export type UnconfirmedCancel = { id: string; platform: string; subject: string; snippet: string; date: string };
@@ -315,6 +315,12 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     // plain held alert (never a priority push to everyone).
     const askedOrder = digitsOf(email.orderNumber);
     const askedKnown = owner != null && !!askedOrder && ctx.knownOrders(owner).has(askedOrder);
+    // CardCenter's card problem has no order: pushed once to its owner; an unassigned one stays held (and is pushed once a rule claims it).
+    if (email.cardIssue) {
+      held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: owner == null ? (r.via === 'ambiguous' ? 'ambiguous' : 'unassigned') : 'action-needed' });
+      if (owner != null) actionNeeded.push({ id, userId: owner, platform: email.platform, order: '', deadline: '', cardIssue: true, ...(email.ccCardId ? { ccCardId: email.ccCardId } : {}) });
+      continue;
+    }
     if (email.kind === 'action-needed') {
       if (askedKnown) {
         held.push({ id, userId: owner, platform: email.platform, kind: email.kind, reason: 'action-needed' });
@@ -624,7 +630,8 @@ export function splitActed<T extends { id: string }>(cancels: readonly T[], acte
  * Pushover text for a store asking the owner to answer. The tracker's order id and item only when the order was found;
  * the deadline only when the email gives one. Never a retailer order number or an amount.
  */
-export function actionNeededText(a: Pick<ActionNeededEmail, 'platform' | 'deadline'>, order?: { id: number; item?: string | null }): string {
+export function actionNeededText(a: Pick<ActionNeededEmail, 'platform' | 'deadline' | 'cardIssue'>, order?: { id: number; item?: string | null }): string {
+  if (a.cardIssue) return 'CardCenter reported a problem with a card and may hold its payment. Open the email and answer it.';
   const store = a.platform && a.platform !== 'Unknown' ? a.platform : 'A store';
   const item = order?.item ? String(order.item).trim() : '';
   const what = order ? ` about order #${order.id}${item ? ` (${item.length > 60 ? `${item.slice(0, 57)}…` : item})` : ''}` : '';

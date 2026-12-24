@@ -50,6 +50,7 @@ import { refreshDeadline } from '@/lib/deliveryDeadlineDb';
 import { runInboxTriage } from '@/lib/inboxTriageRun';
 import { crossCheckOn, enqueueCrossChecks, runEmailCrossCheck } from '@/lib/emailCrossCheckRun';
 import { ACTED_KINDS, snapshotOf } from '@/lib/emailCrossCheck';
+import { answerCardIssues } from '@/lib/cardcenterIssue';
 import { UnparsedTally, reportUnparsed, UNCONFIRMED_CANCEL_SIGNAL } from '@/lib/escalation';
 
 // Automatic order-email import. Every 5 minutes it reads the Cloudflare order
@@ -1185,6 +1186,7 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     // Links saved while no recipient address was known: queue them once one is set.
     await sweepEgiftScrapes().catch(() => undefined);
     await alertActionNeeded(plan.actionNeeded).catch(e => console.error('[email-action-needed] alert failed:', String(e).slice(0, 160)));
+    await answerCardIssues(plan.actionNeeded);
     await alertHeld(plan.held);
     const sidecarUser = trackingUserId();
     const cancelledNow = new Set(filledCancels.filter(c => c.userId === sidecarUser).map(c => c.order));

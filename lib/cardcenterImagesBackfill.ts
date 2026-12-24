@@ -1,8 +1,10 @@
 // Backfill: sends photos for cards that were submitted to CardCenter BEFORE
 // photo sending existed. Step 1 links past photo-OCR'd gift-card photos to their
-// card (only PhotoOcr.kind === 'gift_card': receipts and unknown photos carry
-// personal details and are never linked or sent). Step 2 sends them, one
+// card (only PhotoOcr.kind === 'gift_card': receipts are linked by
+// lib/receiptCards.ts, unknown photos never). Step 2 sends them, one
 // reservation at a time. Idempotent through GiftCard.ccImagesSentAt.
+// Also sends, on its own, a receipt that was added or read after its card's
+// photos went (CcPhotoSend keeps it to once).
 // Card codes appear only as last 4 in logs.
 import { normalizeCode } from './giftCardOcrVerify.ts';
 import { createHash } from 'node:crypto';
@@ -13,6 +15,8 @@ export const BACKFILL_MAX_RESERVATIONS = 25;
 export const BACKFILL_GAP_MS = 2000;
 /** A card whose photos failed this many times is left out of the backfill (a manual send still works). */
 export const BACKFILL_MAX_FAILS = 3;
+/** Receipts go for cards submitted from this day on: the older ones are not to be sent in one mass. */
+export const RECEIPTS_FROM = new Date('2026-12-25T00:00:00-08:00');
 
 export type UnlinkedPhoto = {
   attachmentId: number;
@@ -33,7 +37,7 @@ export interface BackfillDeps extends ImageDeps {
   listUnlinkedPhotos(userId: number | null): Promise<UnlinkedPhoto[]>;
   listOrderCards(orderIds: number[]): Promise<OrderCard[]>;
   linkPhoto(attachmentId: number, giftCardId: number): Promise<void>;
-  /** Submitted cards with a reservation and no ccImagesSentAt, with their linked photos. */
+  /** Submitted cards with a reservation and no ccImagesSentAt, or with a receipt that may still have to go (RECEIPTS_FROM). */
   listBackfillCards(userId: number | null): Promise<ImageCard[]>;
   sleep(ms: number): Promise<void>;
 }
@@ -72,6 +76,9 @@ export type BackfillResult = {
   photosUploaded?: number;
   photosSkippedDup?: number;
   photosAlreadySent?: number;
+  /** Receipts to send (dry run) or due this run. */
+  receipts: number;
+  receiptsSent?: number;
   ambiguous: number;
   noPhoto: number;
   linked: number;
@@ -85,13 +92,17 @@ export type BackfillResult = {
 // for a route, and a plain module variable would give each copy its own lock.
 const lock = globalThis as unknown as { __ccImageBackfillRunning?: boolean };
 
+// "reservation:attachment" -> sends tried, so a receipt that keeps failing is given up on.
+// shortcut: forgotten on a restart, store it when receipts are seen failing for days.
+const receiptTries = new Map<string, number>();
+
 export async function backfillCardImages(
   userId: number | null,
   opts: { dryRun?: boolean },
   deps: BackfillDeps,
 ): Promise<BackfillResult> {
   const dryRun = opts.dryRun === true;
-  const out: BackfillResult = { dryRun, reservations: 0, cards: 0, photos: 0, ambiguous: 0, noPhoto: 0, linked: 0 };
+  const out: BackfillResult = { dryRun, reservations: 0, cards: 0, photos: 0, receipts: 0, ambiguous: 0, noPhoto: 0, linked: 0 };
 
   const unlinked = await deps.listUnlinkedPhotos(userId);
   const orderIds = [...new Set(unlinked.filter(p => p.kind === 'gift_card').map(p => p.orderId))];
@@ -100,7 +111,11 @@ export async function backfillCardImages(
   out.linked = plan.links.length;
   if (!dryRun) for (const l of plan.links) await deps.linkPhoto(l.attachmentId, l.cardId);
 
-  const cards = await deps.listBackfillCards(userId);
+  const listed = await deps.listBackfillCards(userId);
+  const receiptKey = (c: ImageCard, r: ImagePhoto) => `${c.ccReservationId}:${r.id}`;
+  const mayGo = new Set(listed.filter(c => c.ccSubmittedAt && c.ccSubmittedAt >= RECEIPTS_FROM)
+    .flatMap(c => (c.receipts ?? []).map(r => receiptKey(c, r))).filter(k => (receiptTries.get(k) ?? 0) < BACKFILL_MAX_FAILS));
+  const cards = listed.map(c => ({ ...c, receipts: c.receipts?.filter(r => mayGo.has(receiptKey(c, r))) }));
   const extra = new Map<number, number>(); // dry-run only: photos that would be linked
   if (dryRun) for (const l of plan.links) extra.set(l.cardId, (extra.get(l.cardId) ?? 0) + 1);
 
@@ -108,6 +123,7 @@ export async function backfillCardImages(
   const extraPhotos = new Map<number, number[]>(); // dry-run only: photos that would be linked
   if (dryRun) for (const l of plan.links) extraPhotos.set(l.cardId, [...(extraPhotos.get(l.cardId) ?? []), l.attachmentId]);
   const perReservation = new Map<number, Set<string>>();
+  const receiptsPer = new Map<number, Set<string>>();
   // Dry run only: hash photos that have no stored hash yet, so the preview counts
   // the same picture saved twice once. Read-only: the hash is not saved here.
   const hashCache = new Map<number, string | null>();
@@ -120,17 +136,22 @@ export async function backfillCardImages(
   };
   const sentCache = new Map<number, Awaited<ReturnType<ImageDeps['loadSent']>>>();
   for (const c of cards) {
-    const ids = new Set([...c.photos.map(p => p.id), ...(extraPhotos.get(c.id) ?? [])]);
-    if (!ids.size || !c.ccReservationId) { if (!ids.size) out.noPhoto++; continue; }
-    out.cards++;
+    const photos = c.ccImagesSentAt ? [] : c.photos; // sent already: here for its receipt only
+    const receipts = c.receipts ?? [];
+    const ids = new Set([...photos.map(p => p.id), ...(c.ccImagesSentAt ? [] : extraPhotos.get(c.id) ?? [])]);
+    if (!ids.size && !c.ccImagesSentAt) out.noPhoto++;
+    if (!(ids.size || receipts.length) || !c.ccReservationId) continue;
+    if (ids.size) out.cards++;
     const g = groups.get(c.ccReservationId) ?? [];
     g.push(c);
     groups.set(c.ccReservationId, g);
     const keys = perReservation.get(c.ccReservationId) ?? new Set<string>();
     const hashOf = new Map<number, string | null | undefined>();
-    for (const p of c.photos) hashOf.set(p.id, p.contentHash || (dryRun ? await hashForCount(p) : null));
-    for (const id of ids) keys.add(hashOf.get(id) ? `h:${hashOf.get(id)}` : `a:${id}`);
+    for (const p of [...photos, ...receipts]) hashOf.set(p.id, p.contentHash || (dryRun ? await hashForCount(p) : null));
+    const keyOf = (id: number) => (hashOf.get(id) ? `h:${hashOf.get(id)}` : `a:${id}`);
+    for (const id of ids) keys.add(keyOf(id));
     perReservation.set(c.ccReservationId, keys);
+    receiptsPer.set(c.ccReservationId, new Set([...(receiptsPer.get(c.ccReservationId) ?? []), ...receipts.map(r => keyOf(r.id))]));
   }
   // photos still to send: distinct pictures per reservation minus what CcPhotoSend already has
   for (const [rid, keys] of perReservation) {
@@ -138,6 +159,9 @@ export async function backfillCardImages(
     const sent = sentCache.get(rid)!;
     const done = new Set(sent.flatMap(r => [`h:${r.contentHash}`, `a:${r.attachmentId}`]));
     for (const k of keys) if (!done.has(k)) out.photos++;
+    const due = [...receiptsPer.get(rid)!].filter(k => !done.has(k)).length;
+    out.receipts += due;
+    if (!keys.size && !due) groups.delete(rid); // its receipt went before
   }
   out.reservations = groups.size;
   if (dryRun) return out;
@@ -154,6 +178,8 @@ export async function backfillCardImages(
   out.failedCards = 0;
   for (let i = 0; i < batch.length; i++) {
     if (i) await deps.sleep(BACKFILL_GAP_MS);
+    const tried = new Set(groups.get(batch[i])!.flatMap(c => (c.receipts ?? []).map(r => receiptKey(c, r))));
+    for (const k of tried) receiptTries.set(k, (receiptTries.get(k) ?? 0) + 1);
     try {
       const r = await sendCardImages(auth, batch[i], groups.get(batch[i])!, {}, deps);
       out.sentCards += r.sent.length;
@@ -161,6 +187,7 @@ export async function backfillCardImages(
       out.photosUploaded = (out.photosUploaded ?? 0) + (r.photosUploaded ?? 0);
       out.photosSkippedDup = (out.photosSkippedDup ?? 0) + (r.photosSkippedDup ?? 0);
       out.photosAlreadySent = (out.photosAlreadySent ?? 0) + (r.photosAlreadySent ?? 0);
+      out.receiptsSent = (out.receiptsSent ?? 0) + (r.receiptsSent ?? 0);
     } catch (e) {
       out.failedCards += groups.get(batch[i])!.length;
       console.warn(`[cardcenter-images] backfill reservation ${batch[i]} failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}`);

@@ -146,7 +146,7 @@ export default function SettingsPage() {
   const [ccSaved, setCcSaved] = useState(false);
   const [ccSendImages, setCcSendImages] = useState(false);
   const [ccSendImagesState, setCcSendImagesState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
-  const [backfill, setBackfill] = useState<{ cards: number; photos: number; reservations: number; ambiguous: number } | null>(null);
+  const [backfill, setBackfill] = useState<{ cards: number; photos: number; receipts: number; reservations: number; ambiguous: number } | null>(null);
   const [backfillBusy, setBackfillBusy] = useState(false);
   const [backfillMsg, setBackfillMsg] = useState('');
   const loadBackfill = () => fetch('/api/cardcenter/images/backfill').then(r => r.json()).then(d => { if (!d.error) setBackfill(d); }).catch(() => {});
@@ -155,7 +155,7 @@ export default function SettingsPage() {
     setBackfillMsg('');
     try {
       const d = await fetch('/api/cardcenter/images/backfill', { method: 'POST' }).then(r => r.json());
-      setBackfillMsg(d.error ? d.error : d.busy ? 'Already running' : `Sent ${d.sentCards ?? 0}, failed ${d.failedCards ?? 0}${d.remainingReservations ? `, ${d.remainingReservations} reservation(s) left for the next run` : ''}`);
+      setBackfillMsg(d.error ? d.error : d.busy ? 'Already running' : `Sent ${d.sentCards ?? 0}, failed ${d.failedCards ?? 0}${d.receiptsSent ? `, ${d.receiptsSent} receipt(s) sent` : ''}${d.remainingReservations ? `, ${d.remainingReservations} reservation(s) left for the next run` : ''}`);
     } catch (e) { setBackfillMsg(String(e)); }
     setBackfillBusy(false);
     loadBackfill();
@@ -1107,14 +1107,14 @@ export default function SettingsPage() {
         </div>
         <label className="flex items-center gap-2 text-sm text-gray-300">
           <input type="checkbox" checked={ccSendImages} disabled={ccSendImagesState === 'saving'} onChange={e => toggleCcSendImages(e.target.checked)} />
-          Send gift card photos to CardCenter after submitting, and hourly for past cards (off until you turn it on; check the preview below first)
+          Send gift card photos and receipts to CardCenter after submitting, and hourly for past cards (off until you turn it on; check the preview below first)
           {ccSendImagesState === 'saved' && <span className="text-xs text-emerald-400">Saved</span>}
           {ccSendImagesState === 'error' && <span className="text-xs text-red-400">Not saved, try again</span>}
         </label>
         <div className="text-xs text-gray-400 space-y-1">
           <p>
             {backfill
-              ? `Past cards waiting: ${backfill.cards} card(s) / ${backfill.photos} photo(s) in ${backfill.reservations} reservation(s)`
+              ? `Past cards waiting: ${backfill.cards} card(s) / ${backfill.photos} photo(s) / ${backfill.receipts} receipt(s) in ${backfill.reservations} reservation(s)`
                 + (backfill.ambiguous ? `, ${backfill.ambiguous} photo(s) could not be matched` : '')
               : 'Checking past cards…'}
           </p>

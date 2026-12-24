@@ -292,10 +292,11 @@ export async function ccApiFetch(
 export async function uploadCommentFile(
   auth: CcAuth,
   file: { bytes: Uint8Array; filename: string; mimeType: string },
+  path = '/Api/Comments/Files',
 ): Promise<{ id: string }> {
   const form = new FormData();
   form.append('file', new Blob([file.bytes as BlobPart], { type: file.mimeType }), file.filename);
-  const res = await ccApiFetch(auth.userId, auth.email, auth.password, '/Api/Comments/Files', {
+  const res = await ccApiFetch(auth.userId, auth.email, auth.password, path, {
     method: 'POST',
     headers: { Accept: 'application/json' },
     body: form,
@@ -304,6 +305,22 @@ export async function uploadCommentFile(
   const data = await ccJson<{ id?: string | number }>(res, 'Comments/Files');
   if (data.id === undefined || data.id === null || data.id === '') throw new Error('CardCenter file upload returned no id');
   return { id: String(data.id) };
+}
+
+/** A card's own files (what "Card issue" asks for). Upload takes the same form as the comment files. */
+export const cardFilesPath = (ccCardId: string): string => `/Api/GiftCards/${encodeURIComponent(ccCardId)}/Files`;
+
+/** Whether CardCenter has the card reported as a problem, and the names of the files on it. Never log the answer: it holds the code. */
+export async function getCardIssue(auth: CcAuth, ccCardId: string): Promise<{ reported: boolean; files: string[] }> {
+  const get = async (path: string): Promise<unknown> => {
+    const res = await ccApiFetch(auth.userId, auth.email, auth.password, path, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`CardCenter card read failed (${res.status})`);
+    return res.json().catch(() => { throw new Error('CardCenter card read was not JSON'); });
+  };
+  const card = await get(`/Api/GiftCards/${encodeURIComponent(ccCardId)}`) as { titles?: { investigationStatus?: string }[] };
+  const files = await get(cardFilesPath(ccCardId));
+  if (!Array.isArray(files)) throw new Error('CardCenter card files were not a list');
+  return { reported: (card.titles ?? []).some(t => t.investigationStatus === 'Reported'), files: files.map(f => String((f as { name?: string }).name ?? '')) };
 }
 
 // Posts a (public) comment on a reservation that references already-uploaded files.

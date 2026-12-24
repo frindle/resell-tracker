@@ -577,12 +577,14 @@ export default function GiftCards({ orderId }: { orderId: number }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ orderId, force }),
       });
-      const d = await res.json() as { sent?: number[]; skippedNoPhoto?: number[]; alreadySent?: number[]; failed?: number[]; photosUploaded?: number; error?: string };
+      const d = await res.json() as { sent?: number[]; skippedNoPhoto?: number[]; alreadySent?: number[]; failed?: number[]; photosUploaded?: number; receiptsSent?: number; receiptsSkipped?: { reason: string }[]; error?: string };
       if (!res.ok) {
         setPhotosMsg(d.error ?? 'Sending photos failed');
       } else {
         const parts = [];
         if (d.sent?.length) parts.push(`${d.photosUploaded ?? 0} photos sent for ${d.sent.length} cards`);
+        if (d.receiptsSent) parts.push(`${d.receiptsSent} receipt(s) sent`);
+        if (d.receiptsSkipped?.length) parts.push(`${d.receiptsSkipped.length} receipt(s) not sent (${d.receiptsSkipped[0].reason})`);
         if (d.alreadySent?.length) parts.push(`${d.alreadySent.length} already sent`);
         if (d.skippedNoPhoto?.length) parts.push(`${d.skippedNoPhoto.length} without a photo`);
         if (d.failed?.length) parts.push(`${d.failed.length} failed${d.error ? `: ${d.error}` : ''}`);
@@ -654,7 +656,7 @@ export default function GiftCards({ orderId }: { orderId: number }) {
                 <button
                   onClick={() => sendPhotosToCardCenter(cards.filter(c => c.ccSubmittedAt && c.ccReservationId != null).every(c => c.ccImagesSentAt))}
                   disabled={sendingPhotos}
-                  title="Send the photos linked to each submitted card to CardCenter as a comment on its reservation"
+                  title="Send the photos and receipts linked to each submitted card to CardCenter as a comment on its reservation."
                   className="text-xs bg-gray-800 hover:bg-gray-700 disabled:opacity-40 border border-gray-700 text-gray-400 px-2 py-1 rounded transition-colors">
                   {sendingPhotos ? 'Sending photos…' : 'Send photos to CardCenter'}
                 </button>

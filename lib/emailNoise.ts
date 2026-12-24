@@ -137,6 +137,14 @@ export function parseBgExpiry(subject: string, body: string): BgExpiry | null {
   return { originalId: null, originalQuantity: null, expiredId: whole[1], expiredQuantity: null };
 }
 
+/** CardCenter's "Card issue ..." and "New comment on ... gift card (#id)" mails: a card has a problem and the payment can be on hold until the seller answers. */
+export function parseCardIssue(senders: readonly string[], rawSubject: string, html = ''): { ccCardId?: string } | null {
+  const subject = String(rawSubject ?? '').replace(/^\s*(?:(?:fwd?|fw)\s*:\s*)+/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!onDomain(senders, 'cardcenter.cc') || !/^(card issue\b|new comment on .*\bgift card \(#\d+\))/.test(subject)) return null;
+  const ccCardId = (/\bgift card \(#(\d+)\)/.exec(subject) ?? /cardcenter\.cc\/GiftCards\/(\d+)/i.exec(html))?.[1];
+  return ccCardId ? { ccCardId } : {};
+}
+
 /**
  * A BFMR notice that asks the owner to look (deadline digests, payment details changed, support replies) but that no
  * consumer reads: held once as an alert, nothing is written. A real payment is parsed before this is asked.

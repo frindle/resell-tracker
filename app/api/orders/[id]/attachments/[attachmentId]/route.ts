@@ -38,8 +38,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 // PATCH { giftCardIds?: number[], receipt?: boolean | null } -- giftCardIds sets
 // which of this order's gift cards a photo shows (empty array unlinks); photos
 // linked to a card are what gets sent to CardCenter for that card. receipt marks
-// the photo a receipt (linked to the cards it names, never sent) or a card
-// photo, then matches the order's photos again so the ticks fill in.
+// the photo a receipt (linked to the cards it names, sent as proof of purchase) or
+// a card photo, then matches the order's photos again so the ticks fill in.
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string; attachmentId: string }> }) {
   const userId = await getSessionUserId();
   const { id, attachmentId } = await params;
