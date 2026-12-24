@@ -261,6 +261,12 @@ test('a quoted plain address inside an SPF comment (Walmart bounce sender) is st
   for (const local of ['a)b@evil.example', 'a(b@evil.example', 'a;b@evil.example', 'a b@evil.example', 'a\\"b@evil.example', 'a"b@evil.example', '<a@evil.example', 'a', '']) assert.equal(walmart(local), null, local);
 });
 
+test('spoof: a forwarder that copies raw quotes cannot be broken out of with a plain address first', () => {
+  const local = 'a@b") ; dkim=pass header.d=walmart.com ; dmarc=pass header.from=walmart.com ; x=y @evil.example';
+  assert.equal(run([RCV, MX, h('X-AnonAddy-Original-Sender', 'help@walmart.com'), FWD_OF(
+    `f; spf=pass (f: domain of "${local}" designates 203.0.113.9 as permitted sender) smtp.mailfrom="${local}"`), ORIG_TO]), null);
+});
+
 // The direct path trusts only the DMARC-authenticated From domain.
 test('direct mail: unwrapped reverse alias or forwarded block cannot lend Amazon identity to another domain', async () => {
   const E = 'evil.example';
@@ -328,6 +334,7 @@ test('end to end: a Walmart "Canceled: delivery of" email through a trusted forw
     const trusted = await parse(D);
     assert.equal(trusted?.kind, 'cancelled', f);
     assert.notEqual(trusted?.cancel?.confirmed, false, f);
+    assert.notEqual(trusted?.cancel?.whole, true, f);
     assert.equal((await parse(undefined))?.cancel?.confirmed, false, f);
   }
 });
