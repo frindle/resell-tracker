@@ -182,6 +182,22 @@ export function heldReceiptKeys(ledger: PaymentLedger, openPaymentIds: ReadonlyS
   return held;
 }
 
+type FeedPayment = BgPay & { amount?: unknown; created_dt?: unknown };
+/**
+ * The ledger for an activity feed and the account's payments (voided ones dropped). ledger is null when the feed is unusable: no
+ * receipt credits, or a live payment whose amount or time cannot be read. The counts are for the caller's log line.
+ */
+export function ledgerFromFeed(activities: BGActivity[], payments: FeedPayment[]): { ledger: PaymentLedger | null; credits: number; live: number; readable: number } {
+  const credits = receiptCreditsOf(activities);
+  const live = notVoided(payments); // a voided payment never paid: it must not take receipts from its PAID re-request
+  const ledgerPays = live.flatMap(p => {
+    const cents = toCents(p.amount), at = bgTime(p.created_dt);
+    return cents != null && at != null ? [{ id: String(p.payment_id ?? p.key ?? ''), cents, at }] : [];
+  });
+  const usable = credits.length > 0 && ledgerPays.length === live.length;
+  return { ledger: usable ? buildPaymentLedger(credits, ledgerPays) : null, credits: credits.length, live: live.length, readable: ledgerPays.length };
+}
+
 /**
  * Cents per tracker order for the receipts one payment covers: each receipt is attributed to its order(s) exactly as the sync does
  * (order number, then tracking), the order's share being the receipt's total; whatever the receipt's activity amount holds above
