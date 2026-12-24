@@ -49,8 +49,10 @@ export function indexAsinPrices(bfmr: BfmrDealIn[], bg: BgDealIn[]): AsinIndex {
     add(bfmrDealAsins(d), payout == null ? null : { group: 'BFMR', title: d.title ?? '', payout, retail: money(d.retail_price) });
   }
   for (const d of bg) {
-    const payout = money(d.commission);
-    add(bgDealAsins(d), payout == null ? null : { group: 'BG', title: d.title ?? '', payout, retail: money(d.price) });
+    const price = money(d.price);
+    // BG pays its price plus the commission; the commission alone is only the bonus (often 0).
+    const payout = price == null ? null : price + (money(d.commission) ?? 0);
+    add(bgDealAsins(d), payout == null ? null : { group: 'BG', title: d.title ?? '', payout, retail: price });
   }
   return out;
 }

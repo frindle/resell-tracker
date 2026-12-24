@@ -57,8 +57,8 @@ export type BGDeal = {
   title: string;
   image_new?: string;
   active: boolean;
-  price: string;          // what you pay at the store
-  commission: string;     // what BG pays you
+  price: string;          // what BG pays per unit, before the commission
+  commission: string;     // bonus on top of price; the payout is price + commission
   old_price?: string | null;
   commit_required: boolean;
   commit_locked: boolean;
