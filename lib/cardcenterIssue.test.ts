@@ -23,10 +23,11 @@ const real = { fetch: globalThis.fetch, log: console.log, error: console.error }
 let onCard: string[] = [];
 let status = 'Reported';
 let failNames: string[] = [];
+let theirCode = CODE;
 let printed = '';
 
 function install() {
-  onCard = []; status = 'Reported'; failNames = []; printed = '';
+  onCard = []; status = 'Reported'; failNames = []; theirCode = CODE; printed = '';
   console.log = console.error = (...a: unknown[]) => { printed += a.join(' ') + '\n'; };
   const json = (body: unknown, code = 200, cookie?: string) => new Response(JSON.stringify(body), { status: code, headers: { 'content-type': 'application/json', ...(cookie ? { 'set-cookie': cookie } : {}) } });
   globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
@@ -42,7 +43,7 @@ function install() {
       onCard.push(name);
       return json({ id: onCard.length, name });
     }
-    if (url.endsWith('/Api/GiftCards/77')) return json({ id: 77, code: CODE, titles: [{ investigationStatus: status }, {}] });
+    if (url.endsWith('/Api/GiftCards/77')) return json({ id: 77, code: theirCode, titles: [{ investigationStatus: status }, {}] });
     return json({});
   }) as typeof fetch;
 }
@@ -96,7 +97,17 @@ test('nothing is sent when a person already added a file, the setting is off, th
   assert.deepEqual(onCard, []);
 });
 
-test('a failed file is tried again, at most three times, without sending the other one twice or printing the code', async () => {
+test('a card that ends differently at CardCenter gets no files, but stays in the digest', async () => {
+  install();
+  theirCode = '4111222233339999';
+  const d = deps();
+  await answerCardIssues([ask()], d);
+  assert.deepEqual(onCard, []);
+  assert.deepEqual(await openCardIssues(1, new Date(), d), [{ orderId: 9, files: 0 }]);
+  assert.ok(!printed.includes(theirCode));
+});
+
+test('a failed file is tried again, at most twelve times, without sending the other one twice or printing the code', async () => {
   install();
   const d = deps();
   failNames = ['receipt-2.jpg'];
@@ -111,7 +122,7 @@ test('a failed file is tried again, at most three times, without sending the oth
   install();
   const e = deps();
   failNames = ['card-1.jpg', 'receipt-2.jpg'];
-  for (let i = 0; i < 3; i++) await answerCardIssues([ask()], e);
+  for (let i = 0; i < 12; i++) await answerCardIssues([ask()], e);
   failNames = [];
   await answerCardIssues([ask()], e);
   assert.deepEqual(onCard, []);

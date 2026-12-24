@@ -33,12 +33,16 @@ export function errCause(e: unknown): string {
 // backoff if this endpoint keeps needing more than one retry.
 export async function ccFetch(url: string, init: RequestInit = {}): Promise<Response> {
   const headers = { ...CC_HEADERS, ...(init.headers as Record<string, string> | undefined) };
+  const isFile = init.body instanceof FormData;
+  // Reads and file uploads give up after a minute. Other posts don't: a slow submission must not be sent twice.
+  const go = () => loggedFetch({ group: 'CC', userId: null }, url, { ...init, headers, ...(isFile || !init.method || init.method === 'GET' ? { signal: AbortSignal.timeout(60_000) } : {}) });
   try {
-    return await loggedFetch({ group: 'CC', userId: null }, url, { ...init, headers });
+    return await go();
   } catch (e) {
-    console.warn(`[cardcenter] fetch failed for ${url}, retrying once: ${errCause(e)}`);
+    if (isFile) throw e; // it may have arrived; the next run looks at the card's files first
+    console.warn(`[cardcenter] fetch failed for ${url.replace(/\d{4,}/g, '#')}, retrying once: ${errCause(e)}`);
     await new Promise(r => setTimeout(r, 1000));
-    return loggedFetch({ group: 'CC', userId: null }, url, { ...init, headers });
+    return go();
   }
 }
 
@@ -160,6 +164,7 @@ async function login(email: string, password: string): Promise<{ cookieStr: stri
       redirect: 'manual',
       headers: { ...CC_HEADERS, 'Content-Type': 'application/json', 'RequestVerificationToken': rt, Cookie: cookieStr },
       body: JSON.stringify({ email, password }),
+      signal: AbortSignal.timeout(60_000),
     });
   }
 
@@ -310,17 +315,17 @@ export async function uploadCommentFile(
 /** A card's own files (what "Card issue" asks for). Upload takes the same form as the comment files. */
 export const cardFilesPath = (ccCardId: string): string => `/Api/GiftCards/${encodeURIComponent(ccCardId)}/Files`;
 
-/** Whether CardCenter has the card reported as a problem, and the names of the files on it. Never log the answer: it holds the code. */
-export async function getCardIssue(auth: CcAuth, ccCardId: string): Promise<{ reported: boolean; files: string[] }> {
+/** Whether CardCenter has the card reported as a problem, the names of the files on it, and its code (to check it is our card; never log or store it). */
+export async function getCardIssue(auth: CcAuth, ccCardId: string): Promise<{ reported: boolean; files: string[]; code: string }> {
   const get = async (path: string): Promise<unknown> => {
     const res = await ccApiFetch(auth.userId, auth.email, auth.password, path, { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error(`CardCenter card read failed (${res.status})`);
     return res.json().catch(() => { throw new Error('CardCenter card read was not JSON'); });
   };
-  const card = await get(`/Api/GiftCards/${encodeURIComponent(ccCardId)}`) as { titles?: { investigationStatus?: string }[] };
+  const card = await get(`/Api/GiftCards/${encodeURIComponent(ccCardId)}`) as { code?: string; titles?: { investigationStatus?: string }[] };
   const files = await get(cardFilesPath(ccCardId));
   if (!Array.isArray(files)) throw new Error('CardCenter card files were not a list');
-  return { reported: (card.titles ?? []).some(t => t.investigationStatus === 'Reported'), files: files.map(f => String((f as { name?: string }).name ?? '')) };
+  return { reported: (card.titles ?? []).some(t => t.investigationStatus === 'Reported'), files: files.map(f => String((f as { name?: string }).name ?? '')), code: String(card.code ?? '') };
 }
 
 // Posts a (public) comment on a reservation that references already-uploaded files.

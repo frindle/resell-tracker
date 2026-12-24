@@ -34,7 +34,7 @@ type Row = { key: string; value: string };
 export function maskSettings(rows: Row[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const r of rows) {
-    if (r.key.startsWith('cf_upload_') || r.key === 'egift_default_email') continue; // handled elsewhere / never leave
+    if (r.key.startsWith('cf_upload_') || r.key === 'egift_default_email' || r.key === 'cc_card_issues') continue; // handled elsewhere / never leave
     if (!isSecretSettingKey(r.key)) { out[r.key] = r.value; continue; }
     const plain = decryptSetting(r.value);
     if (!plain) {

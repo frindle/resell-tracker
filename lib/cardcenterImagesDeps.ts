@@ -139,7 +139,10 @@ export async function linkOrderPhotos(orderId: number): Promise<number> {
 export const issueDeps: IssueDeps = {
   ...imageDeps,
   upsertSetting,
-  findCard: (userId, ccGiftCardId) => prisma.giftCard.findFirst({ where: { ccGiftCardId, order: { userId } }, select: { id: true, orderId: true } }),
+  findCard: async (userId, ccGiftCardId) => {
+    const found = await prisma.giftCard.findMany({ where: { ccGiftCardId, order: { userId } }, select: { id: true, orderId: true }, take: 2 });
+    return found.length === 1 ? found[0] : null; // two cards with one id: a person has to look
+  },
 };
 
 export const backfillDeps: BackfillDeps = {

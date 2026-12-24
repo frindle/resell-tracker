@@ -36,6 +36,9 @@ export async function logApiCall(input: {
   }
 }
 
+// CardCenter's requests and answers carry the login and full card codes, so only the address, status and timing are kept.
+const hasPrivateBody = (url: string): boolean => new URL(url).hostname.endsWith('cardcenter.cc');
+
 // Thin wrapper around fetch() that logs the call (request/response body,
 // status, timing) via logApiCall before returning the real Response,
 // unchanged, to the caller. Drop-in replacement for integration modules
@@ -51,7 +54,8 @@ export async function loggedFetch(
   const start = Date.now();
   const method = opts.method ?? 'GET';
   let reqBodyStr: string | null = null;
-  if (typeof opts.body === 'string') reqBodyStr = opts.body;
+  const isPrivate = hasPrivateBody(url);
+  if (typeof opts.body === 'string' && !isPrivate) reqBodyStr = opts.body;
 
   try {
     // www.bfmr.com's WAF 403s Node's default TLS fingerprint; route it through
@@ -59,7 +63,7 @@ export async function loggedFetch(
     const res = needsBrowserLikeTls(url) ? await httpsFetch(url, opts) : await fetch(url, opts);
     // Clone before reading so the caller's own res.json()/res.text() still
     // sees a fresh, unconsumed body.
-    const resBodyStr = await res.clone().text().catch(() => null);
+    const resBodyStr = isPrivate ? null : await res.clone().text().catch(() => null);
     void logApiCall({
       userId: meta.userId,
       group: meta.group,

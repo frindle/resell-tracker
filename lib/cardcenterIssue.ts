@@ -2,12 +2,13 @@
 // import hands those mails over here: both go onto the card in full, and the digest gets a line while the card is still reported.
 // Never log or store a code, a PIN, bytes or CardCenter's answer (its card record holds the code).
 import { uploadCommentFile, getCardIssue, cardFilesPath, type CcAuth } from './cardcenter.ts';
-import type { ImageDeps } from './cardcenterImages.ts';
+import { last4, type ImageDeps } from './cardcenterImages.ts';
 import type { ActionNeededEmail } from './emailAutoImportPlan.ts';
 
 export const CARD_ISSUES_KEY = 'cc_card_issues';
 const KEEP = 50;
-const MAX_TRIES = 3;
+/** One per import run, so about an hour. */
+const MAX_TRIES = 12;
 /** The digest line stops after this, in case CardCenter never clears the status. */
 const SHOW_MS = 3 * 86_400_000;
 const OURS = /^(card|receipt)-\d+\.jpg$/;
@@ -43,14 +44,16 @@ async function answer(userId: number, mail: string, cc: string, d: IssueDeps): P
   const entry: Entry = old ?? { mail, cc, orderId: card.orderId, at: new Date().toISOString(), left: MAX_TRIES, reported: false, files: 0 };
   entry.left--;
   try {
-    const { reported, files } = await getCardIssue(auth, cc);
+    const { reported, files, code } = await getCardIssue(auth, cc);
     entry.reported = reported;
     entry.files = files.length;
     let failed = 0;
     // A file that is not ours: a person already answered on the card.
     if (reported && files.every(f => OURS.test(f)) && (await d.getSetting(userId, 'cc_send_images'))?.value === 'true') {
       const [c] = await d.loadCards(userId, [card.id]);
-      const all = [...(c?.photos ?? []).map(p => ({ p, filename: `card-${p.id}.jpg` })), ...(c?.receipts ?? []).map(p => ({ p, filename: `receipt-${p.id}.jpg` }))];
+      // The stored CardCenter id can come from a merchant and value guess.
+      if (!c || last4(c.cardNumber).toLowerCase() !== last4(code).toLowerCase()) throw new Error('the card at CardCenter does not end like ours');
+      const all = [...c.photos.map(p => ({ p, filename: `card-${p.id}.jpg` })), ...(c.receipts ?? []).map(p => ({ p, filename: `receipt-${p.id}.jpg` }))];
       for (const { p, filename } of all.filter(f => !files.includes(f.filename))) {
         try {
           await uploadCommentFile(auth, { bytes: await d.toJpeg(await d.readPhoto(p), p.mimeType, p.rotation), filename, mimeType: 'image/jpeg' }, cardFilesPath(cc));
@@ -59,7 +62,8 @@ async function answer(userId: number, mail: string, cc: string, d: IssueDeps): P
       }
     }
     if (failed) throw new Error(`${failed} file(s) not attached`);
-    entry.left = 0;
+    // Nothing on the card yet: its photo or receipt may still be read and linked.
+    if (!reported || entry.files) entry.left = 0;
     console.log(`[card-issue] order #${card.orderId}: reported=${reported} files=${entry.files}`);
   } finally {
     await d.upsertSetting(userId, CARD_ISSUES_KEY, JSON.stringify([...list.filter(e => e.mail !== mail), entry].slice(-KEEP)));
