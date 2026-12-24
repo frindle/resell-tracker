@@ -20,6 +20,8 @@ const unfold = (line: string, key: string): string => {
 
 type Result = { method: string; result: string; domains: string[]; headerFrom: string | null };
 
+const QUOTED_ADDRESS_RE = /"[\w.%+/=-]+@[\w.-]+"/y;
+
 /**
  * Split an Authentication-Results value on ';' the RFC 8601 way: a ';' inside a quoted string or a (nested) comment
  * does not split. Comments are dropped; quoted strings are kept but their content is masked (so nothing inside can be
@@ -31,15 +33,26 @@ function segments(value: string): string[] | null {
   let depth = 0;
   let angle = 0;
   let quoted = false;
+  let commentQuote = false;
+  let oddString = false;
   for (let i = 0; i < value.length; i++) {
     const c = value[i];
     if (quoted) {
+      if (/[\s;()]/.test(c)) oddString = true;
       if (c === '\\') { if (i + 1 >= value.length) return null; i++; cur += '__'; }
       else if (c === '"') { quoted = false; cur += c; }
       else cur += '_';
     } else if (depth > 0) {
       if (c === '\\') { if (i + 1 >= value.length) return null; i++; }
-      else if (c === '"') return null; // a quote inside a comment is plain text to RFC 8601 but not to sloppy readers
+      else if (c === '"') {
+        // A quote inside a comment is plain text to RFC 8601 but not to sloppy readers: only one around a plain address
+        // (Walmart's bounce sender in the SPF comment) is accepted, anything else is refused.
+        QUOTED_ADDRESS_RE.lastIndex = i;
+        const quotedAddress = QUOTED_ADDRESS_RE.exec(value);
+        if (!quotedAddress) return null;
+        commentQuote = true;
+        i += quotedAddress[0].length - 1;
+      }
       else if (c === '(') depth++;
       else if (c === ')') depth--;
       if (depth === 0) cur += ' ';
@@ -52,6 +65,9 @@ function segments(value: string): string[] | null {
     else cur += c;
   }
   if (quoted || depth > 0 || angle !== 0) return null;
+  // A forwarder that copies a raw quote out of the bounce address lets the sender close the comment early and forge
+  // results; the leftover then sits in a later quoted string as spaces or punctuation.
+  if (commentQuote && oddString) return null;
   segs.push(cur);
   return segs;
 }

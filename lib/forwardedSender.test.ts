@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { trustedOriginalSender, trustedForward, directDmarcPass, type HeaderLine } from './forwardedSender.ts';
 import { parseRawOrderEmail } from './emailMessage.ts';
 import { parseAmazonReturnEmail, qrImageUrlFromHtml } from './amazonReturnEmail.ts';
@@ -252,6 +253,20 @@ test('spoof: a quote inside a comment makes the whole header untrusted (smugglin
   assert.equal(run([RCV, mxOf(`dkim=pass header.d=${D} (q"); dmarc=pass header.from=${D}`), SENDER, FWD, ORIG_TO]), null);
 });
 
+test('a quoted plain address inside an SPF comment (Walmart bounce sender) is still trusted; anything else in the quotes is not', () => {
+  const walmart = (local: string, dkim = 'pass') => run([RCV, MX, h('X-AnonAddy-Original-Sender', 'help@walmart.com'), FWD_OF(
+    `f; dkim=${dkim} header.d=walmart.com header.s=s1 header.b=abc; spf=pass (f: domain of "${local}" designates 203.0.113.9 as permitted sender) smtp.mailfrom="${local}"; dmarc=pass (policy=reject) header.from=walmart.com`), ORIG_TO]);
+  assert.equal(walmart('bounce-1_a=b.example@mail.walmart.com'), 'help@walmart.com');
+  assert.equal(walmart('bounce-1_a=b.example@mail.walmart.com', 'fail'), null);
+  for (const local of ['a)b@evil.example', 'a(b@evil.example', 'a;b@evil.example', 'a b@evil.example', 'a\\"b@evil.example', 'a"b@evil.example', '<a@evil.example', 'a', '']) assert.equal(walmart(local), null, local);
+});
+
+test('spoof: a forwarder that copies raw quotes cannot be broken out of with a plain address first', () => {
+  const local = 'a@b") ; dkim=pass header.d=walmart.com ; dmarc=pass header.from=walmart.com ; x=y @evil.example';
+  assert.equal(run([RCV, MX, h('X-AnonAddy-Original-Sender', 'help@walmart.com'), FWD_OF(
+    `f; spf=pass (f: domain of "${local}" designates 203.0.113.9 as permitted sender) smtp.mailfrom="${local}"`), ORIG_TO]), null);
+});
+
 // The direct path trusts only the DMARC-authenticated From domain.
 test('direct mail: unwrapped reverse alias or forwarded block cannot lend Amazon identity to another domain', async () => {
   const E = 'evil.example';
@@ -305,4 +320,21 @@ test('end to end: an Amazon "Item cancelled" email through a trusted forwarder a
   assert.notEqual(trusted?.cancel?.confirmed, false);
   // FORWARDER_FROM_DOMAINS unset: the alias's From is all there is, and an alias is never the store.
   assert.equal((await parse(undefined))?.cancel?.confirmed, false);
+});
+
+test('end to end: a Walmart "Canceled: delivery of" email through a trusted forwarder applies (escalations #658, #659, #660)', async () => {
+  const bounce = 'bounce-1_a=b.example@mail.walmart.com';
+  const fwd = FWD_OF(`f; dkim=pass header.d=walmart.com header.s=s1 header.b=abc; spf=pass (f: domain of "${bounce}" designates 203.0.113.9 as permitted sender) smtp.mailfrom="${bounce}"; dmarc=pass (policy=reject) header.from=walmart.com`);
+  for (const f of ['cefbc87d6f0e-triage-other-cefbc87d-eeafbd61.txt', 'da705f6bd5f7-unconfirmed-cancel-walmart-da705f6b-d1eebd23.txt', '68098a316852-triage-walmart-68098a31-016a0f51.txt']) {
+    // The samples are shapes; the real subject reads "Canceled: delivery of <title>... +5 item".
+    const body = readFileSync(new URL(`./fixtures/escalations/${f}`, import.meta.url), 'utf8').split('\n').slice(4).join('\r\n');
+    const raw = [...rawOf([RCV, MX, fwd, h('X-AnonAddy-Original-Sender', 'help@walmart.com'), ORIG_TO]), `From: Walmart <walmart+help=x@${D}>`, `To: buyer@${D}`, 'Subject: Canceled: delivery of Word Word... +5 item',
+      'Message-ID: <m3@example.test>', 'Date: Mon, 5 Jan 2026 12:00:00 +0000', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '', body, ''].join('\r\n');
+    const parse = (env: string | undefined) => withEnv(env, () => parseRawOrderEmail(raw, 'k3', {}));
+    const trusted = await parse(D);
+    assert.equal(trusted?.kind, 'cancelled', f);
+    assert.notEqual(trusted?.cancel?.confirmed, false, f);
+    assert.notEqual(trusted?.cancel?.whole, true, f);
+    assert.equal((await parse(undefined))?.cancel?.confirmed, false, f);
+  }
 });
