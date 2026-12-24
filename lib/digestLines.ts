@@ -50,6 +50,8 @@ export type DigestCounts = {
   payout?: { lines: string[]; notes?: string[]; alert: boolean };
   /** Short pays and cheaper-commitment fills still open to dispute (lib/timeSensitive.ts): the first lines of the digest, soonest deadline first. */
   timeSensitive?: { items: TimeSensitiveItem[]; now: Date };
+  /** Cards CardCenter still has reported as a problem (lib/cardcenterIssue.ts), with how many files are on the card. */
+  cardIssues?: { orderId: number; files: number }[];
   /** Bank-link audit (lib/books/bank/audit.ts): open unexplained charges and other problems, counts only. Nothing is said when both are 0. */
   bankAudit?: { unexplained: number; problems: number };
   triage?: { found: number; ignore: number; ingest: number; review: number };
@@ -68,6 +70,9 @@ export const ALERT_PREFIX = 'ALERT ';
 export function buildDigestLines(c: DigestCounts): { lines: string[]; needsYou: boolean } {
   // Action lines: each starts with "ALERT " and needs the owner.
   const alerts: string[] = c.timeSensitive ? timeSensitiveLines(c.timeSensitive.items, c.timeSensitive.now) : [];
+  for (const i of c.cardIssues ?? []) {
+    alerts.push(`${ALERT_PREFIX}#${i.orderId}: CardCenter reported a problem with a card. ${i.files ? `${plural(i.files, 'file')} attached there` : 'Attach a card image and the receipt there'}; check its code and balance.`);
+  }
   for (const l of c.actions ? buildActionLines(c.actions) : []) if (l.startsWith(ALERT_PREFIX)) alerts.push(l);
   const riskLine = c.expiryRisks ? riskDigestLine(c.expiryRisks) : null;
   if (riskLine) alerts.push(riskLine);

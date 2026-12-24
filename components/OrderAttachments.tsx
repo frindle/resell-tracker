@@ -264,7 +264,7 @@ export default function OrderAttachments({ orderId }: { orderId: number }) {
                         key={String(r)}
                         onClick={() => setReceipt(a, r)}
                         disabled={savingType === a.id}
-                        title={r ? 'A receipt: ticked to the cards it names, never sent to CardCenter' : 'A photo of the cards: sent to CardCenter with the ticked cards'}
+                        title={r ? 'A receipt: ticked to the cards it names, sent to CardCenter as proof of purchase' : 'A photo of the cards: sent to CardCenter with the ticked cards'}
                         className={`flex-1 py-0.5 transition-colors disabled:opacity-50 ${isReceipt === r ? 'bg-gray-700 text-gray-100' : 'text-gray-500 hover:text-gray-300'}`}
                       >{r ? 'Receipt' : 'Cards'}</button>
                     ))}

@@ -831,7 +831,7 @@ model OrderAttachment {
   uploadTokenId Int?
   uploadToken   UploadToken? @relation(fields: [uploadTokenId], references: [id], onDelete: SetNull)
   // A receipt, not a photo of the cards: linked to the cards it covers (by the
-  // merchant names on it, lib/receiptCards.ts) but never sent to CardCenter.
+  // merchant names on it, lib/receiptCards.ts) and sent as proof of purchase.
   // true/false set by hand or by a match; null = not decided.
   receipt       Boolean?
   createdAt    DateTime @default(now())

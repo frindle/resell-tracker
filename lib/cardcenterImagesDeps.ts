@@ -2,17 +2,18 @@
 // the sending logic can be unit-tested without prisma or sharp.
 import { readFile } from 'fs/promises';
 import { join } from 'path';
-import { prisma, getSetting } from '@/lib/db';
+import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { makeUploadJpeg } from '@/lib/thumbnail';
 import type { ImageDeps, ImageCard } from './cardcenterImages.ts';
-import { BACKFILL_MAX_FAILS, planLinks, type BackfillDeps, type UnlinkedPhoto } from './cardcenterImagesBackfill.ts';
+import type { IssueDeps } from './cardcenterIssue.ts';
+import { BACKFILL_MAX_FAILS, RECEIPTS_FROM, planLinks, type BackfillDeps, type UnlinkedPhoto } from './cardcenterImagesBackfill.ts';
 import { planReceiptLinks } from './receiptCards.ts';
 
 const FILES_DIR = '/data/files';
 
 const attSelect = { id: true, orderId: true, filename: true, originalName: true, mimeType: true, rotation: true, contentHash: true, createdAt: true, receipt: true };
 const cardSelect = {
-  id: true, cardNumber: true, ccReservationId: true, ccImagesSentAt: true,
+  id: true, cardNumber: true, ccReservationId: true, ccImagesSentAt: true, ccSubmittedAt: true,
   attachments: { where: { orderId: { not: null } }, select: attSelect },
   photoLinks: { select: { attachment: { select: attSelect } } },
 };
@@ -24,13 +25,12 @@ async function loadCardsWhere(where: NonNullable<Parameters<typeof prisma.giftCa
     const byId = new Map<number, (typeof attachments)[number]>();
     for (const a of attachments) byId.set(a.id, a);
     for (const l of photoLinks) if (l.attachment.orderId != null) byId.set(l.attachment.id, l.attachment);
-    // Receipts are linked to the cards they cover but never sent: they carry
-    // the member number and payment card. An eGift PDF is sent as its first page.
-    const photos = [...byId.values()]
-      .filter(a => (a.mimeType.startsWith('image/') || a.mimeType === 'application/pdf') && a.receipt !== true)
+    // An eGift PDF is sent as its first page.
+    const all = [...byId.values()]
+      .filter(a => a.mimeType.startsWith('image/') || a.mimeType === 'application/pdf')
       .sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime() || x.id - y.id)
-      .map(({ createdAt: _c, receipt: _r, ...a }) => ({ ...a, orderId: a.orderId as number }));
-    return { ...c, photos };
+      .map(({ createdAt: _c, ...a }) => ({ ...a, orderId: a.orderId as number }));
+    return { ...c, photos: all.filter(a => a.receipt !== true), receipts: all.filter(a => a.receipt === true) };
   });
 }
 
@@ -136,13 +136,28 @@ export async function linkOrderPhotos(orderId: number): Promise<number> {
   return n;
 }
 
+export const issueDeps: IssueDeps = {
+  ...imageDeps,
+  upsertSetting,
+  findCard: async (userId, ccGiftCardId) => {
+    const found = await prisma.giftCard.findMany({ where: { ccGiftCardId, order: { userId } }, select: { id: true, orderId: true }, take: 2 });
+    return found.length === 1 ? found[0] : null; // two cards with one id: a person has to look
+  },
+};
+
 export const backfillDeps: BackfillDeps = {
   ...imageDeps,
   listUnlinkedPhotos: userId => listReadPhotos({ attachment: { order: { userId } } }),
   listOrderCards: orderIds => prisma.giftCard.findMany({ where: { orderId: { in: orderIds } }, select: { id: true, orderId: true, cardNumber: true } }),
   linkPhoto: (attachmentId, giftCardId) => linkPhotoToCard(attachmentId, giftCardId),
   listBackfillCards: userId => loadCardsWhere({
-    ccSubmittedAt: { not: null }, ccReservationId: { not: null }, ccImagesSentAt: null, ccImagesFails: { lt: BACKFILL_MAX_FAILS }, order: { userId },
+    ccSubmittedAt: { not: null }, ccReservationId: { not: null }, order: { userId },
+    OR: [
+      { ccImagesSentAt: null, ccImagesFails: { lt: BACKFILL_MAX_FAILS } },
+      // Its photos went, but a receipt may have been added or read since.
+      // shortcut: loads every such card each hour, also when its receipt went; filter on CcPhotoSend when that gets slow.
+      { ccImagesSentAt: { not: null }, ccSubmittedAt: { gte: RECEIPTS_FROM }, OR: [{ attachments: { some: { receipt: true } } }, { photoLinks: { some: { attachment: { receipt: true } } } }] },
+    ],
   }),
   sleep: ms => new Promise(r => setTimeout(r, ms)),
 };

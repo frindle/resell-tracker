@@ -17,7 +17,7 @@ register('data:text/javascript,' + encodeURIComponent(hooks));
 
 const { ccApiFetch, uploadCommentFile, postReservationComment } = await import('./cardcenter.ts');
 const { sendCardImages, sendImagesForCards, autoSendImages } = await import('./cardcenterImages.ts');
-const { backfillCardImages, planLinks, BACKFILL_MAX_RESERVATIONS } = await import('./cardcenterImagesBackfill.ts');
+const { backfillCardImages, planLinks, BACKFILL_MAX_RESERVATIONS, BACKFILL_MAX_FAILS, RECEIPTS_FROM } = await import('./cardcenterImagesBackfill.ts');
 import type { ImageCard, ImageDeps, SentPhoto } from './cardcenterImages.ts';
 import type { BackfillDeps, UnlinkedPhoto, OrderCard } from './cardcenterImagesBackfill.ts';
 
@@ -221,7 +221,7 @@ function bfDeps(opts: { photos: UnlinkedPhoto[]; orderCards: OrderCard[]; cards:
     listUnlinkedPhotos: async () => opts.photos,
     listOrderCards: async () => opts.orderCards,
     linkPhoto: async (a, c) => { links.push([a, c]); const k = opts.cards.find(x => x.id === c); if (k) k.photos.push(photo(a)); },
-    listBackfillCards: async () => opts.cards.filter(c => !c.ccImagesSentAt),
+    listBackfillCards: async () => opts.cards.filter(c => !c.ccImagesSentAt || (c.ccSubmittedAt! >= RECEIPTS_FROM && c.receipts?.length)),
     sleep: async ms => { sleeps.push(ms); },
   };
   base.settings.cc_email = 'a@b.c';
@@ -453,4 +453,118 @@ test('planLinks never matches codes shorter than 8 and skips zero-match photos',
   ], cards);
   assert.deepEqual(plan.links, []);
   assert.equal(plan.ambiguous, 2);
+});
+
+// ---- receipts ----
+
+const receipt = photo;
+const withReceipts = (c: ImageCard, receipts: ReturnType<typeof receipt>[], o: Partial<ImageCard> = {}): ImageCard => ({ ...c, receipts, ccSubmittedAt: RECEIPTS_FROM, ...o });
+const sentFiles = () => Promise.all(uploads().map(async c => [fileName(c), await ((c.body as FormData).get('file') as File).text()]));
+const commentText = (c: Call) => JSON.parse(c.body as string).body as string;
+
+test('a receipt travels in the same comment as the card photos, once for all its cards', async () => {
+  install();
+  const cards = [withReceipts(card(1, CODE_A, [1]), [receipt(50)]), withReceipts(card(2, CODE_B, [2]), [receipt(50)])];
+  const deps = memDeps(cards);
+  const r = await sendCardImages(auth, 7, cards, {}, deps);
+  assert.deepEqual(await sentFiles(), [['1234.jpg', 'fake-p1.jpg'], ['5678.jpg', 'fake-p2.jpg'], ['receipt-1234-5678.jpg', 'fake-p50.jpg']]);
+  assert.equal(comments().length, 1);
+  assert.equal(commentText(comments()[0]), 'Card images: …1234, …5678\nReceipt: …1234, …5678');
+  assert.equal(JSON.parse(comments()[0].body as string).files.length, 3);
+  assert.deepEqual([r.sent, r.failed, r.photosUploaded, r.receiptsSent, r.receiptsSkipped], [[1, 2], [], 2, 1, []]);
+  assert.deepEqual(deps.sentRows.map(x => x.attachmentId), [1, 2, 50]);
+
+  calls = [];
+  assert.equal((await sendCardImages(auth, 7, cards, {}, deps)).receiptsSent, 0);
+  assert.equal(calls.length, 0);
+  // the manual button: any age, everything again
+  for (const c of cards) c.ccSubmittedAt = new Date('2026-11-01');
+  assert.equal((await sendImagesForCards(1, auth, [1, 2], { force: true }, deps)).receiptsSent, 1);
+  assert.equal(uploads().length, 3);
+});
+
+test('a receipt that cannot be read or uploaded is reported and never holds up the photos', async () => {
+  for (const [how, reason] of [['upload', 'upload failed'], ['read', 'could not be read']] as const) {
+    install();
+    fails.clear();
+    const cards = [withReceipts(card(1, CODE_A, [1]), [receipt(50)])];
+    const deps = memDeps(cards);
+    if (how === 'read') deps.readPhoto = async p => { if (p.id === 50) throw new Error('gone'); return Buffer.from('x'); };
+    if (how === 'upload') {
+      const f = globalThis.fetch;
+      globalThis.fetch = (async (u: unknown, init?: RequestInit) => {
+        failUpload = init?.body instanceof FormData && (init.body.get('file') as File).name.startsWith('receipt-');
+        return f(u as string, init);
+      }) as typeof fetch;
+    }
+    const r = await sendCardImages(auth, 7, cards, {}, deps);
+    assert.deepEqual([r.sent, r.failed, r.error, r.receiptsSent], [[1], [], undefined, 0], how);
+    assert.deepEqual(r.receiptsSkipped, [{ attachmentId: 50, reason }]);
+    assert.equal(commentText(comments()[0]), 'Card images: …1234');
+    assert.equal(JSON.parse(comments()[0].body as string).files.length, 1);
+    assert.equal(fails.size, 0);
+    assert.deepEqual(deps.sentRows.map(x => x.attachmentId), [1]);
+  }
+});
+
+test('a card with only a receipt still has no photo, but the receipt goes, once', async () => {
+  install();
+  const cards = [withReceipts(card(1, CODE_A, []), [receipt(50)])];
+  const deps = memDeps(cards);
+  const r = await sendCardImages(auth, 7, cards, {}, deps);
+  assert.deepEqual([r.skippedNoPhoto, r.sent, r.receiptsSent], [[1], [], 1]);
+  assert.equal(commentText(comments()[0]), 'Receipt: …1234');
+  assert.equal(cards[0].ccImagesSentAt, null);
+  calls = [];
+  await sendCardImages(auth, 7, cards, {}, deps);
+  assert.equal(calls.length, 0);
+  // photos added later go as usual
+  cards[0].photos.push(photo(1));
+  assert.deepEqual((await sendCardImages(auth, 7, cards, {}, deps)).sent, [1]);
+  assert.deepEqual((await sentFiles()).map(f => f[0]), ['1234.jpg']);
+});
+
+test('a failing comment reports the receipt, and it goes with the next send', async () => {
+  install();
+  failComment = true;
+  const cards = [withReceipts(card(1, CODE_A, [1]), [receipt(50)])];
+  const deps = memDeps(cards);
+  const r = await sendCardImages(auth, 7, cards, {}, deps);
+  assert.deepEqual([r.failed, r.receiptsSent, r.receiptsSkipped], [[1], 0, [{ attachmentId: 50, reason: 'the comment failed' }]]);
+  assert.equal(deps.sentRows.length, 0);
+  failComment = false;
+  assert.equal((await sendCardImages(auth, 7, cards, {}, deps)).receiptsSent, 1);
+});
+
+test('backfill: a receipt added after the photos went is sent once, alone; cards from before the start day are left', async () => {
+  install();
+  const went = { ccImagesSentAt: new Date() };
+  const cards = [
+    withReceipts(card(1, CODE_A, [1], 81), [receipt(61)], went),
+    withReceipts(card(2, CODE_B, [2], 82), [receipt(62)], { ...went, ccSubmittedAt: new Date(RECEIPTS_FROM.getTime() - 1) }),
+    withReceipts(card(3, '9000000000009999', [3], 83), [receipt(63)], { ccSubmittedAt: new Date('2026-12-01') }), // its photos still go
+  ];
+  const { deps } = bfDeps({ photos: [], orderCards: [], cards });
+  deps.listBackfillCards = async () => cards.filter(c => !c.ccImagesSentAt || c.receipts?.length); // the start day is checked here too
+  const dry = await backfillCardImages(1, { dryRun: true }, deps);
+  assert.deepEqual([dry.reservations, dry.cards, dry.photos, dry.receipts, dry.noPhoto], [2, 1, 1, 1, 0]);
+  assert.equal(calls.length, 0);
+  const r = await backfillCardImages(1, {}, deps);
+  assert.deepEqual([r.receiptsSent, r.photosUploaded, r.failedCards], [1, 1, 0]);
+  assert.deepEqual(await sentFiles(), [['receipt-1234.jpg', 'fake-p61.jpg'], ['9999.jpg', 'fake-p3.jpg']]);
+  assert.deepEqual(comments().map(commentText), ['Receipt: …1234', 'Card images: …9999']);
+  calls = [];
+  const r2 = await backfillCardImages(1, {}, deps);
+  assert.deepEqual([calls.length, r2.reservations, r2.receipts], [0, 0, 0]);
+});
+
+test('backfill: a receipt that keeps failing is given up on', async () => {
+  install();
+  const cards = [withReceipts(card(1, CODE_A, [1], 91), [receipt(71)], { ccImagesSentAt: new Date() })];
+  const { deps } = bfDeps({ photos: [], orderCards: [], cards });
+  failUpload = true;
+  for (let i = 0; i < BACKFILL_MAX_FAILS + 2; i++) await backfillCardImages(1, {}, deps);
+  assert.equal(uploads().length, BACKFILL_MAX_FAILS);
+  assert.equal(warnings.length, BACKFILL_MAX_FAILS);
+  assert.ok(!warnings.join().includes(CODE_A));
 });

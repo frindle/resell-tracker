@@ -6,8 +6,8 @@
 // merchant: "UBER EATS", "DOORDASH GC". So a receipt on an order covers the
 // order's cards whose merchant is printed on it.
 //
-// Receipts are linked to the cards they cover but never sent to CardCenter
-// (lib/cardcenterImagesDeps.ts): they carry the member number and payment card.
+// Receipts go to CardCenter in full, as proof of purchase for the cards they
+// cover (lib/cardcenterImages.ts).
 import { normalizeCode } from './giftCardOcrVerify.ts';
 
 export type ReceiptCard = { id: number; merchant: string; cardNumber: string };

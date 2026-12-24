@@ -63,8 +63,8 @@ test('an empty stored secret is not reported as set; short tokens get no hint', 
   assert.equal(out.bg_access_token_last4, undefined);
 });
 
-test('cf_upload_ rows and the default eGift address stay out', () => {
-  const out = maskSettings([{ key: 'cf_upload_client_secret', value: 'test-cf-secret' }, { key: 'egift_default_email', value: 'x@example.test' }]);
+test('cf_upload_ rows, the default eGift address and the card issue list stay out', () => {
+  const out = maskSettings([{ key: 'cf_upload_client_secret', value: 'test-cf-secret' }, { key: 'egift_default_email', value: 'x@example.test' }, { key: 'cc_card_issues', value: '[]' }]);
   assert.deepEqual(out, {});
 });
 

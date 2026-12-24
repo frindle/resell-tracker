@@ -1,7 +1,8 @@
 // Sends a card's linked photos to CardCenter so they can sort out card errors
-// (wrong code / balance). One file per upload, then ONE comment per
-// reservation that references them all. Card codes appear ONLY as their last 4
-// digits ("…1234") in comments, file names and logs; never log a PIN or bytes.
+// (wrong code / balance), and its receipts as proof of purchase, in full. One
+// file per upload, then ONE comment per reservation that references them all.
+// Card codes appear ONLY as their last 4 digits ("…1234") in comments, file
+// names and logs; never log a PIN or bytes.
 import { createHash } from 'node:crypto';
 import { uploadCommentFile, postReservationComment, type CcAuth } from './cardcenter.ts';
 
@@ -11,7 +12,10 @@ export type ImageCard = {
   cardNumber: string;
   ccReservationId?: number | null;
   ccImagesSentAt: Date | null;
+  ccSubmittedAt?: Date | null;
   photos: ImagePhoto[];
+  /** Never in `photos`: a receipt is not a picture of the card. */
+  receipts?: ImagePhoto[];
 };
 
 export interface ImageDeps {
@@ -52,6 +56,9 @@ export type ImagesResult = {
   photosSkippedDup?: number;
   /** Already on this reservation from an earlier send. */
   photosAlreadySent?: number;
+  receiptsSent?: number;
+  /** Receipts that did not go out. They never fail a card. */
+  receiptsSkipped?: { attachmentId: number; reason: string }[];
   error?: string;
 };
 
@@ -83,6 +90,9 @@ const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
  * several cards is uploaded once, the same bytes saved twice go once, and a photo
  * already sent to this reservation is not sent again (later cards in it just get
  * a text line pointing at the earlier file). One comment per call.
+ *
+ * Receipts travel in the same comment, for every card given: also one whose
+ * photos went earlier, or that has none (it still counts as skippedNoPhoto).
  */
 export async function sendCardImages(
   auth: CcAuth,
@@ -92,7 +102,7 @@ export async function sendCardImages(
   deps?: ImageDeps,
 ): Promise<ImagesResult> {
   const d = deps ?? await defaultDeps();
-  const result: ImagesResult = { sent: [], skippedNoPhoto: [], alreadySent: [], failed: [], photos: [], photosUploaded: 0, photosSkippedDup: 0, photosAlreadySent: 0 };
+  const result: ImagesResult = { sent: [], skippedNoPhoto: [], alreadySent: [], failed: [], photos: [], photosUploaded: 0, photosSkippedDup: 0, photosAlreadySent: 0, receiptsSent: 0, receiptsSkipped: [] };
 
   const todo: ImageCard[] = [];
   for (const c of cards) {
@@ -100,7 +110,7 @@ export async function sendCardImages(
     else if (c.ccImagesSentAt && !opts.force) result.alreadySent.push(c.id);
     else todo.push(c);
   }
-  if (!todo.length) return result;
+  if (!todo.length && !cards.some(c => c.receipts?.length)) return result;
 
   const failedIds = new Set<number>();
   const fail = (cs: ImageCard[], e: unknown, what: string) => {
@@ -110,23 +120,47 @@ export async function sendCardImages(
   };
 
   // photo -> cards it covers (within this group)
-  const byAttachment = new Map<number, { photo: ImagePhoto; cards: ImageCard[] }>();
-  for (const c of todo) for (const p of c.photos) {
-    const e = byAttachment.get(p.id) ?? { photo: p, cards: [] };
-    if (!e.cards.includes(c)) e.cards.push(c);
-    byAttachment.set(p.id, e);
+  const byAttachment = (from: ImageCard[], pick: (c: ImageCard) => ImagePhoto[]) => {
+    const out = new Map<number, { photo: ImagePhoto; cards: ImageCard[] }>();
+    for (const c of from) for (const p of pick(c)) {
+      const e = out.get(p.id) ?? { photo: p, cards: [] };
+      if (!e.cards.includes(c)) e.cards.push(c);
+      out.set(p.id, e);
+    }
+    return out.values();
+  };
+  const read = async (photo: ImagePhoto) => {
+    const bytes = await d.readPhoto(photo);
+    let hash = photo.contentHash;
+    if (!hash) {
+      hash = sha256(bytes);
+      try { await d.saveHash(photo.id, hash); } catch { /* best effort */ }
+    }
+    return { bytes, hash };
+  };
+
+  const receipts = new Map<string, PhotoGroup>();
+  const skipReceipt = (ms: ImagePhoto[], reason: string, e?: unknown) => {
+    result.receiptsSkipped!.push(...ms.map(m => ({ attachmentId: m.id, reason })));
+    if (e) console.warn(`[cardcenter-images] receipt ${ms.map(m => m.id).join(', ')} not sent, ${reason}: ${errText(e)}`);
+  };
+  for (const { photo, cards: cs } of byAttachment(cards, c => c.receipts ?? [])) {
+    try {
+      const { bytes, hash } = await read(photo);
+      const g = receipts.get(hash);
+      if (!g) { receipts.set(hash, { members: [photo], rep: photo, bytes, hash, cards: [...cs] }); continue; }
+      g.members.push(photo);
+      for (const c of cs) if (!g.cards.includes(c)) g.cards.push(c);
+    } catch (e) {
+      skipReceipt([photo], 'could not be read', e);
+    }
   }
 
   // read + hash each photo, merge identical bytes
   const byHash = new Map<string, PhotoGroup>();
-  for (const { photo, cards: cs } of byAttachment.values()) {
+  for (const { photo, cards: cs } of byAttachment(todo, c => c.photos)) {
     try {
-      const bytes = await d.readPhoto(photo);
-      let hash = photo.contentHash;
-      if (!hash) {
-        hash = sha256(bytes);
-        try { await d.saveHash(photo.id, hash); } catch { /* best effort */ }
-      }
+      const { bytes, hash } = await read(photo);
       const g = byHash.get(hash);
       if (g) {
         g.members.push(photo);
@@ -143,28 +177,34 @@ export async function sendCardImages(
   const sentRows = opts.force ? [] : await d.loadSent(reservationId);
   const earlier: { group: PhotoGroup; filename: string }[] = [];
   const fresh: PhotoGroup[] = [];
+  const sentBefore = (g: PhotoGroup) => sentRows.find(r => r.contentHash === g.hash || g.members.some(m => m.id === r.attachmentId));
   for (const g of byHash.values()) {
-    const prev = sentRows.find(r => r.contentHash === g.hash || g.members.some(m => m.id === r.attachmentId));
+    const prev = sentBefore(g);
     if (prev) { earlier.push({ group: g, filename: prev.filename }); result.photosAlreadySent!++; }
     else fresh.push(g);
   }
 
   // upload each new picture once
   const used = new Set<string>();
-  const uploaded: { group: PhotoGroup; fileId: string; filename: string }[] = [];
-  for (const g of fresh) {
-    const tags = [...new Set(g.cards.map(c => last4(c.cardNumber)))].sort();
-    const base = tags.join('-');
+  type Uploaded = { group: PhotoGroup; fileId: string; filename: string };
+  const upload = async (g: PhotoGroup, prefix = ''): Promise<Uploaded> => {
+    const base = prefix + [...new Set(g.cards.map(c => last4(c.cardNumber)))].sort().join('-');
     let filename = `${base}.jpg`;
     for (let n = 2; used.has(filename); n++) filename = `${base}-${n}.jpg`;
     used.add(filename);
-    try {
-      const jpeg = await d.toJpeg(g.bytes, g.rep.mimeType, g.rep.rotation);
-      const { id } = await uploadCommentFile(auth, { bytes: jpeg, filename, mimeType: 'image/jpeg' });
-      uploaded.push({ group: g, fileId: id, filename });
-    } catch (e) {
-      fail(g.cards, e, 'upload failed');
-    }
+    const jpeg = await d.toJpeg(g.bytes, g.rep.mimeType, g.rep.rotation);
+    const { id } = await uploadCommentFile(auth, { bytes: jpeg, filename, mimeType: 'image/jpeg' });
+    return { group: g, fileId: id, filename };
+  };
+  const uploaded: Uploaded[] = [];
+  for (const g of fresh) {
+    try { uploaded.push(await upload(g)); } catch (e) { fail(g.cards, e, 'upload failed'); }
+  }
+  const uploadedReceipts: Uploaded[] = [];
+  for (const g of receipts.values()) {
+    if (sentBefore(g)) continue;
+    try { uploadedReceipts.push(await upload(g, 'receipt-')); }
+    catch (e) { skipReceipt(g.members, 'upload failed', e); }
   }
 
   const newCards: ImageCard[] = [];
@@ -177,15 +217,18 @@ export async function sendCardImages(
     lines.push(`${tag(c.cardNumber)} is in ${e.filename} (sent earlier)`);
   }
 
-  if (uploaded.length || lines.length) {
+  const sentFiles = [...uploaded, ...uploadedReceipts];
+  if (sentFiles.length || lines.length) {
     const text = [
       ...(newCards.length ? [`Card images: ${newCards.map(c => tag(c.cardNumber)).join(', ')}`] : []),
       ...lines,
+      ...(uploadedReceipts.length ? [`Receipt: ${[...new Set(uploadedReceipts.flatMap(u => u.group.cards.map(c => tag(c.cardNumber))))].join(', ')}`] : []),
     ].join('\n');
     try {
-      await postReservationComment(auth, reservationId, text, uploaded.map(u => u.fileId));
+      await postReservationComment(auth, reservationId, text, sentFiles.map(u => u.fileId));
     } catch (e) {
       fail([...newCards, ...earlierOnly], e, `comment failed on reservation ${reservationId}`);
+      for (const u of uploadedReceipts) skipReceipt(u.group.members, 'the comment failed');
       await countFailed(d, [...failedIds]);
       result.failed.push(...failedIds);
       return result;
@@ -193,9 +236,9 @@ export async function sendCardImages(
   }
 
   // the comment succeeded: record what went where
-  if (uploaded.length) {
+  if (sentFiles.length) {
     try {
-      await d.recordSent(uploaded.flatMap(u => u.group.members.map(m => ({
+      await d.recordSent(sentFiles.flatMap(u => u.group.members.map(m => ({
         attachmentId: m.id,
         reservationId,
         ccFileId: u.fileId,
@@ -204,6 +247,7 @@ export async function sendCardImages(
         cards: [...new Set(u.group.cards.map(c => tag(c.cardNumber)))].sort().join(','),
       }))));
     } catch (e) { result.error = `sent but not recorded: ${errText(e)}`; }
+    result.receiptsSent = uploadedReceipts.length;
     result.photosUploaded = uploaded.length;
     result.photos = uploaded.map(u => ({ attachmentId: u.group.rep.id, filename: u.filename, cards: [...new Set(u.group.cards.map(c => tag(c.cardNumber)))].sort() }));
   }
@@ -246,6 +290,8 @@ export async function sendImagesForCards(
       total.photosUploaded = (total.photosUploaded ?? 0) + (r.photosUploaded ?? 0);
       total.photosSkippedDup = (total.photosSkippedDup ?? 0) + (r.photosSkippedDup ?? 0);
       total.photosAlreadySent = (total.photosAlreadySent ?? 0) + (r.photosAlreadySent ?? 0);
+      total.receiptsSent = (total.receiptsSent ?? 0) + (r.receiptsSent ?? 0);
+      total.receiptsSkipped = [...(total.receiptsSkipped ?? []), ...(r.receiptsSkipped ?? [])];
       if (r.error) total.error = r.error;
     }
   } catch (e) {

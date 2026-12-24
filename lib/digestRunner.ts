@@ -13,6 +13,7 @@ import { getOwnerUserId } from './owner.ts';
 import { mineUserWhere, mineAnd } from './digestScope.ts';
 import { loadCommitmentRisks } from './commitmentExpiryRiskDb.ts';
 import { loadTimeSensitive } from './timeSensitiveDb';
+import { openCardIssues } from './cardcenterIssue.ts';
 
 // Hourly: posts count-only lines for the homelab digest email's "Resell"
 // section (see lib/digestLines.ts). Does nothing unless DIGEST_QUEUE_URL and
@@ -166,6 +167,8 @@ export async function runDigestLines(now: Date = new Date()): Promise<void> {
     const payout = await payoutDigestLines(now).catch(() => undefined);
     // Short pays and cheaper-commitment fills still open to dispute; a failed query costs only this section.
     const timeSensitive = await loadTimeSensitive(ownerId).then(items => ({ items, now })).catch(e => { console.warn('[digest-lines] time-sensitive query failed:', String(e).slice(0, 160)); return undefined; });
+    // Cards CardCenter still has reported; a failed read costs only these lines.
+    const cardIssues = ownerId == null ? undefined : await openCardIssues(ownerId, now).catch(e => { console.warn('[digest-lines] card issue query failed:', String(e).slice(0, 160)); return undefined; });
     // Bank-link audit counts for the owner; a failed audit costs only its line.
     const bankAudit = ownerId == null ? undefined : await auditCountsFor(ownerId).then(c => ({ unexplained: c.unexplained, problems: c.problems })).catch(e => { console.warn('[digest-lines] bank audit failed:', String(e).slice(0, 160)); return undefined; });
     for (const back of daysToPost(now)) {
@@ -173,7 +176,7 @@ export async function runDigestLines(now: Date = new Date()): Promise<void> {
       const counts = await countsFor(start, end, now, ownerId);
       // A failed reset query costs the reset lines, not the day's counts.
       const orders = await resetOrdersFor(day, ownerId).catch(e => { console.warn('[digest-lines] reset query failed:', String(e).slice(0, 160)); return null; });
-      const { lines, needsYou } = buildDigestLines({ ...counts, ...(payout ? { payout } : {}), ...(bankAudit ? { bankAudit } : {}), ...(orders ? { resets: { day, orders } } : {}), ...(actions ? { actions } : {}), ...(expiryRisks ? { expiryRisks } : {}), ...(timeSensitive ? { timeSensitive } : {}) });
+      const { lines, needsYou } = buildDigestLines({ ...counts, ...(payout ? { payout } : {}), ...(bankAudit ? { bankAudit } : {}), ...(cardIssues ? { cardIssues } : {}), ...(orders ? { resets: { day, orders } } : {}), ...(actions ? { actions } : {}), ...(expiryRisks ? { expiryRisks } : {}), ...(timeSensitive ? { timeSensitive } : {}) });
       const r = await postDigestLines(day, lines, needsYou);
       if (r.result === 'failed') console.warn(`[digest-lines] ${day} not sent: ${r.status ?? 'no response'} ${r.error ?? ''}`.trim());
       if (r.result === 'skipped') break; // queue lacks the route or its key; try again next tick

@@ -24,6 +24,15 @@ test('routine counts, payout notes, inbox triage and the review line are never s
   assert.deepEqual(r, { lines: [], needsYou: false });
 });
 
+test('a card CardCenter still has reported is an ALERT that passes the privacy check', () => {
+  const { lines, needsYou } = buildDigestLines({ ...none, cardIssues: [{ orderId: 31, files: 2 }, { orderId: 32, files: 0 }] });
+  assert.deepEqual(lines, [
+    'ALERT #31: CardCenter reported a problem with a card. 2 files attached there; check its code and balance.',
+    'ALERT #32: CardCenter reported a problem with a card. Attach a card image and the receipt there; check its code and balance.',
+  ]);
+  assert.equal(needsYou, true);
+});
+
 test('an order past its ship-by date is the only line, an ALERT, and needs Penn', () => {
   const { lines, needsYou } = buildDigestLines({ ...none, waitingToShip: 3, pastShipBy: 1 });
   assert.deepEqual(lines, ['ALERT 1 order past the ship-by date with no tracking.']);

@@ -6,8 +6,8 @@ import { NextRequest } from 'next/server';
 
 // POST /api/cardcenter/images
 // Body: { orderId: number, giftCardIds?: number[], force?: boolean }
-// Sends the photos linked to this order's submitted cards (those with a
-// ccReservationId) to CardCenter. Cards already sent are skipped unless `force`.
+// Sends the photos and receipts linked to this order's submitted cards (those with
+// a ccReservationId) to CardCenter. What was already sent is skipped unless `force`.
 export async function POST(req: NextRequest) {
   try {
     const userId = await getSessionUserId();

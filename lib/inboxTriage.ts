@@ -19,6 +19,7 @@ import { isCashstarSender } from './cashstarGift.ts';
  *   bgUploadDeadline -> plan.held (needs-review): one held alert, nothing else written
  *   bfmrNotice       -> plan.held (needs-review): the same
  *   retailNotice     -> plan.held (needs-review): the same
+ *   cardIssue        -> plan.held (action-needed) + plan.actionNeeded: one priority push
  *   remittance       -> plan.remittances: recordRemittanceEmails
  *   egiftDelivery    -> ingestEgiftEmails (non-enumerable, read by name)
  *   returnLabel      -> applyWalmartReturnLabels
@@ -33,7 +34,7 @@ import { isCashstarSender } from './cashstarGift.ts';
  */
 export function dataUnused(row: ParsedEmailOrder): boolean {
   if (row.kind !== 'other' && row.kind !== 'refund') return false;
-  return !(row.noise || row.bgReceipt || row.bgExpiry || row.bgPriceChange || row.bgUploadDeadline || row.bfmrNotice || row.retailNotice || row.remittance
+  return !(row.noise || row.bgReceipt || row.bgExpiry || row.bgPriceChange || row.bgUploadDeadline || row.bfmrNotice || row.cardIssue || row.retailNotice || row.remittance
     || row.egiftDelivery || row.returnLabel || row.amazonReturn || row.amazonReturnEvent || (row.cashstarGift && row.cashstarGift.kind !== 'other'));
 }
 
