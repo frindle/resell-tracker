@@ -10,7 +10,7 @@ type NavItem = NavLink | NavGroup;
 
 // Buyer portals share one "Buyers" menu so the bar fits on one line.
 // Import lives under /settings; Address Rules moved there too.
-// "Activity" covers /sync-history and /api-errors (the Sync page owns the deep-link).
+// "Activity" covers /sync-history and /api-errors; it opens the errors while its red count is showing them.
 const BUYERS: NavGroup = {
   label: 'Buyers',
   items: [
@@ -22,7 +22,7 @@ const BUYERS: NavGroup = {
   ],
 };
 
-function navItems(booksOn: boolean): NavItem[] {
+function navItems(booksOn: boolean, unreadErrors: number): NavItem[] {
   return [
     { href: '/analytics', label: 'Analytics' },
     { href: '/orders', label: 'Orders' },
@@ -31,7 +31,7 @@ function navItems(booksOn: boolean): NavItem[] {
     { href: '/loans', label: 'Loans' },
     { href: '/bloom', label: 'Bloom' },
     ...(booksOn ? [{ href: '/books', label: 'Books' }] : []),
-    { href: '/sync-history', label: 'Activity' },
+    { href: unreadErrors > 0 ? '/api-errors' : '/sync-history', label: 'Activity' },
   ];
 }
 
@@ -199,7 +199,7 @@ export default function NavBar({ version, userName }: { version: string; userNam
     return () => clearInterval(id);
   }, []);
 
-  const items = navItems(booksOn);
+  const items = navItems(booksOn, unreadErrors);
 
   async function handleSwitch() {
     await fetch('/api/auth/logout', { method: 'POST' });
@@ -234,7 +234,7 @@ export default function NavBar({ version, userName }: { version: string; userNam
               className={`${LINK} ${isActive(pathname, item.href) ? ON : IDLE}`}
             >
               {item.label}
-              {item.href === '/sync-history' && unreadErrors > 0 && <Badge count={unreadErrors} />}
+              {item.label === 'Activity' && unreadErrors > 0 && <Badge count={unreadErrors} />}
             </Link>
           ))}
         </div>
@@ -305,7 +305,7 @@ export default function NavBar({ version, userName }: { version: string; userNam
                 className={`flex items-center justify-between rounded-md px-2 py-2 text-sm transition-colors ${isActive(pathname, item.href) ? 'text-white bg-gray-800' : 'text-gray-300 hover:text-white'}`}
               >
                 {item.label}
-                {item.href === '/sync-history' && unreadErrors > 0 && <Badge count={unreadErrors} />}
+                {item.label === 'Activity' && unreadErrors > 0 && <Badge count={unreadErrors} />}
               </Link>
             ))}
           </div>

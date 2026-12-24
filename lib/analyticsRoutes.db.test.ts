@@ -51,6 +51,19 @@ test('owed: each user sees only their own orders', async () => {
   assert.equal(ra.deliveryUnread, false);
 });
 
+test('owed: cards all submitted to CardCenter count as received, a partly submitted order does not', async () => {
+  const c = (await prisma.user.create({ data: { name: 'route-test-c' } })).id;
+  const done = await mkOrder(c, 'CardCenter', 'C-1', 40);
+  const half = await mkOrder(c, 'CardCenter', 'C-2', 70);
+  const sent = { merchant: 'Shop', value: 50, cardNumber: 'x', ccSubmittedAt: NOW, ccGiftCardId: '1' };
+  await prisma.giftCard.createMany({ data: [
+    { orderId: done.id, ...sent }, { orderId: half.id, ...sent, ccGiftCardId: '2' }, { orderId: half.id, merchant: 'Shop', value: 50, cardNumber: 'x' },
+  ] });
+  const { totals } = await loadOwedByGroup(c, NOW);
+  assert.deepEqual(totals.received, { count: 1, amount: 40, noAmount: 0 });
+  assert.deepEqual(totals.transit, { count: 1, amount: 70, noAmount: 0 });
+});
+
 test('bloom: each user sees only their own invoices', async () => {
   const pa = await loadBloomPart(() => loadInvoiceMoneyWithStatus(a), NOW);
   assert.equal(pa.bloomInvoiceCount, 1);
