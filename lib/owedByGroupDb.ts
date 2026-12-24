@@ -2,6 +2,7 @@ import { prisma } from './db';
 import { paymentStatus } from './paymentStatus';
 import { loadDeliveryVsReceived } from './deliveryVsReceivedDb';
 import { deliveryDisplay } from './deliveryVsReceived';
+import { allGiftCardsSubmitted } from './orderDisplayStatus';
 import { owedByGroup, type OwedByGroup, type OwedOrder } from './owedByGroup';
 
 /** The owed table plus whether the carrier/receipt lookup failed (then every pending order sits under "In transit"). */
@@ -20,6 +21,7 @@ export async function loadOwedByGroup(userId: number | null, now: Date = new Dat
       returns: { select: { status: true, quantity: true } },
       commitmentLinks: { select: { quantity: true } },
       bfmrLinks: { select: { quantity: true } },
+      giftCards: { select: { ccSubmittedAt: true, ccGiftCardId: true } },
     },
   });
   const asInput = (o: (typeof rows)[number]) => ({ ...o, overdueAt: o.overdueAt ? o.overdueAt.toISOString() : null });
@@ -28,6 +30,8 @@ export async function loadOwedByGroup(userId: number | null, now: Date = new Dat
   let deliveryUnread = false;
   const delivery = await loadDeliveryVsReceived(userId ?? null, pending).catch(() => { deliveryUnread = pending.length > 0; return new Map(); });
   const orders: OwedOrder[] = rows.map(o => {
+    // Submitting the cards is the delivery: CardCenter has them all ("Processed" on the Orders page), so they count as received.
+    if (allGiftCardsSubmitted(o.giftCards)) return { ...asInput(o), delivery: { deliveredOk: true, receivedOk: true } };
     const d = deliveryDisplay(delivery.get(o.id), null, now);
     return { ...asInput(o), delivery: d ? { deliveredOk: d.deliveredOk, receivedOk: d.receivedOk } : null };
   });

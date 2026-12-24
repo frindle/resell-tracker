@@ -72,6 +72,7 @@ export default function ApiErrorsPage() {
       <div className="flex items-center justify-between gap-4">
         <h1 className="text-2xl font-bold">API Errors</h1>
         <div className="flex items-center gap-2">
+          <a href="/sync-history" className="text-sm text-gray-400 hover:text-white underline decoration-dotted underline-offset-4">Sync activity →</a>
           <select value={group} onChange={e => setGroup(e.target.value)} className="bg-gray-900 border border-gray-700 rounded-md px-3 py-1.5 text-sm text-gray-300">
             <option value="">All groups</option>
             {Object.keys(GROUP_COLOR).map(g => <option key={g} value={g}>{g}</option>)}
