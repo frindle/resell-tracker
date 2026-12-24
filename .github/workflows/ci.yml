@@ -97,6 +97,9 @@ jobs:
       - name: BigSky tracking link DB tests
         run: npm run test:bigsky-track-link-db
 
+      - name: Walmart short-count read DB tests
+        run: npm run test:walmart-short-count-db
+
       - name: Commitment match DB tests
         run: npm run test:commitment-match-db
 

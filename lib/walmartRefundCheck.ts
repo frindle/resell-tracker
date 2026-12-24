@@ -4,17 +4,19 @@
 // and delivery re-reads. Pure, no I/O.
 
 export const REFUND_CHECK_PURPOSE = 'refund-check';
+// The daily read of an order the buying group counted short (lib/walmartDeliveryRecheckDb.ts): same once-a-day plan.
+export const SHORT_COUNT_PURPOSE = 'short-count';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type RefundCheckHistory = { createdAt: Date; orderNumbers: readonly string[] };
 
 const digits = (s: unknown) => String(s ?? '').replace(/\D/g, '');
 
-/** Order numbers (digits) a refund-check command names; [] for any other command. */
-export function refundCheckOrdersOf(payload: string | null | undefined): string[] {
+/** Order numbers (digits) a command of this purpose names, of any purpose when null; [] for any other command. */
+export function refundCheckOrdersOf(payload: string | null | undefined, purpose: string | null = REFUND_CHECK_PURPOSE): string[] {
   try {
     const p = JSON.parse(payload ?? 'null') as { purpose?: unknown; orderNumbers?: unknown } | null;
-    if (p?.purpose !== REFUND_CHECK_PURPOSE || !Array.isArray(p.orderNumbers)) return [];
+    if ((purpose !== null && p?.purpose !== purpose) || !Array.isArray(p?.orderNumbers)) return [];
     return p.orderNumbers.map(digits).filter(Boolean);
   } catch {
     return [];

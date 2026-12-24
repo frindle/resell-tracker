@@ -40,3 +40,30 @@ test('pageStatusOf reports the normalized status words and isDelivered, nothing 
   assert.deepEqual(pageStatusOf({ groupStatuses: [' delivered ', 'Cancelled', 'odd status 12!'], isDelivered: true, cost: 9, address: '1 Test St' }), { groupStatuses: ['DELIVERED', 'CANCELLED', 'OTHER'], isDelivered: true });
   assert.deepEqual(pageStatusOf(null), { groupStatuses: [], isDelivered: false });
 });
+
+// The page's own words for a group still on its way go to the import as expectedText; delivered and cancelled groups give none.
+const { extractDetailInBrowser } = require('./src/walmart');
+async function detailOf(groups) {
+  const prev = global.document;
+  const nd = { props: { pageProps: { initialData: { data: { order: { id: '100000000000001', groups_1: groups } } } } } };
+  global.document = {
+    documentElement: { outerHTML: '<html></html>' },
+    querySelector: sel => (sel === '#__NEXT_DATA__' ? { textContent: JSON.stringify(nd) } : null),
+    querySelectorAll: () => [],
+  };
+  try { return await extractDetailInBrowser(); } finally { global.document = prev; }
+}
+const msg = (statusType, ...texts) => ({ status: { statusType, message: { parts: texts.map(text => ({ text })) } }, items: [] });
+
+test('expectedText: only groups not delivered, cancelled, returned or refunded; capped; absent from the row when empty', async () => {
+  const d = await detailOf([msg('DELIVERED', 'Delivered Thu, Dec 10, 11:18am'), msg('SHIPPED', 'Arriving', 'Mon, Dec 28'), msg('CANCELLED', 'Canceled'), msg('RETURN', 'Returned')]);
+  assert.equal(d.expectedText, 'Arriving Mon, Dec 28');
+  assert.equal(walmartRowFromDetail('100000000000001', d).expectedText, 'Arriving Mon, Dec 28');
+  assert.equal((await detailOf([msg('SHIPPED', 'x'.repeat(500))])).expectedText.length, 200);
+  const gone = await detailOf([msg('DELIVERED', 'Delivered Thu, Dec 10, 11:18am')]);
+  assert.equal(gone.expectedText, '');
+  assert.equal('expectedText' in walmartRowFromDetail('100000000000001', gone), false);
+});
+test('expectedText: a delayed group with no date gives its text, which the import reads no date from', async () => {
+  assert.equal((await detailOf([msg('DELAYED', 'Delayed, check back for updates')])).expectedText, 'Delayed, check back for updates');
+});
