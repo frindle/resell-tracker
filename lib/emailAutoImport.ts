@@ -68,6 +68,9 @@ const ALERTED_KEY = 'email_auto_import_alerted';
 const ALERTED_MAX = 500;
 // Ids of cancel emails this code acted on and left held for a person: read again, they do nothing and log nothing.
 const ACTED_KEY = 'email_auto_cancel_acted';
+// Prefix in that list for a cancel email whose amount was below the order's cost: it is read again, but never as a whole-order cancel.
+const SHORT = 'short:';
+const shortOrder = (id: number) => `${SHORT}order:${id}`;
 
 const cache: ParsedCache = new Map();
 // Buying-group mail no parser recognized, counted per kind for the life of the process (lib/escalation.ts).
@@ -448,9 +451,10 @@ async function applyRefunds(refunds: RefundEmail[], held: HeldEmail[]): Promise<
   return done;
 }
 
-async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<{ done: string[]; filled: CancelEmail[] }> {
+async function applyCancels(cancels: CancelEmail[], held: HeldEmail[], acted: ReadonlySet<string>): Promise<{ done: string[]; filled: CancelEmail[]; short: string[] }> {
   const done: string[] = [];
   const filled: CancelEmail[] = [];
+  const short: string[] = [];
   const byUser = new Map<number, CancelEmail[]>();
   for (const c of cancels) byUser.set(c.userId, [...(byUser.get(c.userId) ?? []), c]);
   for (const [uid, list] of byUser) {
@@ -477,8 +481,12 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
       // note is what stops its twin (the item-cancelled email and its refund email in one poll) cutting the links again.
       const o = found ? (await prisma.order.findUnique({ where: { id: found.id }, select })) ?? undefined : undefined;
       // An undeliverable item that is all the order holds cancels the whole order; otherwise it is a partial cancel.
-      const c: CancelEmail = email.undeliverable && !email.whole && undeliverableIsWholeOrder(email.item, o?.itemDescription) ? { ...email, whole: true } : email;
+      const c: CancelEmail = email.undeliverable && !email.whole && undeliverableIsWholeOrder(email.item, o?.itemDescription) ? { ...email, whole: true }
+        // Its amount was once below the order's cost: still a partial cancel after a person lowers the cost to what is left.
+        // So is a refund email on that order: it has its own id, and may be the first cancel's own refund.
+        : acted.has(SHORT + email.id) || (email.refund && o && acted.has(shortOrder(o.id))) ? { ...email, partial: true } : email;
       const action = cancelAction(c, o);
+      if (action === 'partial-cancel' && o && c.amount > 0 && c.amount < o.cost - 1 && !acted.has(SHORT + c.id)) short.push(SHORT + c.id, shortOrder(o.id));
       console.log(`[email-auto-cancel] platform=${c.platform} action=${action} user=${uid}`);
       // A Walmart refund read as a cancel: a second cancel-type refund on an order already cancelled is not acted on again.
       if (c.refund && action === 'already-cancelled') {
@@ -543,7 +551,7 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[]): Promise<
     }
     if (notes.length) await notify([uid], cancelNoteText(notes));
   }
-  return { done, filled };
+  return { done, filled, short };
 }
 
 // Delay notices ("Your delivery is delayed", "Delivery estimate update"): a
@@ -1050,14 +1058,14 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
     // there) are removed from the inbox in one delete, the way cancels always were.
     const done: string[] = [];
     if (freshCancels.length) {
-      const res = await applyCancels(freshCancels, plan.held).catch(e => {
+      const res = await applyCancels(freshCancels, plan.held, acted).catch(e => {
         console.error('[email-auto-cancel] run failed:', String(e).slice(0, 160));
-        return { done: [] as string[], filled: [] as CancelEmail[] };
+        return { done: [] as string[], filled: [] as CancelEmail[], short: [] as string[] };
       });
       done.push(...res.done);
       filledCancels = res.filled;
       const freshIds = new Set(freshCancels.map(c => c.id));
-      const nowActed = plan.held.filter(h => freshIds.has(h.id) && ACTED_HOLD_REASONS.has(h.reason)).map(h => h.id);
+      const nowActed = plan.held.filter(h => freshIds.has(h.id) && ACTED_HOLD_REASONS.has(h.reason)).map(h => h.id).concat(res.short);
       if (nowActed.length) await upsertSetting(null, ACTED_KEY, JSON.stringify([...acted, ...nowActed].slice(-ALERTED_MAX))).catch(e => console.error('[email-auto-cancel] could not record acted ids:', String(e).slice(0, 160)));
     }
     if (plan.refunds.length) {
