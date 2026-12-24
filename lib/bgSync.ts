@@ -3,7 +3,7 @@ import { getBgAccessToken, isBgConfigured } from '@/lib/bgAuth';
 import { isBgSessionExpired } from '@/lib/bgAuthTokens';
 import { storeBgPaymentRaw, syncBgClaims } from '@/lib/bgClaimsRun';
 import { getAllReceipts, getAllOrders, getPayments, getActivities, getClaims } from '@/lib/buyinggroup';
-import { buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, receiptCreditsOf, bgRefKey, bgTime, toCents, orderCentsOfReceipts, paymentBonusCents, type PaymentLedger } from '@/lib/bgPaymentLedger';
+import { ledgerFromFeed, heldReceiptKeys, openPaymentIds, bgRefKey, orderCentsOfReceipts, paymentBonusCents, type PaymentLedger } from '@/lib/bgPaymentLedger';
 import { syncBgReturns } from '@/lib/bgReturnsRun';
 import { submitBgTicketLabels } from '@/lib/bgTicketLabelRun';
 import { logApiError } from '@/lib/apiErrorLog';
@@ -60,17 +60,12 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
         // The activity feed gives the exact payment -> receipts mapping. A failure never fails the sync: the old heuristic below runs.
         let ledger: PaymentLedger | null = null;
         try {
-          const credits = receiptCreditsOf(await getActivities(token));
-          const live = notVoided(payments); // a voided payment never paid: it must not take receipts from its PAID re-request
-          const ledgerPays = live.flatMap(p => {
-            const cents = toCents(p.amount), at = bgTime(p.created_dt);
-            return cents != null && at != null ? [{ id: String(p.payment_id ?? p.key ?? ''), cents, at }] : [];
-          });
-          if (credits.length > 0 && ledgerPays.length === live.length) {
-            ledger = buildPaymentLedger(credits, ledgerPays);
-            console.log(`[bg/payment-ledger] user ${user.id}: ${credits.length} receipt credits, ${ledger.byPayment.size}/${live.length} payments assigned, unassigned payments=${JSON.stringify(ledger.unassignedPayments.map(u => ({ id: u.id, cents: u.cents })))}, unassigned receipts=${ledger.unassignedReceipts.length}`);
+          const feed = ledgerFromFeed(await getActivities(token), payments);
+          ledger = feed.ledger;
+          if (ledger) {
+            console.log(`[bg/payment-ledger] user ${user.id}: ${feed.credits} receipt credits, ${ledger.byPayment.size}/${feed.live} payments assigned, unassigned payments=${JSON.stringify(ledger.unassignedPayments.map(u => ({ id: u.id, cents: u.cents })))}, unassigned receipts=${ledger.unassignedReceipts.length}`);
           } else {
-            console.warn(`[bg/payment-ledger] user ${user.id}: no usable activity (${credits.length} receipt credits, ${ledgerPays.length}/${live.length} payments readable); using the heuristic`);
+            console.warn(`[bg/payment-ledger] user ${user.id}: no usable activity (${feed.credits} receipt credits, ${feed.readable}/${feed.live} payments readable); using the heuristic`);
           }
         } catch (e) {
           console.warn(`[bg/payment-ledger] user ${user.id}: activities failed, using the heuristic:`, String(e).slice(0, 160));

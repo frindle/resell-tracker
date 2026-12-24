@@ -222,9 +222,10 @@ export async function getPayments(token: string): Promise<BGPayment[]> {
 // The account's activity feed (credits per receipt, payments): lets the sync tell exactly which receipts each payment covers.
 // Field names are inferred from BG's web app; the parser is tolerant and the first row's keys are logged once.
 let activityKeysLogged = false;
-export async function getActivities(token: string): Promise<BGActivity[]> {
+// `signal` is one deadline for all the pages.
+export async function getActivities(token: string, signal?: AbortSignal): Promise<BGActivity[]> {
   const rows = await bgPageAll<BGActivity>(
-    (page) => bgFetch('/activity/get_activities', token, { method: 'POST', body: bgListForm(page, 100) }),
+    (page) => bgFetch('/activity/get_activities', token, { method: 'POST', body: bgListForm(page, 100), signal }),
     'activities',
     (a) => `${a.type ?? ''}|${a.reference_id ?? ''}|${a.created_dt ?? ''}|${a.amount ?? ''}`,
   );

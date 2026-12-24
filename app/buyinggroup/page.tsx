@@ -82,8 +82,9 @@ export default function BuyingGroupPage() {
         // "In balance" = paid=true OR verified (BG confirmed, money in balance but ACH not sent)
         const isInBalance = (r: Receipt) => r.paid || String(r.status ?? '').toLowerCase() === 'verified';
 
-        // Receipts are "credited only" (not yet disbursed) if their amounts fall within
-        // the total of REQUESTED payments — walk newest-first up to that amount.
+        // "Credited only" (not yet disbursed): the server's ledger answer when it has one, else a guess: walk
+        // in-balance receipts newest-first up to the total of REQUESTED payments.
+        const held: string[] | null = Array.isArray(data?.held_receipt_ids) ? data.held_receipt_ids : null;
         const paidSorted = [...items]
           .filter(r => isInBalance(r))
           .sort((a, b) => new Date(String(b.modified_dt ?? b.created_dt ?? 0)).getTime() - new Date(String(a.modified_dt ?? a.created_dt ?? 0)).getTime());
@@ -91,9 +92,11 @@ export default function BuyingGroupPage() {
         const requestedCents = Math.round(requestedTotal * 100);
         const credited = new Set<string>();
         for (const r of paidSorted) {
-          if (accumulatedCents >= requestedCents) break;
           const amt = parseFloat(String(r.total_paid ?? r.total ?? 0)) || 0;
           const amtCents = Math.round(amt * 100);
+          if (amtCents <= 0) continue; // nothing credited: not held
+          if (held) { if (held.includes(r.receipt_id)) credited.add(r.receipt_id); continue; }
+          if (accumulatedCents >= requestedCents) break;
           if (accumulatedCents + amtCents <= requestedCents + 1) {
             credited.add(r.receipt_id);
             accumulatedCents += amtCents;
@@ -188,7 +191,7 @@ export default function BuyingGroupPage() {
   const FILTERS: { key: Filter; label: string }[] = [
     { key: 'all',    label: 'All' },
     { key: 'unpaid', label: 'Unpaid' },
-    { key: 'paid',   label: 'Paid' },
+    { key: 'paid',   label: 'Paid / Credited' },
   ];
 
   if (error === 'not_configured') {
@@ -251,7 +254,7 @@ export default function BuyingGroupPage() {
                 <th className="px-4 py-2 text-left">Status</th>
                 <th className="px-4 py-2 text-left">Receipt ID</th>
                 <th className="hidden sm:table-cell px-4 py-2 text-right">Total</th>
-                <th className="px-4 py-2 text-right">Paid</th>
+                <th className="px-4 py-2 text-right">Credited by BG</th>
                 <th className="hidden md:table-cell px-4 py-2 text-left">Tracking</th>
                 <th className="hidden lg:table-cell px-4 py-2 text-left">Order</th>
                 <th className="hidden sm:table-cell px-4 py-2 text-left">Submitted</th>

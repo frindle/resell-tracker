@@ -1,7 +1,7 @@
 // Unit tests for the BG payment -> receipts ledger. Made-up ids and amounts only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, uniqueSubset, receiptCreditsOf, orderCentsOfReceipts, paymentBonusCents, bgTime, type ReceiptCredit } from './bgPaymentLedger.ts';
+import { bonusRowsApart, ledgerFromFeed, buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, uniqueSubset, receiptCreditsOf, orderCentsOfReceipts, paymentBonusCents, bgTime, type ReceiptCredit } from './bgPaymentLedger.ts';
 
 const t = (s: string) => bgTime(s)!;
 const cr = (receiptId: string, cents: number, at: string): ReceiptCredit => ({ receiptId, cents, at: t(at) });
@@ -177,4 +177,49 @@ test('orderCentsOfReceipts: orders sharing one box add up to the payment exactly
   const byKey = new Map<string, unknown>([['1', { receipt_id: '1', total: 100, paid: true, status: 'paid', tracking: { tracking_id: '1111' } }]]);
   const m = orderCentsOfReceipts(['1'], byKey, new Map([['1', 10005]]), [o(1), o(2), o(3)]);
   assert.equal(m == null ? 10005 : [...m.values()].reduce((a, b) => a + b, 0), 10005);
+});
+
+// Feed rows and payments for ledgerFromFeed, made-up ids.
+const row = (id: string, amount: string, at: string) => ({ type: 'Receipt', reference_id: `R-${id}`, amount, created_dt: at });
+const bgPay = (id: string, amount: string, status: string, at: string) => ({ payment_id: id, amount, status, created_dt: at });
+const heldOf = (feed: ReturnType<typeof ledgerFromFeed>, payments: { status: string; payment_id: string }[]) =>
+  [...heldReceiptKeys(feed.ledger!, openPaymentIds(payments))].sort();
+
+test('ledgerFromFeed: a receipt paid out by a sent payment is not held', () => {
+  const pays = [bgPay('P1', '10.05', 'SENT', '2027-03-01 12:00:00')];
+  const feed = ledgerFromFeed([row('1', '10.05', '2027-03-01 08:00:00')], pays);
+  assert.deepEqual(heldOf(feed, pays), []);
+});
+
+test('ledgerFromFeed: a receipt covered by a requested payment is held', () => {
+  const pays = [bgPay('P1', '10.05', 'REQUESTED', '2027-03-01 12:00:00')];
+  const feed = ledgerFromFeed([row('1', '10.05', '2027-03-01 08:00:00')], pays);
+  assert.deepEqual(heldOf(feed, pays), ['1']);
+});
+
+test('ledgerFromFeed: a receipt with no credit is not held', () => {
+  const pays = [bgPay('P1', '10.05', 'REQUESTED', '2027-03-01 12:00:00')];
+  const feed = ledgerFromFeed([row('1', '10.05', '2027-03-01 08:00:00')], pays);
+  assert.equal(heldOf(feed, pays).includes('2'), false);
+});
+
+test('ledgerFromFeed: an unusable feed gives a null ledger', () => {
+  assert.equal(ledgerFromFeed([], [bgPay('P1', '1.00', 'SENT', '2027-03-01 12:00:00')]).ledger, null); // no credits
+  assert.equal(ledgerFromFeed([row('1', '1.00', '2027-03-01 08:00:00')], [bgPay('P1', 'x', 'SENT', 'nope')]).ledger, null); // unreadable payment
+});
+
+test('bonusRowsApart: a late bonus does not hold its paid-out receipt, requested or not', () => {
+  const sent = bgPay('P1', '60.07', 'SENT', '2027-03-01 12:00:00');
+  const requested = bgPay('P2', '10.10', 'REQUESTED', '2027-03-03 12:00:00');
+  const rows = [row('7', '60.07', '2027-03-01 08:00:00'), row('7', '0.05', '2027-03-02 08:00:00'), row('8', '10.05', '2027-03-02 09:00:00')];
+  for (const pays of [[sent, requested], [sent]]) {
+    assert.deepEqual(heldOf(ledgerFromFeed(rows, pays), pays), ['7', '8']); // what the sync sees, unchanged
+    assert.deepEqual(heldOf(ledgerFromFeed(bonusRowsApart(rows), pays), pays), ['7-bonus', '8']);
+  }
+});
+
+test('bonusRowsApart: 10 cents is a bonus, 11 is not; a row with no reference stays without one', () => {
+  const at = '2027-03-01 08:00:00';
+  const rows = [row('1', '0.10', at), row('2', '0.11', at), { type: 'Receipt', amount: '0.05', created_dt: at }];
+  assert.deepEqual(bonusRowsApart(rows).map(r => r.reference_id), ['R-1-bonus', 'R-2', undefined]);
 });
