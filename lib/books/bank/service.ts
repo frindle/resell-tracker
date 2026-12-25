@@ -39,7 +39,7 @@ import { loadCancelledCharges, returnOrderIds } from './cancelRefundLoad.ts';
 import { cancelRefundKind } from './cancelRefund.ts';
 import { parseOfx, looksLikeOfx, MAX_OFX_BYTES } from './ofx.ts';
 import {
-  suggestAll, bonusCap, cancelRefundAutoPicks, refundAutoPicks, closedSpreadPairs, uniqueTransferPairs, dayDiff, TRANSFER_DAYS, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName,
+  suggestAll, bonusCap, cancelRefundAutoPicks, refundAutoPicks, closedSpreadPairs, uniqueTransferPairs, dayDiff, TRANSFER_DAYS, WAREHOUSE_CHARGE_MAX_DAYS, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName,
   type MatchPayout, type MatchGroupPayment, type DepositPart, type DepositOption, type MatchTxn, type MatchAccount, type MatchOrder, type MatchReturn, type MatchRecv, type CardLastFours, type CashbackOption, type MatchReceipt, type Suggestion,
 } from '../match.ts';
 import { closedOnRefusal, isPostClose, leftoverCents, leftoverMessage } from './closed.ts';
@@ -546,12 +546,16 @@ async function runMatchingInner(userId: number) {
       try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'personal', refId: pick, amountCents: Math.abs(t.amountCents), note: `Blocked order ${sg.numbers[0] ?? `#${pick}`}` }], 'matched', undefined, 'auto:personal_order'); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
     }
   }
-  // A charge that is to the cent a receipt's TOTAL, one order and one row, links at once: the order's part and the rest Personal.
+  // A charge that is to the cent a receipt's TOTAL, or the one charge from a Costco receipt's warehouse, one order and one row:
+  // the order's part and the rest Personal.
+  const autoMatch = (await getSetting(userId, 'accounting.autoMatch'))?.value === 'true', today = new Date().toISOString().slice(0, 10);
   for (const [id, sg] of [...sug]) {
     if (sg.kind !== 'receipt_split' || !sg.certain || ruled.has(id) || noRule.has(id)) continue;
     const t = hitTxn.get(id);
     if (!t || sg.orderCents + sg.personalCents !== Math.abs(t.amountCents)) continue;
-    try { await writeLinks(t.id, userId, receiptSplitLinks(t.id, sg), 'matched', undefined, 'auto:receipt_total', true); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
+    // No total was read: only with autoMatch on, and once the trip's window is over, so a second charge has had time to post.
+    if (sg.from === 'warehouse' && (!autoMatch || dayDiff(t.postedDate, today) <= WAREHOUSE_CHARGE_MAX_DAYS)) continue;
+    try { await writeLinks(t.id, userId, receiptSplitLinks(t.id, sg), 'matched', undefined, sg.from === 'warehouse' ? 'auto:warehouse_trip' : 'auto:receipt_total', true); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
   }
   // A charge whose description carries its order's number (Walmart's descriptor does) links at once: one order, not late,
   // and no other open row offered that order.

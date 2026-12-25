@@ -59,7 +59,7 @@ const REFUND_MAX_DAYS = 120;
 const MAX_SPLIT_ROWS = 8;
 
 const DEBIT_ONLY = new Set(['order_charge', 'cost', 'card_payment', 'commission']);
-const CREDIT_ONLY = new Set(['order_refund', 'payout', 'payout_bonus', 'cashback', 'interest']);
+const CREDIT_ONLY = new Set(['order_refund', 'payout', 'payout_bonus', 'cashback', 'cash_back', 'interest']);
 const HIDING_KINDS = new Set(['personal', 'ignore', 'darkbloom_cost', 'darkbloom_topup', 'utility', 'cost']);
 
 const rowUrl = (id: number) => `/api/books/bank/transactions/${id}`;

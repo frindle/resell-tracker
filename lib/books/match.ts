@@ -420,7 +420,8 @@ export const WAREHOUSE_CHARGE_MAX_DAYS = 3;
  *    shop's name is in the description, and it posted 0-7 days after the receipt. `certain` when the row fits that one
  *    order and no other open row fits its receipt: it then links without asking.
  *  - 'warehouse': no TOTAL was read. A "COSTCO WHSE #NNNN" charge from the warehouse in the order's receipt number, on
- *    its card, 0-3 days after the receipt's day. Offered, never certain (the trip may have been two receipts).
+ *    its card, 0-3 days after the receipt's day. `certain` on the same one-to-one terms; the caller still waits until no
+ *    other charge can post for that trip. A bare name (below) is never certain.
  *    A charge whose description is only "Costco" (isBareCostco) fits a receipt from any warehouse, same card and window.
  * Orders in `takenOrderIds` are skipped; a row gets one order, the nearest in days, then the lowest id.
  */
@@ -481,7 +482,7 @@ export function suggestReceiptCharges(
     const charge = -f.t.amountCents;
     out.push({
       txnId: f.t.id, orderId: f.o.id, orderCents: f.part, personalCents: charge - f.part, from,
-      certain: from === 'total' && ordersOf.get(f.t.id) === 1 && rowsOf.get(f.o.id) === 1,
+      certain: !f.bare && ordersOf.get(f.t.id) === 1 && rowsOf.get(f.o.id) === 1,
       ...(f.bare ? { bare: true as const } : {}),
     });
   }
@@ -1631,7 +1632,7 @@ export function suggestAll(
   // 2d. a Costco warehouse charge with no TOTAL read: the receipt from that warehouse 0-3 days before, its part and the rest Personal
   for (const v of out.values()) if (v.kind === 'order' || v.kind === 'receipt_split') for (const id of v.kind === 'order' ? v.orderIds : [v.orderId]) offered.add(id);
   for (const r of suggestReceiptCharges(left(), accounts, orders, [], cardLastFours, offered, 'warehouse')) {
-    out.set(r.txnId, { kind: 'receipt_split', orderId: r.orderId, orderCents: r.orderCents, personalCents: r.personalCents, certain: false, from: r.from, ...(r.bare ? { bare: true as const } : {}) });
+    out.set(r.txnId, { kind: 'receipt_split', orderId: r.orderId, orderCents: r.orderCents, personalCents: r.personalCents, certain: r.certain, from: r.from, ...(r.bare ? { bare: true as const } : {}) });
   }
   // 2e. a charge left out of an order it fitted because it names another order: say which, so the wrong link can be found
   for (const [txnId, fit] of namedOther) {

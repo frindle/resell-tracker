@@ -57,13 +57,20 @@ test('receipt total: wrong shop, other card, too late, too early, order already 
   assert.deepEqual(one({}, { cancelled: true }), []);
 });
 
-test('warehouse: no total read, a charge from the same warehouse 0-3 days after is offered, never certain', () => {
+test('warehouse: no total read, the one charge from the same warehouse 0-3 days after is certain', () => {
   const rows = [tx({ id: 10, amountCents: -22628, postedDate: '2027-03-05' })];
   assert.deepEqual(suggestReceiptCharges(rows, acct, [ord({ id: 1 })], [], fours, new Set(), 'warehouse'),
-    [{ txnId: 10, orderId: 1, orderCents: 15998, personalCents: 6630, certain: false, from: 'warehouse' }]);
+    [{ txnId: 10, orderId: 1, orderCents: 15998, personalCents: 6630, certain: true, from: 'warehouse' }]);
   assert.deepEqual(suggestReceiptCharges([tx({ id: 10, amountCents: -22628, postedDate: '2027-03-05', description: 'COSTCO WHSE #0123' })], acct, [ord({ id: 1 })], [], fours, new Set(), 'warehouse'), []);
   assert.deepEqual(suggestReceiptCharges([tx({ id: 10, amountCents: -22628, postedDate: '2027-03-08' })], acct, [ord({ id: 1 })], [], fours, new Set(), 'warehouse'), []);
   assert.deepEqual(suggestReceiptCharges(rows, acct, [ord({ id: 1 })], [], fours, new Set([1]), 'warehouse'), []);
+});
+
+test('warehouse: two charges that fit one receipt are not certain', () => {
+  const rows = [tx({ id: 10, amountCents: -22628, postedDate: '2027-03-05' }), tx({ id: 11, amountCents: -30000, postedDate: '2027-03-06' })];
+  const out = suggestReceiptCharges(rows, acct, [ord({ id: 1 })], [], fours, new Set(), 'warehouse');
+  assert.equal(out.length, 2);
+  assert.ok(out.every(s => !s.certain));
 });
 
 test('bare Costco name: same card, receipt 0-3 days before gives a split, never certain', () => {
@@ -133,7 +140,7 @@ test('suggestAll: a receipt total wins over the 1:1 tax-window pass, and the war
   const s = suggestAll(rows, acct, [o2], fours, new Set(), { receipts: [{ orderId: 1, totalCents: 22628, date: null }] });
   assert.deepEqual(s.get(10), { kind: 'receipt_split', orderId: 1, orderCents: 15998, personalCents: 6630, certain: true, from: 'total' });
   const w = suggestAll(rows, acct, [o2], fours, new Set(), {});
-  assert.deepEqual(w.get(10), { kind: 'receipt_split', orderId: 1, orderCents: 15998, personalCents: 6630, certain: false, from: 'warehouse' });
+  assert.deepEqual(w.get(10), { kind: 'receipt_split', orderId: 1, orderCents: 15998, personalCents: 6630, certain: true, from: 'warehouse' });
 });
 
 test('late charge: exact amount and shop, 8-21 days after the order', () => {

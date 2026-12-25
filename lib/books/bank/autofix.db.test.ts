@@ -11,7 +11,7 @@ const dir = mkdtempSync(path.join(tmpdir(), 'autofix-db-'));
 process.env.DATABASE_URL = `file:${path.join(dir, 'test.db')}`;
 execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 'pipe' });
 
-const { prisma } = await import('../../db.ts');
+const { prisma, upsertSetting } = await import('../../db.ts');
 const svc = await import('./service.ts');
 const { loadDebitLinks } = await import('./cardPaymentsLoad.ts');
 
@@ -575,5 +575,25 @@ test('round 12: a debit with another tracked card\'s number inside a long refere
     await svc.runMatching(w.userId);
     assert.deepEqual(await w.links(d.id), [], text);
     assert.equal((await w.state(d.id))[0][0], 'suggested', text);
+  }
+});
+
+test('a Costco warehouse charge that is the only fit for its receipt links with autoMatch on, once the trip is 3 days past', async () => {
+  const day = (ago: number) => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10);
+  for (const [name, auto, ago, amounts, want] of [
+    ['whok', 'true', 10, [-22628], 'matched'], ['whoff', 'false', 10, [-22628], 'suggested'],
+    ['whnew', 'true', 1, [-22628], 'suggested'], ['whtwo', 'true', 10, [-22628, -30000], 'suggested'],
+  ] as [string, string, number, number[], string][]) {
+    const w = await world(name);
+    await upsertSetting(w.userId, 'accounting.autoMatch', auto);
+    const trip = day(ago + 1), num = `210999012${name === 'whok' ? '0345' : '0346'}${trip.slice(2).replaceAll('-', '')}1405`;
+    const o = await w.order(num, { platform: 'Costco', orderDate: new Date(`${trip}T20:00:00Z`), cost: 159.98, subtotalAmount: null, taxAmount: null });
+    const t = await w.row(amounts[0], day(ago), 'COSTCO WHSE #0999');
+    for (const a of amounts.slice(1)) await w.row(a, day(ago), 'COSTCO WHSE #0999');
+    await svc.runMatching(w.userId);
+    assert.equal((await prisma.bankTransaction.findUniqueOrThrow({ where: { id: t.id } })).matchStatus, want, name);
+    const links = (await prisma.bankMatch.findMany({ where: { txnId: t.id }, orderBy: { id: 'asc' } })).map(l => [l.kind, l.refId, l.amountCents, l.matchedBy]);
+    assert.deepEqual(links.filter(l => l[0] === 'order_charge'), want === 'matched' ? [['order_charge', o.id, 15998, 'auto:warehouse_trip']] : [], name);
+    assert.equal(links.reduce((s, l) => s + Math.abs(l[2] as number), 0), want === 'matched' ? 22628 : 0, name);
   }
 });
