@@ -7,7 +7,7 @@ import { displayPaymentStatus, allGiftCardsSubmitted } from '@/lib/orderDisplayS
 import {
   parseState, addVisits, pickAuto, pickClick, completeStage, markListRead, pauseAuto, resumeAuto,
   markRead, settleAutoRun, reopenOverdue, reopenOrders, overdueSince, CLICK_RECENT_READ_MS,
-  planAmazonVisit, closeNoJobEntries, pickPayments, pickPaymentOrder, tiedOrderIds, paymentsPlanPayload, PAYMENTS_PAYLOAD_MARK, type VisitState, type Visit, type Stage,
+  planAmazonVisit, closeNoJobEntries, pickPayments, pickPaymentOrder, tiedOrderIds, openChargeOrders, OPEN_CHARGE_ORDER_DAYS, OPEN_CHARGE_DAYS, paymentsPlanPayload, PAYMENTS_PAYLOAD_MARK, type VisitState, type Visit, type Stage,
 } from '@/lib/amazonVisitPlan';
 
 // Database side of lib/amazonVisitPlan.ts. The pending list and the limits'
@@ -138,10 +138,31 @@ async function openOrders(uid: number, now: Date): Promise<string[]> {
     .map(o => o.orderNumber!);
 }
 
-/** Amazon orders that an open bank charge is tied between and that have no charge read from Amazon yet. */
-async function tiedOrders(uid: number): Promise<string[]> {
+/** Amazon orders without a bank charge that an open, unexplained Amazon charge has the amount of (a delayed shipment is charged weeks later). */
+async function lateChargeOrderIds(uid: number, now: Date): Promise<number[]> {
+  const charges = await prisma.bankTransaction.findMany({
+    where: {
+      userId: uid, matchStatus: 'unmatched', pending: false, amountCents: { lt: 0 },
+      postedDate: { gte: new Date(now.getTime() - OPEN_CHARGE_DAYS * 86_400_000).toISOString().slice(0, 10) },
+      OR: [{ description: { contains: 'amazon' } }, { description: { contains: 'amzn' } }],
+    },
+    select: { postedDate: true, amountCents: true },
+  });
+  if (!charges.length) return [];
+  const orders = await prisma.order.findMany({
+    where: { userId: uid, platform: 'Amazon', cancelled: false, orderNumber: { not: null }, orderDate: { gte: new Date(now.getTime() - (OPEN_CHARGE_DAYS + OPEN_CHARGE_ORDER_DAYS + 1) * 86_400_000) } },
+    select: { id: true, orderDate: true, cost: true },
+  });
+  const fits = openChargeOrders(charges, orders).map(o => o.id);
+  const linked = await prisma.bankMatch.findMany({ where: { userId: uid, kind: 'order_charge', refId: { in: fits } }, select: { refId: true } });
+  const done = new Set(linked.map(l => l.refId));
+  return fits.filter(id => !done.has(id));
+}
+
+/** Amazon orders that an open bank charge could belong to and that have no charge read from Amazon yet. */
+async function tiedOrders(uid: number, now: Date): Promise<string[]> {
   const open = await prisma.bankTransaction.findMany({ where: { userId: uid, matchStatus: 'suggested' }, select: { suggestion: true } });
-  const ids = tiedOrderIds(open.map(t => t.suggestion));
+  const ids = [...tiedOrderIds(open.map(t => t.suggestion)), ...await lateChargeOrderIds(uid, now)];
   if (!ids.length) return [];
   const orders = await prisma.order.findMany({ where: { userId: uid, id: { in: ids }, platform: 'Amazon', orderNumber: { not: null } }, select: { orderNumber: true } });
   const read = await prisma.amazonCharge.findMany({ where: { userId: uid, orderNumber: { in: orders.map(o => o.orderNumber!) } }, select: { orderNumber: true } });
@@ -167,8 +188,8 @@ export async function materializeAutoVisits(now = new Date()): Promise<number> {
     const { visits, state: picked } = pickAuto(refreshed, now);
     // With no order run to send, the daily Your Payments plan run goes (same budget, same one-at-a-time rule).
     const pay = visits.length ? { due: false, state: picked } : pickPayments(picked, now);
-    // With that done too, one order's own payments page, when a bank charge is tied between orders.
-    const one = visits.length || pay.due ? { order: null, state: pay.state } : pickPaymentOrder(pay.state, await tiedOrders(uid), now);
+    // With that done too, one order's own payments page, when a bank charge could be several orders' or a late one's.
+    const one = visits.length || pay.due ? { order: null, state: pay.state } : pickPaymentOrder(pay.state, await tiedOrders(uid, now), now);
     const next = one.state;
     // The command first: if it cannot be created, the orders keep their try.
     if (visits.length) {

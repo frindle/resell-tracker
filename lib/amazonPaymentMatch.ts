@@ -1,9 +1,11 @@
 // Certain bank links from Amazon "Your Payments" rows. Amazon's card descriptor carries no order number and one order
 // can be split into several charges, so a bank row is linked only when it and one charge row fit each other alone:
-// an Amazon descriptor, same card, same amount, posted 0-3 days after the Amazon charge. Anything else is left for the
+// an Amazon descriptor, same card, same amount, posted from 1 day before to 3 days after the Amazon charge. Anything else is left for the
 // manual link UI. Pure; the database side is lib/books/bank/amazonCharges.ts.
 
 export const PAYMENT_MAX_DAYS = 3;
+/** The bank often dates a charge the day before Amazon's page does. */
+export const PAYMENT_EARLY_DAYS = 1;
 /** Amazon's card descriptors ("AMZN Mktp US*...", "Amazon.com*..."); the same words lib/books/match.ts uses. */
 const AMAZON_DESC = /amzn|amazon/i;
 
@@ -18,7 +20,7 @@ export function chargeFitsBank(c: ChargeIn, t: BankIn): boolean {
   if (c.status !== 'charged' || t.amountCents >= 0 || -t.amountCents !== c.amountCents) return false;
   if (!AMAZON_DESC.test(t.description) || !t.last4s.includes(c.cardLast4)) return false;
   const d = days(c.chargedAt, t.postedDate);
-  return d >= 0 && d <= PAYMENT_MAX_DAYS;
+  return d >= -PAYMENT_EARLY_DAYS && d <= PAYMENT_MAX_DAYS;
 }
 
 /**
