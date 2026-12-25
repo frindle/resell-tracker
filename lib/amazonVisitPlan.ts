@@ -58,6 +58,9 @@ export const PAYMENTS_PLAN = 'amazonPayments';
 export const PAYMENTS_PAGES = 5;
 export const PAYMENTS_EVERY_MS = 24 * 3_600_000;
 export const PAYMENTS_URL = 'https://www.amazon.com/cpe/yourpayments/transactions';
+/** One order's own payments page: at most one an hour, and the same order again only after a week without a charge read. */
+export const PAYMENT_ORDER_GAP_MS = 3_600_000;
+export const PAYMENT_ORDER_RETRY_MS = 7 * 86_400_000;
 /** The text that marks a payments RUN_PLAN payload (for a database `contains`). */
 export const PAYMENTS_PAYLOAD_MARK = `"plan":"${PAYMENTS_PLAN}"`;
 
@@ -162,6 +165,8 @@ export type VisitState = {
   pausedAt?: string;
   /** When the daily "Your Payments" plan run was last queued. */
   paymentsAt?: string;
+  /** When each order's own payments page was last queued, by order number. */
+  paymentOrders?: Record<string, string>;
 };
 
 export const emptyState = (): VisitState => ({ entries: [] });
@@ -313,7 +318,27 @@ export function pickPayments(state: VisitState, now: Date): { due: boolean; stat
 }
 
 /** The RUN_PLAN payload for the daily run. The key order is fixed: the queue finds these commands by their text. */
-export const paymentsPlanPayload = (): string => JSON.stringify({ plan: PAYMENTS_PLAN, inputs: { pageUrl: PAYMENTS_URL } });
+export const paymentsPlanPayload = (order?: string): string =>
+  JSON.stringify({ plan: PAYMENTS_PLAN, inputs: { pageUrl: order ? `${PAYMENTS_URL}?transactionTag=${order}` : PAYMENTS_URL } });
+
+/** The orders a bank charge is tied between: the ids of every order suggestion that names more than one. */
+export function tiedOrderIds(suggestions: readonly (string | null)[]): number[] {
+  const ids = suggestions.flatMap(json => {
+    let s: { kind?: string; orderIds?: number[] } | null;
+    try { s = JSON.parse(json ?? ''); } catch { return []; }
+    return s?.kind === 'order' && Array.isArray(s.orderIds) && s.orderIds.length > 1 ? s.orderIds : [];
+  });
+  return [...new Set(ids)];
+}
+
+/** The next tied order whose own payments page to read (the daily run only reaches the newest charges), or null. */
+export function pickPaymentOrder(state: VisitState, orders: readonly string[], now: Date): { order: string | null; state: VisitState } {
+  const asked = state.paymentOrders ?? {};
+  const age = (at: string | undefined) => (at ? now.getTime() - ms(at) : Infinity);
+  if (state.pausedAt || Object.values(asked).some(at => age(at) < PAYMENT_ORDER_GAP_MS)) return { order: null, state };
+  const order = orders.find(o => ORDER_NO.test(o) && age(asked[o]) >= PAYMENT_ORDER_RETRY_MS) ?? null;
+  return order ? { order, state: { ...state, paymentOrders: { ...asked, [order]: now.toISOString() } } } : { order, state };
+}
 
 /** How long an order waits after a run that read none of its pages. */
 export function failBackoffMs(fails: number): number {

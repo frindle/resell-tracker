@@ -7,7 +7,7 @@ import { displayPaymentStatus, allGiftCardsSubmitted } from '@/lib/orderDisplayS
 import {
   parseState, addVisits, pickAuto, pickClick, completeStage, markListRead, pauseAuto, resumeAuto,
   markRead, settleAutoRun, reopenOverdue, reopenOrders, overdueSince, CLICK_RECENT_READ_MS,
-  planAmazonVisit, closeNoJobEntries, pickPayments, paymentsPlanPayload, PAYMENTS_PAYLOAD_MARK, type VisitState, type Visit, type Stage,
+  planAmazonVisit, closeNoJobEntries, pickPayments, pickPaymentOrder, tiedOrderIds, paymentsPlanPayload, PAYMENTS_PAYLOAD_MARK, type VisitState, type Visit, type Stage,
 } from '@/lib/amazonVisitPlan';
 
 // Database side of lib/amazonVisitPlan.ts. The pending list and the limits'
@@ -138,6 +138,17 @@ async function openOrders(uid: number, now: Date): Promise<string[]> {
     .map(o => o.orderNumber!);
 }
 
+/** Amazon orders that an open bank charge is tied between and that have no charge read from Amazon yet. */
+async function tiedOrders(uid: number): Promise<string[]> {
+  const open = await prisma.bankTransaction.findMany({ where: { userId: uid, matchStatus: 'suggested' }, select: { suggestion: true } });
+  const ids = tiedOrderIds(open.map(t => t.suggestion));
+  if (!ids.length) return [];
+  const orders = await prisma.order.findMany({ where: { userId: uid, id: { in: ids }, platform: 'Amazon', orderNumber: { not: null } }, select: { orderNumber: true } });
+  const read = await prisma.amazonCharge.findMany({ where: { userId: uid, orderNumber: { in: orders.map(o => o.orderNumber!) } }, select: { orderNumber: true } });
+  const known = new Set(read.map(r => r.orderNumber));
+  return orders.map(o => o.orderNumber!).filter(n => !known.has(n));
+}
+
 /**
  * Called when the extension polls for commands: when an email's random delay
  * has passed, hands it a VISIT_AMAZON command (a few orders, within the day's
@@ -156,7 +167,9 @@ export async function materializeAutoVisits(now = new Date()): Promise<number> {
     const { visits, state: picked } = pickAuto(refreshed, now);
     // With no order run to send, the daily Your Payments plan run goes (same budget, same one-at-a-time rule).
     const pay = visits.length ? { due: false, state: picked } : pickPayments(picked, now);
-    const next = pay.state;
+    // With that done too, one order's own payments page, when a bank charge is tied between orders.
+    const one = visits.length || pay.due ? { order: null, state: pay.state } : pickPaymentOrder(pay.state, await tiedOrders(uid), now);
+    const next = one.state;
     // The command first: if it cannot be created, the orders keep their try.
     if (visits.length) {
       await prisma.extensionCommand.create({ data: { type: VISIT_AMAZON, targetBrowser: AMAZON_EXTENSION_TARGET, payload: JSON.stringify({ userId: uid, visits }) } });
@@ -165,9 +178,13 @@ export async function materializeAutoVisits(now = new Date()): Promise<number> {
       await prisma.extensionCommand.create({ data: { type: 'RUN_PLAN', targetBrowser: AMAZON_EXTENSION_TARGET, payload: paymentsPlanPayload() } });
       console.log(`[amazon-visits] queued Your Payments plan run user=${uid}`);
     }
+    if (one.order) {
+      await prisma.extensionCommand.create({ data: { type: 'RUN_PLAN', targetBrowser: AMAZON_EXTENSION_TARGET, payload: paymentsPlanPayload(one.order) } });
+      console.log(`[amazon-visits] queued one order's payments page user=${uid}`);
+    }
     if (state !== loaded || refreshed !== state || next !== refreshed) await save(uid, next);
     if (visits.length) console.log(`[amazon-visits] queued run of ${visits.length} order(s) user=${uid}`);
-    return visits.length + (pay.due ? 1 : 0);
+    return visits.length + (pay.due || one.order ? 1 : 0);
   });
 }
 
