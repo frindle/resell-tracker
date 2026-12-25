@@ -331,6 +331,24 @@ export function tiedOrderIds(suggestions: readonly (string | null)[]): number[] 
   return [...new Set(ids)];
 }
 
+/** How old an order may be for an open charge of its amount to be looked up on Amazon (a delayed shipment is charged late). */
+export const OPEN_CHARGE_ORDER_DAYS = 90;
+/** Older open charges are left to the manual link UI: no page visits for them. */
+export const OPEN_CHARGE_DAYS = 30;
+
+/**
+ * The orders an open Amazon charge without a suggestion could be: same amount, placed up to OPEN_CHARGE_ORDER_DAYS before
+ * it. Only their own payments page can tell.
+ * shortcut: whole-order amounts only, a charge for part of an order is not looked up; add it if those stay open.
+ */
+export function openChargeOrders<O extends { orderDate: Date; cost: number }>(charges: readonly { postedDate: string; amountCents: number }[], orders: readonly O[]): O[] {
+  const fits = (o: O) => charges.some(t => {
+    const d = (Date.parse(`${t.postedDate}T00:00:00Z`) - Date.parse(`${o.orderDate.toISOString().slice(0, 10)}T00:00:00Z`)) / 86_400_000;
+    return -t.amountCents === Math.round(o.cost * 100) && d >= -1 && d <= OPEN_CHARGE_ORDER_DAYS;
+  });
+  return orders.filter(fits);
+}
+
 /** The next tied order whose own payments page to read (the daily run only reaches the newest charges), or null. */
 export function pickPaymentOrder(state: VisitState, orders: readonly string[], now: Date): { order: string | null; state: VisitState } {
   const asked = state.paymentOrders ?? {};

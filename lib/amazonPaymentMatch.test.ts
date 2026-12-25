@@ -54,9 +54,10 @@ test('a refund row is never linked, nor is a bank credit', () => {
   assert.deepEqual(matchAmazonCharges([ch(1, O1, '2026-11-20', 1500)], [bk(10, '2026-11-21', 1500)]), []);
 });
 
-test('a bank row 4 days late, or before the charge, does not link', () => {
+test('a bank row 1 day before the charge links; 2 days before or 4 days late does not', () => {
   assert.deepEqual(matchAmazonCharges([ch(1, O1, '2026-11-20', 500)], [bk(10, '2026-11-24', -500)]), []);
-  assert.deepEqual(matchAmazonCharges([ch(1, O1, '2026-11-20', 500)], [bk(10, '2026-11-19', -500)]), []);
+  assert.deepEqual(matchAmazonCharges([ch(1, O1, '2026-11-20', 500)], [bk(10, '2026-11-18', -500)]), []);
+  assert.equal(matchAmazonCharges([ch(1, O1, '2026-11-20', 500)], [bk(10, '2026-11-19', -500)]).length, 1);
 });
 
 test('a card last-4 mismatch does not link; a bank account known by several last-4s does', () => {

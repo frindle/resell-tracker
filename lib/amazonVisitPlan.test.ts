@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   planAmazonVisit, addVisits, pickAuto, pickClick, completeStage, parseState, pauseAuto, resumeAuto,
   markRead, settleAutoRun, reopenOverdue, reopenOrders, OVERDUE_REVISIT_MS, OVERDUE_WINDOW_MS, overdueSince, failBackoffMs,
-  pickPayments, pickPaymentOrder, tiedOrderIds, PAYMENT_ORDER_GAP_MS, PAYMENT_ORDER_RETRY_MS, paymentsPlanPayload, PAYMENTS_EVERY_MS, PAYMENTS_PLAN, PAYMENTS_URL, PAYMENTS_PAYLOAD_MARK,
+  pickPayments, pickPaymentOrder, tiedOrderIds, openChargeOrders, PAYMENT_ORDER_GAP_MS, PAYMENT_ORDER_RETRY_MS, paymentsPlanPayload, PAYMENTS_EVERY_MS, PAYMENTS_PLAN, PAYMENTS_URL, PAYMENTS_PAYLOAD_MARK,
   AUTO_MAX_ORDERS_PER_RUN, EMAIL_DELAY_MIN_MS, EMAIL_DELAY_MAX_MS, RECENT_VISIT_MS, CLICK_MAX_ORDERS, emptyState,
   AUTO_FAST_RUNS, AUTO_SLOW_AFTER_MS, AUTO_SLOW_RETRY_MS, FAIL_BACKOFF_MS, FAIL_QUICK_RETRIES, FAIL_SLOW_RETRY_MS, CLICK_RECENT_READ_MS,
   visitHasNoJob, closeNoJobEntries, type VisitRow, type VisitState,
@@ -336,6 +336,14 @@ test('tied orders: only order suggestions that name more than one, each once', (
     s({ kind: 'order', orderIds: [1, 2] }), s({ kind: 'order', orderIds: [2, 3], late: true }), s({ kind: 'order', orderIds: [4] }),
     s({ kind: 'transfer', orderIds: [5, 6] }), s({ kind: 'order' }), 'null', 'not json', null,
   ]), [1, 2, 3]);
+});
+
+test('open charges: an order of the same amount is looked up however late it was charged, up to 90 days', () => {
+  const o = (id: number, day: string, cost: number) => ({ id, orderDate: new Date(`${day}T12:00:00Z`), cost });
+  const ids = (postedDate: string) => openChargeOrders([{ postedDate, amountCents: -12345 }],
+    [o(1, '2026-11-01', 123.45), o(2, '2026-11-20', 123.45), o(3, '2026-11-20', 123.46), o(4, '2026-08-01', 123.45), o(5, '2026-12-20', 123.45)]).map(x => x.id);
+  assert.deepEqual(ids('2026-12-05'), [1, 2]);
+  assert.deepEqual(openChargeOrders([], [o(1, '2026-11-01', 123.45)]), []);
 });
 
 const egift: VisitRow = { ...full, shippingAddress: null, itemDescription: 'Example eGift Card' };
