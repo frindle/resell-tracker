@@ -197,6 +197,8 @@ export function desiredBankEntries(input: {
           // Interest goes to the business of the account it was earned in (Schedule B either way; the P&L splits it by business).
           const biz = interestBusiness(accts.get(row.accountId)?.business);
           out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `${MOVE_MEMO[l.kind]}, ${row.description}`, source: 'bank', lines: [ln(ref, l.amountCents), { ...ln(interestAccountKey(biz), -l.amountCents), business: biz }] });
+        } else if (l.kind === 'cash_back') {
+          out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `${MOVE_MEMO[l.kind]}, ${row.description}`, source: 'bank', lines: [ln(ref, l.amountCents), { ...ln(MOVE_ACCOUNT[l.kind], -l.amountCents), business: 'resell' }] });
         } else if (l.kind === 'darkbloom') {
           out.push({ sourceKey: `bank:${row.id}`, date: row.postedDate, memo: `${MOVE_MEMO[l.kind]}, ${row.description}`, source: 'bank', lines: [ln(ref, l.amountCents), ln(MOVE_ACCOUNT[l.kind], -l.amountCents)] });
         }
