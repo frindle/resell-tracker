@@ -18,6 +18,14 @@ test('normDesc: lowercase, digits dropped, punctuation runs to one space', () =>
   assert.equal(normDesc('  To ZEPHYR-CARD  #1234 / pmt '), 'to zephyr card pmt');
 });
 
+test('a payment whose card row is marked Personal names that row; a far or other-amount one does not count', () => {
+  const learned = [{ description: 'Big Bank', cardAccountId: 2 }];
+  const at = (o: Partial<CpCardRow>) => run([pay(10, '2027-02-10', 'Big Bank')], { learned, cardRows: cardRows('2027-01-01', [{ accountId: 2, postedDate: '2027-02-10', amountCents: 50000, open: false, personalTxnId: 77, ...o }]) }).get(10)?.suggestion;
+  assert.deepEqual(at({}), { kind: 'card_payment', accountId: 2, before: false, personalTxnId: 77 });
+  for (const o of [{ postedDate: '2027-03-20' }, { amountCents: 50001 }, { accountId: 3 }, { personalTxnId: undefined }]) assert.deepEqual(at(o), { kind: 'card_payment', accountId: 2, before: false }, JSON.stringify(o));
+  assert.equal(at({ open: true, personalTxnId: undefined }), undefined); // an open row pairs as a transfer
+});
+
 test('learned card: two hand links of this exact text from this account: suggested, before the card history, and auto-accepted', () => {
   const hand = (id: number, description = 'ONLINE PMT 8841 ACME', o: Partial<CpLearned> = {}): CpLearned => ({ description, cardAccountId: 2, accountId: 1, byHand: true, id, ...o });
   const m = run([pay(10, '2027-02-10', 'ONLINE PMT 8841 ACME')], { learned: [hand(1), hand(2, 'online pmt 8841-acme')] });

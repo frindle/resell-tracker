@@ -15,7 +15,7 @@ export default function TxnStatus({ t }: { t: Txn }) {
     <div>{t.matchStatus}
       {t.amountChanged && <div className="text-xs text-amber-400">the links don't add up to the amount (it may have changed when it posted): check them, Undo to match again</div>}
       {sg?.kind === 'transfer' && <div className="text-xs text-gray-500">{t.amountCents < 0 ? 'transfer to' : 'transfer from'} {peerText(t, sg.txnId)}</div>}
-      {sg?.kind === 'card_payment' && <div className="text-xs text-gray-500">card payment to {cardText(t, sg.accountId)} {sg.before ? "(before that card's imported history)" : '(its payment row was not found)'}</div>}
+      {sg?.kind === 'card_payment' && <div className="text-xs text-gray-500">card payment to {cardText(t, sg.accountId)} {sg.before ? "(before that card's imported history)" : sg.personalTxnId ? `(its payment row t#${sg.personalTxnId} is marked Personal: undo that and the two can link)` : '(its payment row was not found)'}</div>}
       {sg?.kind === 'card_side' && <div className="text-xs text-amber-400">looks like the card side of the card payment on row #{sg.paymentTxnId}: linking it Personal or elsewhere would count the money twice; Undo that payment first, then pair the two as a transfer</div>}
       {sg?.kind === 'pair' && <div className="text-xs text-gray-500">charge and refund with {peerText(t, sg.txnId)}</div>}
       {sg?.kind === 'personal_like' && <div className="text-xs text-gray-500">Personal, like t#{sg.txnId}</div>}
