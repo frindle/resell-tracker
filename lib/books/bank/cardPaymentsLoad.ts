@@ -45,13 +45,14 @@ export async function loadCardPaymentPicks(userId: number, candidates: CpRow[], 
   const cardAccts = accts.filter(a => a.creditCardId != null);
   if (!cardAccts.length) return new Map();
   const cardName = new Map(cards.map(c => [c.id, c.name]));
-  const cardRows = await prisma.bankTransaction.findMany({ where: { userId, bankAccountId: { in: cardAccts.map(a => a.id) } }, select: { bankAccountId: true, postedDate: true, amountCents: true, pending: true, matchStatus: true } });
+  const cardRows = await prisma.bankTransaction.findMany({ where: { userId, bankAccountId: { in: cardAccts.map(a => a.id) } }, select: { id: true, bankAccountId: true, postedDate: true, amountCents: true, pending: true, matchStatus: true } });
+  const personal = new Set((await prisma.bankMatch.findMany({ where: { userId, kind: 'personal', refId: 0, txn: { bankAccountId: { in: cardAccts.map(a => a.id) }, amountCents: { gt: 0 } } }, select: { txnId: true } })).map(l => l.txnId));
   // What the owner taught: every hand or rule link of a debit, of any kind, wherever it went (see suggestCardPayments).
   const learned: CpLearned[] = (links ?? await loadDebitLinks(userId)).map(l => ({ description: l.debitDesc, cardAccountId: l.toAccountId, accountId: l.debitAccountId, byHand: l.byHand, id: l.debitId, kind: l.kind }));
   return suggestCardPayments({
     rows: candidates,
     accounts: accts.map(a => ({ id: a.id, creditCardId: a.creditCardId, last4: a.last4, names: [a.name, a.creditCardId != null ? cardName.get(a.creditCardId) ?? '' : ''] })),
-    cardRows: cardRows.map(r => ({ accountId: r.bankAccountId, postedDate: r.postedDate, amountCents: r.amountCents, open: (r.matchStatus === 'unmatched' || r.matchStatus === 'suggested') })),
+    cardRows: cardRows.map(r => ({ accountId: r.bankAccountId, postedDate: r.postedDate, amountCents: r.amountCents, open: (r.matchStatus === 'unmatched' || r.matchStatus === 'suggested'), ...(personal.has(r.id) && { personalTxnId: r.id }) })),
     learned,
     cardLastFours,
   });

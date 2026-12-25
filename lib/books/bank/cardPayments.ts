@@ -4,11 +4,12 @@
 import { dayDiff, TRANSFER_DAYS } from '../match.ts';
 import { cardCreditForm, ISSUER_PAYMENT_FORMS } from './autofix.ts';
 
-export type CardPaymentSuggestion = { kind: 'card_payment'; accountId: number; before: boolean };
+/** `personalTxnId`: the card's own row for this payment, when it is marked Personal and so cannot pair. */
+export type CardPaymentSuggestion = { kind: 'card_payment'; accountId: number; before: boolean; personalTxnId?: number };
 export type CpRow = { id: number; accountId: number; postedDate: string; amountCents: number; description: string };
 /** `names`: what the card account is called (its bank name, its card's name): the words a description may carry. `last4`: the account's. */
 export type CpAccount = { id: number; creditCardId: number | null; names: string[]; last4?: string | null };
-export type CpCardRow = { accountId: number; postedDate: string; amountCents: number; open: boolean };
+export type CpCardRow = { accountId: number; postedDate: string; amountCents: number; open: boolean; personalTxnId?: number };
 /**
  * An earlier link of a debit by hand (`byHand`) or by a rule, of any kind: this debit (`id`, on account `accountId`) went to
  * account `cardAccountId` (a transfer's partner row's account or a card payment's card account, a card's or a bank account's), or,
@@ -196,9 +197,11 @@ export function suggestCardPayments(input: { rows: CpRow[]; accounts: CpAccount[
     }
     if (card == null || namesOtherCard(t.description, card)) continue;
     const abs = Math.abs(t.amountCents);
-    if (input.cardRows.some(r => same(r.accountId) === same(card) && r.open && r.amountCents === abs && Math.abs(dayDiff(t.postedDate, r.postedDate)) <= TRANSFER_DAYS)) continue;
+    const sides = input.cardRows.filter(r => same(r.accountId) === same(card) && r.amountCents === abs && Math.abs(dayDiff(t.postedDate, r.postedDate)) <= TRANSFER_DAYS);
+    if (sides.some(r => r.open)) continue;
+    const personalTxnId = sides.find(r => r.personalTxnId != null)?.personalTxnId;
     const f = first.get(same(card));
-    out.set(t.id, { suggestion: { kind: 'card_payment', accountId: card, before: f != null && dayDiff(t.postedDate, f) > TRANSFER_DAYS }, learned: isLearned });
+    out.set(t.id, { suggestion: { kind: 'card_payment', accountId: card, before: f != null && dayDiff(t.postedDate, f) > TRANSFER_DAYS, ...(personalTxnId != null && { personalTxnId }) }, learned: isLearned });
   }
   return out;
 }
