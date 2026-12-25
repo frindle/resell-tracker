@@ -4,7 +4,7 @@ import { ocrStillRunning } from './fileDrop.ts';
 import { normalizeCode } from './giftCardOcrVerify.ts';
 import { suggestionValue, type CardDefaults } from './giftCardDefaults.ts';
 import { cardBrand } from './cardBrand.ts';
-import { worthShowing } from './giftCardOcrApply.ts';
+import { nearSavedCode, worthShowing } from './giftCardOcrApply.ts';
 
 export type FillSuggestion = {
   attachmentId: number; cardNumber: string; merchant: string; value: number;
@@ -87,7 +87,7 @@ export function fillBody(s: FillSuggestion) {
 
 /**
  * From a stored read (no OCR run): the first code on the photo that no card on
- * the order has yet and that has a brand, with the value the read supports.
+ * the order has yet (not even a misread of one) and that has a brand, with the value the read supports.
  * Null unless both a brand and a positive value are known. `fits` (does a code
  * have the shape of a brand's saved codes; null: nothing saved) lets a second
  * card of one brand take the brand, and skips card serials and barcode digits.
@@ -105,6 +105,8 @@ export function storedSuggestion(
   const lines = read.texts.map(text => ({ text }));
   for (const pin of read.candidates) {
     if (entered.has(normalizeCode(pin))) continue;
+    // A misread of a card already on the order. Letter codes only: digit-only cards bought together differ by 2 or 3 digits.
+    if (/[a-z]/i.test(pin) && nearSavedCode(pin, [...entered])) continue;
     const merchant = cardBrand(pin, lines, knownBrands, read.candidates, fits).brand;
     if (merchant && worthShowing(pin, fits?.(pin, merchant) ?? null)) return { attachmentId, cardNumber: pin, merchant, value: Number(value) };
   }

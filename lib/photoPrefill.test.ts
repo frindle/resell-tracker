@@ -50,3 +50,8 @@ test('no printed date falls back to the photo date', () => {
   const p = prefillFromPhoto({ kind: 'receipt', texts: ['Total $10.00'], candidates: [], capturedAt: '2026-10-03T12:00:00Z' }, ctx);
   assert.equal(p.orderDate, '2026-10-03');
 });
+
+test('gift card photo: a number joined to card wording is not taken as the card number', () => {
+  const p = prefillFromPhoto({ kind: 'gift_card', texts: ['$50'], candidates: ['2025UBERGIFTCARDS', 'AB12CD34EF56GH78'], capturedAt: null }, ctx);
+  assert.equal(p.giftCard?.cardNumber, 'AB12CD34EF56GH78');
+});

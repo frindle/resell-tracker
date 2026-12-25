@@ -95,6 +95,9 @@ test('worthShowing: card wording, zero-padded receipt numbers and off-shape read
   assert.equal(worthShowing('NQWGTRZYHBNTPFKX', true), true); // all letters, few vowels, shaped like saved codes
   assert.equal(worthShowing('NQWGTRZYHBNTPFKX', null), false); // all letters with nothing saved to back it
   assert.equal(worthShowing('DOORDASHGIFTCARD', true), false); // wording, even at a code's length
+  assert.equal(worthShowing('2025UBERGIFTCARD', true), false); // a number joined to wording
+  assert.equal(worthShowing('GIFTCARDUSD12345', true), false);
+  assert.equal(worthShowing('X123456789012345', true), true); // one letter in front is a code
 });
 
 test('nearSavedCode: a misread of a saved code points at it; a different code does not', () => {

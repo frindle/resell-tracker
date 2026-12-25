@@ -117,3 +117,12 @@ test('nextPollStep: finished list sets and stops; empty list sets and stops', ()
   assert.deepEqual(nextPollStep({ gen: 1, currentGen: 1, result: DONE, elapsedMs: 0 }), { set: true, decision: 'stop' });
   assert.deepEqual(nextPollStep({ gen: 1, currentGen: 1, result: [], elapsedMs: 0 }), { set: true, decision: 'stop' });
 });
+
+test('storedSuggestion: a misread of a card on the order is not offered; a digit-only card close to it is', () => {
+  const defaults = { merchant: '', merchantFrom: null, value: 25, valueFrom: 'order' as const };
+  const offer = (code: string, saved: string) =>
+    storedSuggestion(1, { texts: ['DOORDASH', code], candidates: [code] }, new Set([saved]), defaults, [])?.cardNumber ?? null;
+  assert.equal(offer('A8CD12EF34GH56JK', 'ABCD12EF34GH56JK'), null);
+  assert.equal(offer('WXYZ98QR76ST54UV', 'ABCD12EF34GH56JK'), 'WXYZ98QR76ST54UV');
+  assert.equal(offer('6155123412341267', '6155123412341234'), '6155123412341267');
+});
