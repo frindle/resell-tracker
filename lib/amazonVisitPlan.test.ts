@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   planAmazonVisit, addVisits, pickAuto, pickClick, completeStage, parseState, pauseAuto, resumeAuto,
   markRead, settleAutoRun, reopenOverdue, reopenOrders, OVERDUE_REVISIT_MS, OVERDUE_WINDOW_MS, overdueSince, failBackoffMs,
-  pickPayments, paymentsPlanPayload, PAYMENTS_EVERY_MS, PAYMENTS_PLAN, PAYMENTS_URL, PAYMENTS_PAYLOAD_MARK,
+  pickPayments, pickPaymentOrder, tiedOrderIds, PAYMENT_ORDER_GAP_MS, PAYMENT_ORDER_RETRY_MS, paymentsPlanPayload, PAYMENTS_EVERY_MS, PAYMENTS_PLAN, PAYMENTS_URL, PAYMENTS_PAYLOAD_MARK,
   AUTO_MAX_ORDERS_PER_RUN, EMAIL_DELAY_MIN_MS, EMAIL_DELAY_MAX_MS, RECENT_VISIT_MS, CLICK_MAX_ORDERS, emptyState,
   AUTO_FAST_RUNS, AUTO_SLOW_AFTER_MS, AUTO_SLOW_RETRY_MS, FAIL_BACKOFF_MS, FAIL_QUICK_RETRIES, FAIL_SLOW_RETRY_MS, CLICK_RECENT_READ_MS,
   visitHasNoJob, closeNoJobEntries, type VisitRow, type VisitState,
@@ -311,6 +311,31 @@ test('payments plan run: once a day, never while paused', () => {
   // The payload is the plan with its fixed page.
   assert.deepEqual(JSON.parse(paymentsPlanPayload()), { plan: PAYMENTS_PLAN, inputs: { pageUrl: PAYMENTS_URL } });
   assert.ok(paymentsPlanPayload().includes(PAYMENTS_PAYLOAD_MARK));
+});
+
+test('one order\'s payments page: tied orders one an hour, each again only after a week, never while paused', () => {
+  const A = '111-0000000-0000001', B = '111-0000000-0000002';
+  const at = (d: number) => new Date(T0.getTime() + d);
+  const a = pickPaymentOrder(emptyState(), ['not an order number', A, B], T0);
+  assert.equal(a.order, A);
+  assert.deepEqual(a.state.paymentOrders, { [A]: T0.toISOString() });
+  assert.equal(pickPaymentOrder(a.state, [A, B], at(PAYMENT_ORDER_GAP_MS - 1)).order, null);
+  const b = pickPaymentOrder(a.state, [A, B], at(PAYMENT_ORDER_GAP_MS));
+  assert.equal(b.order, B);
+  assert.deepEqual(Object.keys(b.state.paymentOrders!), [A, B]);
+  assert.deepEqual(pickPaymentOrder(b.state, [A, B], at(PAYMENT_ORDER_RETRY_MS - 1)), { order: null, state: b.state });
+  assert.equal(pickPaymentOrder(b.state, [A, B], at(PAYMENT_ORDER_RETRY_MS)).order, A);
+  assert.equal(pickPaymentOrder({ ...emptyState(), pausedAt: T0.toISOString() }, [A], T0).order, null);
+  assert.equal(JSON.parse(paymentsPlanPayload(A)).inputs.pageUrl, `${PAYMENTS_URL}?transactionTag=${A}`);
+  assert.ok(paymentsPlanPayload(A).includes(PAYMENTS_PAYLOAD_MARK));
+});
+
+test('tied orders: only order suggestions that name more than one, each once', () => {
+  const s = (o: object) => JSON.stringify(o);
+  assert.deepEqual(tiedOrderIds([
+    s({ kind: 'order', orderIds: [1, 2] }), s({ kind: 'order', orderIds: [2, 3], late: true }), s({ kind: 'order', orderIds: [4] }),
+    s({ kind: 'transfer', orderIds: [5, 6] }), s({ kind: 'order' }), 'null', 'not json', null,
+  ]), [1, 2, 3]);
 });
 
 const egift: VisitRow = { ...full, shippingAddress: null, itemDescription: 'Example eGift Card' };
