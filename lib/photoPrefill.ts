@@ -4,6 +4,7 @@
 // the user reviews before saving, so it only fills what it found.
 import { parseReceipt } from './receiptParse.ts';
 import { extractOrderNumbers } from './orderNumberExtract.ts';
+import { worthShowing } from './giftCardOcrApply.ts';
 
 export type PrefillInput = {
   kind: string | null;
@@ -43,7 +44,7 @@ const DOLLARS = /\$\s*(\d{1,4})(?:\.(\d{2}))?\b/g;
 function giftCardFrom(input: PrefillInput, merchants: string[]): PrefillGiftCard | undefined {
   // Card numbers are the long codes; a PIN is short and usually labelled.
   const codes = [...new Set(input.candidates)].sort((a, b) => b.length - a.length);
-  const cardNumber = codes.find(c => c.length >= 10);
+  const cardNumber = codes.find(c => c.length >= 10 && worthShowing(c, true));
   if (!cardNumber) return undefined;
 
   let pin = '';

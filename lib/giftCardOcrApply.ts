@@ -46,12 +46,12 @@ export function codeShape(code: string): string {
 
 /**
  * Whether a read is worth showing at all. Card wording joined into one string
- * (no digits), zero-padded activation-receipt numbers, and reads shaped unlike
+ * (no digits, or one run of digits next to one run of letters), zero-padded activation-receipt numbers, and reads shaped unlike
  * every saved code of their brand (barcode digits, serials) are never codes.
  */
 export function worthShowing(pin: string, shapeFit: boolean | null): boolean {
   const n = normalizeCode(pin);
-  return (/[0-9]/.test(n) || (shapeFit === true && codeLikeLetters(n))) && !/^0{4}/.test(n) && shapeFit !== false;
+  return (/[0-9]/.test(n) || (shapeFit === true && codeLikeLetters(n))) && !/^0{4}/.test(n) && !/^(\d{3,}[A-Z]{3,}|[A-Z]{3,}\d{3,})$/.test(n) && shapeFit !== false;
 }
 
 /**
