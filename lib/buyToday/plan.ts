@@ -206,13 +206,16 @@ export function planBuys(input: PlanInput): Plan {
   // a flat or excluded rate, whose worth per item is not known, so it cannot go into a profit.
   function rowPortal(name: string) {
     const list = portalOptions(input.portalRates, { merchant: name, ignored: input.ignoredPortals }).filter(o => !o.excluded && parseFloat(o.rate) > 0);
-    const best = list.find(o => !o.isPoints && /^\s*[\d.]+\s*%?\s*$/.test(o.rate)) ?? list.find(o => o.isPoints);
+    const pick = (l: typeof list) => l.find(o => !o.isPoints && /^\s*[\d.]+\s*%?\s*$/.test(o.rate)) ?? l.find(o => o.isPoints);
+    const ageOf = (o: (typeof list)[number]) => rateAgeDays(o.ratesAt, now.getTime());
+    // Portals change rates daily, so an old rate is named but never counted as profit.
+    const best = pick(list.filter(o => !isRateStale(ageOf(o)))) ?? pick(list);
     if (!best) return null;
     const notes: string[] = [];
-    const age = rateAgeDays(best.ratesAt, now.getTime());
-    if (isRateStale(age)) notes.push(`The ${best.portal} rate is ${age} days old, so check it`);
+    const age = ageOf(best), stale = isRateStale(age);
+    if (stale) notes.push(`The ${best.portal} rate is ${age} days old, so it is not counted in the profit`);
     if (input.portalRates.some(r => storeKey(r.merchant) === storeKey(name) && r.portal === best.portal && r.category)) notes.push(`${best.portal} pays a different rate for some kinds of goods`);
-    return { name: best.portal, rate: best.isPoints ? best.rate.trim() : `${parseFloat(best.rate)}%`, pct: best.isPoints ? 0 : parseFloat(best.rate), points: best.isPoints, notes };
+    return { name: best.portal, rate: best.isPoints ? best.rate.trim() : `${parseFloat(best.rate)}%`, pct: best.isPoints || stale ? 0 : parseFloat(best.rate), points: best.isPoints, notes };
   }
   const portalOf = (store: string, name: string) => { if (!portals.has(store)) portals.set(store, rowPortal(name)); return portals.get(store)!; };
 
