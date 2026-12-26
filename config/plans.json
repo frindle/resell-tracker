@@ -1,5 +1,5 @@
 {
-  "version": 21,
+  "version": 22,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -606,10 +606,11 @@
     },
     "amazonPayments": {
       "format": 2,
-      "minInterpreter": 4,
+      "minInterpreter": 5,
       "needs": [
         "pause",
-        "pageWindow"
+        "pageWindow",
+        "showPage"
       ],
       "hosts": [
         "www.amazon.com"
@@ -717,152 +718,31 @@
           }
         },
         {
-          "id": "probePpw",
+          "id": "end2",
           "do": "if",
           "when": {
-            "exists": "input[name*=\"NextPageNavigationEvent\"]"
+            "count": {
+              "selector": "a[data-testid=\"transaction-link\"]",
+              "max": 9
+            }
           },
           "then": [
             {
-              "id": "seenPpw",
-              "do": "set",
-              "into": "seenPpw",
-              "value": true
+              "id": "stop2",
+              "do": "stop"
             }
           ]
         },
         {
-          "id": "probeAriaNext",
-          "do": "if",
-          "when": {
-            "exists": "[aria-label*=\"next\" i]"
-          },
-          "then": [
-            {
-              "id": "seenAriaNext",
-              "do": "set",
-              "into": "seenAriaNext",
-              "value": true
-            }
-          ]
-        },
-        {
-          "id": "probeTitleNext",
-          "do": "if",
-          "when": {
-            "exists": "[title*=\"next\" i]"
-          },
-          "then": [
-            {
-              "id": "seenTitleNext",
-              "do": "set",
-              "into": "seenTitleNext",
-              "value": true
-            }
-          ]
-        },
-        {
-          "id": "probeRelNext",
-          "do": "if",
-          "when": {
-            "exists": "a[rel=\"next\"], link[rel=\"next\"]"
-          },
-          "then": [
-            {
-              "id": "seenRelNext",
-              "do": "set",
-              "into": "seenRelNext",
-              "value": true
-            }
-          ]
-        },
-        {
-          "id": "probePager",
-          "do": "if",
-          "when": {
-            "exists": "[class*=\"paginat\" i], [class*=\"pager\" i], [aria-label*=\"pagination\" i], [data-testid*=\"paginat\" i], [data-testid*=\"next\" i]"
-          },
-          "then": [
-            {
-              "id": "seenPager",
-              "do": "set",
-              "into": "seenPager",
-              "value": true
-            }
-          ]
-        },
-        {
-          "id": "probeKat",
-          "do": "if",
-          "when": {
-            "exists": "kat-pagination, kat-button, kat-link"
-          },
-          "then": [
-            {
-              "id": "seenKat",
-              "do": "set",
-              "into": "seenKat",
-              "value": true
-            }
-          ]
-        },
-        {
-          "id": "probeMore",
-          "do": "if",
-          "when": {
-            "exists": "button[aria-label*=\"more\" i], [role=\"button\"][aria-label*=\"more\" i], [aria-label*=\"older\" i], [aria-label*=\"load\" i]"
-          },
-          "then": [
-            {
-              "id": "seenMore",
-              "do": "set",
-              "into": "seenMore",
-              "value": true
-            }
-          ]
-        },
-        {
-          "id": "probeNextText",
-          "do": "if",
-          "when": {
-            "text": "\\bnext\\b"
-          },
-          "then": [
-            {
-              "id": "seenNextText",
-              "do": "set",
-              "into": "seenNextText",
-              "value": true
-            }
-          ]
-        },
-        {
-          "id": "probeMoreText",
-          "do": "if",
-          "when": {
-            "text": "\\b(?:load|show|see|view) (?:more|older)\\b"
-          },
-          "then": [
-            {
-              "id": "seenMoreText",
-              "do": "set",
-              "into": "seenMoreText",
-              "value": true
-            }
-          ]
-        },
-        {
-          "id": "next1",
-          "do": "click",
-          "selector": "input[name*=\"NextPageNavigationEvent\"][aria-labelledby]:not([disabled]), button[aria-label*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"]), a[aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), [role=\"button\"][aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), button[title*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"])",
-          "orText": "^\\s*next(\\s+page)?\\s*[\u203a>\u00bb\u2192]?\\s*$",
-          "optional": true
-        },
-        {
-          "id": "spaceNext1",
+          "id": "space2",
           "do": "pause",
           "minMs": 3000,
           "maxMs": 8000
+        },
+        {
+          "id": "scroll2",
+          "do": "scroll",
+          "to": "div:has(> a[data-testid=\"transaction-link\"]):not(:has(+ div > a[data-testid=\"transaction-link\"]))"
         },
         {
           "id": "ready2",
@@ -870,7 +750,10 @@
           "until": {
             "any": [
               {
-                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*\u2022\u00b7]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
+                "count": {
+                  "selector": "a[data-testid=\"transaction-link\"]",
+                  "min": 11
+                }
               },
               {
                 "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
@@ -880,9 +763,11 @@
               }
             ]
           },
-          "timeoutMs": 40000,
+          "timeoutMs": 25000,
           "pollMs": 2000,
-          "else": "page-timeout"
+          "show": true,
+          "showAfterMs": 8000,
+          "optional": true
         },
         {
           "id": "signedOut2",
@@ -913,11 +798,6 @@
           ]
         },
         {
-          "id": "scroll2",
-          "do": "scroll",
-          "to": "bottom"
-        },
-        {
           "id": "settle2",
           "do": "pause",
           "minMs": 1500,
@@ -944,17 +824,31 @@
           }
         },
         {
-          "id": "next2",
-          "do": "click",
-          "selector": "input[name*=\"NextPageNavigationEvent\"][aria-labelledby]:not([disabled]), button[aria-label*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"]), a[aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), [role=\"button\"][aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), button[title*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"])",
-          "orText": "^\\s*next(\\s+page)?\\s*[\u203a>\u00bb\u2192]?\\s*$",
-          "optional": true
+          "id": "end3",
+          "do": "if",
+          "when": {
+            "count": {
+              "selector": "a[data-testid=\"transaction-link\"]",
+              "max": 19
+            }
+          },
+          "then": [
+            {
+              "id": "stop3",
+              "do": "stop"
+            }
+          ]
         },
         {
-          "id": "spaceNext2",
+          "id": "space3",
           "do": "pause",
           "minMs": 3000,
           "maxMs": 8000
+        },
+        {
+          "id": "scroll3",
+          "do": "scroll",
+          "to": "div:has(> a[data-testid=\"transaction-link\"]):not(:has(+ div > a[data-testid=\"transaction-link\"]))"
         },
         {
           "id": "ready3",
@@ -962,7 +856,10 @@
           "until": {
             "any": [
               {
-                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*\u2022\u00b7]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
+                "count": {
+                  "selector": "a[data-testid=\"transaction-link\"]",
+                  "min": 21
+                }
               },
               {
                 "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
@@ -972,9 +869,11 @@
               }
             ]
           },
-          "timeoutMs": 40000,
+          "timeoutMs": 25000,
           "pollMs": 2000,
-          "else": "page-timeout"
+          "show": true,
+          "showAfterMs": 8000,
+          "optional": true
         },
         {
           "id": "signedOut3",
@@ -1005,11 +904,6 @@
           ]
         },
         {
-          "id": "scroll3",
-          "do": "scroll",
-          "to": "bottom"
-        },
-        {
           "id": "settle3",
           "do": "pause",
           "minMs": 1500,
@@ -1036,17 +930,31 @@
           }
         },
         {
-          "id": "next3",
-          "do": "click",
-          "selector": "input[name*=\"NextPageNavigationEvent\"][aria-labelledby]:not([disabled]), button[aria-label*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"]), a[aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), [role=\"button\"][aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), button[title*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"])",
-          "orText": "^\\s*next(\\s+page)?\\s*[\u203a>\u00bb\u2192]?\\s*$",
-          "optional": true
+          "id": "end4",
+          "do": "if",
+          "when": {
+            "count": {
+              "selector": "a[data-testid=\"transaction-link\"]",
+              "max": 29
+            }
+          },
+          "then": [
+            {
+              "id": "stop4",
+              "do": "stop"
+            }
+          ]
         },
         {
-          "id": "spaceNext3",
+          "id": "space4",
           "do": "pause",
           "minMs": 3000,
           "maxMs": 8000
+        },
+        {
+          "id": "scroll4",
+          "do": "scroll",
+          "to": "div:has(> a[data-testid=\"transaction-link\"]):not(:has(+ div > a[data-testid=\"transaction-link\"]))"
         },
         {
           "id": "ready4",
@@ -1054,7 +962,10 @@
           "until": {
             "any": [
               {
-                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*\u2022\u00b7]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
+                "count": {
+                  "selector": "a[data-testid=\"transaction-link\"]",
+                  "min": 31
+                }
               },
               {
                 "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
@@ -1064,9 +975,11 @@
               }
             ]
           },
-          "timeoutMs": 40000,
+          "timeoutMs": 25000,
           "pollMs": 2000,
-          "else": "page-timeout"
+          "show": true,
+          "showAfterMs": 8000,
+          "optional": true
         },
         {
           "id": "signedOut4",
@@ -1097,11 +1010,6 @@
           ]
         },
         {
-          "id": "scroll4",
-          "do": "scroll",
-          "to": "bottom"
-        },
-        {
           "id": "settle4",
           "do": "pause",
           "minMs": 1500,
@@ -1128,17 +1036,31 @@
           }
         },
         {
-          "id": "next4",
-          "do": "click",
-          "selector": "input[name*=\"NextPageNavigationEvent\"][aria-labelledby]:not([disabled]), button[aria-label*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"]), a[aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), [role=\"button\"][aria-label*=\"next\" i]:not([aria-disabled=\"true\"]), button[title*=\"next\" i]:not([disabled]):not([aria-disabled=\"true\"])",
-          "orText": "^\\s*next(\\s+page)?\\s*[\u203a>\u00bb\u2192]?\\s*$",
-          "optional": true
+          "id": "end5",
+          "do": "if",
+          "when": {
+            "count": {
+              "selector": "a[data-testid=\"transaction-link\"]",
+              "max": 39
+            }
+          },
+          "then": [
+            {
+              "id": "stop5",
+              "do": "stop"
+            }
+          ]
         },
         {
-          "id": "spaceNext4",
+          "id": "space5",
           "do": "pause",
           "minMs": 3000,
           "maxMs": 8000
+        },
+        {
+          "id": "scroll5",
+          "do": "scroll",
+          "to": "div:has(> a[data-testid=\"transaction-link\"]):not(:has(+ div > a[data-testid=\"transaction-link\"]))"
         },
         {
           "id": "ready5",
@@ -1146,7 +1068,10 @@
           "until": {
             "any": [
               {
-                "text": "\\bending in\\b|\\bno transactions\\b|(?:[*\u2022\u00b7]\\s*){2,}\\d{4}\\b|\\b(?:\\d{3}|D01)-\\d{7}-\\d{7}\\b"
+                "count": {
+                  "selector": "a[data-testid=\"transaction-link\"]",
+                  "min": 41
+                }
               },
               {
                 "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
@@ -1156,9 +1081,11 @@
               }
             ]
           },
-          "timeoutMs": 40000,
+          "timeoutMs": 25000,
           "pollMs": 2000,
-          "else": "page-timeout"
+          "show": true,
+          "showAfterMs": 8000,
+          "optional": true
         },
         {
           "id": "signedOut5",
@@ -1187,11 +1114,6 @@
               "code": "checkpoint"
             }
           ]
-        },
-        {
-          "id": "scroll5",
-          "do": "scroll",
-          "to": "bottom"
         },
         {
           "id": "settle5",
