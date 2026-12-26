@@ -2,7 +2,8 @@ import { prisma, getSetting } from '@/lib/db';
 import { getBgAccessToken, isBgConfigured } from '@/lib/bgAuth';
 import { isBgSessionExpired } from '@/lib/bgAuthTokens';
 import { storeBgPaymentRaw, syncBgClaims } from '@/lib/bgClaimsRun';
-import { getAllReceipts, getAllOrders, getPayments, getActivities, getClaims } from '@/lib/buyinggroup';
+import { syncBgDisputes } from '@/lib/bgDisputesRun';
+import { getAllReceipts, getAllOrders, getPayments, getActivities, getClaims, getDisputes } from '@/lib/buyinggroup';
 import { ledgerFromFeed, heldReceiptKeys, openPaymentIds, bgRefKey, orderCentsOfReceipts, paymentBonusCents, type PaymentLedger } from '@/lib/bgPaymentLedger';
 import { syncBgReturns } from '@/lib/bgReturnsRun';
 import { submitBgTicketLabels } from '@/lib/bgTicketLabelRun';
@@ -218,6 +219,17 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
           if (c.matched || c.suggested || c.unmatched) console.log(`[bg/claims] user ${user.id}: ${c.matched} matched, ${c.suggested} suggested, ${c.unmatched} unmatched`);
         } catch (e) {
           console.warn('[BG sync] user %s: claim matching failed: %s', user.id, String(e).slice(0, 160));
+        }
+
+        // Price disputes, read only: shown on Money missing, and the user is told when one's status changes. Its own try, as above.
+        try {
+          await syncBgDisputes(user.id, await getDisputes(token), (receiptId) => {
+            const r = (allReceipts as Record<string, unknown>[]).find(x => String(x.receipt_id ?? '') === receiptId);
+            const hit = r ? [...attributeReceipts(orders, [r], { creditedOnly: new Set(), syncStartDate: null, cutoff: new Date(0) }).bgMatchedOrderIds] : [];
+            return hit.length === 1 ? hit[0] : null;
+          });
+        } catch (e) {
+          console.warn('[BG sync] user %s: reading disputes failed: %s', user.id, String(e).slice(0, 160));
         }
 
         // Now update orders based on accumulated paid amounts
