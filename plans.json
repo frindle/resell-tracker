@@ -1,5 +1,5 @@
 {
-  "version": 22,
+  "version": 23,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -1732,6 +1732,654 @@
             {
               "role": "page",
               "from": "cardShot"
+            }
+          ]
+        }
+      ]
+    },
+    "costcoReceipts": {
+      "format": 2,
+      "minInterpreter": 5,
+      "needs": [
+        "pause",
+        "pageWindow",
+        "showPage"
+      ],
+      "hosts": [
+        "www.costco.com"
+      ],
+      "inputs": {},
+      "limits": {
+        "steps": 120,
+        "runMs": 420000,
+        "tabs": 1
+      },
+      "steps": [
+        {
+          "id": "spaceOut",
+          "do": "pause",
+          "minMs": 3000,
+          "maxMs": 8000
+        },
+        {
+          "id": "open",
+          "do": "open",
+          "url": "https://www.costco.com/myaccount/#/app/4900eb1f-0c10-4bd9-99c3-c59e6c1ecebf/ordersandpurchases"
+        },
+        {
+          "id": "ready",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "exists": "[automation-id=\"myWarehouseOrdersTab\"]"
+              },
+              {
+                "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
+              }
+            ]
+          },
+          "timeoutMs": 60000,
+          "else": "signed-out"
+        },
+        {
+          "id": "checkpoint",
+          "do": "if",
+          "when": {
+            "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha)\\b"
+          },
+          "then": [
+            {
+              "id": "checkpointFail",
+              "do": "fail",
+              "code": "checkpoint"
+            }
+          ]
+        },
+        {
+          "id": "settle",
+          "do": "pause",
+          "minMs": 1500,
+          "maxMs": 3000
+        },
+        {
+          "id": "warehouseTab",
+          "do": "click",
+          "selector": "[automation-id=\"myWarehouseOrdersTab\"]"
+        },
+        {
+          "id": "list",
+          "do": "wait",
+          "until": {
+            "exists": "button[automation-id=\"ViewInWareHouseReciept\"]"
+          },
+          "timeoutMs": 60000,
+          "show": true,
+          "showAfterMs": 8000,
+          "else": "no-receipts"
+        },
+        {
+          "id": "row1",
+          "do": "if",
+          "when": {
+            "exists": "button[automation-id=\"ViewInWareHouseReciept\"]"
+          },
+          "then": [
+            {
+              "id": "rest1",
+              "do": "pause",
+              "minMs": 1500,
+              "maxMs": 3500
+            },
+            {
+              "id": "view1",
+              "do": "click",
+              "selector": "button[automation-id=\"ViewInWareHouseReciept\"]",
+              "optional": true
+            },
+            {
+              "id": "shown1",
+              "do": "wait",
+              "until": {
+                "all": [
+                  {
+                    "exists": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                  },
+                  {
+                    "text": "\\bSUBTOTAL\\b"
+                  }
+                ]
+              },
+              "timeoutMs": 20000,
+              "optional": true,
+              "show": true,
+              "showAfterMs": 8000
+            },
+            {
+              "id": "opened1",
+              "do": "if",
+              "when": {
+                "all": [
+                  {
+                    "exists": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                  },
+                  {
+                    "text": "\\bSUBTOTAL\\b"
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "id": "read1",
+                  "do": "read",
+                  "fields": {
+                    "text": {
+                      "selector": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                    }
+                  },
+                  "into": "receipt1"
+                },
+                {
+                  "id": "post1",
+                  "do": "post",
+                  "to": "costco-receipt",
+                  "data": {
+                    "text": "{receipt1.text}"
+                  }
+                },
+                {
+                  "id": "escape1",
+                  "do": "key",
+                  "key": "Escape",
+                  "selector": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                },
+                {
+                  "id": "closed1",
+                  "do": "wait",
+                  "until": {
+                    "not": {
+                      "text": "\\bSUBTOTAL\\b"
+                    }
+                  },
+                  "timeoutMs": 4000,
+                  "pollMs": 500,
+                  "optional": true
+                },
+                {
+                  "id": "still1",
+                  "do": "if",
+                  "when": {
+                    "all": [
+                      {
+                        "exists": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                      },
+                      {
+                        "text": "\\bSUBTOTAL\\b"
+                      }
+                    ]
+                  },
+                  "then": [
+                    {
+                      "id": "close1",
+                      "do": "click",
+                      "selector": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *) button[aria-label=\"Close\" i]",
+                      "optional": true
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "row2",
+          "do": "if",
+          "when": {
+            "exists": ":nth-child(2 of :has(button[automation-id=\"ViewInWareHouseReciept\"])) button[automation-id=\"ViewInWareHouseReciept\"]"
+          },
+          "then": [
+            {
+              "id": "rest2",
+              "do": "pause",
+              "minMs": 1500,
+              "maxMs": 3500
+            },
+            {
+              "id": "view2",
+              "do": "click",
+              "selector": ":nth-child(2 of :has(button[automation-id=\"ViewInWareHouseReciept\"])) button[automation-id=\"ViewInWareHouseReciept\"]",
+              "optional": true
+            },
+            {
+              "id": "shown2",
+              "do": "wait",
+              "until": {
+                "all": [
+                  {
+                    "exists": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                  },
+                  {
+                    "text": "\\bSUBTOTAL\\b"
+                  }
+                ]
+              },
+              "timeoutMs": 20000,
+              "optional": true,
+              "show": true,
+              "showAfterMs": 8000
+            },
+            {
+              "id": "opened2",
+              "do": "if",
+              "when": {
+                "all": [
+                  {
+                    "exists": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                  },
+                  {
+                    "text": "\\bSUBTOTAL\\b"
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "id": "read2",
+                  "do": "read",
+                  "fields": {
+                    "text": {
+                      "selector": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                    }
+                  },
+                  "into": "receipt2"
+                },
+                {
+                  "id": "post2",
+                  "do": "post",
+                  "to": "costco-receipt",
+                  "data": {
+                    "text": "{receipt2.text}"
+                  }
+                },
+                {
+                  "id": "escape2",
+                  "do": "key",
+                  "key": "Escape",
+                  "selector": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                },
+                {
+                  "id": "closed2",
+                  "do": "wait",
+                  "until": {
+                    "not": {
+                      "text": "\\bSUBTOTAL\\b"
+                    }
+                  },
+                  "timeoutMs": 4000,
+                  "pollMs": 500,
+                  "optional": true
+                },
+                {
+                  "id": "still2",
+                  "do": "if",
+                  "when": {
+                    "all": [
+                      {
+                        "exists": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                      },
+                      {
+                        "text": "\\bSUBTOTAL\\b"
+                      }
+                    ]
+                  },
+                  "then": [
+                    {
+                      "id": "close2",
+                      "do": "click",
+                      "selector": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *) button[aria-label=\"Close\" i]",
+                      "optional": true
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "row3",
+          "do": "if",
+          "when": {
+            "exists": ":nth-child(3 of :has(button[automation-id=\"ViewInWareHouseReciept\"])) button[automation-id=\"ViewInWareHouseReciept\"]"
+          },
+          "then": [
+            {
+              "id": "rest3",
+              "do": "pause",
+              "minMs": 1500,
+              "maxMs": 3500
+            },
+            {
+              "id": "view3",
+              "do": "click",
+              "selector": ":nth-child(3 of :has(button[automation-id=\"ViewInWareHouseReciept\"])) button[automation-id=\"ViewInWareHouseReciept\"]",
+              "optional": true
+            },
+            {
+              "id": "shown3",
+              "do": "wait",
+              "until": {
+                "all": [
+                  {
+                    "exists": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                  },
+                  {
+                    "text": "\\bSUBTOTAL\\b"
+                  }
+                ]
+              },
+              "timeoutMs": 20000,
+              "optional": true,
+              "show": true,
+              "showAfterMs": 8000
+            },
+            {
+              "id": "opened3",
+              "do": "if",
+              "when": {
+                "all": [
+                  {
+                    "exists": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                  },
+                  {
+                    "text": "\\bSUBTOTAL\\b"
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "id": "read3",
+                  "do": "read",
+                  "fields": {
+                    "text": {
+                      "selector": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                    }
+                  },
+                  "into": "receipt3"
+                },
+                {
+                  "id": "post3",
+                  "do": "post",
+                  "to": "costco-receipt",
+                  "data": {
+                    "text": "{receipt3.text}"
+                  }
+                },
+                {
+                  "id": "escape3",
+                  "do": "key",
+                  "key": "Escape",
+                  "selector": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                },
+                {
+                  "id": "closed3",
+                  "do": "wait",
+                  "until": {
+                    "not": {
+                      "text": "\\bSUBTOTAL\\b"
+                    }
+                  },
+                  "timeoutMs": 4000,
+                  "pollMs": 500,
+                  "optional": true
+                },
+                {
+                  "id": "still3",
+                  "do": "if",
+                  "when": {
+                    "all": [
+                      {
+                        "exists": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                      },
+                      {
+                        "text": "\\bSUBTOTAL\\b"
+                      }
+                    ]
+                  },
+                  "then": [
+                    {
+                      "id": "close3",
+                      "do": "click",
+                      "selector": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *) button[aria-label=\"Close\" i]",
+                      "optional": true
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "row4",
+          "do": "if",
+          "when": {
+            "exists": ":nth-child(4 of :has(button[automation-id=\"ViewInWareHouseReciept\"])) button[automation-id=\"ViewInWareHouseReciept\"]"
+          },
+          "then": [
+            {
+              "id": "rest4",
+              "do": "pause",
+              "minMs": 1500,
+              "maxMs": 3500
+            },
+            {
+              "id": "view4",
+              "do": "click",
+              "selector": ":nth-child(4 of :has(button[automation-id=\"ViewInWareHouseReciept\"])) button[automation-id=\"ViewInWareHouseReciept\"]",
+              "optional": true
+            },
+            {
+              "id": "shown4",
+              "do": "wait",
+              "until": {
+                "all": [
+                  {
+                    "exists": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                  },
+                  {
+                    "text": "\\bSUBTOTAL\\b"
+                  }
+                ]
+              },
+              "timeoutMs": 20000,
+              "optional": true,
+              "show": true,
+              "showAfterMs": 8000
+            },
+            {
+              "id": "opened4",
+              "do": "if",
+              "when": {
+                "all": [
+                  {
+                    "exists": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                  },
+                  {
+                    "text": "\\bSUBTOTAL\\b"
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "id": "read4",
+                  "do": "read",
+                  "fields": {
+                    "text": {
+                      "selector": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                    }
+                  },
+                  "into": "receipt4"
+                },
+                {
+                  "id": "post4",
+                  "do": "post",
+                  "to": "costco-receipt",
+                  "data": {
+                    "text": "{receipt4.text}"
+                  }
+                },
+                {
+                  "id": "escape4",
+                  "do": "key",
+                  "key": "Escape",
+                  "selector": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                },
+                {
+                  "id": "closed4",
+                  "do": "wait",
+                  "until": {
+                    "not": {
+                      "text": "\\bSUBTOTAL\\b"
+                    }
+                  },
+                  "timeoutMs": 4000,
+                  "pollMs": 500,
+                  "optional": true
+                },
+                {
+                  "id": "still4",
+                  "do": "if",
+                  "when": {
+                    "all": [
+                      {
+                        "exists": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                      },
+                      {
+                        "text": "\\bSUBTOTAL\\b"
+                      }
+                    ]
+                  },
+                  "then": [
+                    {
+                      "id": "close4",
+                      "do": "click",
+                      "selector": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *) button[aria-label=\"Close\" i]",
+                      "optional": true
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "row5",
+          "do": "if",
+          "when": {
+            "exists": ":nth-child(5 of :has(button[automation-id=\"ViewInWareHouseReciept\"])) button[automation-id=\"ViewInWareHouseReciept\"]"
+          },
+          "then": [
+            {
+              "id": "rest5",
+              "do": "pause",
+              "minMs": 1500,
+              "maxMs": 3500
+            },
+            {
+              "id": "view5",
+              "do": "click",
+              "selector": ":nth-child(5 of :has(button[automation-id=\"ViewInWareHouseReciept\"])) button[automation-id=\"ViewInWareHouseReciept\"]",
+              "optional": true
+            },
+            {
+              "id": "shown5",
+              "do": "wait",
+              "until": {
+                "all": [
+                  {
+                    "exists": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                  },
+                  {
+                    "text": "\\bSUBTOTAL\\b"
+                  }
+                ]
+              },
+              "timeoutMs": 20000,
+              "optional": true,
+              "show": true,
+              "showAfterMs": 8000
+            },
+            {
+              "id": "opened5",
+              "do": "if",
+              "when": {
+                "all": [
+                  {
+                    "exists": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                  },
+                  {
+                    "text": "\\bSUBTOTAL\\b"
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "id": "read5",
+                  "do": "read",
+                  "fields": {
+                    "text": {
+                      "selector": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                    }
+                  },
+                  "into": "receipt5"
+                },
+                {
+                  "id": "post5",
+                  "do": "post",
+                  "to": "costco-receipt",
+                  "data": {
+                    "text": "{receipt5.text}"
+                  }
+                },
+                {
+                  "id": "escape5",
+                  "do": "key",
+                  "key": "Escape",
+                  "selector": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                },
+                {
+                  "id": "closed5",
+                  "do": "wait",
+                  "until": {
+                    "not": {
+                      "text": "\\bSUBTOTAL\\b"
+                    }
+                  },
+                  "timeoutMs": 4000,
+                  "pollMs": 500,
+                  "optional": true
+                },
+                {
+                  "id": "still5",
+                  "do": "if",
+                  "when": {
+                    "all": [
+                      {
+                        "exists": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *)"
+                      },
+                      {
+                        "text": "\\bSUBTOTAL\\b"
+                      }
+                    ]
+                  },
+                  "then": [
+                    {
+                      "id": "close5",
+                      "do": "click",
+                      "selector": "[role=\"dialog\"]:not([id*=\"onetrust\"]):not([id*=\"onetrust\"] *) button[aria-label=\"Close\" i]",
+                      "optional": true
+                    }
+                  ]
+                }
+              ]
             }
           ]
         }
