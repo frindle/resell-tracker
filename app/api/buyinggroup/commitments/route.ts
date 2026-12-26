@@ -48,13 +48,13 @@ export async function GET() {
     // expiryDay is a calendar day (midnight UTC): open through the whole day.
     const isShort = (c.status === 'ACTIVE' || c.status === 'PARTIALLY FULFILLED') && remaining > 0 && !!c.expiryDay && !isExpiryDayPast(c.expiryDay, Date.now());
     // Tiered payouts (lib/bgPayoutTiers.ts): the faster tier an open commitment can still reach, and a
-    // fulfilled one BG still pays below the tier it earned (only once the sync has alerted on it).
+    // fulfilled one BG still pays below the tier it earned.
     const tiers = bgPayoutTiers(c.raw);
     const reach = c.status === 'ACTIVE' || c.status === 'PARTIALLY FULFILLED' ? reachableTier(tiers, c.commission, now) : null;
     // The last linked delivery is the one BG's fulfilled date waited on. Only known once every tracking number of
     // every linked order has a delivered date, so a partly known set never produces a late-scan line.
     const carrierDelivered = commitmentCarrierDelivery(c, deliveredAt);
-    const owed = c.tierShortAt ? underpaidByDelivery(tiers, c.commission, carrierDelivered, c.fulfilledAt) : null;
+    const owed = c.fulfilledAt ? underpaidByDelivery(tiers, c.commission, carrierDelivered, c.fulfilledAt) : null;
     const isOpen = c.status === 'ACTIVE' || c.status === 'PARTIALLY FULFILLED';
     // Where each unit is: a link is delivered once the carrier delivered every tracking number on its order.
     const bd = unitBreakdown({

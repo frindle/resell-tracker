@@ -63,13 +63,13 @@ test('paid in full: no issue, no owed', () => {
   const c = check({ days: 30, links: [{ quantity: 4, paidAt: at('2026-12-10T00:00:00Z') }] })!;
   assert.deepEqual([c.state, c.issue, c.disputeDue, c.owed], ['paid', false, false, 0]);
 });
-test('paid below the tier: owed is the tier difference x units, once BG had a day to fix it', () => {
+test('paid below the tier: owed is the tier difference x units, an issue as soon as BG marks it fulfilled', () => {
   const links = [{ quantity: 4, paidAt: at('2026-12-10T00:00:00Z') }];
   const c = check({ days: 30, commission: 2, links })!;
   assert.deepEqual([c.state, c.issue, c.disputeDue, c.owed], ['below_tier', true, true, 36]); // (11 - 2) x 4
-  // BG marked it fulfilled less than 24 h ago: not yet an issue.
+  // BG marked it fulfilled an hour ago: already an issue.
   const fresh = check({ days: 0, commission: 2, links, now: new Date(fulfilled.getTime() + 3600000) })!;
-  assert.equal(fresh.issue, false);
+  assert.equal(fresh.issue, true);
 });
 test('late delivery (Base), base-only deal, unknown delivery, or no linked orders: nothing to check', () => {
   assert.equal(check({ days: 30, carrierDeliveredAt: at('2026-12-10T12:00:00Z'), fulfilledAt: at('2026-12-11T00:00:00Z') }), null);
