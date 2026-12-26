@@ -5,7 +5,7 @@ import { fetchAllCommitments } from '@/lib/bgCommitmentPaging';
 import { checkSyncGuard } from '@/lib/bgSyncGuard';
 import { sameTerms, unitPrice, parseCommitmentTerms, commitmentFulfilledAt, type PriceTerms } from '@/lib/bgPriceChange';
 import { repriceCommitmentOrders, notifyPriceChange, worthTelling } from '@/lib/commitmentReprice';
-import { bgPayoutTiers, tierShortText, TIER_GRACE_MS } from '@/lib/bgPayoutTiers';
+import { bgPayoutTiers, tierShortText } from '@/lib/bgPayoutTiers';
 import { underpaidByDelivery, paymentCheck, disputeText, PAYMENT_WATCH_DAYS, type PaymentCheck } from '@/lib/bgPriorityWatch';
 import { loadDeliveredAt, commitmentCarrierDelivery } from '@/lib/bgCommitmentDelivery';
 import { withDealStores, storedDealItem } from '@/lib/bgDealLinks';
@@ -187,11 +187,11 @@ export async function syncBgCommitments(uid: number): Promise<Response> {
 
 // Tiered payouts (lib/bgPayoutTiers.ts, lib/bgPriorityWatch.ts), each told to the user once. The tier is judged on
 // the carrier's delivery date when known, else on when BG marked the commitment fulfilled.
-//  (a) BG marked it fulfilled 24 h ago and pays less than the tier the delivery earned.
+//  (a) BG marked it fulfilled and pays less than the tier the delivery earned.
 //  (b) it was delivered inside a faster tier and the dispute date has passed with it unpaid or paid below the tier
 //      (lib/bgPriorityWatch.ts paymentCheck). This runs over every commitment, past ones included, so old cases are
 //      caught on the next sync; deliveries older than PAYMENT_WATCH_DAYS are marked without a push. Read-only against BG.
-async function checkTierPayouts(uid: number, now: Date): Promise<number> {
+export async function checkTierPayouts(uid: number, now: Date): Promise<number> {
   const rows = await prisma.buyingGroupCommitment.findMany({
     where: { userId: uid, OR: [{ tierShortAt: null }, { payoutLateAt: null }], orderLinks: { some: {} } },
     select: {
@@ -200,13 +200,12 @@ async function checkTierPayouts(uid: number, now: Date): Promise<number> {
     },
   });
   const deliveredAt = await loadDeliveredAt(uid, rows);
-  const graceEnd = now.getTime() - TIER_GRACE_MS;
   const short: { r: (typeof rows)[number]; earned: NonNullable<ReturnType<typeof underpaidByDelivery>>; carrier: Date | null }[] = [];
   const late: { r: (typeof rows)[number]; check: PaymentCheck }[] = [];
   for (const r of rows) {
     const tiers = bgPayoutTiers(r.raw);
     const carrier = commitmentCarrierDelivery(r, deliveredAt);
-    if (!r.tierShortAt && r.fulfilledAt && r.fulfilledAt.getTime() <= graceEnd) {
+    if (!r.tierShortAt && r.fulfilledAt) {
       const earned = underpaidByDelivery(tiers, r.commission, carrier, r.fulfilledAt);
       if (earned) short.push({ r, earned, carrier });
     }
@@ -218,10 +217,11 @@ async function checkTierPayouts(uid: number, now: Date): Promise<number> {
   }
   if (short.length === 0 && late.length === 0) return 0;
   const [key, token] = await Promise.all([getSetting(uid, 'pushover_user_key'), getSetting(uid, 'pushover_app_token')]);
+  // No phone alerts set up: leave them unmarked, so they are told once the keys are in.
+  if (!key?.value || !token?.value) return short.length + late.length;
   // false: the push failed, so the commitment is not marked and the next sync tries again.
-  const push = (text: string, title: string): Promise<boolean> => key?.value && token?.value
-    ? sendPushover(key.value, token.value, text, title).then(() => true, e => { console.error('[bg/sync-commitments] tier pushover failed:', String(e).slice(0, 160)); return false; })
-    : Promise.resolve(true);
+  const push = (text: string, title: string): Promise<boolean> => sendPushover(key.value, token.value, text, title)
+    .then(() => true, e => { console.error('[bg/sync-commitments] tier pushover failed:', String(e).slice(0, 160)); return false; });
   for (const { r, earned, carrier } of short) {
     console.log(`[bg/sync-commitments] ${r.commitmentId} tier short: paid ${r.commission.toFixed(2)} earned ${earned.label} ${earned.commission.toFixed(2)}`);
     if (now.getTime() - r.fulfilledAt!.getTime() <= PAYMENT_WATCH_DAYS * 86_400_000 && !(await push(tierShortText(r.dealTitle, r.commitmentId, r.commission, earned, r.fulfilled, r.fulfilledAt!, carrier), 'BuyingGroup paid the wrong tier'))) continue;

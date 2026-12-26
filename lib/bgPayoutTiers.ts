@@ -87,9 +87,6 @@ export function underpaidTier(tiers: readonly BgTier[], commission: number, fulf
   return t && t.commission > commission + CENT ? t : null;
 }
 
-// How long after BG marks a commitment fulfilled it gets to move the commission before we call it short.
-export const TIER_GRACE_MS = 24 * 60 * 60 * 1000;
-
 export function tierShortText(dealTitle: string, commitmentId: string, paid: number, earned: BgTier, units: number, fulfilledAt: Date, carrierDeliveredAt: Date | null = null): string {
   const per = earned.commission - paid;
   const day = fulfilledAt.toISOString().slice(0, 10);

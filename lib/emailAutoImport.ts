@@ -27,7 +27,9 @@ import { REFUND_CHECK_PURPOSE, refundCheckOrdersOf, planRefundChecks } from '@/l
 import { kickSidecarPoll } from '@/lib/sidecarKick';
 import { commandTarget } from '@/lib/commandWorker';
 import { alertCouldNotGet } from '@/lib/fillFailureRun';
+import { isBgConfigured } from '@/lib/bgAuth';
 import { runBgReceiptSync } from '@/lib/bgSync';
+import { syncBgCommitments } from '@/lib/bgCommitmentSync';
 import { runBgAutoPayout } from '@/lib/bgPayoutRun';
 import { runBgAutoRelease } from '@/lib/bgAutoReleaseRun';
 import { unmatchedReceipts, shouldRunReceiptSync, freshAlerts, alertKey, receiptAlertText, planReceiptFailure, receiptSyncOutcome, dueUserFailAlerts, userSyncFailText, NO_RECEIPT_FAILURES, type ReceiptSyncSummary, type ReceiptFailState, type BgReceiptEmail } from '@/lib/bgReceiptEmail';
@@ -816,6 +818,10 @@ async function handleBgReceipts(receipts: BgReceiptEmail[], allUserIds: number[]
     summary = await runBgReceiptSync();
     // Auto payment request after a receipt (off unless BG_AUTO_PAYOUT is set).
     try { await runBgAutoPayout(); } catch (e) { console.warn('[bg-payout] step failed:', String(e).slice(0, 80)); }
+    // A receipt is when BG sets the final commission: check it against the earned tier now, not at the next 6 h sync.
+    for (const uid of allUserIds) {
+      try { if (await isBgConfigured(uid)) await syncBgCommitments(uid); } catch (e) { console.warn('[bg-receipt-email] commitment sync failed:', String(e).slice(0, 80)); }
+    }
   } catch (e) {
     console.error('[bg-receipt-email] sync threw:', String(e).slice(0, 160));
   }

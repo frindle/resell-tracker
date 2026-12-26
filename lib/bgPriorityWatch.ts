@@ -1,6 +1,6 @@
 // Priority (tiered) payouts, judged on when the carrier delivered, plus the commitments page's unit breakdown.
 // Pure, unit tested. The tier rules live in lib/bgPayoutTiers.ts and lib/bgTierMismatch.ts.
-import { tierEarned, TIER_GRACE_MS, type BgTier } from './bgPayoutTiers.ts';
+import { tierEarned, type BgTier } from './bgPayoutTiers.ts';
 import { earnedOnDay } from './bgTierMismatch.ts';
 
 const CENT = 0.005;
@@ -80,7 +80,6 @@ export function paymentCheck(input: {
   const expectedBy = new Date(deliveredAt.getTime() + EXPECTED_PAYOUT_DAYS * DAY_MS);
   const disputeOn = new Date(expectedBy.getTime() + DISPUTE_MARGIN_DAYS * DAY_MS);
   const low = underpaidByDelivery(tiers, commission, carrierDeliveredAt, fulfilledAt);
-  const graceOver = !!fulfilledAt && fulfilledAt.getTime() <= now.getTime() - TIER_GRACE_MS;
   let state: PaymentState = 'paid';
   let owed = 0;
   // Only the units on unpaid orders are owed in full; paid orders on the same commitment are not.
@@ -92,7 +91,7 @@ export function paymentCheck(input: {
     state = 'below_tier';
     owed = round2((low.commission - commission) * units);
   }
-  const issue = state === 'unpaid' ? now.getTime() >= expectedBy.getTime() : state === 'below_tier' && graceOver;
+  const issue = state === 'unpaid' ? now.getTime() >= expectedBy.getTime() : state === 'below_tier' && !!fulfilledAt;
   return { state, tier, deliveredAt, expectedBy, disputeOn, disputeDue: issue && now.getTime() >= disputeOn.getTime(), issue, owed };
 }
 
