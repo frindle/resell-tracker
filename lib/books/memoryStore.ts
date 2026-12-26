@@ -1,4 +1,4 @@
-// In-memory BooksStore, used by the unit tests (the Prisma store is the real one).
+// In-memory BooksStore, used by the unit tests and, through ShadowStore, by the 2026 view (the Prisma store is the real one).
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AccountRow, AcctRef, BooksStore, LedgerLineRow, PostedEntry, PostedLine, StoredLine } from './types.ts';
 import { CHART_BY_KEY, dynamicAccountDef } from './chart.ts';
@@ -56,6 +56,11 @@ export class MemoryStore implements BooksStore {
     const s = this.locks.get(userId) ?? new Set<string>();
     s.add(month);
     this.locks.set(userId, s);
+  }
+
+  /** Copy existing accounts in, ids kept, so that rows that name an account by id still find it. */
+  seedAccounts(rows: readonly AccountRow[]) {
+    for (const r of rows) { this.accounts.push({ ...r }); this.nextAcct = Math.max(this.nextAcct, r.id + 1); }
   }
 
   addAccount(userId: number, a: Partial<AccountRow> & Pick<AccountRow, 'code' | 'name' | 'type'>): AccountRow {

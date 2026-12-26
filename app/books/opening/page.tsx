@@ -49,7 +49,7 @@ export default function OpeningPage() {
   if (!data) return <BooksShell title="Opening balances"><div className="text-sm text-gray-500">Loading...</div></BooksShell>;
   return (
     <BooksShell title="Opening balances">
-      <p className="text-sm text-gray-400">As of the day before go-live ({data.goLive}). Inventory and receivables for orders placed before go-live are computed from your orders; the difference goes to Opening balance equity. Saving again replaces the previous opening entry.</p>
+      <p className="text-sm text-gray-400">As of the day before go-live ({data.goLive}). Inventory and receivables for orders placed before go-live are computed from your orders; the difference goes to Opening balance equity. Saving again replaces the previous opening entry. Save the real figures on or after {data.goLive}, then compare them on the <a className="underline" href="/books/start">Start for real</a> tab.</p>
       <div className="text-sm text-gray-300">From orders: inventory {money(data.preview.inventoryCents)}, receivables {money(data.preview.receivableCents)}</div>
       <div className="max-w-md space-y-2">
         <h2 className="text-sm font-medium text-gray-300 pt-2">Bank and cash (add accounts on the Costs tab)</h2>

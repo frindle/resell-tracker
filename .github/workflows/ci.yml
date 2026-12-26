@@ -115,6 +115,9 @@ jobs:
       - name: Orders list route DB tests (995 and 10,000 orders)
         run: npm run test:orders-route-db
 
+      - name: Year-end snapshot, start check and 2026 view route DB tests
+        run: npm run test:year-end-routes-db
+
       - name: Order-keyed delivery DB tests
         run: npm run test:order-delivery-db
 

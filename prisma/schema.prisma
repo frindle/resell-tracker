@@ -1657,3 +1657,62 @@ model OrderCommission {
   @@index([userId, date])
   @@index([orderId])
 }
+
+// A year-end snapshot (lib/books/yearEnd): what was on hand, owed and in each account on `asOf`, frozen as JSON. Never updated or
+// deleted: triggers in its migration refuse both (a later migration that rebuilds these tables must create the triggers again).
+// trigger: button | scheduled. slot: 'scheduled:<asOf>' for the automatic run (one per user and day), null for the button.
+model YearEndSnapshot {
+  id      Int      @id @default(autoincrement())
+  userId  Int
+  asOf    String   // 'YYYY-MM-DD'
+  takenAt DateTime
+  trigger String
+  slot    String?
+  payload String   // JSON (YearEndPayload)
+  hash    String   // sha256 of payload
+
+  @@unique([userId, slot])
+  @@index([userId, asOf])
+}
+
+// A figure the owner added by hand to a snapshot (something the app could not read). Append-only like the snapshot: a second
+// entry with the same key replaces the first on screen, and both stay in the record.
+model YearEndSnapshotItem {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  snapshotId  Int
+  key         String
+  label       String
+  amountCents Int
+  date        String   // 'YYYY-MM-DD': the day the figure is for
+  note        String?
+  createdAt   DateTime @default(now())
+
+  @@index([userId, snapshotId])
+}
+
+// What the owner said about a row that feeds the books: real or made_up (typed in while trying the books out). The app never guesses.
+// kind: cost | bank | card | loan | commission | balance (a balance typed by hand). A made_up row is left out of the year-end
+// snapshot and the 2026 view; the row itself is not changed. lib/books/start.
+model BooksSourceMark {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  kind      String
+  refId     Int
+  mark      String   // real | made_up
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, kind, refId])
+}
+
+// The full books records of a user, saved as JSON when the backup file is downloaded, before "start clean" may run. Never updated or
+// deleted (triggers in its migration refuse both). fingerprint: sha256 of the records; start clean refuses when they changed since.
+model BooksBackup {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  createdAt   DateTime @default(now())
+  fingerprint String
+  payload     String
+
+  @@index([userId])
+}
