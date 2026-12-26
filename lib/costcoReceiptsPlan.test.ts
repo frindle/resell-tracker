@@ -1,9 +1,10 @@
-// The costcoReceipts plan in config/plans.json: validates, opens at most 5 receipts, posts only the receipt window's text to the
+// The costcoReceipts plan in config/plans.json: validates, opens at most 5 receipts, posts only the receipt's text to the
 // named endpoint, stops when signed out or at a checkpoint, and changes nothing on the page.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { validatePlanFile } from './stepPlan.ts';
+import { parseCostcoReceiptText } from './costcoReceiptPage.ts';
 import { urlDenied, INTERPRETER_VERSION, type Plan2 } from './plan2.ts';
 
 const raw = JSON.parse(readFileSync(new URL('../config/plans.json', import.meta.url), 'utf8'));
@@ -27,11 +28,21 @@ test('it opens one Costco page that the URL deny filter allows', () => {
   assert.ok(!urlDenied(opens[0].url!));
 });
 
-test('it posts at most 5 receipts, each the receipt window only', () => {
+test('it posts at most 5 receipts, each only the text from the receipt number to its TOTAL', () => {
   const posts = all.filter(s => s.do === 'post');
   assert.equal(posts.length, 5);
   posts.forEach((p, i) => { assert.equal(p.to, 'costco-receipt'); assert.deepEqual(p.data, { text: `{receipt${i + 1}.text}` }); });
-  for (const r of all.filter(s => s.do === 'read')) assert.match(JSON.stringify(r), /role=.*dialog/);
+  const reads = all.filter(s => s.do === 'read') as (Step & { fields: { text: { regex: string } } })[];
+  assert.equal(reads.length, 5);
+  // The page's visible text: another window and the receipt list come before the receipt, the card line after its TOTAL.
+  const page = ['Need help?', '12/16/2026', '$45.98', 'View Receipt', 'Orders & Purchases', '21132000100012612161234', 'Member 1', 'E\t11\tUBER GC\t39.99 N', '\t22\tTOTAL CEREAL\t5.99 N', '\tSUBTOTAL\t45.98', '\tTAX\t0.00', '\t****\tTOTAL\t45.98', 'XXXX card line'].join('\n');
+  for (const r of reads) {
+    const text = new RegExp(r.fields.text.regex, 'i').exec(page)![0];
+    assert.ok(text.startsWith('2113200') && text.endsWith('45.98') && !text.includes('card line'));
+    const got = parseCostcoReceiptText(text)!;
+    assert.deepEqual([got.warehouseName, got.transactionDate, got.total, got.itemArray!.length], ['#1320', '2026-12-16', 45.98, 2]);
+    assert.equal(new RegExp(r.fields.text.regex, 'i').exec(page.replace('21132000100012612161234', '')), null);
+  }
 });
 
 test('it only clicks the Warehouse tab, a View Receipt button or Close, and stops when signed out or at a checkpoint', () => {
