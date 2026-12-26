@@ -49,6 +49,7 @@ process.env.PUSHOVER_API_BASE = pushover.url;
 const { prisma, upsertSetting, getSetting } = await import('./db.ts');
 const { runMoneyAlerts, openMoney, closeMoney } = await import('./moneyAlerts.ts');
 const { loadMoneyMissing } = await import('./moneyMissingDb.ts');
+const { loadDisputes, syncBgDisputes } = await import('./bgDisputesRun.ts');
 const { loadAlertHealth, recordCheck } = await import('./alertHealth.ts');
 const { runDigestLines } = await import('./digestRunner.ts');
 const list = await import('../app/api/money-missing/route.ts');
@@ -335,4 +336,25 @@ test('refunds, cancelled orders still charged, portal cash back and card rewards
   assert.deepEqual(items.map(i => [i.key, i.amountCents]).sort(), [[`cancel:${cancelled.id}`, 9000], [`portal:${portal.id}`, 1200], [`refund:${r.id}`, 9000], [`reward:${card}:${month}`, 1000]].sort());
   assert.ok(b.id && !(await getSetting(owner, 'x')));
   assert.deepEqual((await loadMoneyMissing(other, NOW)).items, []);
+});
+
+test('a filed dispute shows on the short payment, and its new status is told once, after a failed push too', async () => {
+  await setKeys(owner, 'owner');
+  const bg = (await prisma.buyer.create({ data: { name: 'BuyingGroup.com' } })).id;
+  const o = await sale(owner, { buyerId: bg, bgPaidAmount: 90, bgPaidAt: ago(5) });
+  const reply = (status: string) => ({ results: [{ dispute_id: 'DS-1', order_id: 'R-1', status }] });
+  const item = async () => (await loadMoneyMissing(owner, NOW)).items.find(i => i.orderId === o.id)!;
+  assert.ok((await item()).deadline);
+  await syncBgDisputes(owner, reply('Requested'), () => o.id);
+  assert.match((await item()).detail, /Dispute on BuyingGroup: requested\.$/);
+  assert.equal((await item()).deadline, null);
+  assert.equal(pushes.length, 0);
+  mode = 'fail';
+  await syncBgDisputes(owner, reply('Accepted'), () => o.id);
+  mode = 'ok';
+  await syncBgDisputes(owner, reply('Accepted'), () => o.id);
+  await syncBgDisputes(owner, reply('Accepted'), () => o.id);
+  assert.deepEqual(pushes.map(p => p.message), [`Order ${o.id}: your price dispute is now accepted.`]);
+  assert.match((await item()).detail, /accepted\.$/);
+  assert.deepEqual(await loadDisputes(other), {});
 });

@@ -4,6 +4,8 @@ import { mineUserWhere } from '@/lib/digestScope';
 import { loadDeliveryVsReceived } from '@/lib/deliveryVsReceivedDb';
 import { loadShortCounts } from '@/lib/timeSensitiveDb';
 import { loadDeliveredAt, commitmentCarrierDelivery } from '@/lib/bgCommitmentDelivery';
+import { withDisputes } from '@/lib/bgDisputes';
+import { loadDisputes } from '@/lib/bgDisputesRun';
 import { bgPayoutTiers } from '@/lib/bgPayoutTiers';
 import { paymentCheck } from '@/lib/bgPriorityWatch';
 import { loadOpenOrderShortfalls } from '@/lib/books/bank/payouts';
@@ -186,5 +188,6 @@ export async function loadMoneyMissing(userId: number, now = new Date()): Promis
     };
   });
   const rewards = audit ? rewardShorts(rows, cashback, new Map(cards.map(c => [c.id, c.name])), audit.input.feedStart, today) : [];
-  return { items: moneyMissing({ orders, shortfalls, cancelled, groupShorts, rewards, now }), failed };
+  const disputes = await part('disputes', () => loadDisputes(userId), {});
+  return { items: withDisputes(moneyMissing({ orders, shortfalls, cancelled, groupShorts, rewards, now }), disputes), failed };
 }

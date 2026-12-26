@@ -126,6 +126,11 @@ export function getClaims(token: string, claimId: string | null) {
   return bgFetch('/claim/get_claims', token, { method: 'POST', body: bgClaimsForm(claimId) });
 }
 
+/** The list behind Orders > Order Price Dispute, newest page of 100. Read only. */
+export function getDisputes(token: string) {
+  return bgFetch('/receipt/get_disputes', token, { method: 'POST', body: bgListForm(1, 100) });
+}
+
 export async function bgFetch(path: string, token: string, options?: RequestInit) {
   // Retry once on transient upstream errors (502/503/504 or network failure).
   // BG's edge sporadically returns 502 even though the API is healthy.
