@@ -232,3 +232,10 @@ test('no returns leaves miles exactly as before', () => {
   assert.equal(calcMiles(order({ cost: 100, shippingCost: 9.99 })), 219);
   assert.equal(keptShare({ cost: 0, shippingCost: 0, returnedCost: 5 }), 1);
 });
+
+test('Amex offer points count as points, in the card program when there is one', () => {
+  assert.equal(calcStats([order({ amexOfferPoints: 5000, card: null })]).miles, 5000);
+  const s = calcStats([order({ cost: 100, amexOfferPoints: 5000 })]);
+  assert.equal(s.miles, 5200);
+  assert.equal(s.milesByProgram['Amex MR'], 5200);
+});

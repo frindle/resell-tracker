@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clickUrlBody, goHref, merchantForHost, parseClickUrl, portalOptions, rateValue, type PortalRateRow } from './portalPicker.ts';
+import { bestPortal, clickUrlBody, goHref, merchantForHost, parseClickUrl, portalOptions, rateValue, type PortalRateRow } from './portalPicker.ts';
 
 const r = (id: number, merchant: string, portal: string, rate: string, category = '', clickUrl: string | null = null): PortalRateRow =>
   ({ id, merchant, category, portal, rate, clickUrl });
@@ -133,4 +133,12 @@ test('an old manual row for a portal not in a newer bulk refresh is still offere
 test('a bulk row not in the latest refresh is still dropped, manual rows present or not', () => {
   const o = portalOptions([bulk(1, 'Gone', '9%', '2026-06-01T00:00:00Z'), bulk(2, 'Rebates', '3%', '2026-12-03T00:00:00Z'), hand(3, 'Mine', '1%', '2026-12-04T00:00:00Z')], { merchant: 'Best Buy' });
   assert.deepEqual(o.map(x => x.portal).sort(), ['Mine', 'Rebates']);
+});
+
+test('a deal link shows the best portal that is not ignored', () => {
+  const rates = [r(1, 'Best Buy', 'TopCashback', '1%'), r(2, 'Best Buy', 'BeFrugal', '5%'), r(3, 'Best Buy', 'Ignored', '9%'), r(4, 'Walmart', 'Other', 'Excluded')];
+  assert.equal(bestPortal(rates, 'best buy', ['ignored'])?.portal, 'BeFrugal');
+  assert.equal(bestPortal(rates, 'best buy', ['ignored', 'BeFrugal'])?.portal, 'TopCashback');
+  assert.equal(bestPortal(rates, 'Walmart')?.excluded, true);
+  assert.equal(bestPortal(rates, 'Target'), null);
 });

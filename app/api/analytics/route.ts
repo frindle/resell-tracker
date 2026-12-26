@@ -1,4 +1,4 @@
-import { STATS_MILES_SELECT } from '@/lib/statsSelect';
+import { STATS_ORDER_SELECT } from '@/lib/statsSelect';
 import { reportRouteFailure } from '@/lib/escalationFailures';
 import { PNL_ORDER_WHERE } from '@/lib/pnlFilter';
 import { prisma } from '@/lib/db';
@@ -8,13 +8,6 @@ import { loadLoans } from '@/lib/loanData';
 import { sumLoanCostCents, loanCostByMonth } from '@/lib/loans';
 import { bloomPossible } from '@/lib/bloomInvoiceService';
 import { ANALYTICS_PERIODS as PERIODS } from '@/lib/analyticsBloom';
-
-const SELECT = {
-  salePrice: true, bgShortPaid: true, cost: true, shippingCost: true, insuranceCost: true, returnedCost: true, cashbackAmount: true, portalCashback: true, amexOfferDollars: true, memberReward: true, amexOfferPoints: true, orderDate: true, platform: true,
-  ...STATS_MILES_SELECT,
-  giftCards: true,
-  commissions: { select: { amountCents: true } },
-};
 
 
 export async function GET() {
@@ -36,8 +29,8 @@ export async function GET() {
       const prior = getPriorYearRange(period, now);
 
       const [current, comparison] = await Promise.all([
-        prisma.order.findMany({ where: { ...userFilter, ...PNL_ORDER_WHERE, orderDate: { gte: range.start, lte: range.end } }, select: SELECT }),
-        prisma.order.findMany({ where: { ...userFilter, ...PNL_ORDER_WHERE, orderDate: { gte: prior.start, lte: prior.end } }, select: SELECT }),
+        prisma.order.findMany({ where: { ...userFilter, ...PNL_ORDER_WHERE, orderDate: { gte: range.start, lte: range.end } }, select: STATS_ORDER_SELECT }),
+        prisma.order.findMany({ where: { ...userFilter, ...PNL_ORDER_WHERE, orderDate: { gte: prior.start, lte: prior.end } }, select: STATS_ORDER_SELECT }),
       ]);
 
       return {
@@ -53,7 +46,7 @@ export async function GET() {
   const monthlyStart = new Date(now.getFullYear() - 2, now.getMonth(), 1);
   const monthlyRows = await prisma.order.findMany({
     where: { ...userFilter, ...PNL_ORDER_WHERE, orderDate: { gte: monthlyStart } },
-    select: SELECT,
+    select: STATS_ORDER_SELECT,
     orderBy: { orderDate: 'asc' },
   });
 

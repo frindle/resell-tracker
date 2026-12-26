@@ -16,6 +16,7 @@ import {
 const ORDER_FIELDS = {
   id: true, salePrice: true, cost: true, shippingCost: true, insuranceCost: true, returnedCost: true,
   cashbackAmount: true, portalCashback: true, amexOfferDollars: true, memberReward: true,
+  orderDate: true, noRushBonusPercent: true, delayedShipping: true, card: { include: { rateHistory: true } },
   locked: true, cancelled: true, salePriceSynced: true, bgCredited: true, bgPaidAmount: true,
   notes: true, belowCostAlert: true,
 } as const;

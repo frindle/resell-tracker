@@ -28,13 +28,21 @@ export function overLinkedCommitments(links: readonly LinkUnits[], counts: Reado
   return [...sums].filter(([id, linked]) => counts.has(id) && linked > counts.get(id)!).map(([commitmentId, linked]) => ({ commitmentId, count: counts.get(commitmentId)!, linked })).sort((a, b) => a.commitmentId - b.commitmentId);
 }
 
-/** For one order: units linked vs units its links can count, or null when they agree. "9 units, 8 committed". */
-export function orderOverLink(orderId: number, links: readonly LinkUnits[], counts: ReadonlyMap<number, number>): { linked: number; committed: number } | null {
+/** Every order linked to more units than its links can count: "9 units, 8 committed". One pass, for a whole list of orders. */
+export function ordersOverLink(links: readonly LinkUnits[], counts: ReadonlyMap<number, number>): Map<number, { linked: number; committed: number }> {
   const counted = countedByLink(links, counts);
-  const mine = links.filter(l => l.orderId === orderId);
-  const linked = mine.reduce((s, l) => s + l.quantity, 0);
-  const committed = mine.reduce((s, l) => s + (counted.get(l.id) ?? l.quantity), 0);
-  return committed < linked ? { linked, committed } : null;
+  const out = new Map<number, { linked: number; committed: number }>();
+  for (const l of links) {
+    const s = out.get(l.orderId) ?? { linked: 0, committed: 0 };
+    out.set(l.orderId, { linked: s.linked + l.quantity, committed: s.committed + (counted.get(l.id) ?? l.quantity) });
+  }
+  for (const [id, s] of out) if (s.committed >= s.linked) out.delete(id);
+  return out;
+}
+
+/** The same for one order, or null when they agree. */
+export function orderOverLink(orderId: number, links: readonly LinkUnits[], counts: ReadonlyMap<number, number>): { linked: number; committed: number } | null {
+  return ordersOverLink(links, counts).get(orderId) ?? null;
 }
 
 /** What the committed units are worth: each link's counted units at its commitment's price plus commission. */

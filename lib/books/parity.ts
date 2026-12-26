@@ -29,11 +29,15 @@ const KNOWN_TYPES = new Set(['income', 'contra_income', 'cogs', 'expense']);
 const r2 = (v: number | null | undefined) => (v == null ? null : cents(v) / 100);
 
 export function statsFor(o: OrderForBooks) {
+  // A claim with no sale is untagged income in the books. On a sold order it settles the sale, and any gap is a tagged difference.
+  const claim = o.salePrice == null ? r2(o.bgClaimPaidAmount) : null;
   return calcStats([{
     salePrice: r2(o.salePrice), cost: r2(o.cost) ?? 0, shippingCost: r2(o.shippingCost) ?? 0, insuranceCost: r2(o.insuranceCost) ?? 0,
     returnedCost: r2(o.returnedCost) ?? 0, cashbackAmount: r2(o.cashbackAmount) ?? 0, portalCashback: r2(o.portalCashback),
-    amexOfferDollars: r2(o.amexOfferDollars), memberReward: r2(o.memberReward), amexOfferPoints: null, platform: o.platform, card: null,
-    giftCards: o.giftCards,
+    amexOfferDollars: r2(o.amexOfferDollars), memberReward: r2(o.memberReward), amexOfferPoints: null, platform: o.platform,
+    card: o.card ? { ...o.card, milesProgram: null, basePointsPerDollar: null, merchantRates: [] } : null,
+    giftCards: o.giftCards, bgClaimPaidAmount: claim,
+    orderDate: o.orderDate, noRushBonusPercent: o.noRushBonusPercent, delayedShipping: o.delayedShipping,
   }]);
 }
 

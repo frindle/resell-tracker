@@ -6,7 +6,7 @@ import { dayBefore } from './dates.ts';
 import type { DesiredEntry } from './desired.ts';
 import type { LineInput } from './types.ts';
 import {
-  type OrderForBooks, bestEventDate, cashbackBaselineIdx, cashbackObs, eventsReached, nextCashbackStamp, isGiftCardOrder, orderDay, orderState, returnShares,
+  type OrderForBooks, bestEventDate, cashbackBaselineIdx, cashbackObs, cbTriple, eventsReached, nextCashbackStamp, isGiftCardOrder, orderDay, orderState, returnShares,
 } from './orderPostings.ts';
 
 export type OpeningInput = {
@@ -75,7 +75,8 @@ export function buildOpening(
     }
     const obsAll = cashbackObs(stampedHere);
     const b0 = obsAll.length ? obsAll[cashbackBaselineIdx(obsAll, goLive)] : undefined;
-    const C = b0 ? b0.cb + b0.pc + b0.ax : cents(o.cashbackAmount) + cents(o.portalCashback) + cents(o.amexOfferDollars);
+    const c0 = b0 ?? cbTriple(o);
+    const C = c0.cb + c0.pc + c0.ax;
     const buyer = o.buyerId != null ? `buyer:${o.buyerId}` : 'ar_unassigned';
     if (soldNow) {
       if (!paidNow && o.salePrice != null) {

@@ -68,7 +68,8 @@ export async function materializeWalmartDeliveryRechecks(now = new Date()): Prom
       },
       select: {
         orderNumber: true, orderDate: true, trackingNumbers: true,
-        attachments: { where: { originalName: { startsWith: 'delivery-photo-' } }, select: { id: true }, take: 1 },
+        // No `take`: with one, Prisma cannot split the order ids and the query fails on a long list.
+        attachments: { where: { originalName: { startsWith: 'delivery-photo-' } }, select: { id: true } },
       },
     })).filter(o => !shortNumbers.has(orderDigits(o.orderNumber)));
     if (!orders.length) return 0;

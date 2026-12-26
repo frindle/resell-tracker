@@ -127,6 +127,23 @@ test('partial return refunded at a different amount', async () => {
   assert.equal(s.balance(U, 'cogs_goods'), 20000 - 10000);
 });
 
+test('a return takes its share of the card and portal cashback out of the books, as analytics does', async () => {
+  const s = new MemoryStore();
+  const sold = { cost: 200, cashbackAmount: 10, portalCashback: 4, cardId: 4, buyerId: 2 };
+  const bought = [mk({ id: 90, ...sold, salePrice: 180 }), mk({ id: 91, ...sold })];
+  await rec(s, bought, T1);
+  const back = (id: number, amount: number) => [{ id, status: 'refunded', quantity: 1, refundAmount: amount }];
+  const orders = [
+    mk({ id: 90, ...sold, salePrice: 90, returnedCost: 100, returns: back(51, 100) }),
+    mk({ id: 91, ...sold, salePrice: 0, returnedCost: 200, returns: back(52, 200) }),
+  ];
+  await rec(s, orders, T2);
+  // Half of order 90's 10 + 4 stays, none of order 91's.
+  assert.equal(s.balance(U, 'cashback_card_recv'), 500);
+  assert.equal(s.balance(U, 'cashback_portal_recv'), 200);
+  for (const row of parityCheck(orders, await s.ledgerLines(U), GO, T2)) assert.equal(row.status, 'match', JSON.stringify(row));
+});
+
 test('lost order writes off remaining inventory', async () => {
   const s = new MemoryStore();
   const o = mk({ id: 6, cost: 50, cashbackAmount: 5, lost: true });
