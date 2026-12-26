@@ -12,6 +12,8 @@ export type Suggestion =
   | { kind: 'deposit'; buyerId: number | null; aliased: boolean; options: { how: string; parts: { orderId: number; cents: number }[]; totalCents: number; shortfallCents: number; bonusCents?: number }[] }
   /** A charge that names another order than the one its amount fits: nothing to accept (no buttons). */
   | { kind: 'named_order'; orderId: number | null; number: string; fitOrderId: number; linked?: boolean }
+  /** A Costco receipt no order has: Personal is offered only when it has no gift cards. */
+  | { kind: 'costco_receipt'; day: string; gifts: { name: string; cents: number }[] }
   /** Like an earlier row the user marked Personal (`txnId`): accepting links this one Personal. */
   | { kind: 'personal_like'; txnId: number; count: number };
 
@@ -91,6 +93,8 @@ export function acceptOptions(sg: Suggestion | null | undefined, fmt: (cents: nu
       return sg.options.length > 1
         ? sg.options.map((o, i) => ({ key: `d${i}`, label: depositLabel(o.parts.map(p => p.orderId), sg.options.map(x => x.parts.map(p => p.orderId))) + bonusText(o.bonusCents, fmt), body: { action: 'accept', orderIds: o.parts.map(p => p.orderId) } }))
         : [{ key: 'one', label: `Accept ${sg.options[0].parts.length} order${sg.options[0].parts.length === 1 ? '' : 's'}${bonusText(sg.options[0].bonusCents, fmt)}`, body: plain }];
+    case 'costco_receipt':
+      return sg.gifts.length ? [] : [{ key: 'one', label: 'Accept as personal', body: plain }];
     case 'personal_like':
       return [{ key: 'one', label: 'Accept as personal', body: plain }];
     case 'transfer': case 'pair': case 'card_payment':

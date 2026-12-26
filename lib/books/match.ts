@@ -389,6 +389,7 @@ export function suggestLateCharges(
 
 /** A receipt photo on an order: the TOTAL its OCR read (lib/receiptParse.ts) and the purchase day it shows, if read. */
 export type MatchReceipt = { orderId: number; totalCents: number; date: string | null };
+export type StrayReceipt = { warehouse: string; day: string; totalCents: number; gifts: { name: string; cents: number }[] };
 
 /** A charge that is a whole receipt: `orderCents` to the order, `personalCents` (the rest of the trip) Personal. */
 export type ReceiptSplit = { txnId: number; orderId: number; orderCents: number; personalCents: number; certain: boolean; from: 'total' | 'warehouse'; bare?: true };
@@ -1533,6 +1534,8 @@ export type Suggestion =
    * in the tracker (already linked to another row, so one of the two links is wrong), null when it is not.
    */
   | { kind: 'named_order'; orderId: number | null; number: string; fitOrderId: number; linked?: boolean }
+  /** A Costco charge whose warehouse receipt no order has. Gift cards on it: nothing to accept (the order is missing). None: Accept links it Personal. */
+  | { kind: 'costco_receipt'; day: string; gifts: { name: string; cents: number }[] }
   /** A row like earlier ones the user marked Personal (same account, sign and description): `txnId` is one of them. Accept links it Personal. */
   | { kind: 'personal_like'; txnId: number; count: number };
 
@@ -1548,6 +1551,8 @@ export type MatchExtras = {
   bonusBuyerIds?: Set<number>;
   /** Receipt photos' TOTALs on resell orders: a charge of a whole receipt is split, the order's part and the rest Personal. */
   receipts?: MatchReceipt[];
+  /** Warehouse receipts the extension read that belong to no order, with their gift card lines. */
+  strayReceipts?: StrayReceipt[];
 };
 
 /**
@@ -1643,6 +1648,14 @@ export function suggestAll(
     const width = (fit.orderNumber ?? '').replace(/\D/g, '').length;
     const linked = named != null && (takenOrderIds.has(named.id) || orderCovered(named));
     out.set(txnId, { kind: 'named_order', orderId: named?.id ?? null, number: named?.orderNumber ?? run.slice(0, width), fitOrderId: fit.id, ...(linked ? { linked: true } : {}) });
+  }
+  // 2f. a Costco warehouse charge whose receipt was read but is on no order: say what the receipt has. One receipt to one row only.
+  const strays = left().filter(open).flatMap(t => (extras.strayReceipts ?? []).filter(r => {
+    const d = dayDiff(r.day, t.postedDate);
+    return r.totalCents === -t.amountCents && r.warehouse === costcoWarehouseOf(t.description) && d >= 0 && d <= WAREHOUSE_CHARGE_MAX_DAYS;
+  }).map(r => ({ t, r })));
+  for (const { t, r } of strays) {
+    if (strays.filter(s => s.t === t || s.r === r).length === 1) out.set(t.id, { kind: 'costco_receipt', day: r.day, gifts: r.gifts });
   }
   // 3a. refunds to returns
   for (const s of suggestRefunds(left(), accounts, extras.returns ?? [], cardLastFours, extras.takenReturnIds)) {

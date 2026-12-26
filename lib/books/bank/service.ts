@@ -39,8 +39,8 @@ import { loadCancelledCharges, returnOrderIds } from './cancelRefundLoad.ts';
 import { cancelRefundKind } from './cancelRefund.ts';
 import { parseOfx, looksLikeOfx, MAX_OFX_BYTES } from './ofx.ts';
 import {
-  suggestAll, bonusCap, cancelRefundAutoPicks, refundAutoPicks, closedSpreadPairs, uniqueTransferPairs, dayDiff, TRANSFER_DAYS, WAREHOUSE_CHARGE_MAX_DAYS, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName,
-  type MatchPayout, type MatchGroupPayment, type DepositPart, type DepositOption, type MatchTxn, type MatchAccount, type MatchOrder, type MatchReturn, type MatchRecv, type CardLastFours, type CashbackOption, type MatchReceipt, type Suggestion,
+  suggestAll, costcoReceiptNumber, bonusCap, cancelRefundAutoPicks, refundAutoPicks, closedSpreadPairs, uniqueTransferPairs, dayDiff, TRANSFER_DAYS, WAREHOUSE_CHARGE_MAX_DAYS, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName,
+  type MatchPayout, type MatchGroupPayment, type DepositPart, type DepositOption, type MatchTxn, type MatchAccount, type MatchOrder, type MatchReturn, type MatchRecv, type CardLastFours, type CashbackOption, type MatchReceipt, type StrayReceipt, type Suggestion,
 } from '../match.ts';
 import { closedOnRefusal, isPostClose, leftoverCents, leftoverMessage } from './closed.ts';
 import { checkSplit, mergeLinks, type SplitPart } from './split.ts';
@@ -50,6 +50,9 @@ import { shortNote } from '../payoutReview.ts';
 import type { BankAcctIn, BankTxnIn, FeedError } from './types.ts';
 import { loadTies, orderCardOkForAccount } from '../cardTiesLoad.ts';
 import { withTies } from '../cardTies.ts';
+import { receiptGifts } from '../../costcoReceiptPage.ts';
+import { normalizeReceiptNumber } from '../../costcoReceiptMatch.ts';
+import type { ReceiptData } from '../../costcoReceipt.ts';
 
 const REQ_LOG_KEY = 'bank.simplefin.requests';
 
@@ -404,7 +407,9 @@ async function runMatchingInner(userId: number) {
   const lastFours = withTies(plainLastFours, ties);
   const taken = new Set(orders.filter(orderCovered).map(o => o.id));
   // Receipt photos' TOTALs on open resell orders (photo OCR, lib/receiptParse.ts): a charge of a whole receipt is split.
-  const receipts = await loadReceiptTotals(userId, new Set(orders.filter(o => !o.cancelled && !taken.has(o.id)).map(o => o.id)));
+  const openOrders = orders.filter(o => !o.cancelled && !taken.has(o.id));
+  const receipts = await loadReceiptTotals(userId, new Set(openOrders.map(o => o.id)));
+  const warehouse = await loadWarehouseReceipts(userId, openOrders);
   const events = await new PrismaStore().eventDates([...new Set(returnRows.map(r => r.orderId))]);
   const cancelRefunded = new Map((await prisma.bankMatch.groupBy({ by: ['refId'], where: { userId, kind: { in: CANCEL_REFUND_KINDS }, refId: { in: [...new Set(returnRows.map(r => r.orderId))] } }, _sum: { amountCents: true } })).map(g => [g.refId, g._sum.amountCents ?? 0]));
   const returns: MatchReturn[] = returnRows.map(r => ({
@@ -436,7 +441,7 @@ async function runMatchingInner(userId: number) {
     bonusBuyerIds = new Set((await prisma.buyer.findMany({ select: { id: true, name: true } })).filter(b => isBuyingGroupName(b.name)).map(b => b.id));
   }
   const cancelled = await loadCancelledCharges(userId);
-  const sug = suggestAll(txns, accts as MatchAccount[], orders, lastFours, taken, { returns, takenReturnIds, recvs, cancelled, depositAccountIds, payouts, aliases, groupPayments, bonusBuyerIds, darkbloomOrders, blockedOrders, receipts });
+  const sug = suggestAll(txns, accts as MatchAccount[], orders, lastFours, taken, { returns, takenReturnIds, recvs, cancelled, depositAccountIds, payouts, aliases, groupPayments, bonusBuyerIds, darkbloomOrders, blockedOrders, receipts: [...receipts, ...warehouse.totals], strayReceipts: warehouse.stray });
 
   // Step 8, user rules, on rows nothing else claimed. A rule acts at once (rules are always auto-accepted); portal rules
   // only narrow the row to portal cashback, which is suggested. A row the user undid is never re-ruled (noRule).
@@ -888,6 +893,25 @@ async function loadReceiptTotals(userId: number, orderIds: Set<number>): Promise
   }
   return out;
 }
+/** Warehouse receipts the extension read (CostcoReceipt): the TOTAL for each open order with that receipt number, and the receipts no order has. */
+async function loadWarehouseReceipts(userId: number, openOrders: MatchOrder[]): Promise<{ totals: MatchReceipt[]; stray: StrayReceipt[] }> {
+  const rows = (await prisma.costcoReceipt.findMany({ select: { transactionBarcode: true, total: true, receiptData: true, orderId: true } }))
+    .flatMap(r => { const rc = costcoReceiptNumber(r.transactionBarcode); return rc ? [{ ...r, ...rc, totalCents: cents(r.total) }] : []; });
+  if (!rows.length) return { totals: [], stray: [] };
+  const totals = openOrders.flatMap(o => {
+    const n = normalizeReceiptNumber(o.orderNumber), r = rows.find(x => x.orderId === o.id || x.transactionBarcode === n);
+    return r && r.totalCents > 0 ? [{ orderId: o.id, totalCents: r.totalCents, date: r.day }] : [];
+  });
+  const owned = new Set((await prisma.order.findMany({ where: { orderNumber: { in: rows.map(r => r.transactionBarcode) } }, select: { orderNumber: true } })).map(o => o.orderNumber));
+  const brands = await prisma.giftCard.findMany({ where: { order: { userId } }, select: { merchant: true }, distinct: ['merchant'] });
+  const known = brands.map(b => b.merchant);
+  const stray = rows.filter(r => r.orderId == null && !owned.has(r.transactionBarcode)).map(r => {
+    let data: ReceiptData | null = null;
+    try { data = JSON.parse(r.receiptData); } catch { data = null; }
+    return { warehouse: r.warehouse, day: r.day, totalCents: r.totalCents, gifts: receiptGifts(data, known) };
+  });
+  return { totals, stray };
+}
 const sameSet = (a: number[], b: number[]) => a.length === b.length && [...a].sort((x, y) => x - y).join() === [...b].sort((x, y) => x - y).join();
 
 /** Deposit parts given by hand: one { orderId, cents } per chosen order, in whole cents above 0. */
@@ -1014,7 +1038,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         }
       } else throw new HttpError(400, 'a zero row has nothing to link');
     } else {
-      let s: { kind?: string; txnId?: number; accountId?: number; orderIds?: number[]; numbers?: (string | null)[]; orderId?: number; subsets?: number[][]; returns?: { returnId: number; orderId: number }[]; options?: CashbackOption[] } | null = null;
+      let s: { kind?: string; txnId?: number; accountId?: number; orderIds?: number[]; numbers?: (string | null)[]; orderId?: number; subsets?: number[][]; returns?: { returnId: number; orderId: number }[]; options?: CashbackOption[]; gifts?: unknown[] } | null = null;
       try { s = t.suggestion ? JSON.parse(t.suggestion) : null; } catch { s = null; }
       if (t.matchStatus !== 'suggested' || !s) throw new HttpError(409, 'nothing suggested for this transaction');
       if ((s.kind === 'transfer' || s.kind === 'pair') && s.txnId != null) {
@@ -1031,7 +1055,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         const why = cardPaymentRefusal(t, target);
         if (why) throw new HttpError(why.status, why.error);
         await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'card_payment', refId: s.accountId, amountCents: abs }], 'matched');
-      } else if (s.kind === 'personal_like') {
+      } else if (s.kind === 'personal_like' || (s.kind === 'costco_receipt' && s.gifts?.length === 0)) {
         await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'personal', refId: 0, amountCents: abs }], 'matched');
       } else if (s.kind === 'order' && s.orderIds?.length) {
         const pick = act.action === 'accept' ? (act.orderId ?? (s.orderIds.length === 1 ? s.orderIds[0] : null)) : null;
