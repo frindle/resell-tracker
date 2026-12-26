@@ -25,7 +25,7 @@ test('paid below the earned tier: told once, right after BG marks it fulfilled, 
   const userId = (await prisma.user.create({ data: { name: 'tier' } })).id;
   const order = await prisma.order.create({ data: { userId, platform: 'Acme', orderNumber: 'T-1', orderDate: new Date('2026-12-01T00:00:00Z'), cost: 200, bgPaidAt: new Date('2026-12-04T12:00:00Z') } });
   const { id } = await prisma.buyingGroupCommitment.create({ data: {
-    userId, commitmentId: 'CM-1', dealId: 'DL-1', dealTitle: 'Console', count: 2, fulfilled: 2, price: 100, commission: 2, total: 204,
+    userId, commitmentId: 'CM-1', dealId: 'DL-1', dealTitle: 'Console', status: 'FULFILLED', count: 2, fulfilled: 2, price: 100, commission: 2, total: 204,
     fulfilledAt: new Date('2026-12-04T12:00:00Z'),
     raw: JSON.stringify({ payout_tiers: [tier('Base', '2.00', '12-29-2026 07:59:59'), tier('Priority', '11.00', '12-05-2026 07:59:59')] }),
     orderLinks: { create: { orderId: order.id, quantity: 2 } },
