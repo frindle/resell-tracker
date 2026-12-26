@@ -1,4 +1,4 @@
-// The amazonPayments plan in config/plans.json: validates, reads at most 5 pages, posts page text to the named
+// The amazonPayments plan in config/plans.json: validates, reads the list at most 5 times, posts page text to the named
 // amazon-page endpoint, stops on a sign-in or checkpoint, and its page is not blocked by the URL deny filter.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,7 +27,7 @@ test('a post to the named amazon-page endpoint needs interpreter 4, which the pl
   assert.equal(validatePlan2(noMin).ok, false);
 });
 
-test('the plan reads at most 5 pages as text, one amazon-page post each, and stops on sign-in or a checkpoint', () => {
+test('the plan reads the list at most 5 times as text, one amazon-page post each, and stops on sign-in or a checkpoint', () => {
   const all = walk(plan.steps);
   const posts = all.filter(s => s.do === 'post');
   assert.equal(posts.length, PAYMENTS_PAGES);
@@ -36,7 +36,8 @@ test('the plan reads at most 5 pages as text, one amazon-page post each, and sto
     assert.equal(p.data?.kind, 'payments');
     assert.match(p.data?.html ?? '', /^\{page\d\.text\}$/);
   }
-  assert.equal(all.filter(s => s.do === 'click').length, PAYMENTS_PAGES - 1);
+  // Nothing on the page is clicked: a row opens its details, and the list grows by scrolling.
+  assert.equal(all.some(s => s.do === 'click'), false);
   assert.equal(all.filter(s => s.do === 'open').length, 1);
   assert.deepEqual(plan.hosts, ['www.amazon.com']);
   const codes = all.filter(s => s.do === 'fail').map(s => s.code);
@@ -57,49 +58,32 @@ test('page text the plan posts parses into charge rows', () => {
   assert.equal(parseAmazonPayments(text, new Date('2026-12-01T12:00:00Z')).rows.length, 1);
 });
 
-test('each page wait sees the card styles and order numbers the parser reads, not a bare page shell', () => {
-  type Wait = { id?: string; do: string; until?: { any?: { text?: string }[] } };
-  const waits = (walk(plan.steps) as Wait[]).filter(s => s.do === 'wait' && /^ready\d$/.test(s.id ?? ''));
-  assert.equal(waits.length, PAYMENTS_PAGES);
-  for (const w of waits) {
-    const re = new RegExp(w.until?.any?.[0]?.text ?? '^$', 'i');
-    for (const s of ['Visa ending in 4444', 'Prime Visa ****4444', 'Visa •••• 4444', 'Order #111-0000000-0000007', 'No transactions']) assert.match(s, re);
-    assert.doesNotMatch('Your Payments Transactions', re);
-  }
+test('the first wait sees the card styles and order numbers the parser reads, not a bare page shell', () => {
+  type Wait = { id?: string; until?: { any?: { text?: string }[] } };
+  const w = (plan.steps as Wait[]).find(s => s.id === 'ready1');
+  const re = new RegExp(w?.until?.any?.[0]?.text ?? '^$', 'i');
+  for (const s of ['Visa ending in 4444', 'Prime Visa ****4444', 'Visa •••• 4444', 'Order #111-0000000-0000007', 'No transactions']) assert.match(s, re);
+  assert.doesNotMatch('Your Payments Transactions', re);
 });
 
-test('each page is scrolled to the bottom and settles before it is read, and a missing Next neither fails nor stops the run', () => {
-  // The page's next-page control shows no words, and a click finds a control by a selector or by its visible text only.
-  // So Next is found by its attributes or its exact text. A missed Next is optional: the same list is read again after
-  // a scroll (a list that loads rows as it scrolls grows), and rows already stored are skipped.
-  type S = { id?: string; do: string; to?: string; optional?: boolean; selector?: string; clickable?: string; orText?: string; when?: unknown; then?: (S & { value?: unknown })[]; else?: S[] };
+test('each later read first scrolls the last row into view and waits for more rows; a list with no more rows ends the run', () => {
+  // The list sits in its own scroll box and loads 10 more rows when that box reaches its end. Earlier rows stay, so
+  // each read holds all rows so far and the tracker skips the ones it has. Scrolling the window does not move the box.
+  type S = { id?: string; do: string; to?: string; show?: boolean; optional?: boolean; until?: { any?: { count?: { selector: string; min?: number } }[] }; when?: { count?: { selector: string; max?: number } }; then?: S[] };
   const top = plan.steps as S[];
   const at = (id: string) => top.findIndex(s => s.id === id);
-  for (let n = 1; n <= PAYMENTS_PAGES; n++) {
-    const [c, sc, se, r] = [at(`checkpoint${n}`), at(`scroll${n}`), at(`settle${n}`), at(`read${n}`)];
-    assert.ok(c >= 0 && c < sc && sc < se && se < r, `page ${n}: checkpoint, scroll, settle, read`);
-    assert.equal(top[sc].to, 'bottom');
-    assert.equal(top[se].do, 'pause');
-  }
-  const all = walk(plan.steps) as S[];
-  for (const c of all.filter(s => s.do === 'click')) {
-    assert.equal(c.optional, true);
-    // A substring match would take "Nextdoor" or "Next day delivery": the text must be the whole label.
-    assert.equal('clickable' in c, false);
-    const re = new RegExp(c.orText ?? '^$', 'i');
-    for (const t of ['Next', 'Next page', ' Next Page › ']) assert.match(t, re);
-    for (const t of ['Nextdoor', 'Next day delivery', 'Previous page']) assert.doesNotMatch(t, re);
-    // The click refuses a control with no name, and a refused click fails the run: every candidate carries one.
-    for (const part of (c.selector ?? '').split(/,\s*/)) assert.match(part, /aria-label|title|aria-labelledby/, part);
-  }
-  assert.equal(all.some(s => s.do === 'stop'), false);
-  assert.equal(all.filter(s => s.do === 'if').some(s => JSON.stringify(s.when).includes('clickable')), false);
-  // Page 1's probes only note which kind of pager the page has (a step id in the run's trace), after the post.
-  const probes = top.filter(s => /^probe/.test(s.id ?? ''));
-  assert.ok(probes.length > 0);
-  for (const p of probes) {
-    assert.ok(at(p.id!) > at('post1') && at(p.id!) < at('next1'), `${p.id} sits between post1 and next1`);
-    assert.equal(p.else, undefined);
-    assert.ok((p.then ?? []).length === 1 && p.then!.every(t => t.do === 'set' && t.value === true), `${p.id} only sets a flag`);
+  const row = 'a[data-testid="transaction-link"]';
+  for (let n = 2; n <= PAYMENTS_PAGES; n++) {
+    const order = ['post' + (n - 1), 'end' + n, 'scroll' + n, 'ready' + n, 'signedOut' + n, 'checkpoint' + n, 'settle' + n, 'read' + n, 'post' + n].map(at);
+    assert.ok(order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])), `read ${n}: ${order}`);
+    assert.equal(top[at('scroll' + n)].to, `div:has(> ${row}):not(:has(+ div > ${row}))`);
+    const w = top[at('ready' + n)];
+    assert.deepEqual(w.until?.any?.[0]?.count, { selector: row, min: 10 * (n - 1) + 1 });
+    // The page opens in a minimized window, where a browser may not report the scroll: the wait then shows it once.
+    assert.equal(w.show, true);
+    assert.equal(w.optional, true);
+    // One order's own payments page has a row or two: it must not wait, or come to the front, for rows that never come.
+    assert.deepEqual(top[at('end' + n)].when?.count, { selector: row, max: 10 * (n - 1) - 1 });
+    assert.deepEqual(top[at('end' + n)].then?.map(s => s.do), ['stop']);
   }
 });
