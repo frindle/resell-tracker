@@ -13,6 +13,7 @@ import { TRACK_AMAZON, parseTrackPayload, mergeTrackPayload, trackingUserId } fr
 import { AMAZON_COMMAND_TYPES, AMAZON_EXTENSION_TARGET, COSTCO_COMMAND_TYPES } from '@/lib/amazonSync';
 import { commandTarget, isCostcoCommand } from '@/lib/commandWorker';
 import { materializeCostcoAutoSync } from '@/lib/costcoAutoSyncQueue';
+import { materializeCostcoReceipts } from '@/lib/costcoReceiptsQueue';
 import { materializeAutoVisits } from '@/lib/amazonVisitQueue';
 import { TRACK_CARRIER, CARRIER_EXTENSION_TARGET } from '@/lib/carrierPlan';
 import { materializePortalRateRefresh } from '@/lib/portalRefreshQueue';
@@ -98,6 +99,8 @@ export async function GET(req: NextRequest) {
     // For the user the extension polls as: the same one whose Settings page holds the interval.
     const costcoUid = resolveExtensionUserId(req, await getSessionUserId()) ?? trackingUserId();
     await materializeCostcoAutoSync(costcoUid).catch(e => console.error('[costco-auto-sync] failed:', String(e).slice(0, 160)));
+    // Warehouse receipts, only while a Costco warehouse charge is open and its receipt was never read.
+    await materializeCostcoReceipts(costcoUid).catch(e => console.error('[costco-receipts] failed:', String(e).slice(0, 160)));
     // Daily portal-rate re-read for the extension.
     await materializePortalRateRefresh().catch(e => console.error('[portal-refresh] failed:', String(e).slice(0, 160)));
     // FedEx / UPS lookups for BG-bound shipments that are due.

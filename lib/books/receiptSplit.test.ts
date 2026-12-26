@@ -189,3 +189,14 @@ test('posted copies: a posted row of a matched pending row is set aside, web noi
   assert.deepEqual([...postedCopies(open, pend)], [[2, 1]]);
   assert.equal(postedCopies(open, []).size, 0);
 });
+
+test('a read receipt that is on no order is named on its one charge: same warehouse, total and day', () => {
+  const r = { warehouse: '0999', day: '2027-03-04', totalCents: 17998, gifts: [{ name: 'UBER EATS', cents: 15998 }] };
+  const row = tx({ id: 10, amountCents: -17998, postedDate: '2027-03-05' });
+  const run = (rows: MatchTxn[], strayReceipts = [r]) => suggestAll(rows, acct, [], fours, new Set(), { strayReceipts });
+  assert.deepEqual(run([row]).get(10), { kind: 'costco_receipt', day: '2027-03-04', gifts: r.gifts });
+  assert.equal(run([row, { ...row, id: 11 }]).size, 0); // two charges fit one receipt
+  assert.equal(run([row], [r, { ...r }]).size, 0); // two receipts fit one charge
+  assert.equal(run([row], [{ ...r, warehouse: '0998' }]).size, 0);
+  assert.equal(run([row], [{ ...r, day: '2027-03-06' }]).size, 0); // bought after it posted
+});
