@@ -1,5 +1,5 @@
 import { getSetting, upsertSetting } from '@/lib/db';
-import { mergeDisputes, parseBgDisputes, type StoredDispute } from '@/lib/bgDisputes';
+import { mergeDisputes, parseBgDisputes, replyShape, type StoredDispute } from '@/lib/bgDisputes';
 import { sendPushover } from '@/lib/pushover';
 
 const KEY = 'bg_disputes';
@@ -12,7 +12,7 @@ export async function loadDisputes(userId: number): Promise<Record<string, Store
 /** Stores each dispute's status and sends one alert per change. A push that fails, or has no keys yet, is tried again on the next sync. */
 export async function syncBgDisputes(userId: number, raw: unknown, orderIdOf: (receiptId: string) => number | null): Promise<void> {
   const { disputes, rows } = parseBgDisputes(raw);
-  if (disputes.length < rows) console.warn(`[bg/disputes] user ${userId}: read ${disputes.length} of ${rows}`);
+  if (disputes.length < rows) console.warn(`[bg/disputes] user ${userId}: read ${disputes.length} of ${rows}: ${replyShape(raw)}`);
   const orderOf = new Map(disputes.flatMap(d => { const id = orderIdOf(d.receiptId); return id == null ? [] : [[d.receiptId, id] as const]; }));
   const { next, changed } = mergeDisputes(await loadDisputes(userId), disputes, orderOf);
   await upsertSetting(userId, KEY, JSON.stringify(next));
