@@ -24,6 +24,7 @@ model User {
   orderAttachments OrderAttachment[]
   uploadTokens     UploadToken[]
   carrierDeliveries CarrierDelivery[]
+  orderCancels     OrderCancel[]
   createdAt        DateTime       @default(now())
 }
 
@@ -219,16 +220,44 @@ model Setting {
   @@unique([userId, key])
 }
 
+// Price history of the groups' deals (lib/dealPriceHistory.ts): a row is added only when a deal's price or payout changes.
+// Rows from before `reliable` existed are BuyingGroup's and hold its COMMISSION in payoutPrice, with price-only changes and
+// zero-commission deals missing: they stay marked unreliable and are never turned into a guessed payout.
 model BgDealSnapshot {
   id          Int      @id @default(autoincrement())
+  group       String   @default("bg") // bg | bfmr | bigsky
   dealId      String
   title       String
   storeName   String
-  retailPrice Float
-  payoutPrice Float
+  retailPrice Float    // the listed price; 0 = the group gives none (BigSky)
+  payoutPrice Float    // what the group pays per unit (BuyingGroup: price + commission)
+  commission  Float?   // BuyingGroup's bonus on top of the price; null for the other groups and for unreliable rows
+  reliable    Boolean  @default(false)
   snapshotAt  DateTime @default(now())
 
   @@index([dealId])
+  @@index([group, dealId, snapshotAt])
+}
+
+// One row per cancelled order (or cancelled part of one), written when the cancel is recorded (lib/orderCancelLog.ts).
+// `by` is who cancelled as far as the record shows: store | self | carrier | unknown. The Buy today page reads a store's
+// cancel as a sign of a limit it does not publish. No relation to Order: deleting the order must not hide the cancel.
+model OrderCancel {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orderId     Int
+  platform    String
+  item        String?
+  units       Int?     // units released from the groups; null when the order was linked to none
+  by          String   @default("unknown")
+  source      String   // email | page | button
+  cancelledAt DateTime
+  released    String   @default("[]") // JSON: [{ group, name, quantity, commitmentId? }]
+  createdAt   DateTime @default(now())
+
+  @@index([userId, cancelledAt])
+  @@index([orderId])
 }
 
 model BgResolvedOrder {
@@ -1715,4 +1744,54 @@ model BooksBackup {
   payload     String
 
   @@index([userId])
+}
+
+// ---- Money missing alerts (lib/moneyAlerts.ts, lib/alertHealth.ts) ----
+
+// What a user was told about one missing amount, and how they closed it. The list itself is worked out live from the orders
+// (lib/moneyMissingDb.ts), never stored: a row here only remembers. itemKey names the money (e.g. order:12:short).
+model MoneyAlertItem {
+  id                Int       @id @default(autoincrement())
+  userId            Int
+  itemKey           String
+  reason            String
+  amountCents       Int? // as last seen by the alert run; null = amount unknown
+  firstSeenAt       DateTime  @default(now())
+  toldAt            DateTime? // when a channel accepted a message covering it; null = not told yet
+  toldVia           String? // pushover | digest
+  urgentToldAt      DateTime? // the message before its claim deadline
+  closedAs          String? // settled | written_off; null = open
+  closedAt          DateTime?
+  closedAmountCents Int? // the amount it was closed at; more than this missing later opens it again
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@unique([userId, itemKey])
+}
+
+// The last result of each alert channel per user. channel: pushover | digest.
+model AlertChannel {
+  id            Int       @id @default(autoincrement())
+  userId        Int
+  channel       String
+  lastSuccessAt DateTime?
+  lastFailureAt DateTime?
+  failingSince  DateTime? // first failure since the last success; null while it works
+  lastError     String? // short text, no keys
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([userId, channel])
+}
+
+// The last run of each alert check. userId 0 = a check that covers the whole app.
+model AlertCheck {
+  id        Int       @id @default(autoincrement())
+  userId    Int
+  name      String // money | digest | deadlines
+  lastRunAt DateTime?
+  lastOkAt  DateTime?
+  lastError String?
+  updatedAt DateTime  @updatedAt
+
+  @@unique([userId, name])
 }

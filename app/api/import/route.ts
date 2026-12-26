@@ -418,7 +418,7 @@ async function importOrders(req: NextRequest) {
       try {
         // Read the BFMR side before the cancel drops the links.
         const bfmrPlan = planBfmrCancel({ id, orderNumber: existing.orderNumber, cost: existing.cost }, await bfmrLinesFor(id, userId));
-        const res = await cancelOrder(id, userId, { total: row.cost });
+        const res = await cancelOrder(id, userId, { total: row.cost, log: { source: 'page' } });
         released.push(...res.released);
         if (res.released.some(l => l.group === 'BFMR')) {
           const { left } = await cancelOnBfmr(id, userId, bfmrPlan);

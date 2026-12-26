@@ -13,7 +13,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     const lockErr = await requireOrderUnlocked(orderId, userId ?? null);
     if (lockErr) return lockErr;
 
-    const { order, released } = await cancelOrder(orderId, userId ?? null);
+    const { order, released } = await cancelOrder(orderId, userId ?? null, { log: { source: 'button', by: 'self' } });
     // The cancel is done; a BG problem must never fail it (the helper never throws, this is belt and braces).
     if (userId != null) await reduceAfterCancel(userId, released, undefined, { orderId, source: 'manual' }).catch(() => []);
     return Response.json(order);

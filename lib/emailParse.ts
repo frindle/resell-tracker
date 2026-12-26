@@ -13,6 +13,7 @@ import { firstSafeOrderLink } from './amazonOrderLink.ts';
 import { isFedExNumber } from './carrier.ts';
 import { parseAmazonReward, type AmazonReward } from './amazonReward.ts';
 import { isPayPalSender, parsePayPalReceipt, type PayPalReceipt } from './paypalReceipt.ts';
+import { cancelledBy } from './cancelBy.ts';
 
 export type EmailPlatform = 'Amazon' | 'Walmart' | 'BuyingGroup' | 'Costco' | 'Lenovo' | 'Target' | 'Uber' | 'Unknown';
 // 'payment' is a PayPal receipt: it says which card paid, not what was ordered.
@@ -699,6 +700,8 @@ export type CancelInfo = {
   partial?: true;
   /** A negation, a question or an undo ("has not been cancelled", "reinstated"): it may not be a cancel at all. */
   doubt?: true;
+  /** Who cancelled, only when the email plainly says (lib/cancelBy.ts). */
+  by?: 'store' | 'self';
 };
 
 const RELEASED_RE = /(?:hold\s+released|released\s+the\s+(?:temporary\s+)?hold|refund(?:ed)?(?:\s+total|\s+amount)?|won.t\s+be\s+charged|not\s+been\s+charged|credit(?:ed)?)[^$]{0,200}?\$\s*([\d,]+\.\d{2})/i;
@@ -1099,7 +1102,8 @@ export function cancelDetails(subject: string, rawBody: string, undeliverable = 
     if (figures.length === 1) amount = figures[0];
   }
   const stated = applies ?? (STATED_RE.test(cues.text) && !held);
-  return { amount, whole, ...(cues.partial ? { partial: true as const } : {}), ...(cues.review ? { doubt: true as const } : {}), ...(undeliverable ? { undeliverable: true } : stated ? {} : { confirmed: false }) };
+  const by = cancelledBy(cues.text);
+  return { amount, whole, ...(by ? { by } : {}), ...(cues.partial ? { partial: true as const } : {}), ...(cues.review ? { doubt: true as const } : {}), ...(undeliverable ? { undeliverable: true } : stated ? {} : { confirmed: false }) };
 }
 
 /** What a refund email is about: the item never arrived or the order was cancelled, a return came back, or we can't tell. */

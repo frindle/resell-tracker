@@ -2,6 +2,7 @@ import type { Prisma } from '@/app/generated/prisma/client';
 import { prisma } from '@/lib/db';
 import { scheduleBooksReconcile } from '@/lib/books/service';
 import { parseUserEditedFields } from '@/lib/orderFieldSync';
+import { logCancel, type CancelLog } from '@/lib/orderCancelLog';
 import { withCancelledTotal, parseCancelledTotal, stripCancelledTotal } from '@/lib/orderNotes';
 
 // Cancelling an order, from the order page's Cancel button or a retailer's
@@ -13,6 +14,8 @@ import { withCancelledTotal, parseCancelledTotal, stripCancelledTotal } from '@/
 export type ReleasedLink = { group: 'BigSky' | 'BuyingGroup' | 'BFMR'; name: string; quantity: number; /** BuyingGroup: the commitment row the units came off, for the BG reduction. */ commitmentId?: number };
 
 type Db = Prisma.TransactionClient;
+/** `log` says where the cancel came from and who did it; without one it is recorded as read off the store's page, by nobody known. */
+type CancelOpts = { total?: number; log?: CancelLog };
 
 export async function releaseOrderLinks(tx: Db, orderId: number): Promise<ReleasedLink[]> {
   const [bigsky, bg, bfmr] = await Promise.all([
@@ -35,7 +38,7 @@ export async function releaseOrderLinks(tx: Db, orderId: number): Promise<Releas
  * cost of its own. The real total goes into the order's notes before the money
  * fields are zeroed, so it stays visible while the order stays out of P&L.
  */
-export async function cancelOrder(orderId: number, userId: number | null, opts: { total?: number } = {}) {
+export async function cancelOrder(orderId: number, userId: number | null, opts: CancelOpts = {}) {
   scheduleBooksReconcile(userId);
   return prisma.$transaction(tx => cancelIn(tx, orderId, opts));
 }
@@ -45,7 +48,7 @@ export async function cancelOrder(orderId: number, userId: number | null, opts: 
  * already cancelled or locked by the time it runs (by another run, or by hand since the import read it) is left alone.
  * Null when it was.
  */
-export async function cancelLiveOrder(orderId: number, userId: number | null, opts: { total?: number } = {}) {
+export async function cancelLiveOrder(orderId: number, userId: number | null, opts: CancelOpts = {}) {
   scheduleBooksReconcile(userId);
   return prisma.$transaction(async tx => {
     // An order the person set back to not cancelled stays so: its cancel email is read again on every sync.
@@ -67,6 +70,7 @@ export async function uncancelOrder(orderId: number, userId: number | null) {
   return prisma.$transaction(async tx => {
     const o = await tx.order.findFirst({ where: { id: orderId, userId: userId ?? null, cancelled: true }, select: { notes: true, userEditedFields: true } });
     if (!o) return null;
+    await tx.orderCancel.deleteMany({ where: { orderId } }); // it was not cancelled after all
     const total = parseCancelledTotal(o.notes);
     const edited = parseUserEditedFields(o.userEditedFields);
     return tx.order.update({
@@ -81,9 +85,10 @@ export async function uncancelOrder(orderId: number, userId: number | null) {
   });
 }
 
-async function cancelIn(tx: Db, orderId: number, opts: { total?: number }) {
+async function cancelIn(tx: Db, orderId: number, opts: CancelOpts) {
   const released = await releaseOrderLinks(tx, orderId);
-  const before = await tx.order.findUnique({ where: { id: orderId }, select: { cost: true, notes: true } });
+  const before = await tx.order.findUnique({ where: { id: orderId }, select: { cost: true, notes: true, id: true, userId: true, platform: true, itemDescription: true } });
+  if (before) await logCancel(tx, before, released, opts.log ?? { source: 'page' });
   const total = before && before.cost > 0 ? before.cost : (opts.total ?? 0);
   const order = await tx.order.update({
     where: { id: orderId },

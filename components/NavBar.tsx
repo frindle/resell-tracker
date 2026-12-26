@@ -25,7 +25,9 @@ const BUYERS: NavGroup = {
 function navItems(booksOn: boolean, unreadErrors: number): NavItem[] {
   return [
     { href: '/analytics', label: 'Analytics' },
+    { href: '/buy-today', label: 'Buy today' },
     { href: '/orders', label: 'Orders' },
+    { href: '/money', label: 'Money missing' },
     BUYERS,
     { href: '/cards', label: 'Cards' },
     { href: '/loans', label: 'Loans' },

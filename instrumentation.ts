@@ -28,6 +28,10 @@ export async function register() {
   const { startDeadlineReminders } = await import('./lib/deadlineReminders');
   startDeadlineReminders();
 
+  // Money missing: hourly per user, tells each one what is owed and not told yet, and records that the check ran.
+  const { startMoneyAlerts } = await import('./lib/moneyAlerts');
+  startMoneyAlerts();
+
   // BigSky session health — flags an expired/dead login (Pushover +
   // /api-errors + a badge in Settings) so the user re-logins before a
   // tracking submit silently fails.
@@ -38,6 +42,10 @@ export async function register() {
   // "Payment received" Pushover when a sync flips orders to paid.
   const { startAutoSync } = await import('./lib/autoSync');
   startAutoSync();
+
+  // Deal price history: BuyingGroup and BigSky every 6 h; BFMR only for a user who switched it on (lib/dealPriceHistoryDb.ts).
+  const { startDealPriceRecorder } = await import('./lib/dealPriceHistoryDb');
+  startDealPriceRecorder();
 
   // Hourly retry of the reservation / commitment matcher over recent unlinked orders (an order often
   // arrives before its deal row has synced). Links only on exactly one fit; never submits anything.

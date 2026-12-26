@@ -218,17 +218,18 @@ async function checkTierPayouts(uid: number, now: Date): Promise<number> {
   }
   if (short.length === 0 && late.length === 0) return 0;
   const [key, token] = await Promise.all([getSetting(uid, 'pushover_user_key'), getSetting(uid, 'pushover_app_token')]);
-  const push = (text: string, title: string) => key?.value && token?.value
-    ? sendPushover(key.value, token.value, text, title).catch(e => console.error('[bg/sync-commitments] tier pushover failed:', String(e).slice(0, 160)))
-    : Promise.resolve();
+  // false: the push failed, so the commitment is not marked and the next sync tries again.
+  const push = (text: string, title: string): Promise<boolean> => key?.value && token?.value
+    ? sendPushover(key.value, token.value, text, title).then(() => true, e => { console.error('[bg/sync-commitments] tier pushover failed:', String(e).slice(0, 160)); return false; })
+    : Promise.resolve(true);
   for (const { r, earned, carrier } of short) {
     console.log(`[bg/sync-commitments] ${r.commitmentId} tier short: paid ${r.commission.toFixed(2)} earned ${earned.label} ${earned.commission.toFixed(2)}`);
-    if (now.getTime() - r.fulfilledAt!.getTime() <= PAYMENT_WATCH_DAYS * 86_400_000) await push(tierShortText(r.dealTitle, r.commitmentId, r.commission, earned, r.fulfilled, r.fulfilledAt!, carrier), 'BuyingGroup paid the wrong tier');
+    if (now.getTime() - r.fulfilledAt!.getTime() <= PAYMENT_WATCH_DAYS * 86_400_000 && !(await push(tierShortText(r.dealTitle, r.commitmentId, r.commission, earned, r.fulfilled, r.fulfilledAt!, carrier), 'BuyingGroup paid the wrong tier'))) continue;
     await prisma.buyingGroupCommitment.update({ where: { id: r.id }, data: { tierShortAt: now } });
   }
   for (const { r, check } of late) {
     console.log(`[bg/sync-commitments] ${r.commitmentId} dispute due: ${check.state}, ${check.tier.label} delivered ${check.deliveredAt.toISOString().slice(0, 10)}, owed ${check.owed.toFixed(2)}`);
-    if (now.getTime() - check.deliveredAt.getTime() <= PAYMENT_WATCH_DAYS * 86_400_000) await push(disputeText(r.dealTitle, r.commitmentId, check), 'BuyingGroup payment: open a dispute');
+    if (now.getTime() - check.deliveredAt.getTime() <= PAYMENT_WATCH_DAYS * 86_400_000 && !(await push(disputeText(r.dealTitle, r.commitmentId, check), 'BuyingGroup payment: open a dispute'))) continue;
     await prisma.buyingGroupCommitment.update({ where: { id: r.id }, data: { payoutLateAt: now } });
   }
   return short.length + late.length;

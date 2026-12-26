@@ -1,5 +1,6 @@
 import { prisma, getSetting } from '@/lib/db';
 import { reportApiFailure } from '@/lib/escalationFailures';
+import { sendPushover } from '@/lib/pushover';
 
 // Record a non-2xx response (or other failure) from one of the buying-group
 // integrations. Safe to call from anywhere — never throws, never blocks the
@@ -32,14 +33,14 @@ export async function logApiError(input: {
     });
     // Fire-and-forget push notification. Pushover is optional — if the
     // user hasn't configured it, this is a silent no-op.
-    void sendPushover(input).catch(e => console.error('[apiErrorLog] pushover failed:', String(e).slice(0, 200)));
+    void pushError(input).catch(e => console.error('[apiErrorLog] pushover failed:', String(e).slice(0, 200)));
     void row;
   } catch (e) {
     console.error('[apiErrorLog] failed to persist:', String(e).slice(0, 200));
   }
 }
 
-async function sendPushover(input: {
+async function pushError(input: {
   userId: number | null;
   group: string;
   endpoint: string;
@@ -65,19 +66,6 @@ async function sendPushover(input: {
     input.body ? `\n${input.body.slice(0, 200)}` : '',
   ];
 
-  try {
-    await fetch('https://api.pushover.net/1/messages.json', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        token: appToken.value,
-        user: userKey.value,
-        title,
-        message: messageParts.join(''),
-        priority: isHigh ? '1' : '0',
-      }).toString(),
-    });
-  } catch (e) {
-    console.error('[apiErrorLog] pushover network error:', String(e).slice(0, 200));
-  }
+  // A refused or failed push throws; the caller logs it and lib/alertHealth.ts keeps it for Settings.
+  await sendPushover(userKey.value, appToken.value, messageParts.join(''), title, { priority: isHigh ? 1 : 0 });
 }

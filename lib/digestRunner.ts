@@ -1,5 +1,11 @@
-import { prisma } from './db';
-import { buildDigestLines, daysToPost, dayWindow, postDigestLines, type DigestCounts } from './digestLines';
+import { prisma, getSetting, upsertSetting } from './db';
+import { buildDigestLines, daysToPost, dayWindow, postDigestLines, ALERT_PREFIX, type DigestCounts } from './digestLines';
+import { sendPushover } from './pushover';
+import { digestSetup, pushoverSetup, recordChannel, recordCheck } from './alertHealth';
+import { moneyFallback, moneyFallbackSent } from './moneyAlerts';
+import { inSendHours } from './moneyAlertPlan.ts';
+import { fitDigestLines, PUSHOVER_MAX_MESSAGE } from './deadlineRemindersCore.ts';
+import { la } from './laDay.ts';
 import { GROUP_ORDER_WHERE, resetRanges, type ResetItem, type ResetOrder } from './resetLines.ts';
 import { watchLines, parseWatchState } from './bgPayoutWatch.ts';
 import { gated } from './primaryFlag.ts';
@@ -17,7 +23,7 @@ import { openCardIssues } from './cardcenterIssue.ts';
 
 // Hourly: posts count-only lines for the homelab digest email's "Resell"
 // section (see lib/digestLines.ts). Does nothing unless DIGEST_QUEUE_URL and
-// DIGEST_QUEUE_TOKEN are both set. The digest is the owner's view (getOwnerUserId
+// DIGEST_QUEUE_TOKEN are both set; Settings and the banner say so (lib/alertHealth.ts). The digest is the owner's view (getOwnerUserId
 // / lib/digestScope.ts): their rows plus untagged (null-user) rows, never another
 // household member's. Infra-wide counts with no user (inbox triage) stay global.
 
@@ -152,13 +158,40 @@ export async function payoutDigestLines(now: Date): Promise<{ lines: string[]; n
 
 let running = false;
 
-export async function runDigestLines(now: Date = new Date()): Promise<void> {
-  if (!process.env.DIGEST_QUEUE_URL || !process.env.DIGEST_QUEUE_TOKEN || running) return;
+/** The email did not take its lines for this long: they go to the owner's phone instead, once a day. */
+export const DIGEST_FALLBACK_AFTER_MS = 3 * 60 * 60 * 1000;
+const FALLBACK_KEY = 'digest_fallback_sent_on';
+
+/**
+ * Write the post's result down and, when the email has been failing for a while, push its ALERT lines to the owner's phone. The
+ * lines already passed the privacy rule (lib/digestPrivate.ts), so the push says no more than the email would have.
+ */
+async function digestResult(ownerId: number, error: string | null, lines: string[], now: Date): Promise<void> {
+  await recordChannel(ownerId, 'digest', error, now);
+  if (error == null) return;
+  const rec = await prisma.alertChannel.findUnique({ where: { userId_channel: { userId: ownerId, channel: 'digest' } } });
+  const alerts = lines.filter(l => l.startsWith(ALERT_PREFIX)).map(l => l.slice(ALERT_PREFIX.length));
+  const today = la(now).day;
+  if (!alerts.length || !rec?.failingSince || now.getTime() - rec.failingSince.getTime() < DIGEST_FALLBACK_AFTER_MS || !inSendHours(now)) return;
+  if ((await getSetting(ownerId, FALLBACK_KEY))?.value === today) return;
+  const { creds } = await pushoverSetup(ownerId);
+  if (!creds) return;
+  await sendPushover(creds.key, creds.token, fitDigestLines(alerts.map(text => ({ text, weight: 1 })), PUSHOVER_MAX_MESSAGE), 'Daily email is not working: its alerts');
+  await upsertSetting(ownerId, FALLBACK_KEY, today);
+}
+
+/** Resolves to null when the lines went out, else to the reason. */
+export async function runDigestLines(now: Date = new Date()): Promise<string | null> {
+  if (digestSetup() !== 'ready') return 'not set up on the server'; // Settings says so (lib/alertHealth.ts)
+  if (running) return 'already running';
   running = true;
+  let ownerId: number | null = null;
+  let problem: string | null = null;
   try {
     // The owner's id scopes the digest to their rows plus untagged ones (lib/digestScope.ts); a failed lookup
     // falls back to null, i.e. the old all-user counts, rather than an empty digest.
-    const ownerId = await getOwnerUserId().catch(() => null);
+    ownerId = await getOwnerUserId().catch(() => null);
+    const owner = ownerId;
     // The action section is as of now whichever day is posted; a failed query costs it, not the day's counts.
     const actions = await actionGroupsFor(now, ownerId).catch(e => { console.warn('[digest-lines] action query failed:', String(e).slice(0, 160)); return undefined; });
     // Commitments that will miss their deadline; a failed query costs only this line.
@@ -176,16 +209,27 @@ export async function runDigestLines(now: Date = new Date()): Promise<void> {
       const counts = await countsFor(start, end, now, ownerId);
       // A failed reset query costs the reset lines, not the day's counts.
       const orders = await resetOrdersFor(day, ownerId).catch(e => { console.warn('[digest-lines] reset query failed:', String(e).slice(0, 160)); return null; });
-      const { lines, needsYou } = buildDigestLines({ ...counts, ...(payout ? { payout } : {}), ...(bankAudit ? { bankAudit } : {}), ...(cardIssues ? { cardIssues } : {}), ...(orders ? { resets: { day, orders } } : {}), ...(actions ? { actions } : {}), ...(expiryRisks ? { expiryRisks } : {}), ...(timeSensitive ? { timeSensitive } : {}) });
+      // Only while Pushover does not work: this email is then the only thing that says it.
+      const money = owner == null ? null : await moneyFallback(owner, day, now).catch(e => { console.warn('[digest-lines] money missing failed:', String(e).slice(0, 160)); return null; });
+      const { lines, needsYou } = buildDigestLines({ ...counts, ...(money?.lines.length ? { moneyMissing: money.lines } : {}), ...(payout ? { payout } : {}), ...(bankAudit ? { bankAudit } : {}), ...(cardIssues ? { cardIssues } : {}), ...(orders ? { resets: { day, orders } } : {}), ...(actions ? { actions } : {}), ...(expiryRisks ? { expiryRisks } : {}), ...(timeSensitive ? { timeSensitive } : {}) });
       const r = await postDigestLines(day, lines, needsYou);
-      if (r.result === 'failed') console.warn(`[digest-lines] ${day} not sent: ${r.status ?? 'no response'} ${r.error ?? ''}`.trim());
-      if (r.result === 'skipped') break; // queue lacks the route or its key; try again next tick
+      // 404: the queue has no such route. 503: it has no key yet. Tried again next tick, but nobody gets the lines meanwhile.
+      problem = r.result === 'sent' ? null : r.result === 'skipped' ? `the email queue answered ${r.status}: it does not take the lines yet` : `${r.status ?? 'no answer'} ${r.error ?? ''}`.trim();
+      if (problem) console.warn(`[digest-lines] ${day} not sent: ${problem}`);
+      if (owner != null) {
+        await digestResult(owner, problem, lines, now).catch(e => console.warn('[digest-lines] result not handled:', String(e).slice(0, 160)));
+        if (!problem && money) await moneyFallbackSent(owner, money.keys, money.urgentKeys, now);
+      }
+      if (r.result === 'skipped') break;
     }
   } catch (e) {
+    problem = String(e).slice(0, 160);
     console.error('[digest-lines] tick failed:', e);
   } finally {
     running = false;
   }
+  if (ownerId != null) await recordCheck(ownerId, 'digest', problem, now).catch(() => {});
+  return problem;
 }
 
 export function startDigestLines(): void {
