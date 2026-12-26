@@ -33,6 +33,15 @@ test('a portal that pays points is named but adds nothing to profit; a flat or e
   assert.deepEqual([p.portal, p.profitTotal], [{ name: 'Rakuten', rate: '3%', back: 0, points: true }, 8]);
 });
 
+test('a portal rate over a week old is named but not counted, and a fresh lower rate beats it', () => {
+  const rate = (portal: string, r: string, id: number, days: number) => ({ id, merchant: 'Walmart', category: null, portal, rate: r, ratesAt: new Date(+NOW - days * 86_400_000) });
+  const old = plan({ portalRates: [rate('OldPortal', '15%', 1, 186)] }).rows[0];
+  assert.deepEqual([old.portal, old.profitTotal], [{ name: 'OldPortal', rate: '15%', back: 0, points: false }, 8]);
+  assert.ok(old.notes.includes('The OldPortal rate is 186 days old, so it is not counted in the profit'));
+  const both = plan({ portalRates: [rate('OldPortal', '15%', 1, 186), rate('FreshPortal', '1.5%', 2, 1)] }).rows[0];
+  assert.deepEqual([both.portal?.name, both.profitTotal], ['FreshPortal', 11]);
+});
+
 test('the card that earns most at that store is picked, and a store card stays at its store', () => {
   const p = plan({ cards: [card({ id: 1, name: 'Amazon Store Card', rewardsRate: 5 }), card({ id: 2, name: 'Plain Visa', rewardsRate: 2 }), card({ id: 3, name: 'Old Visa', rewardsRate: 1 })] });
   assert.equal(p.rows[0].card.id, 2);

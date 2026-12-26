@@ -39,7 +39,7 @@ async function loadOrders(userId: number) {
   return prisma.order.findMany({
     where: { AND: [await scopeOf(userId), { ignoredByRule: false, blockedAddressPattern: null, darkbloomCategory: null }] },
     select: {
-      id: true, orderNumber: true, platform: true, buyerId: true, buyer: { select: { name: true } }, orderDate: true, cost: true, shippingCost: true, insuranceCost: true, returnedCost: true,
+      id: true, orderNumber: true, platform: true, buyerId: true, buyer: { select: { name: true } }, orderDate: true, shippedAt: true, cost: true, shippingCost: true, insuranceCost: true, returnedCost: true,
       salePrice: true, salePriceSynced: true, bgExpectedPayout: true, bgPaidAmount: true, bgClaimPaidAmount: true, bgClaimId: true, bgShortPaid: true, bgPaidAt: true, bgCredited: true,
       bfmrStatus: true, bfmrReceived: true, buyerMismatch: true, overdueAt: true, lost: true, locked: true, cancelled: true, trackingNumbers: true, trackingSubmittedToBg: true,
       blockedAddressPattern: true, paidBy: true, portalCashback: true, cardId: true, cashbackAmount: true, amexOfferDollars: true, noRushBonusPercent: true, delayedShipping: true,
@@ -101,6 +101,8 @@ function rewardShorts(rows: readonly Row[], links: readonly { refId: number; cb:
     const [y, mo] = m.month.split('-').map(Number);
     const lastPost = new Date(Date.UTC(y, mo, CASHBACK_GRACE_DAY, 12)).toISOString().slice(0, 10); // day 7 of the next month
     if (m.paid <= 0 || dayDiff(lastPost, today) < REWARD_WAIT_DAYS) continue;
+    const start = feedStart.get(m.cardId);
+    if (!start || start > `${m.month}-01`) continue; // bank rows begin after this month did: earlier credits are not in the data
     out.push({ key: `reward:${k}`, orderId: null, card: cardNames.get(m.cardId) ?? 'Card', missingCents: m.earned - m.paid, since: noon(lastPost), detail: `Cash back of ${m.month}: the credits linked cover part of what the orders earned.` });
   }
   return out;
@@ -170,7 +172,7 @@ export async function loadMoneyMissing(userId: number, now = new Date()): Promis
   const orders: MoneyOrder[] = rows.map(o => {
     const v = delivery.get(o.id);
     return {
-      id: o.id, orderNumber: o.orderNumber, platform: o.platform, buyerId: o.buyerId, buyerName: o.buyer?.name ?? null, orderDate: o.orderDate, cost: o.cost, salePrice: o.salePrice,
+      id: o.id, orderNumber: o.orderNumber, platform: o.platform, buyerId: o.buyerId, buyerName: o.buyer?.name ?? null, orderDate: o.orderDate, shippedAt: o.shippedAt, cost: o.cost, salePrice: o.salePrice,
       salePriceSynced: o.salePriceSynced, bgExpectedPayout: o.bgExpectedPayout, bgPaidAmount: o.bgPaidAmount, bgClaimPaidAmount: o.bgClaimPaidAmount, bgClaimId: o.bgClaimId, bgShortPaid: o.bgShortPaid,
       bgPaidAt: o.bgPaidAt, bgCredited: o.bgCredited, bfmrStatus: o.bfmrStatus, buyerMismatch: o.buyerMismatch, overdueAt: o.overdueAt, lost: o.lost, locked: o.locked, cancelled: o.cancelled,
       trackingNumbers: o.trackingNumbers, trackingSubmittedToBg: o.trackingSubmittedToBg, blockedAddressPattern: o.blockedAddressPattern, belowCostAlert: null, bfmrRejectedItems: null, staleOpenReturn: false,

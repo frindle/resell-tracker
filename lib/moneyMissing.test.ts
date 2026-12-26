@@ -35,6 +35,12 @@ test('credited by the group and never paid is listed: the to-do rules skip it', 
   assert.deepEqual(brief([o(1, { bgCredited: true }), o(2, { bfmrStatus: 'processed' })]), [['order:1:unpaid', 'never_paid', 10000], ['order:2:unpaid', 'never_paid', 10000]]);
 });
 
+test('an order that shipped late is waited for from the day it shipped', () => {
+  const late = { orderDate: ago(NEVER_PAID_DAYS + 5), bgCredited: true };
+  assert.deepEqual(run([o(1, { ...late, shippedAt: ago(12) })]), []);
+  assert.equal(run([o(1, { ...late, shippedAt: ago(NEVER_PAID_DAYS) })])[0].ageDays, NEVER_PAID_DAYS);
+});
+
 test('past the due date counts at once; the day itself does not', () => {
   const due = (d: string) => new Date(`${d}T00:00:00Z`);
   assert.deepEqual(brief([o(1, { orderDate: ago(5), overdueAt: due('2026-06-19') }), o(2, { orderDate: ago(5), overdueAt: due('2026-06-20') })]), [['order:1:unpaid', 'never_paid', 10000]]);

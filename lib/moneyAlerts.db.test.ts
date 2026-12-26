@@ -318,6 +318,15 @@ test('refunds, cancelled orders still charged, portal cash back and card rewards
   const portal = await sale(owner, { ...paid, portalCashback: 12 });
   const a = await sale(owner, { ...paid, cashbackAmount: 10 }), b = await sale(owner, { ...paid, cashbackAmount: 10 });
   await txn(170, 1000, 'cashback', a.id);
+  // Bank rows older than that month, so its reward can be judged.
+  await prisma.bankTransaction.create({ data: { userId: owner, bankAccountId: acct, providerTxnId: 'old', postedDate: ago(240).toISOString().slice(0, 10), amountCents: -100, description: 'TEST', source: 'ofx', matchStatus: 'ignored' } });
+  // A second card whose bank rows begin mid-month: a credit before them is unknown, not missing.
+  const late = (await prisma.creditCard.create({ data: { userId: owner, name: 'Late Card' } })).id;
+  const lateAcct = (await prisma.bankAccount.create({ data: { userId: owner, provider: 'ofx', providerAccountId: 'a2', name: 'Late Card', kind: 'credit', creditCardId: late } })).id;
+  const c = await sale(owner, { ...paid, cardId: late, cashbackAmount: 10 });
+  await sale(owner, { ...paid, cardId: late, cashbackAmount: 10 });
+  const credit = await prisma.bankTransaction.create({ data: { userId: owner, bankAccountId: lateAcct, providerTxnId: 'late', postedDate: ago(170).toISOString().slice(0, 10), amountCents: 1000, description: 'TEST', source: 'ofx', matchStatus: 'matched' } });
+  await prisma.bankMatch.create({ data: { userId: owner, txnId: credit.id, kind: 'cashback', refId: c.id, amountCents: 1000 } });
   const back = await sale(owner, { ...paid });
   const r = await prisma.orderReturn.create({ data: { orderId: back.id, itemName: 'Kettle', quantity: 1, status: 'requested', requestedAt: ago(100) } });
   const { items, failed } = await loadMoneyMissing(owner, NOW);
