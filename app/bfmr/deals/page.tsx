@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { useHideCashback } from '@/lib/useHideCashback';
 import CommitNumberInput from '@/components/CommitNumberInput';
-import { goHref } from '@/lib/portalPicker';
+import { bestPortal, goHref, type PortalRateRow } from '@/lib/portalPicker';
 import { reserveResultView } from '@/lib/bfmrReservationHealth';
 import { CrossGroupBadge, DismissedToggle, SkippedNote, useCrossGroup } from '@/components/CrossGroupBadge';
 
@@ -23,7 +23,7 @@ type Deal = {
   [key: string]: unknown;
 };
 
-type PortalRate = { id: number; merchant: string; category: string | null; portal: string; rate: string };
+type PortalRate = PortalRateRow;
 
 type DealItemLink = {
   vendor_name: string;
@@ -82,13 +82,6 @@ function DiffBadge({ value, retail }: { value: string; retail: string | null }) 
   );
 }
 
-function bestRate(vendorName: string, rates: PortalRate[]): { rate: string; portal: string } | null {
-  const matches = rates.filter(r => r.merchant.toLowerCase() === vendorName.toLowerCase() && !r.category);
-  if (!matches.length) return null;
-  const active = matches.filter(r => r.rate.toLowerCase() !== 'excluded');
-  return active[0] ?? matches[0];
-}
-
 const POINTS_PORTALS = new Set(['rakuten']);
 
 function rateValue(portalName: string, rateStr: string, dealValue: number | null): string | null {
@@ -108,7 +101,7 @@ function DirectLinkButton({ linkUrl, vendorName, inStock, portalRates, dealValue
 }) {
   const [hovered, setHovered] = useState(false);
   const [hideCashback] = useHideCashback();
-  const best = bestRate(vendorName, portalRates);
+  const best = useMemo(() => bestPortal(portalRates, vendorName, ignoredPortals), [portalRates, vendorName, ignoredPortals]);
   const isExcluded = best?.rate.toLowerCase() === 'excluded';
   const cbmUrl = `https://www.cashbackmonitor.com/cashback-store/${vendorName.toLowerCase().replace(/\s+/g, '-')}/`;
   const parsedValue = dealValue ? parseFloat(dealValue) : null;

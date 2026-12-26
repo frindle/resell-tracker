@@ -10,7 +10,7 @@ import { PrismaStore } from '../prismaStore.ts';
 import { postEntry } from '../ledger.ts';
 import { laDay, DAY_RE } from '../dates.ts';
 import { cents } from '../money.ts';
-import { isGiftCardOrder } from '../orderPostings.ts';
+import { cbTriple, isGiftCardOrder } from '../orderPostings.ts';
 import { isMapped, accountRef, parseCashbackNote, cashbackNote } from '../bankPostings.ts';
 import { labeller } from './accountLabel.ts';
 import { ERROR_HISTORY_KEY, parseHistory, updateHistory, unaccountedSince, syncLogLine, HISTORY_DAYS } from './feedErrorHistory.ts';
@@ -352,7 +352,7 @@ async function runMatchingInner(userId: number) {
     prisma.bankMatch.groupBy({ by: ['refId'], where: { userId, kind: 'order_charge' }, _sum: { amountCents: true } }),
     prisma.bankMatch.groupBy({ by: ['refId'], where: { userId, kind: 'order_refund' }, _sum: { amountCents: true } }),
     prisma.orderReturn.findMany({ where: { status: 'refunded', order: { userId, cardId: { not: null } } }, include: { order: { select: { cardId: true } } } }),
-    prisma.order.findMany({ where: { userId, cancelled: false, OR: [{ cashbackAmount: { gt: 0 } }, { portalCashback: { gt: 0 } }, { amexOfferDollars: { gt: 0 } }] } }),
+    prisma.order.findMany({ where: { userId, cancelled: false, OR: [{ cashbackAmount: { gt: 0 } }, { portalCashback: { gt: 0 } }, { amexOfferDollars: { gt: 0 } }] }, include: { card: { include: { rateHistory: true } } } }),
     prisma.bankMatch.findMany({ where: { userId, kind: 'cashback' } }),
     prisma.matchRule.findMany({ where: { userId, enabled: true }, orderBy: { id: 'asc' } }),
     prisma.bankAccount.findMany({ where: { userId, OR: [{ creditCardId: { not: null } }, { ledgerAccountId: { not: null } }] }, select: { id: true } }),
@@ -425,10 +425,10 @@ async function runMatchingInner(userId: number) {
     cleared.set(l.refId, { cb: c.cb + p.cb, ax: c.ax + p.ax, portal: c.portal + p.portal });
   }
   const recvs: MatchRecv[] = cbOrders.map(o => {
-    const c = cleared.get(o.id) ?? { cb: 0, ax: 0, portal: 0 };
+    const c = cleared.get(o.id) ?? { cb: 0, ax: 0, portal: 0 }, has = cbTriple(o);
     return {
       orderId: o.id, cardId: o.cardId, orderDate: formatOrderDateIso(o.orderDate),
-      cbCents: Math.max(0, cents(o.cashbackAmount) - c.cb), axCents: Math.max(0, cents(o.amexOfferDollars ?? 0) - c.ax), pcCents: Math.max(0, cents(o.portalCashback ?? 0) - c.portal),
+      cbCents: Math.max(0, has.cb - c.cb), axCents: Math.max(0, has.ax - c.ax), pcCents: Math.max(0, has.pc - c.portal),
     };
   });
   // Deposits: credits on a mapped non-card account, only once the books are on.

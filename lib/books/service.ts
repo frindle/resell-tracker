@@ -49,7 +49,7 @@ export async function seedChart(store: BooksStore, userId: number): Promise<void
 export async function loadOrders(userId: number): Promise<OrderForBooks[]> {
   const rows = await prisma.order.findMany({
     where: { userId },
-    include: { giftCards: true, returns: true, commitmentLinks: { select: { id: true, quantity: true } }, bfmrLinks: { include: { reservation: { select: { datePaid: true } } } } },
+    include: { card: { include: { rateHistory: true } }, giftCards: true, returns: true, commitmentLinks: { select: { id: true, quantity: true } }, bfmrLinks: { include: { reservation: { select: { datePaid: true } } } } },
   });
   // With bank posting on, the card charges linked to an order fill its unknown tax (and the sale's COGS follows).
   const charges = (await bankPostingEnabled(userId)) ? await orderChargeTotals(userId) : null;
@@ -58,6 +58,7 @@ export async function loadOrders(userId: number): Promise<OrderForBooks[]> {
     id: o.id, platform: o.platform, orderDate: o.orderDate, cost: o.cost, shippingCost: o.shippingCost,
     insuranceCost: o.insuranceCost, returnedCost: o.returnedCost, salePrice: o.salePrice, salePriceSynced: o.salePriceSynced,
     buyerId: o.buyerId, cardId: o.cardId, cashbackAmount: o.cashbackAmount, portalCashback: o.portalCashback,
+    card: o.card, noRushBonusPercent: o.noRushBonusPercent, delayedShipping: o.delayedShipping,
     amexOfferDollars: o.amexOfferDollars, memberReward: o.memberReward, bgPaidAmount: o.bgPaidAmount, paidBy: o.paidBy, bfmrStatus: o.bfmrStatus, lost: o.lost,
     cancelled: o.cancelled, ignoredByRule: o.ignoredByRule,
     giftCards: giftCardsForBooks(o.giftCards),

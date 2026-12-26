@@ -2,10 +2,11 @@ import { postCardError } from '@/lib/storeCardWrite';
 import { reportRouteFailure } from '@/lib/escalationFailures';
 import { poolPhotosForOrders } from '@/lib/poolPhotosForOrders';
 import { prisma } from '@/lib/db';
+import type { Prisma } from '@/app/generated/prisma/client';
 import { deleteOrdersGuarded } from '@/lib/books/commissionService';
 import { HttpError } from '@/lib/books/bank/service';
 import { scheduleBooksReconcile } from '@/lib/books/service';
-import { orderOverLink } from '@/lib/commitmentUnits';
+import { ordersOverLink } from '@/lib/commitmentUnits';
 import { loadCommitmentUnits } from '@/lib/commitmentUnitsDb';
 import { getSessionUserId } from '@/lib/auth';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
@@ -24,6 +25,30 @@ function parseAmountNullable(v: unknown): number | null {
   const n = parseFloat(String(v ?? '').replace(/,/g, ''));
   return isNaN(n) ? null : n;
 }
+
+// The order columns app/orders/page.tsx reads (its Order type).
+const PAGE_FIELDS = {
+  id: true, platform: true, orderNumber: true, orderDate: true, createdAt: true, itemDescription: true, notes: true, sourceUrl: true, trackingNumbers: true,
+  cost: true, shippingCost: true, insuranceCost: true, returnedCost: true, cashbackAmount: true, portalCashback: true, amexOfferDollars: true,
+  retailerReward: true, memberReward: true, salePrice: true, salePriceSynced: true, trackingSubmittedToBg: true,
+  bgExpectedPayout: true, bgPaidAmount: true, bgClaimPaidAmount: true, bgShortPaid: true, bgCredited: true, paidBy: true, belowCostAlert: true,
+  buyerMismatch: true, bfmrReceived: true, bfmrStatus: true, bfmrRejectedItems: true, overdueAt: true, deliveryDeadline: true, shippedAt: true,
+  lost: true, locked: true, cancelled: true, noRushBonusPercent: true, delayedShipping: true,
+} as const;
+// Read only here, to work out the pending lookup and the delivery badge; not sent to the page.
+const SERVER_ONLY_FIELDS = {
+  cardId: true, shippingAddress: true, bgPaidAt: true,
+  expectedDeliveryStart: true, expectedDeliveryEnd: true, expectedDeliverySource: true, expectedDeliverySeenAt: true,
+} as const;
+const RELATIONS = {
+  giftCards: { select: { value: true, ccSubmittedAt: true, ccGiftCardId: true, cardNumber: true } },
+  commitmentLinks: { select: { id: true, quantity: true, commitment: { select: { trackingDueAt: true, trackingLinkState: true, status: true } } } },
+  bfmrLinks: { select: { id: true, quantity: true, trackingNumber: true, reservation: { select: { status: true, qty: true, trackingNumber: true, submittedShipments: { select: { trackingNumber: true, qty: true } } } } } },
+  returns: { select: { status: true, quantity: true, returnTracking: true } },
+  commissions: { select: { amountCents: true } },
+  attachments: { where: { mimeType: 'application/pdf', OR: [{ sourceKey: { startsWith: 'return-label:' } }, { sourceKey: { startsWith: 'email-label:' } }] }, select: { id: true, sourceKey: true } },
+  _count: { select: { attachments: true } },
+} satisfies Prisma.OrderInclude;
 
 // Optional query params:
 //   ?limit=N        default 1000, max 5000 — caps how many orders come back.
@@ -51,14 +76,17 @@ export async function GET(req: NextRequest) {
     ...(since && !isNaN(since.getTime()) ? { createdAt: { gte: since } } : {}),
   };
 
+  const withCards = url.searchParams.get('withCards') === '1';
+  const page = {
+    where,
+    orderBy: { createdAt: 'desc' },
+    ...(limit != null ? { take: limit } : {}),
+    ...(offset > 0 ? { skip: offset } : {}),
+  } as const;
   const [orders, total] = await Promise.all([
-    prisma.order.findMany({
-      where,
-      include: { buyer: true, card: true, giftCards: { select: { value: true, ccSubmittedAt: true, ccGiftCardId: true, cardNumber: true } }, commitmentLinks: { select: { id: true, quantity: true, commitment: { select: { trackingDueAt: true, trackingLinkState: true, status: true } } } }, bfmrLinks: { select: { id: true, quantity: true, trackingNumber: true, reservation: { select: { status: true, qty: true, trackingNumber: true, submittedShipments: { select: { trackingNumber: true, qty: true } } } } } }, returns: { select: { status: true, quantity: true, returnTracking: true } }, commissions: { select: { amountCents: true } }, attachments: { where: { mimeType: 'application/pdf', OR: [{ sourceKey: { startsWith: 'return-label:' } }, { sourceKey: { startsWith: 'email-label:' } }] }, select: { id: true, sourceKey: true }, take: 1 }, _count: { select: { attachments: true } } },
-      orderBy: { createdAt: 'desc' },
-      ...(limit != null ? { take: limit } : {}),
-      ...(offset > 0 ? { skip: offset } : {}),
-    }),
+    withCards
+      ? prisma.order.findMany({ ...page, select: { ...PAGE_FIELDS, ...SERVER_ONLY_FIELDS, ...RELATIONS, card: { select: { id: true } }, buyer: { select: { name: true } } } })
+      : prisma.order.findMany({ ...page, include: { buyer: true, card: true, ...RELATIONS } }),
     prisma.order.count({ where }),
   ]);
 
@@ -79,12 +107,17 @@ export async function GET(req: NextRequest) {
     bgByOrder.set(orderId, list);
   }
   const now = new Date();
-  const withPending = orders.map(o => ({ ...o, bgTasks: bgByOrder.get(o.id) ?? [], commitOverLink: units ? orderOverLink(o.id, units.links, units.counts) : null, pendingLookup: pending.get(o.id) ?? null, delivery: deliveryDisplay(delivery.get(o.id), expectedOf(o), now) }));
+  const overLinks = units ? ordersOverLink(units.links, units.counts) : null;
+  // One label is enough for the list. Cut here, not with `take`: with one, Prisma cannot split the order ids and the query fails on a long list.
+  const withPending = orders.map(o => ({ ...o, attachments: o.attachments.slice(0, 1), bgTasks: bgByOrder.get(o.id) ?? [], commitOverLink: overLinks?.get(o.id) ?? null, pendingLookup: pending.get(o.id) ?? null, delivery: deliveryDisplay(delivery.get(o.id), expectedOf(o), now) }));
 
-  // ?withCards=1: each card (with its rates) once in a map, not repeated on every order. Without it the
-  // response is the plain array, now with the card's own columns only (no merchantRates / rateHistory).
+  // ?withCards=1 (the Orders page): each card (with its rates) once in a map, not repeated on every order, and only the
+  // fields the page reads. Without it the response is the plain array of full orders with the card's own columns.
   let body: unknown = withPending;
-  if (url.searchParams.get('withCards') === '1') {
+  if (withCards) {
+    // Set to undefined, JSON leaves them out.
+    const hidden = Object.fromEntries(Object.keys(SERVER_ONLY_FIELDS).map(k => [k, undefined]));
+    for (const o of withPending) Object.assign(o, hidden);
     const cardIds = [...new Set(withPending.flatMap(o => (o.card ? [o.card.id] : [])))];
     const cards = cardIds.length === 0 ? [] : await prisma.creditCard.findMany({ where: { id: { in: cardIds } }, include: { merchantRates: true, rateHistory: true } });
     body = splitOrderCards(withPending, cards);

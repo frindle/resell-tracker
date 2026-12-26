@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { countedByLink, overLinkedCommitments, orderOverLink, committedValue, overLinkPaidPayout, type LinkUnits } from './commitmentUnits.ts';
+import { countedByLink, overLinkedCommitments, orderOverLink, ordersOverLink, committedValue, overLinkPaidPayout, type LinkUnits } from './commitmentUnits.ts';
 import { paymentStatus } from './paymentStatus.ts';
 import { finalShortPay } from './bgShortPaid.ts';
 
@@ -105,4 +105,12 @@ test('a hand-edited payout or sale price is never overwritten by the over-link a
   const over = orderOverLink(7, nine, nineCounts);
   const value = committedValue(7, nine, nineCounts, ninePrice);
   assert.equal(overLinkPaidPayout(over, 894.94, value, { fullyCredited: true, handEdited: true }), null);
+});
+
+test('ordersOverLink gives every order the answer orderOverLink gives it', () => {
+  const links: LinkUnits[] = [...Array(60)].map((_, i) => ({ id: i + 1, orderId: 100 + (i % 20), commitmentId: 1 + (i % 7), quantity: 1 + (i % 3) }));
+  const counts = new Map([1, 2, 3, 4, 5, 6].map(id => [id, id * 3])); // commitment 7 has no known count
+  const all = ordersOverLink(links, counts);
+  assert.ok(all.size > 0 && all.size < 20);
+  for (let id = 100; id < 121; id++) assert.deepEqual(all.get(id) ?? null, orderOverLink(id, links, counts));
 });

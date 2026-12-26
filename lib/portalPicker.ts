@@ -125,6 +125,11 @@ export function portalOptions(rates: readonly PortalRateRow[], opts: {
   return out.sort((a, b) => tier(a) - tier(b) || num(b) - num(a) || a.portal.localeCompare(b.portal));
 }
 
+/** The rate a deal link shows: the first row of its /go page, an excluded one only when there is nothing else. */
+export function bestPortal(rates: readonly PortalRateRow[], merchant: string, ignored: readonly string[] = []): PortalOption | null {
+  return portalOptions(rates, { merchant, ignored })[0] ?? null;
+}
+
 /** A portal store link: http(s) only. Empty text clears it. Null when invalid. */
 export function parseClickUrl(raw: unknown): string | '' | null {
   if (typeof raw !== 'string') return null;

@@ -1,7 +1,7 @@
 'use client';
 
 import { hydrateOrderCards } from '@/lib/orderCards';
-import { useEffect, useState, Suspense } from 'react';
+import { useEffect, useMemo, useRef, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { type DateWindow, DATE_WINDOWS, windowStartDate } from '@/lib/dateWindow';
@@ -11,7 +11,7 @@ import { bgTaskBadge } from '@/lib/bgTaskBadge';
 import { OPEN_RETURN_STATUSES, RETURN_STAGE_LABELS, hasOpenReturns, returnStage, leastAdvancedOpenStage } from '@/lib/returnStatus';
 import { isLabelSourceKey } from '@/lib/bgTicketLabel';
 import { paymentStatus } from '@/lib/paymentStatus';
-import { orderPnl } from '@/lib/orderPnl';
+import { keptCashback, orderPnl } from '@/lib/orderPnl';
 import { payoutMismatch } from '@/lib/payoutMismatch';
 import { displayPaymentStatus, submittedGiftCards } from '@/lib/orderDisplayStatus';
 import { linkSubmissionState } from '@/lib/bfmrLinkSubmission';
@@ -102,6 +102,20 @@ function unpackOrders(data: { orders?: Order[]; cards?: Record<number, NonNullab
   if (Array.isArray(data)) return data;
   return hydrateOrderCards(data.orders ?? [], data.cards ?? {}) as Order[];
 }
+
+/** Every order by default (no cap): search, filters, counts and totals all run here in the page. Throws with the server's reason. */
+async function fetchOrders(range = 'all=1'): Promise<Order[]> {
+  const res = await fetch(`/api/orders?${range}&withCards=1`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error ?? `HTTP ${res.status}`);
+  }
+  return unpackOrders(await res.json());
+}
+
+// Rows drawn at first and added each time the end of the list comes near. Only drawing is cut short: filters, counts,
+// totals, select all and the CSV use the whole list.
+const ROWS_PER_STEP = 100;
 
 function estimatedMiles(o: Order): number | null {
   const baseRate = o.card ? ratesOn(o.card, o.orderDate).basePointsPerDollar : null;
@@ -196,6 +210,11 @@ function netCost(o: Order) {
 // including the sent share of a Card Center order.
 function profit(o: Order) {
   return orderPnl(o).profit;
+}
+
+/** A sale price, or a paid claim on an order that never sold: enough to show a P&L. */
+function hasPnl(o: Order) {
+  return o.salePrice != null || (o.bgClaimPaidAmount ?? 0) > 0;
 }
 
 function fmt(n: number) {
@@ -476,6 +495,12 @@ function OrdersPageInner() {
   }
 
   const [orders, setOrders] = useState<Order[]>([]);
+  // The newest orders, drawn while the full list is on its way. No count, total, select all or CSV reads them.
+  const [firstRows, setFirstRows] = useState<Order[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [shownRows, setShownRows] = useState(ROWS_PER_STEP);
+  const listEnd = useRef<HTMLDivElement>(null);
   const [platform, setPlatform] = useState(() => loadPref('platform', 'All'));
   // Multi-select status filter. Empty array == "All" (show everything).
   // The 'all' StatusFilter literal value is special — picking it clears
@@ -543,14 +568,24 @@ function OrdersPageInner() {
   useEffect(() => { savePref('dateWindow', dateWindow); }, [dateWindow]);
   useEffect(() => { savePref('hideCancelled', hideCancelled); }, [hideCancelled]);
 
-  useEffect(() => {
-    // Opt in to unpaginated: /orders does client-side filtering (search,
-    // status, group, badge counts) across the full set, so it needs all
-    // orders. Other callers get the default 1000-row cap.
-    fetch('/api/orders?all=1&withCards=1').then(r => r.json()).then(unpackOrders).then(setOrders);
-  }, []);
+  async function loadOrders() {
+    // One after the other: the server reads one list at a time, so side by side the short one waits for the long one.
+    if (sortBy === 'date' && sortDir === 'desc') {
+      await fetchOrders(`limit=${ROWS_PER_STEP}`).then(setFirstRows).catch(() => {}); // the full request reports it
+    }
+    try {
+      setOrders(await fetchOrders());
+      setLoadError('');
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : String(e));
+    }
+    setFirstRows([]);
+    setLoading(false);
+  }
+  useEffect(() => { void loadOrders(); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once, not on each sort
 
   useEffect(() => { setSelected(new Set()); }, [platform, statuses, search, groupFilter, sortBy, hideCancelled, dateWindow]);
+  useEffect(() => { setShownRows(ROWS_PER_STEP); }, [platform, statuses, search, groupFilter, sortBy, sortDir, hideCancelled, dateWindow]);
 
   function handleSort(col: SortKey) {
     if (sortBy === col) {
@@ -561,96 +596,75 @@ function OrdersPageInner() {
     }
   }
 
-  const groups = ['All', ...Array.from(new Set(orders.map(o => o.buyer?.name ?? '').filter(Boolean))).sort()];
+  const groups = useMemo(() => ['All', ...Array.from(new Set(orders.map(o => o.buyer?.name ?? '').filter(Boolean))).sort()], [orders]);
 
-  const windowStart = windowStartDate(dateWindow);
-
-  const filtered = orders.filter(o => {
-    if (hideCancelled && o.cancelled && !search) return false;
-    if (windowStart && new Date(o.orderDate) < windowStart) return false;
-    if (platform === 'Other' && (o.platform === 'Amazon' || o.platform === 'Walmart')) return false;
-    if (platform !== 'All' && platform !== 'Other' && o.platform !== platform) return false;
-    // Multi-select: order must match ANY selected status. Empty set passes.
-    if (statuses.length > 0) {
-      const ps = paymentStatus(o);
-      const matchAny = statuses.some(s => {
-        if (s === 'needs_info') return needsInfo(o);
-        if (s === 'complete')   return !needsInfo(o);
-        if (s === 'overdue')    return ps === 'overdue';
-        if (s === 'paid')       return ps === 'paid' || ps === 'short';
-        if (s === 'partial')    return ps === 'partial';
-        if (s === 'pending')    return ps === 'pending';
-        if (s === 'returns')    return hasOpenReturn(o);
-        return false;
-      });
-      if (!matchAny) return false;
-    }
-    if (groupFilter !== 'All' && o.buyer?.name !== groupFilter) return false;
-    if (search) {
-      const q = search.toLowerCase();
-      // Also match gift card last-4 so typing e.g. "1234" surfaces orders
-      // with a linked card ending in 1234. Whole-code contains too, for
-      // when the user types more digits.
-      const cardMatch = (o.giftCards ?? []).some(c => {
-        if (!c.cardNumber) return false;
-        const digits = c.cardNumber.replace(/\D/g, '');
-        return c.cardNumber.toLowerCase().includes(q) || digits.slice(-4).includes(q);
-      });
-      const creditCardMatch = !!o.card && (
-        o.card.name.toLowerCase().includes(q) ||
-        (o.card.last4 ?? '').includes(q)
-      );
-      if (
-        !o.itemDescription?.toLowerCase().includes(q) &&
-        !o.buyer?.name.toLowerCase().includes(q) &&
-        !o.orderNumber?.toLowerCase().includes(q) &&
-        !o.trackingNumbers?.toLowerCase().includes(q) &&
-        !cardMatch &&
-        !creditCardMatch &&
-        !matchesTrackerId(o.id, q)
-      ) return false;
-    }
-    return true;
-  });
-
+  const preview = firstRows.length > 0 && orders.length === 0;
   // Badge counts reflect current date/platform/group/search filters but not the status filter
-  const forBadges = orders.filter(o => {
-    if (hideCancelled && o.cancelled && !search) return false;
-    if (windowStart && new Date(o.orderDate) < windowStart) return false;
-    if (platform === 'Other' && (o.platform === 'Amazon' || o.platform === 'Walmart')) return false;
-    if (platform !== 'All' && platform !== 'Other' && o.platform !== platform) return false;
-    if (groupFilter !== 'All' && o.buyer?.name !== groupFilter) return false;
-    if (search) {
-      const q = search.toLowerCase();
-      const cardMatch = (o.giftCards ?? []).some(c => {
-        if (!c.cardNumber) return false;
-        const digits = c.cardNumber.replace(/\D/g, '');
-        return c.cardNumber.toLowerCase().includes(q) || digits.slice(-4).includes(q);
-      });
-      const creditCardMatch = !!o.card && (
-        o.card.name.toLowerCase().includes(q) ||
-        (o.card.last4 ?? '').includes(q)
-      );
-      if (
-        !o.itemDescription?.toLowerCase().includes(q) &&
-        !o.buyer?.name.toLowerCase().includes(q) &&
-        !o.orderNumber?.toLowerCase().includes(q) &&
-        !o.trackingNumbers?.toLowerCase().includes(q) &&
-        !cardMatch &&
-        !creditCardMatch &&
-        !matchesTrackerId(o.id, q)
-      ) return false;
-    }
-    return true;
-  });
-  const needsInfoCount = forBadges.filter(needsInfo).length;
-  const overdueCount = forBadges.filter(o => paymentStatus(o) === 'overdue').length;
-  const paidCount = forBadges.filter(o => (paymentStatus(o) === 'paid' || paymentStatus(o) === 'short')).length;
-  const partialCount = forBadges.filter(o => paymentStatus(o) === 'partial').length;
-  const pendingCount = forBadges.filter(o => paymentStatus(o) === 'pending').length;
-  const returnsCount = forBadges.filter(hasOpenReturn).length;
+  const forBadges = useMemo(() => {
+    const windowStart = windowStartDate(dateWindow);
+    return (preview ? firstRows : orders).filter(o => {
+      if (hideCancelled && o.cancelled && !search) return false;
+      if (windowStart && new Date(o.orderDate) < windowStart) return false;
+      if (platform === 'Other' && (o.platform === 'Amazon' || o.platform === 'Walmart')) return false;
+      if (platform !== 'All' && platform !== 'Other' && o.platform !== platform) return false;
+      if (groupFilter !== 'All' && o.buyer?.name !== groupFilter) return false;
+      if (search) {
+        const q = search.toLowerCase();
+        // Also match gift card last-4 so typing e.g. "1234" surfaces orders
+        // with a linked card ending in 1234. Whole-code contains too, for
+        // when the user types more digits.
+        const cardMatch = (o.giftCards ?? []).some(c => {
+          if (!c.cardNumber) return false;
+          const digits = c.cardNumber.replace(/\D/g, '');
+          return c.cardNumber.toLowerCase().includes(q) || digits.slice(-4).includes(q);
+        });
+        const creditCardMatch = !!o.card && (
+          o.card.name.toLowerCase().includes(q) ||
+          (o.card.last4 ?? '').includes(q)
+        );
+        if (
+          !o.itemDescription?.toLowerCase().includes(q) &&
+          !o.buyer?.name.toLowerCase().includes(q) &&
+          !o.orderNumber?.toLowerCase().includes(q) &&
+          !o.trackingNumbers?.toLowerCase().includes(q) &&
+          !cardMatch &&
+          !creditCardMatch &&
+          !matchesTrackerId(o.id, q)
+        ) return false;
+      }
+      return true;
+    });
+  }, [orders, preview, firstRows, hideCancelled, search, dateWindow, platform, groupFilter]);
 
-  const sorted = [...filtered].sort((a, b) => {
+  const { needsInfoCount, overdueCount, paidCount, partialCount, pendingCount, returnsCount } = useMemo(() => {
+    const all = preview ? [] : forBadges;
+    const ps = all.map(o => paymentStatus(o));
+    return {
+      needsInfoCount: all.filter(needsInfo).length,
+      overdueCount: ps.filter(s => s === 'overdue').length,
+      paidCount: ps.filter(s => s === 'paid' || s === 'short').length,
+      partialCount: ps.filter(s => s === 'partial').length,
+      pendingCount: ps.filter(s => s === 'pending').length,
+      returnsCount: all.filter(hasOpenReturn).length,
+    };
+  }, [forBadges, preview]);
+
+  // Multi-select: order must match ANY selected status. Empty set passes.
+  const filtered = useMemo(() => statuses.length === 0 ? forBadges : forBadges.filter(o => {
+    const ps = paymentStatus(o);
+    return statuses.some(s => {
+      if (s === 'needs_info') return needsInfo(o);
+      if (s === 'complete')   return !needsInfo(o);
+      if (s === 'overdue')    return ps === 'overdue';
+      if (s === 'paid')       return ps === 'paid' || ps === 'short';
+      if (s === 'partial')    return ps === 'partial';
+      if (s === 'pending')    return ps === 'pending';
+      if (s === 'returns')    return hasOpenReturn(o);
+      return false;
+    });
+  }), [forBadges, statuses]);
+
+  const sorted = useMemo(() => [...filtered].sort((a, b) => {
     let cmp = 0;
     if (sortBy === 'buyer') {
       cmp = (a.buyer?.name ?? 'zzz').localeCompare(b.buyer?.name ?? 'zzz');
@@ -664,20 +678,32 @@ function OrdersPageInner() {
       // Sort by the value the Date column actually displays (orderDate) —
       // sorting by createdAt made recently-imported rows with old order
       // dates float to the top. createdAt stays as the tiebreaker so
-      // same-day orders keep a stable order.
-      cmp = new Date(a.orderDate).getTime() - new Date(b.orderDate).getTime();
-      if (cmp === 0) cmp = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+      // same-day orders keep a stable order. Both are ISO text, which sorts as the dates do.
+      const [x, y] = a.orderDate === b.orderDate ? [a.createdAt, b.createdAt] : [a.orderDate, b.orderDate];
+      cmp = x < y ? -1 : x > y ? 1 : 0;
     }
     return sortDir === 'asc' ? cmp : -cmp;
-  });
+  }), [filtered, sortBy, sortDir]);
+  const shown = sorted.slice(0, shownRows);
 
-  const totalProfit = filtered
-    .filter(o => o.salePrice != null)
-    .reduce((s, o) => s + profit(o), 0);
+  // Draw more rows when the end of the drawn ones comes near. Runs again after each step, so a tall screen fills up.
+  useEffect(() => {
+    const el = listEnd.current;
+    if (!el) return;
+    const seen = new IntersectionObserver(hits => {
+      if (hits.some(h => h.isIntersecting)) setShownRows(n => n + ROWS_PER_STEP);
+    }, { rootMargin: '1500px' });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [shownRows, sorted]);
 
-  const outstandingValue = orders
+  const totalProfit = useMemo(() => filtered
+    .filter(hasPnl)
+    .reduce((s, o) => s + profit(o), 0), [filtered]);
+
+  const outstandingValue = useMemo(() => orders
     .filter(o => paymentStatus(o) === 'pending' && o.salePrice != null)
-    .reduce((s, o) => s + (o.salePrice ?? 0), 0);
+    .reduce((s, o) => s + (o.salePrice ?? 0), 0), [orders]);
 
   const allSelected = sorted.length > 0 && sorted.every(o => selected.has(o.id));
 
@@ -694,10 +720,10 @@ function OrdersPageInner() {
     });
   }
 
-  // Runs one request per id and records whether the server accepted it.
+  // Runs one request per id, 50 at a time (a browser refuses thousands at once), and records whether the server accepted it.
   async function bulkRequest(ids: number[], send: (id: number) => Promise<Response>): Promise<BulkItemResult[]> {
     setBulkMsg('');
-    return Promise.all(ids.map(async (id): Promise<BulkItemResult> => {
+    const one = async (id: number): Promise<BulkItemResult> => {
       try {
         const res = await send(id);
         if (res.ok) return { id, ok: true };
@@ -706,7 +732,10 @@ function OrdersPageInner() {
       } catch (e) {
         return { id, ok: false, reason: String(e) };
       }
-    }));
+    };
+    const out: BulkItemResult[] = [];
+    for (let i = 0; i < ids.length; i += 50) out.push(...await Promise.all(ids.slice(i, i + 50).map(one)));
+    return out;
   }
 
   async function markSelectedPaid() {
@@ -863,9 +892,9 @@ function OrdersPageInner() {
       // Reload orders and highlight changed rows (before the sidecar poll,
       // so the table refreshes as soon as the server-side syncs are done)
       const prevOrders = orders;
-      const res = await fetch('/api/orders?all=1&withCards=1');
-      if (res.ok) {
-        const fresh = unpackOrders(await res.json());
+      const fresh = await fetchOrders().catch(e => { setLoadError(e instanceof Error ? e.message : String(e)); return null; });
+      if (fresh) {
+        setLoadError('');
         const changed = new Set<number>();
         const prevMap = new Map(prevOrders.map((o: Order) => [o.id, o]));
         for (const o of fresh) {
@@ -959,7 +988,7 @@ function OrdersPageInner() {
         (o.memberReward ?? 0).toFixed(2),
         (o.retailerReward ?? 0).toFixed(2),
         o.salePrice != null ? o.salePrice.toFixed(2) : '',
-        o.salePrice != null ? profit(o).toFixed(2) : '',
+        hasPnl(o) ? profit(o).toFixed(2) : '',
         esc(o.trackingNumbers),
         esc(o.notes),
       ].join(','));
@@ -1051,7 +1080,7 @@ function OrdersPageInner() {
             className="bg-gray-800 hover:bg-gray-700 disabled:opacity-50 border border-gray-700 text-gray-300 text-sm px-3 py-1.5 rounded-md transition-colors whitespace-nowrap">
             Resync Groups
           </button>
-          <button onClick={exportCsv} disabled={sorted.length === 0}
+          <button onClick={exportCsv} disabled={preview || sorted.length === 0}
             title="Download the current view (filters + sort applied) as CSV"
             className="bg-gray-800 hover:bg-gray-700 disabled:opacity-50 border border-gray-700 text-gray-300 text-sm px-3 py-1.5 rounded-md transition-colors whitespace-nowrap">
             Export CSV
@@ -1074,8 +1103,8 @@ function OrdersPageInner() {
           amounts never scroll or get squeezed by the sync buttons; wraps
           naturally if it ever outgrows the row. */}
       <p className="text-gray-400 text-sm -mt-4">
-        {filtered.length} orders
-        {filtered.some(o => o.salePrice != null) && (
+        {loading ? 'Loading orders…' : loadError && orders.length === 0 ? 'Orders not loaded' : <>{filtered.length} orders</>}
+        {!preview && filtered.some(hasPnl) && (
           <> · P&L: <span className={totalProfit >= 0 ? 'text-green-400' : 'text-red-400'}>{fmt(totalProfit)}</span></>
         )}
         {outstandingValue > 0 && (
@@ -1232,7 +1261,19 @@ function OrdersPageInner() {
         </select>
       </div>
 
-      {filtered.length === 0 ? (
+      {loadError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-900 bg-red-950/40 px-4 py-3 text-sm text-red-300">
+          <span className="min-w-0 break-words">Could not load your orders{orders.length > 0 ? ', so this list may be out of date' : ''}. ({loadError})</span>
+          <button onClick={() => { setLoading(true); loadOrders(); }} disabled={loading}
+            className="bg-red-900/60 hover:bg-red-900 disabled:opacity-50 text-red-200 px-3 py-1.5 rounded-md transition-colors whitespace-nowrap">
+            {loading ? 'Loading…' : 'Try again'}
+          </button>
+        </div>
+      )}
+
+      {loading && filtered.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-gray-700 py-12 text-center text-gray-500">Loading orders…</div>
+      ) : loadError && orders.length === 0 ? null : filtered.length === 0 ? (
         <div className="rounded-lg border border-dashed border-gray-700 py-12 text-center text-gray-500">
           {statuses.includes('needs_info') ? 'All orders are complete.' : 'No orders found.'}
         </div>
@@ -1240,7 +1281,7 @@ function OrdersPageInner() {
         <>
         {/* Mobile: card list (< md). Same data, same badges, tap to open. */}
         <div className="md:hidden space-y-3">
-          {sorted.map(o => {
+          {shown.map(o => {
             const incomplete = needsInfo(o);
             const p = profit(o);
             const isSelected = selected.has(o.id);
@@ -1255,7 +1296,7 @@ function OrdersPageInner() {
                 className={`rounded-lg border border-gray-800 p-3 space-y-2 cursor-pointer ${incomplete ? 'opacity-75' : ''} ${changedIds.has(o.id) ? 'bg-yellow-950/40' : isSelected ? 'bg-blue-950/30' : 'bg-gray-950'} ${rowBorder(o)}`}
               >
                 <div className="flex items-start gap-2">
-                  <input type="checkbox" checked={isSelected} onChange={() => toggleOne(o.id)} className="accent-blue-500 mt-1 shrink-0" />
+                  <input type="checkbox" checked={isSelected} onChange={() => toggleOne(o.id)} disabled={preview} className="accent-blue-500 mt-1 shrink-0" />
                   <div className="min-w-0 flex-1">
                     <Link href={`/orders/${o.id}?from=${fromParam}`} className="hover:text-blue-400 transition-colors block truncate font-medium">
                       {o.itemDescription || '—'}
@@ -1273,7 +1314,7 @@ function OrdersPageInner() {
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    {o.salePrice != null
+                    {hasPnl(o)
                       ? <span className={`font-medium ${p >= 0 ? 'text-green-400' : 'text-red-400'}`}>{fmt(p)}</span>
                       : <span className="text-gray-600">—</span>}
                   </div>
@@ -1304,7 +1345,7 @@ function OrdersPageInner() {
             <thead className="bg-gray-900 text-gray-400 text-xs uppercase">
               <tr>
                 <th className="px-3 py-2 w-8">
-                  <input type="checkbox" checked={allSelected} onChange={toggleAll} className="accent-blue-500" />
+                  <input type="checkbox" checked={allSelected} onChange={toggleAll} disabled={preview} className="accent-blue-500" />
                 </th>
                 {/* Every column in this table is deliberately text-center, including Item (both
                     its title and order-number line) and the money columns -- settled 2026-08-23
@@ -1331,9 +1372,10 @@ function OrdersPageInner() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-800">
-              {sorted.map(o => {
+              {shown.map(o => {
                 const incomplete = needsInfo(o);
                 const p = profit(o);
+                const cb = keptCashback(o); // net of returns, as the P&L beside it
                 const isSelected = selected.has(o.id);
                 return (
                   <tr
@@ -1345,7 +1387,7 @@ function OrdersPageInner() {
                     }}
                     className={`hover:bg-gray-900/50 cursor-pointer ${incomplete ? 'opacity-75' : ''} ${changedIds.has(o.id) ? 'bg-yellow-950/40' : isSelected ? 'bg-blue-950/30' : ''} ${rowBorder(o)}`}>
                     <td className="px-3 py-2">
-                      <input type="checkbox" checked={isSelected} onChange={() => toggleOne(o.id)} className="accent-blue-500" />
+                      <input type="checkbox" checked={isSelected} onChange={() => toggleOne(o.id)} disabled={preview} className="accent-blue-500" />
                     </td>
                     <td className="px-2 py-2 text-gray-400 whitespace-nowrap text-center">{formatOrderDate(o.orderDate, { dateOnly: true })}</td>
                     <td className="px-4 py-2 overflow-hidden text-center">
@@ -1409,10 +1451,10 @@ function OrdersPageInner() {
                     </td>
                     {/* A flex column centers the Exec line even when it is wider than this fixed-width column: it spills evenly into both paddings instead of off to the right. */}
                     <td className="hidden lg:table-cell px-4 py-2 text-center text-green-400/70">{o.cancelled ? <span className="text-gray-600">—</span> : <div className="flex flex-col items-center">
-                      <span>{o.cashbackAmount > 0 ? fmt(o.cashbackAmount) : '—'}</span>
+                      <span>{cb.card > 0 ? fmt(cb.card) : '—'}</span>
                       {(o.retailerReward ?? 0) > 0 && <div className="text-[11px] text-green-400/50 whitespace-nowrap" title="Retailer promo credit: info only, counted when spent on a later order">+{fmt(o.retailerReward!)} reward</div>}
                     </div>}</td>
-                    <td className="hidden lg:table-cell px-4 py-2 text-center text-green-400/70">{o.cancelled ? <span className="text-gray-600">—</span> : (o.portalCashback ?? 0) > 0 ? fmt(o.portalCashback!) : '—'}</td>
+                    <td className="hidden lg:table-cell px-4 py-2 text-center text-green-400/70">{o.cancelled ? <span className="text-gray-600">—</span> : cb.portal > 0 ? fmt(cb.portal) : '—'}</td>
                     <td className="hidden lg:table-cell px-4 py-2 text-center text-blue-400/70"><div className="flex flex-col items-center">
                       <span>{(() => { const m = estimatedMiles(o); if (!m) return '—'; const prog = o.card?.milesProgram; return prog ? `${m.toLocaleString()} ${prog}` : m.toLocaleString(); })()}</span>
                       {!o.cancelled && (o.memberReward ?? 0) > 0 && <div className="text-[11px] text-blue-400/50 whitespace-nowrap" title="Costco Executive reward: counted like points, not in profit">{fmt(o.memberReward!)} Costco Cash</div>}
@@ -1437,7 +1479,7 @@ function OrdersPageInner() {
                     <td className="px-4 py-2 text-center font-medium whitespace-nowrap">
                       {o.cancelled
                         ? <span className="text-gray-600 text-xs">Cancelled</span>
-                        : o.salePrice != null
+                        : hasPnl(o)
                           ? <span className={p >= 0 ? 'text-green-400' : 'text-red-400'}>{fmt(p)}</span>
                           : <span className="text-gray-600">—</span>}
                     </td>
@@ -1453,6 +1495,9 @@ function OrdersPageInner() {
             </tbody>
           </table>
         </div>
+        {shown.length < sorted.length && (
+          <div ref={listEnd} className="py-2 text-center text-xs text-gray-500">Showing {shown.length} of {sorted.length}. Scroll for more.</div>
+        )}
         </>
       )}
     </div>

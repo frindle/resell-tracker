@@ -8,8 +8,8 @@
 // the real reward on the merchandise before tax and shipping, so on an order
 // whose purchase price includes tax the figure is a little high.
 //
-// Returned units come off the base the way card cashback does (lib/cashback.ts
-// callers net out returnedCost): Costco takes the reward back on a return.
+// Returned units come off the base: Costco takes the reward back on a return,
+// as a card issuer does its cashback (keptCashback, lib/orderPnl.ts).
 
 export const COSTCO_REWARD_DEFAULT_RATE = 2;
 /** Per-user Setting key holding the reward percent. "0" turns the reward off. */

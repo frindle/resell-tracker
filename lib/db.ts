@@ -1,6 +1,7 @@
 import { PrismaClient } from '@/app/generated/prisma/client';
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
 import { applySqlitePragmas } from './sqlitePragmas';
+import { raiseBindLimit } from './sqliteBindLimit';
 import { SENSITIVE_SETTING_KEYS, encryptSetting, decryptSetting } from './secrets';
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };
@@ -10,7 +11,7 @@ function createClient() {
   const url = dbUrl.replace(/^file:/, '');
   console.log('[db] connecting to', url);
   try {
-    const adapter = new PrismaBetterSqlite3({ url });
+    const adapter = raiseBindLimit(new PrismaBetterSqlite3({ url }));
     const client = new PrismaClient({ adapter } as never);
     console.log('[db] client created OK');
     if (!url.includes(':memory:')) {

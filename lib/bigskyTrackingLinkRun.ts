@@ -50,8 +50,9 @@ async function run(userId: number, dryRun: boolean): Promise<TrackRunResult> {
     where: { userId, paidBy: null, trackingNumbers: { not: null }, orderDate: { gte: since } },
     select: {
       id: true, trackingNumbers: true, cancelled: true, locked: true,
-      bfmrLinks: { select: { id: true }, take: 1 },
-      commitmentLinks: { where: LIVE_COMMITMENT, select: { id: true }, take: 1 },
+      // No `take` on these: with one, Prisma cannot split the order ids and the query fails on a long list.
+      bfmrLinks: { select: { id: true } },
+      commitmentLinks: { where: LIVE_COMMITMENT, select: { id: true } },
       bigSkyLinks: { select: { commitmentId: true, quantity: true, autoLinked: true } },
     },
   });

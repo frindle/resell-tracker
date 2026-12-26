@@ -1,4 +1,4 @@
-import { STATS_MILES_SELECT } from '@/lib/statsSelect';
+import { STATS_ORDER_SELECT } from '@/lib/statsSelect';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import Link from 'next/link';
@@ -17,28 +17,21 @@ function fmt(n: number) {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
 }
 
-const SELECT = {
-  salePrice: true, cost: true, shippingCost: true, insuranceCost: true, returnedCost: true, cashbackAmount: true, portalCashback: true, amexOfferDollars: true, memberReward: true, amexOfferPoints: true, orderDate: true, platform: true,
-  ...STATS_MILES_SELECT,
-  giftCards: { select: { value: true, ccSubmittedAt: true } },
-  commissions: { select: { amountCents: true } },
-};
-
 export default async function DashboardPage() {
   const userId = await getSessionUserId();
   const userFilter = userId ? { userId } : { userId: null };
   const now = new Date();
 
   const [allOrders, allPnlOrders, monthOrders, quarterOrders, ytdOrders] = await Promise.all([
-    prisma.order.findMany({ where: { ...userFilter }, include: { buyer: true, card: { include: { merchantRates: true } }, returns: { select: { status: true, quantity: true } }, bfmrLinks: { select: { quantity: true } }, commitmentLinks: { select: { quantity: true } }, giftCards: { select: { value: true, ccSubmittedAt: true } }, commissions: { select: { amountCents: true } } }, orderBy: { orderDate: 'desc' } }),
+    prisma.order.findMany({ where: { ...userFilter }, include: { buyer: true, card: { include: { merchantRates: true, rateHistory: true } }, returns: { select: { status: true, quantity: true } }, bfmrLinks: { select: { quantity: true } }, commitmentLinks: { select: { quantity: true } }, giftCards: { select: { value: true, ccSubmittedAt: true } }, commissions: { select: { amountCents: true } } }, orderBy: { orderDate: 'desc' } }),
     // Profit cards use PNL_ORDER_WHERE, the same filter as /api/analytics:
     // no cancelled or rule-ignored orders, and no Card Center orders whose
     // cards are all unsubmitted. allOrders above stays unfiltered for the
     // recent-orders list and who-owes-what.
-    prisma.order.findMany({ where: { ...userFilter, ...PNL_ORDER_WHERE }, select: SELECT }),
-    prisma.order.findMany({ where: { ...userFilter, ...PNL_ORDER_WHERE, orderDate: { gte: getRange('current_month', now).start, lte: getRange('current_month', now).end } }, select: SELECT }),
-    prisma.order.findMany({ where: { ...userFilter, ...PNL_ORDER_WHERE, orderDate: { gte: getRange('current_quarter', now).start, lte: getRange('current_quarter', now).end } }, select: SELECT }),
-    prisma.order.findMany({ where: { ...userFilter, ...PNL_ORDER_WHERE, orderDate: { gte: getRange('ytd', now).start, lte: getRange('ytd', now).end } }, select: SELECT }),
+    prisma.order.findMany({ where: { ...userFilter, ...PNL_ORDER_WHERE }, select: STATS_ORDER_SELECT }),
+    prisma.order.findMany({ where: { ...userFilter, ...PNL_ORDER_WHERE, orderDate: { gte: getRange('current_month', now).start, lte: getRange('current_month', now).end } }, select: STATS_ORDER_SELECT }),
+    prisma.order.findMany({ where: { ...userFilter, ...PNL_ORDER_WHERE, orderDate: { gte: getRange('current_quarter', now).start, lte: getRange('current_quarter', now).end } }, select: STATS_ORDER_SELECT }),
+    prisma.order.findMany({ where: { ...userFilter, ...PNL_ORDER_WHERE, orderDate: { gte: getRange('ytd', now).start, lte: getRange('ytd', now).end } }, select: STATS_ORDER_SELECT }),
   ]);
 
   // Loan interest + fees that posted in each window come off its profit

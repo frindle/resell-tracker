@@ -10,6 +10,7 @@ import { laDay, dayBefore } from './dates.ts';
 import type { Business, LineInput } from './types.ts';
 import type { DesiredEntry } from './desired.ts';
 import { submittedShare } from '../giftCardShare.ts';
+import { keptCashback, type CashbackMoney } from '../orderPnl.ts';
 
 export type GiftCardForBooks = {
   /** Face value; sets the submitted share of the order (lib/giftCardShare.ts). */
@@ -44,6 +45,10 @@ export type OrderForBooks = {
   amexOfferDollars: number | null;
   /** Costco Executive reward (lib/costcoReward.ts); a credit like cashback. */
   memberReward?: number | null;
+  /** The card's rate and the No-Rush bonus, only for keptCashback. */
+  card?: CashbackMoney['card'];
+  noRushBonusPercent?: number | null;
+  delayedShipping?: boolean;
   bgPaidAmount: number | null;
   /** Order.paidBy: a person pays the user for this order (their credit is linked by hand), not the buyer group. */
   paidBy?: string | null;
@@ -272,7 +277,11 @@ export function cashbackBaselineIdx(obs: CashbackObs[], goLive: string): number 
   return idx;
 }
 
-const cbTriple = (o: OrderForBooks) => ({ cb: cents(o.cashbackAmount), pc: cents(o.portalCashback), ax: cents(o.amexOfferDollars) });
+/** Card, portal and Amex credits in cents, less what a return takes back: the same amounts analytics counts (lib/orderPnl.ts). */
+export const cbTriple = (o: CashbackMoney & Pick<OrderForBooks, 'amexOfferDollars'>) => {
+  const kept = keptCashback(o);
+  return { cb: cents(kept.card), pc: cents(kept.portal), ax: cents(o.amexOfferDollars) };
+};
 
 /**
  * A new cashback observation to stamp when the totals differ from the last one seen (null otherwise).

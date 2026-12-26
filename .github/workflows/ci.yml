@@ -112,6 +112,9 @@ jobs:
       - name: Ship-by deadline route and reminder DB tests
         run: npm run test:deadline-route-db
 
+      - name: Orders list route DB tests (995 and 10,000 orders)
+        run: npm run test:orders-route-db
+
       - name: Order-keyed delivery DB tests
         run: npm run test:order-delivery-db
 

@@ -1,7 +1,8 @@
 import { type CardForShare } from './giftCardShare.ts';
-import { orderPnl } from './orderPnl.ts';
+import { orderPnl, keptShare } from './orderPnl.ts';
 import { ratesOn, type RateEntry } from './cardRates.ts';
 import { storeCardMilesRate } from './storeCard.ts';
+export { keptShare };
 export type PeriodKey =
   | 'current_month'
   | 'last_month'
@@ -95,6 +96,9 @@ export type PeriodStats = {
 export type OrderForStats = {
   salePrice: number | null;
   bgShortPaid?: number | null;
+  bgPaidAmount?: number | null;
+  salePriceSynced?: boolean;
+  bgClaimPaidAmount?: number | null;
   cost: number;
   shippingCost: number;
   // Must be in the basis because returnedCost is prorated from
@@ -111,8 +115,9 @@ export type OrderForStats = {
   memberReward?: number | null;
   amexOfferPoints: number | null;
   platform: string;
+  delayedShipping?: boolean;
   noRushBonusPercent?: number | null; // Amazon No-Rush bonus; stacks on the store card record only (lib/storeCard.ts)
-  card: { id?: number; milesProgram: string | null; basePointsPerDollar: number | null; merchantRates: { merchant: string; pointsPerDollar: number }[]; rateHistory?: RateEntry[] } | null;
+  card: { id?: number; milesProgram: string | null; basePointsPerDollar: number | null; rewardsRate?: number | null; excludeShippingFromCashback?: boolean; merchantRates: { merchant: string; pointsPerDollar: number }[]; rateHistory?: RateEntry[] } | null;
   // With a card rate history, the points multiplier in effect on this date.
   orderDate?: string | Date;
   // Gift card orders count only the submitted share of their cost, cashback
@@ -121,18 +126,6 @@ export type OrderForStats = {
   /** Commissions owed on the order (cents each); they come off profit and count in cost (lib/orderPnl.ts). */
   commissions?: readonly { amountCents: number }[] | null;
 };
-
-/**
- * Share of an order's spend that stayed spent after returns: 1 with no returns,
- * 0 once all of it was refunded. A refund reverses the card charge, and the
- * issuer takes back the points it earned, so miles follow this share.
- */
-export function keptShare(o: { cost: number; shippingCost: number; insuranceCost?: number | null; returnedCost?: number | null }): number {
-  const returned = o.returnedCost ?? 0;
-  const spend = o.cost + o.shippingCost + (o.insuranceCost ?? 0);
-  if (returned <= 0 || spend <= 0) return 1;
-  return Math.max(0, 1 - returned / spend);
-}
 
 export function calcMiles(o: Pick<OrderForStats, 'cost' | 'shippingCost' | 'insuranceCost' | 'returnedCost' | 'platform' | 'card' | 'orderDate' | 'noRushBonusPercent'>): number {
   if (!o.card) return 0;
@@ -196,7 +189,8 @@ export function calcStats(orders: OrderForStats[]): PeriodStats {
       // The cost-per-point numerator below is the negation of orderProfit
       // rather than re-derived, so it can never drift from the Profit figure.
       // A commission owed to a person is not what the points cost, so it is added back there.
-      const m = share === 1 ? calcMiles(o) : Math.floor(calcMiles(o) * share);
+      // Amex offer points are points like the card's own.
+      const m = Math.floor((calcMiles(o) + (o.amexOfferPoints ?? 0)) * share);
       const program = o.card?.milesProgram ?? null;
       // The totals follow `miles` (every order that earned anything); the
       // per-program buckets follow `milesByProgram` (only orders on a card

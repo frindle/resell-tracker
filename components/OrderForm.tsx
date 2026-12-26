@@ -52,6 +52,7 @@ type OrderFormProps = {
     buyerId: number | null;
     paidBy?: string | null;
     bgPaidAmount?: number | null;
+    bgClaimPaidAmount?: number | null;
     bgPaidAt?: string | Date | null;
     cardId: number | null;
     cashbackAmount: number;
@@ -207,14 +208,9 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
     // The rate in effect on the order date, so an old order keeps its old earnings after a rate change.
     const rates = card ? ratesOn(card, dayKey(new Date(form.orderDate))) : null;
     if (!card || !rates || rates.rewardsRate == null) { set('cashbackAmount', '0'); return; }
-    // Net out returnedCost before computing cashback -- the card issuer
-    // reverses cashback on the returned portion too, so cashback earned
-    // should track the net (kept) cost, not the gross purchase price.
-    // returnedCost isn't editable here (see the P&L preview below), same
-    // reasoning applies: it comes off cost, not shipping/insurance, since
-    // it's a cost-basis figure (see lib/orderReturns.ts returnedCostFor).
-    const returnedCost = initialData?.returnedCost ?? 0;
-    const cost = parseAmt(form.cost) - returnedCost;
+    // The full amount, as the imports save it. What a return takes back comes
+    // off in the P&L (keptCashback, lib/orderPnl.ts), so it must not come off here too.
+    const cost = parseAmt(form.cost);
     const shipping = parseAmt(form.shippingCost);
     const insurance = parseAmt(form.insuranceCost);
     // A retired store-card sibling's rate already includes the bonus (lib/storeCard.ts); every other card stacks it.
@@ -521,6 +517,9 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
     insuranceCost: parseAmt(form.insuranceCost), returnedCost, cashbackAmount: parseAmt(form.cashbackAmount),
     portalCashback: parseAmt(form.portalCashback), amexOfferDollars: parseAmt(form.amexOfferDollars),
     memberReward, giftCards: initialData?.giftCards, bgShortPaid: initialData?.bgShortPaid, commissions: initialData?.commissions,
+    bgPaidAmount: initialData?.bgPaidAmount, bgClaimPaidAmount: initialData?.bgClaimPaidAmount, salePriceSynced: initialData?.salePriceSynced,
+    card: cards.find(c => c.id === parseInt(form.cardId)), orderDate: form.orderDate ? new Date(form.orderDate) : undefined,
+    noRushBonusPercent: initialData?.noRushBonusPercent, delayedShipping: initialData?.delayedShipping,
   });
   const fmt = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
 
