@@ -26,7 +26,7 @@ export const REASON_LABEL: Record<MoneyReason, string> = {
 };
 
 /**
- * With no due date on the order, a sale with no payment this long after the order is missing. The app's own figures
+ * With no due date on the order, a sale with no payment this long after it was ordered (or shipped, when known) is missing. The app's own figures
  * (lib/bgPriorityWatch.ts) put the slowest tenth of credits at 9 days after the order and a payout at 7 more, so 30 is well past.
  */
 export const NEVER_PAID_DAYS = 30;
@@ -59,6 +59,7 @@ export type MoneyReturn = { id: number; status: string; quantity: number; refund
 
 export type MoneyOrder = ActionOrder & {
   paidBy: string | null;
+  shippedAt?: Date | null;
   bgClaimId: string | null;
   returnedCost: number;
   /** Cost with shipping and insurance: what the card was charged. */
@@ -134,7 +135,8 @@ function groupMoney(o: MoneyOrder, input: MoneyInput): MoneyItem | null {
   // Gift cards not sold yet are stock, not a debt: only the submitted ones count.
   const gc = o.giftCards, sold = gc.filter(c => c.submittedAt);
   let expected = expectedCents(o);
-  let start = o.orderDate;
+  // A preorder or late shipment reaches the group weeks after it was ordered.
+  let start = o.shippedAt && o.shippedAt > o.orderDate ? o.shippedAt : o.orderDate;
   if (gc.length) {
     if (!sold.length || sold.some(c => c.dueAt && c.dueAt.getTime() > now.getTime())) return null;
     if (sold.length < gc.length) expected = sold.reduce((s, c) => s + cents(c.soldFor ?? 0), 0) || null;
