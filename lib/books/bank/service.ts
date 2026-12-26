@@ -1038,7 +1038,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         }
       } else throw new HttpError(400, 'a zero row has nothing to link');
     } else {
-      let s: { kind?: string; txnId?: number; accountId?: number; orderIds?: number[]; numbers?: (string | null)[]; orderId?: number; subsets?: number[][]; returns?: { returnId: number; orderId: number }[]; options?: CashbackOption[] } | null = null;
+      let s: { kind?: string; txnId?: number; accountId?: number; orderIds?: number[]; numbers?: (string | null)[]; orderId?: number; subsets?: number[][]; returns?: { returnId: number; orderId: number }[]; options?: CashbackOption[]; gifts?: unknown[] } | null = null;
       try { s = t.suggestion ? JSON.parse(t.suggestion) : null; } catch { s = null; }
       if (t.matchStatus !== 'suggested' || !s) throw new HttpError(409, 'nothing suggested for this transaction');
       if ((s.kind === 'transfer' || s.kind === 'pair') && s.txnId != null) {
@@ -1055,7 +1055,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
         const why = cardPaymentRefusal(t, target);
         if (why) throw new HttpError(why.status, why.error);
         await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'card_payment', refId: s.accountId, amountCents: abs }], 'matched');
-      } else if (s.kind === 'personal_like' || (s.kind === 'costco_receipt' && !s.gifts?.length)) {
+      } else if (s.kind === 'personal_like' || (s.kind === 'costco_receipt' && s.gifts?.length === 0)) {
         await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'personal', refId: 0, amountCents: abs }], 'matched');
       } else if (s.kind === 'order' && s.orderIds?.length) {
         const pick = act.action === 'accept' ? (act.orderId ?? (s.orderIds.length === 1 ? s.orderIds[0] : null)) : null;

@@ -15,7 +15,7 @@ const QTY = /^(\d+) @ \$?(\d[\d,]*\.\d{2})$/;
 const amount = (minus: string, digits: string, after: string) => (minus || after ? -1 : 1) * Number(digits.replace(/,/g, ''));
 
 /** The receipt, or null when the text has no whole receipt (no receipt number or no TOTAL). */
-export function parseCostcoReceiptText(text: string): ReceiptData | null {
+export function parseCostcoReceiptText(text: string): (ReceiptData & { transactionDate: string }) | null {
   const lines = text.split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const barcode = lines.map(l => l.replace(/\s/g, '').match(/(?<!\d)21\d{21}(?!\d)/)?.[0]).find(n => costcoReceiptNumber(n) != null);
   const rc = costcoReceiptNumber(barcode);
