@@ -46,13 +46,14 @@ export async function seedChart(store: BooksStore, userId: number): Promise<void
   for (const l of loans) if (!have.has(`loan:${l.id}`)) await store.resolveAccount(userId, `loan:${l.id}`);
 }
 
-export async function loadOrders(userId: number): Promise<OrderForBooks[]> {
+/** `charges: true` reads the linked card charges even with bank posting off (the 2026 view and the snapshot; never the live books). */
+export async function loadOrders(userId: number, opts: { charges?: boolean } = {}): Promise<OrderForBooks[]> {
   const rows = await prisma.order.findMany({
     where: { userId },
     include: { card: { include: { rateHistory: true } }, giftCards: true, returns: true, commitmentLinks: { select: { id: true, quantity: true } }, bfmrLinks: { include: { reservation: { select: { datePaid: true } } } } },
   });
   // With bank posting on, the card charges linked to an order fill its unknown tax (and the sale's COGS follows).
-  const charges = (await bankPostingEnabled(userId)) ? await orderChargeTotals(userId) : null;
+  const charges = (opts.charges || await bankPostingEnabled(userId)) ? await orderChargeTotals(userId) : null;
   return rows.map(o => ({
     taxAmount: o.taxAmount, subtotalAmount: o.subtotalAmount, chargeCents: charges?.get(o.id) ?? null,
     id: o.id, platform: o.platform, orderDate: o.orderDate, cost: o.cost, shippingCost: o.shippingCost,

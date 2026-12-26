@@ -4,6 +4,7 @@
 import { prisma, getSetting } from '../../db';
 import { orderDay } from '../../formatOrderDate.ts';
 import { PrismaStore } from '../prismaStore.ts';
+import type { BooksStore } from '../types.ts';
 import { applyDesired, type ReconcileResult } from '../reconcile.ts';
 import { desiredBankEntries, accountRef, type BankAcctForBooks } from '../bankPostings.ts';
 import { reconcileMonth, recOk, type RecResult, type RecPurchase, type RecTransferLeg, type RecCancelled } from '../bankReconcile.ts';
@@ -18,7 +19,8 @@ export async function bankPostingEnabled(userId: number): Promise<boolean> {
   return (await getSetting(userId, 'accounting.bankPosting'))?.value === 'true';
 }
 
-export async function reconcileBankRows(userId: number, goLive: string, now: Date): Promise<ReconcileResult> {
+/** `store` and `skipAccounts` (bank accounts whose rows are left out) are for the 2026 view; the live books pass neither. */
+export async function reconcileBankRows(userId: number, goLive: string, now: Date, opts: { store?: BooksStore; skipAccounts?: ReadonlySet<number> } = {}): Promise<ReconcileResult> {
   const links = await prisma.bankMatch.findMany({ where: { userId } });
   const txnIds = [...new Set(links.map(l => l.txnId))];
   const partnerIds = links.filter(l => l.kind === 'transfer').map(l => l.refId);
@@ -34,14 +36,14 @@ export async function reconcileBankRows(userId: number, goLive: string, now: Dat
   const commissionIds = [...new Set(links.filter(l => l.kind === 'commission').map(l => l.refId))];
   const commissions = commissionIds.length ? await prisma.orderCommission.findMany({ where: { userId, id: { in: commissionIds } }, select: { id: true, date: true } }) : [];
   const desired = desiredBankEntries({
-    rows: rows.map(r => ({ id: r.id, accountId: r.bankAccountId, postedDate: r.postedDate, amountCents: r.amountCents, pending: r.pending, description: r.description })),
+    rows: rows.filter(r => !opts.skipAccounts?.has(r.bankAccountId)).map(r => ({ id: r.id, accountId: r.bankAccountId, postedDate: r.postedDate, amountCents: r.amountCents, pending: r.pending, description: r.description })),
     links: links.map(l => ({ txnId: l.txnId, kind: l.kind, refId: l.refId, amountCents: l.amountCents, note: l.note })),
     accounts,
     orderDays: new Map(orders.map(o => [o.id, orderDay(o.orderDate)])),
     goLive,
     commissionDays: new Map(commissions.map(c => [c.id, c.date])),
   });
-  return applyDesired(new PrismaStore(), userId, desired, { prefix: 'bank:' }, now);
+  return applyDesired(opts.store ?? new PrismaStore(), userId, desired, { prefix: 'bank:' }, now);
 }
 
 /** order id -> sum of its `order_charge` link amounts (cents). */
