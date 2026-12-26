@@ -109,7 +109,7 @@ function rewardShorts(rows: readonly Row[], links: readonly { refId: number; cb:
 export async function loadMoneyMissing(userId: number, now = new Date()): Promise<MoneyLoad> {
   const failed: string[] = [];
   const part = async <T>(name: string, run: () => Promise<T>, empty: T): Promise<T> => {
-    try { return await run(); } catch (e) { failed.push(name); console.warn(`[money-missing] ${name} failed:`, String(e).slice(0, 160)); return empty; }
+    try { return await run(); } catch (e) { failed.push(name); console.warn('[money-missing] %s failed: %s', name, String(e).slice(0, 160)); return empty; }
   };
   const rows = await loadOrders(userId); // without the orders there is no list: this one throws
   const today = la(now).day;

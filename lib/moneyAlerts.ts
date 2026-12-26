@@ -65,7 +65,7 @@ async function workingPushover(userId: number, now: Date): Promise<{ key: string
   const rec = await prisma.alertChannel.findUnique({ where: { userId_channel: { userId, channel: 'pushover' } } });
   if (rec?.lastSuccessAt && !rec.failingSince && now.getTime() - rec.lastSuccessAt.getTime() < PROBE_MS) return creds;
   try { await checkPushoverKeys(creds.key, creds.token); return creds; } catch (e) {
-    console.warn(`[money-alerts] user ${userId}: Pushover does not work:`, String(e).slice(0, 160));
+    console.warn('[money-alerts] user %d: Pushover does not work: %s', userId, String(e).slice(0, 160));
     return null;
   }
 }
@@ -94,7 +94,7 @@ async function runForUser(userId: number, now: Date): Promise<number> {
     // Nothing owed at the first look: what turns up later is new, not a backlog.
     if (!first?.value && !load.items.length && !load.failed.length && inSendHours(now)) { await upsertSetting(userId, FIRST_KEY, today); await upsertSetting(userId, WEEK_KEY, mondayOf(now)); }
   } catch (e) {
-    console.warn(`[money-alerts] user ${userId}: not sent, tried again next hour:`, String(e).slice(0, 160)); // nothing after the failure was marked as told
+    console.warn('[money-alerts] user %d: not sent, tried again next hour: %s', userId, String(e).slice(0, 160)); // nothing after the failure was marked as told
   }
   return sent;
 }
@@ -106,7 +106,7 @@ export async function runMoneyAlerts(now: Date = new Date()): Promise<void> {
       const sent = await withKeyedLock(`money-alerts:${id}`, () => runForUser(id, now));
       if (sent) console.log(`[money-alerts] user ${id}: sent ${sent} message(s)`);
     } catch (e) {
-      console.error(`[money-alerts] user ${id} failed:`, String(e).slice(0, 200));
+      console.error('[money-alerts] user %d failed: %s', id, String(e).slice(0, 200));
       await recordCheck(id, 'money', String(e), now).catch(() => {});
     }
   }

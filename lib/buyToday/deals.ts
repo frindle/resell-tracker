@@ -115,7 +115,7 @@ async function load(uid: number): Promise<GroupDeals> {
     if (!on) return { deals: [], state: { group, state: 'off', text: off } };
     try { return { deals: await get(), state: { group, state: 'on', text: `${name} deals loaded` } }; }
     catch (e) {
-      console.warn(`[buy-today] uid=${uid} ${group} failed:`, String(e).slice(0, 160));
+      console.warn('[buy-today] uid=%d %s failed: %s', uid, group, String(e).slice(0, 160));
       return { deals: [], state: { group, state: 'failed', text: `${name} could not be read. Check its sign-in in Settings` } };
     }
   };
@@ -134,7 +134,7 @@ export async function groupDealsFor(uid: number, fresh = false): Promise<GroupDe
   const slot = slots.get(uid) ?? slots.set(uid, { snap: null, inflight: null }).get(uid)!;
   const ttl = slot.snap?.states.some(s => s.state === 'failed') ? RETRY_MS : TTL_MS;
   if (fresh || !slot.snap || Date.now() - slot.snap.at >= ttl) {
-    slot.inflight ??= load(uid).then(s => { slot.snap = s; }, e => { console.error(`[buy-today] uid=${uid} load failed:`, String(e).slice(0, 160)); }).finally(() => { slot.inflight = null; });
+    slot.inflight ??= load(uid).then(s => { slot.snap = s; }, e => { console.error('[buy-today] uid=%d load failed: %s', uid, String(e).slice(0, 160)); }).finally(() => { slot.inflight = null; });
     if (!slot.snap || fresh) await Promise.race([slot.inflight, new Promise<void>(r => setTimeout(r, FIRST_WAIT_MS))]);
   }
   return slot.snap;

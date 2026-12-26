@@ -86,7 +86,7 @@ export async function runDealPriceRecorder(): Promise<{ bg: number; bfmr: number
   const first = async (group: 'bg' | 'bfmr', usable: (uid: number) => Promise<boolean>, run: (uid: number) => Promise<number>) => {
     for (const u of users) {
       try { if (await usable(u.id)) { done[group] = await run(u.id); return; } }
-      catch (e) { console.warn(`[deal-prices] ${group} failed for one account:`, String(e).slice(0, 120)); }
+      catch (e) { console.warn('[deal-prices] %s failed for one account: %s', group, String(e).slice(0, 120)); }
     }
   };
   await first('bg', uid => isBgConfigured(uid), async uid => recordBgDeals(await allBgDeals(uid)));
