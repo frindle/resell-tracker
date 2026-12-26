@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { SECRET_PLACEHOLDER } from '@/lib/secretPlaceholder';
 import PhoneUploads from '@/components/PhoneUploads';
+import AlertHealthPanel from '@/components/AlertHealthPanel';
 import { AMAZON_BUTTON_COMMAND } from '@/lib/amazonSync';
 import { commandTarget, commandWorker } from '@/lib/commandWorker';
 import {
@@ -625,6 +626,7 @@ export default function SettingsPage() {
     });
     if (pushoverAppToken) { setSecretState(prev => ({ ...prev, pushover_app_token: 'set' })); setPushoverAppToken(''); }
     setPushoverSaved(true);
+    window.dispatchEvent(new Event('alert-health'));
     setTimeout(() => setPushoverSaved(false), 2000);
     setPushoverConn('idle');
   }
@@ -640,6 +642,7 @@ export default function SettingsPage() {
         body: JSON.stringify({ userKey: pushoverUserKey, appToken: pushoverAppToken }),
       });
       if (res.ok) { setPushoverConn('ok'); } else { setPushoverConn('fail'); setPushoverConnMsg(await res.text()); }
+      window.dispatchEvent(new Event('alert-health'));
     } catch (e) {
       setPushoverConn('fail'); setPushoverConnMsg(String(e));
     }
@@ -1227,11 +1230,13 @@ export default function SettingsPage() {
         {egiftSaved === 'fail' && <p className="text-red-400 text-sm">Not saved (check the address)</p>}
       </section>
 
+      <AlertHealthPanel />
+
       <section className="rounded-lg border border-gray-800 p-6 space-y-4">
         <div>
           <h2 className="text-lg font-semibold">Pushover Notifications</h2>
           <p className="text-gray-400 text-sm mt-1">
-            Receive push notifications when the deal watcher reserves a slot. Get your User Key and App Token from{' '}
+            Your phone gets the alerts below. Get your User Key and App Token from{' '}
             <span className="text-gray-300">pushover.net</span>.
           </p>
         </div>
@@ -1260,6 +1265,7 @@ export default function SettingsPage() {
         <div className="border-t border-gray-800 pt-4 space-y-2">
           <p className="text-xs text-gray-500 font-medium uppercase tracking-wide">What this enables</p>
           <ul className="text-sm text-gray-400 space-y-1 list-disc list-inside">
+            <li>Money missing: new amounts owed to you, claim windows closing, and a weekly total</li>
             <li>Push notifications when the BFMR deal watcher successfully reserves a slot</li>
             <li>Alerts if the watcher encounters an error</li>
           </ul>

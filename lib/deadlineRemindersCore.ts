@@ -66,13 +66,15 @@ export interface DeadlineDeps {
   now: () => number;
 }
 
-export async function runDeadlineCheckWith(deps: DeadlineDeps): Promise<void> {
+/** Resolves to what could not be read, or null when the whole check ran (lib/alertHealth.ts shows it). */
+export async function runDeadlineCheckWith(deps: DeadlineDeps): Promise<string | null> {
+  let problem: string | null = null;
   let orders: DeadlineOrder[];
   try {
     orders = await deps.loadOrders();
   } catch (e) {
     console.error('[deadline-reminder] query failed:', e);
-    return;
+    return 'could not read the orders';
   }
 
   // Returns opened long ago that never reached a terminal state: money in limbo.
@@ -81,6 +83,7 @@ export async function runDeadlineCheckWith(deps: DeadlineDeps): Promise<void> {
     staleReturns = await deps.loadStaleReturns(new Date(deps.now() - STALE_RETURN_DAYS * 24 * 60 * 60 * 1000));
   } catch (e) {
     console.error('[deadline-reminder] stale-return query failed:', e);
+    problem = 'could not read the returns';
   }
 
   const now = deps.now();
@@ -93,6 +96,7 @@ export async function runDeadlineCheckWith(deps: DeadlineDeps): Promise<void> {
     riskUserIds = await deps.loadUserIds();
   } catch (e) {
     console.error('[deadline-reminder] commitment risk query failed:', e);
+    problem = 'could not read the commitments';
   }
   for (const id of riskUserIds) {
     try {
@@ -100,9 +104,10 @@ export async function runDeadlineCheckWith(deps: DeadlineDeps): Promise<void> {
       if (risks.length) riskByUser.set(id, risks);
     } catch (e) {
       console.error('[deadline-reminder] commitment risk query failed:', e instanceof Error ? e.constructor.name : typeof e);
+      problem = 'could not read the commitments';
     }
   }
-  if (actionable.length === 0 && staleReturns.length === 0 && riskByUser.size === 0) return;
+  if (actionable.length === 0 && staleReturns.length === 0 && riskByUser.size === 0) return problem;
 
   // One digest per user per local day.
   const byUser = new Map<number | null, typeof actionable>();
@@ -171,4 +176,5 @@ export async function runDeadlineCheckWith(deps: DeadlineDeps): Promise<void> {
       console.error('[deadline-reminder] user %s failed:', String(userId), e);
     }
   }
+  return problem;
 }

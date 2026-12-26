@@ -46,7 +46,12 @@ async function alertNow(userId: number, paidScope: PaidScope, trackerOrderIds?: 
     const plan = planGroupPush(findings, new Set(told));
     if (!plan.text) { if (changed) await upsertSetting(userId, TOLD_KEY, JSON.stringify(told.slice(-KEEP))); return 0; }
     const [key, token] = await Promise.all([getSetting(userId, 'pushover_user_key'), getSetting(userId, 'pushover_app_token')]);
-    if (key?.value && token?.value) await sendPushover(key.value, token.value, plan.text, 'Group check');
+    if (!key?.value || !token?.value) {
+      // Nobody was told, so nothing is written down as told: these go out once Pushover is set up.
+      if (changed) await upsertSetting(userId, TOLD_KEY, JSON.stringify(told.slice(-KEEP)));
+      return 0;
+    }
+    await sendPushover(key.value, token.value, plan.text, 'Group check');
     await upsertSetting(userId, TOLD_KEY, JSON.stringify(mergeTold(told, plan.keys).slice(-KEEP)));
     console.log(`[group-checks] told=${plan.keys.length}`);
     return plan.keys.length;

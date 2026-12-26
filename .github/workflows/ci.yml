@@ -58,6 +58,11 @@ jobs:
         env:
           DATABASE_URL: file:./ci.db
 
+      - name: Buy today tests (per-person isolation, limits, deal price history)
+        run: npm run test:buy-today-db
+        env:
+          DATABASE_URL: file:./ci.db
+
       - name: Cancel email smoke test (fake inbox, BG and BFMR)
         run: npm run test:cancel-smoke-db
         env:
@@ -105,6 +110,9 @@ jobs:
 
       - name: Expected delivery DB tests
         run: npm run test:expected-delivery-db
+
+      - name: Money missing and alert health DB tests
+        run: npm run test:money-alerts-db
 
       - name: Ship-by deadline DB tests
         run: npm run test:deadline-db

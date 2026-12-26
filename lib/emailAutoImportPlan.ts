@@ -45,7 +45,7 @@ export type ShippedNoTracking = { id: string; userId: number; platform: string; 
 export type ShippedEmail = { userId: number; platform: string; order: string; date: string };
 
 /** A cancellation email for an order the user has (or that this run imports). */
-export type CancelEmail = { id: string; userId: number; platform: string; order: string; amount: number; whole: boolean; /** Item name(s) the email gives, to fill an order that has none. */ item?: string; /** The email's date, for the order note a partial cancel leaves. */ date?: string; /** Amazon could not deliver the package: the item never arrived. */ undeliverable?: boolean; /** A Walmart refund email read as a cancel: logged as [email-refund], and an order already cancelled is held, not released again. */ refund?: boolean; /** The email names only some of the order: it never cancels the whole order (lib/emailAutoImport.ts applyPartialCancel cuts the named item). */ partial?: boolean };
+export type CancelEmail = { id: string; userId: number; platform: string; order: string; amount: number; whole: boolean; /** Item name(s) the email gives, to fill an order that has none. */ item?: string; /** The email's date, for the order note a partial cancel leaves. */ date?: string; /** Amazon could not deliver the package: the item never arrived. */ undeliverable?: boolean; /** A Walmart refund email read as a cancel: logged as [email-refund], and an order already cancelled is held, not released again. */ refund?: boolean; /** The email names only some of the order: it never cancels the whole order (lib/emailAutoImport.ts applyPartialCancel cuts the named item). */ partial?: boolean; /** Who cancelled, when the email plainly says. */ by?: 'store' | 'self' };
 
 /** A store asking the owner to answer. `userId` is null when no user claims the email. `deadline` is '' when the email gives none. */
 export type ActionNeededEmail = { id: string; userId: number | null; platform: string; order: string; deadline: string; /** CardCenter card problem: no order number, its own push text. */ cardIssue?: true; /** CardCenter's id of that card. */ ccCardId?: string };
@@ -465,7 +465,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
       continue;
     }
     if (email.kind === 'cancelled') {
-      cancels.push({ id, userId, platform, order: num, amount: email.cancel?.amount ?? 0, whole: email.cancel?.whole ?? false, item: email.itemDescription, ...(email.undated ? {} : { date: email.date }), ...(email.cancel?.undeliverable ? { undeliverable: true } : {}), ...(email.cancel?.partial ? { partial: true } : {}) });
+      cancels.push({ id, userId, platform, order: num, amount: email.cancel?.amount ?? 0, whole: email.cancel?.whole ?? false, item: email.itemDescription, ...(email.undated ? {} : { date: email.date }), ...(email.cancel?.undeliverable ? { undeliverable: true } : {}), ...(email.cancel?.partial ? { partial: true } : {}), ...(email.cancel?.by ? { by: email.cancel.by } : {}) });
       continue;
     }
     const buyer = matchShippingRule(email.shippingAddress, ctx.shippingRules(userId));

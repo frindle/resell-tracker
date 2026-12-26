@@ -8,9 +8,10 @@ export async function GET(req: NextRequest) {
   if (!dealId) return Response.json([]);
 
   const snapshots = await prisma.bgDealSnapshot.findMany({
-    where: { dealId },
+    where: { group: 'bg', dealId },
     orderBy: { snapshotAt: 'asc' },
-    select: { payoutPrice: true, retailPrice: true, snapshotAt: true },
+    // reliable: false = an old row whose payoutPrice is only the commission. Never chart it as a payout.
+    select: { payoutPrice: true, retailPrice: true, commission: true, reliable: true, snapshotAt: true },
   });
 
   return Response.json(snapshots);

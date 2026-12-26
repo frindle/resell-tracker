@@ -10,6 +10,7 @@ import type { ParsedEmailOrder } from '@/lib/emailMessage';
 import { carrierKey } from '@/lib/carrierQueue';
 import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
 import { cancelLiveOrder, releaseCancelledOrder, UNCANCELLED_FIELD } from '@/lib/orderCancel';
+import { cancelDate, logCancel, type CancelLog } from '@/lib/orderCancelLog';
 import { planBfmrCancel, type BfmrCancelPlan } from '@/lib/bfmrCancelPlan';
 import { bfmrLinesFor, cancelOnBfmr } from '@/lib/bfmrCancelRun';
 import { MERCHANTS_KEY, parseLearnedMerchants } from '@/lib/merchants';
@@ -316,6 +317,9 @@ export async function queueGapFill(uid: number, orders: readonly GapOrder[]): Pr
 // Returns the email ids that are done with.
 type PartialOrder = { id: number; orderNumber: string | null; cost: number; notes: string | null };
 
+/** Who and when, for the cancel record. A package the carrier brought back says nothing about a store's limits. */
+const emailCancelLog = (c: CancelEmail): CancelLog => ({ source: 'email', by: c.undeliverable ? 'carrier' : c.by ?? 'unknown', at: cancelDate(c.date) });
+
 /**
  * A partial cancel that names exactly one linked line: that line's link loses
  * the cancelled units and the dated order note records it (the note is also
@@ -365,6 +369,7 @@ async function applyPartialCancel(o: PartialOrder, c: CancelEmail, uid: number, 
     if (changed !== 1) throw new Error('link changed under the cancel');
     const cur = await tx.order.findUnique({ where: { id: o.id }, select: { notes: true } });
     await tx.order.update({ where: { id: o.id }, data: { notes: addLine(cur?.notes, note) } });
+    await logCancel(tx, { id: o.id, userId: uid, platform: c.platform, itemDescription: item }, [{ group: line.group, name: line.name, quantity: units, ...(line.group === 'BuyingGroup' ? { commitmentId: line.targetId } : {}) }], emailCancelLog(c), { item, units });
   });
   if (line.quantity - units <= 0) await refreshDeadline(o.id);
 
@@ -504,7 +509,7 @@ async function applyCancels(cancels: CancelEmail[], held: HeldEmail[], acted: Re
         if (action === 'cancel' && o) {
           // Read the BFMR side before the cancel drops the links.
           const bfmrPlan = planBfmrCancel(o, await bfmrLinesFor(o.id, uid));
-          const res = await cancelLiveOrder(o.id, uid, { total: c.amount });
+          const res = await cancelLiveOrder(o.id, uid, { total: c.amount, log: emailCancelLog(c) });
           if (!res) {
             // Cancelled or locked since it was read (another run, or by hand): nothing is changed. A cancelled order is
             // done; a locked one waits like any locked order.

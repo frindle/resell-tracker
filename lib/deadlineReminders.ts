@@ -5,6 +5,7 @@ import { gated } from './primaryFlag.ts';
 import { loadCommitmentRisks } from './commitmentExpiryRiskDb.ts';
 import { runDeadlineCheckWith } from './deadlineRemindersCore.ts';
 import { stillOwesShipmentWhere } from './deliveryDeadline.ts';
+import { recordCheck, WHOLE_APP } from './alertHealth';
 
 // Daily Pushover digest of orders approaching (or past) their group
 // delivery deadline that still haven't shipped, stale returns and commitments at risk of missing their deadline.
@@ -15,7 +16,7 @@ export { PUSHOVER_MAX_MESSAGE } from './deadlineRemindersCore.ts';
 const CHECK_MS = 6 * 60 * 60 * 1000; // evaluate 4×/day; sends at most once/day
 
 export async function runDeadlineCheck(now: number = Date.now()): Promise<void> {
-  await runDeadlineCheckWith({
+  const problem = await runDeadlineCheckWith({
     loadOrders: () => prisma.order.findMany({
       where: {
         ...stillOwesShipmentWhere(),
@@ -52,6 +53,7 @@ export async function runDeadlineCheck(now: number = Date.now()): Promise<void> 
     send: sendPushover,
     now: () => now,
   });
+  await recordCheck(WHOLE_APP, 'deadlines', problem, new Date(now)).catch(e => console.error('[deadline-reminder] run not recorded:', String(e).slice(0, 160)));
 }
 
 export function startDeadlineReminders(): void {
