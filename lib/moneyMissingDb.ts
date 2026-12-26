@@ -101,6 +101,8 @@ function rewardShorts(rows: readonly Row[], links: readonly { refId: number; cb:
     const [y, mo] = m.month.split('-').map(Number);
     const lastPost = new Date(Date.UTC(y, mo, CASHBACK_GRACE_DAY, 12)).toISOString().slice(0, 10); // day 7 of the next month
     if (m.paid <= 0 || dayDiff(lastPost, today) < REWARD_WAIT_DAYS) continue;
+    const start = feedStart.get(m.cardId);
+    if (!start || start > `${m.month}-01`) continue; // bank rows begin after this month did: earlier credits are not in the data
     out.push({ key: `reward:${k}`, orderId: null, card: cardNames.get(m.cardId) ?? 'Card', missingCents: m.earned - m.paid, since: noon(lastPost), detail: `Cash back of ${m.month}: the credits linked cover part of what the orders earned.` });
   }
   return out;
