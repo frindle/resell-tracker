@@ -10,10 +10,16 @@ export type StoredDispute = { orderId: number | null; status: string; told: stri
 const entries = (v: unknown): [string, unknown][] =>
   v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => (x && typeof x === 'object' ? entries(x) : [[k, x] as [string, unknown]])) : [];
 
+/** Field names, plus the masked value of id and status fields: enough to fix the parser from the log, with no order or item in it. */
+export const replyShape = (v: unknown) => entries(v).filter(([k]) => /^[a-z_]+$/i.test(k)).slice(0, 60)
+  .map(([k, x]) => (/(^|_)(id|status)$/i.test(k) ? `${k}=${String(x).replace(/\d/g, '9').slice(0, 12)}` : k)).join(',');
+
 /** The reply's field names are not documented, so ids are found by their shape (DS-…, R-…). A row missing any of the three is left out. */
 export function parseBgDisputes(raw: unknown): { disputes: BgDispute[]; rows: number } {
-  const list = Array.isArray(raw) ? raw : (raw as { results?: unknown } | null)?.results;
-  if (!Array.isArray(list)) throw new Error('unexpected dispute list');
+  const reply = (raw ?? {}) as Record<string, unknown>;
+  const body = { ...reply, ...(reply.payload as object | undefined) } as Record<string, unknown>; // BG wraps most lists in payload
+  const list = Array.isArray(raw) ? raw : body.disputes ?? Object.values(body).find(Array.isArray);
+  if (!Array.isArray(list)) throw new Error(`unexpected dispute list: ${replyShape(raw)}`);
   const disputes = list.flatMap(row => {
     const all = [...Object.entries(row ?? {}), ...entries(row)]; // the row's own fields before nested ones
     const statuses = all.filter(([k, v]) => /status/i.test(k) && typeof v === 'string' && v);

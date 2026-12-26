@@ -229,7 +229,7 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
             return hit.length === 1 ? hit[0] : null;
           });
         } catch (e) {
-          console.warn('[BG sync] user %s: reading disputes failed: %s', user.id, String(e).slice(0, 160));
+          console.warn('[BG sync] user %s: reading disputes failed: %s', user.id, String(e).slice(0, 900));
         }
 
         // Now update orders based on accumulated paid amounts

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeDisputes, parseBgDisputes } from './bgDisputes.ts';
+import { mergeDisputes, parseBgDisputes, replyShape } from './bgDisputes.ts';
 
 test('ids are found by shape, the row\'s own status wins over a nested one, and an unreadable row is counted, not guessed', () => {
   const raw = { count: 3, results: [
@@ -9,7 +9,9 @@ test('ids are found by shape, the row\'s own status wins over a nested one, and 
     { dispute_id: 'DS-3', status: 'Accepted' },
   ] };
   assert.deepEqual(parseBgDisputes(raw), { rows: 3, disputes: [{ id: 'DS-1', receiptId: 'R-111', status: 'on hold' }, { id: 'DS-2', receiptId: 'R-222', status: 'requested' }] });
-  assert.throws(() => parseBgDisputes({ detail: 'nope' }));
+  assert.equal(parseBgDisputes({ status: 'success', payload: { pages: 1, disputes: raw.results } }).disputes.length, 2);
+  assert.deepEqual(parseBgDisputes({ payload: { disputes: [] } }), { disputes: [], rows: 0 });
+  assert.throws(() => parseBgDisputes({ detail: 'nope' }), /unexpected dispute list: detail$/);
 });
 
 test('a first sight is not a change; a new status is one until it is told; a dispute that leaves the page is kept', () => {
@@ -19,4 +21,8 @@ test('a first sight is not a change; a new status is one until it is told; a dis
   const accepted = mergeDisputes(first.next, seen('accepted'), new Map()); // the receipt no longer maps: the order stays
   assert.deepEqual(accepted, { next: { 'DS-1': { orderId: 5, status: 'accepted', told: 'requested' } }, changed: ['DS-1'] });
   assert.deepEqual(mergeDisputes(accepted.next, [], new Map()).changed, ['DS-1']);
+});
+
+test('the logged shape has field names and masked ids, never an item, an order or a number', () => {
+  assert.equal(replyShape({ payload: { rows: { item: 'Console', order_number: '555', dispute_id: 'DS-123', 'DS-9': 1, status: 'Requested' } } }), 'item,order_number,dispute_id=DS-999,status=Requested');
 });
