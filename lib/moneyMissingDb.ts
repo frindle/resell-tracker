@@ -15,6 +15,7 @@ import { clearedByOrder } from '@/lib/books/payoutReview';
 import { parseCashbackNote } from '@/lib/books/bankPostings';
 import { CASHBACK_GRACE_DAY, dayDiff } from '@/lib/books/match';
 import { orderDay } from '@/lib/formatOrderDate';
+import { unitLinks } from '@/lib/groupChecks';
 import { la } from '@/lib/laDay';
 import { keptCashback } from '@/lib/orderPnl';
 import { moneyMissing, type CancelledCharge, type GroupShort, type MoneyItem, type MoneyOrder, type RewardShort } from '@/lib/moneyMissing';
@@ -47,7 +48,7 @@ async function loadOrders(userId: number) {
       blockedAddressPattern: true, paidBy: true, portalCashback: true, cardId: true, cashbackAmount: true, amexOfferDollars: true, noRushBonusPercent: true, delayedShipping: true,
       card: { select: { id: true, rewardsRate: true, excludeShippingFromCashback: true, rateHistory: { select: { effectiveFrom: true, rewardsRate: true, basePointsPerDollar: true } } } },
       returns: { select: { id: true, status: true, quantity: true, refundAmount: true, requestedAt: true, refundedAt: true, createdAt: true } },
-      commitmentLinks: { select: { quantity: true } }, bfmrLinks: { select: { quantity: true } }, bigSkyLinks: { select: { quantity: true } },
+      commitmentLinks: { select: { quantity: true } }, bfmrLinks: { select: { quantity: true, reservation: { select: { status: true, dealId: true, retailPrice: true } } } }, bigSkyLinks: { select: { quantity: true } },
       giftCards: { select: { ccSubmittedAt: true, ccPurchasePrice: true, ccPaymentDueAt: true } },
     },
   });
@@ -180,7 +181,7 @@ export async function loadMoneyMissing(userId: number, now = new Date()): Promis
       trackingNumbers: o.trackingNumbers, trackingSubmittedToBg: o.trackingSubmittedToBg, blockedAddressPattern: o.blockedAddressPattern, belowCostAlert: null, bfmrRejectedItems: null, staleOpenReturn: false,
       delivery: v ? { state: v.delivered.state, daysSinceDelivered: v.daysSinceDelivered, lateReceipt: v.lateReceipt } : null,
       paidBy: o.paidBy, returnedCost: o.returnedCost, spent: o.cost + o.shippingCost + o.insuranceCost, hasBgLink: o.commitmentLinks.length > 0,
-      units: Math.max(1, [...o.commitmentLinks, ...o.bfmrLinks, ...o.bigSkyLinks].reduce((n, l) => n + l.quantity, 0)),
+      units: Math.max(1, [...o.commitmentLinks, ...unitLinks(o.bfmrLinks), ...o.bigSkyLinks].reduce((n, l) => n + l.quantity, 0)),
       returns: o.returns.map(r => ({ id: r.id, status: r.status, quantity: r.quantity, refundAmount: r.refundAmount, openedAt: r.requestedAt ?? r.createdAt, refundedAt: r.refundedAt, noBankCredit: noCredit.has(r.id) })),
       depositedCents: deposited.get(o.id) ?? 0,
       giftCards: o.giftCards.map(g => ({ submittedAt: g.ccSubmittedAt, soldFor: g.ccPurchasePrice, dueAt: g.ccPaymentDueAt })),
