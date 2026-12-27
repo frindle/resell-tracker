@@ -264,6 +264,27 @@ test('single-order Amazon email: HTML carrier links still add tracking', async (
   assert.deepEqual(r.trackingNumbers, ['TBA000000000009']);
 });
 
+test('Amazon box for two orders that prints one order number: the Track package link gives the other', async () => {
+  const A1 = '111-0000001-0000001';
+  const A2 = '111-0000002-0000002';
+  const mail = (linked: string) => {
+    const track = `https://www.amazon.com/progress-tracker/package?_encoding=UTF8&orderId=${linked}&packageIndex=0&shipmentId=Xx1&vt=NOTIFICATIONS`;
+    const html = '<html><body><div>Arriving tomorrow</div><div>5 items: 2 Wearable Technology, 3 Fitness Technology</div>'
+      + `<div>Order # ${A1}</div><a href="https://www.amazon.com/gp/r.html?C=X&amp;U=${encodeURIComponent(track)}&amp;H=Y">Track package</a><div>Total $657.97</div></body></html>`;
+    return ['From: Amazon <shipment-tracking@amazon.com>', 'To: sam@orders.example.test', 'Subject: Shipped 5 items: Wearable Technology, Fitness Technology',
+      'Date: Thu, 19 Nov 2026 09:00:00 -0800', 'MIME-Version: 1.0', 'Content-Type: text/html; charset=utf-8', '', html, ''].join('\r\n');
+  };
+  const r = await parseRawOrderEmail(mail(A2), 'k', { shared: true });
+  assert.ok(r);
+  assert.equal(r.orderNumber, A1);
+  assert.deepEqual(r.extraOrders, [{ orderNumber: A2, itemDescription: '', trackingNumbers: [] }]);
+  assert.equal(r.boxUnits, 5);
+  assert.deepEqual([r.itemDescription, r.cost, r.trackingNumbers], ['', 0, []]);
+  const single = await parseRawOrderEmail(mail(A1), 'k', { shared: true });
+  assert.equal(single?.extraOrders, undefined);
+  assert.equal(single?.boxUnits, undefined);
+});
+
 test('multi-order Amazon email: a split HTML part wins over a plain part with tracking and no headings', async () => {
   const A1 = '111-0000001-0000001';
   const A2 = '111-0000002-0000002';

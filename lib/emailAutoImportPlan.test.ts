@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planAutoImport, parseMissLine, heldSummary, needsAttention, trackingNudgeText, cancelAction, cancelNoteText, cancelWritesTotal, delayAction, addressUpdateBuyer, WAIT_FOR_ORDER_MS, type PlanContext } from './emailAutoImportPlan.ts';
+import { planAutoImport, combinedBoxProblem, parseMissLine, heldSummary, needsAttention, trackingNudgeText, cancelAction, cancelNoteText, cancelWritesTotal, delayAction, addressUpdateBuyer, WAIT_FOR_ORDER_MS, type PlanContext } from './emailAutoImportPlan.ts';
 import type { ParsedEmailOrder } from './emailMessage.ts';
 
 const NOW = Date.parse('2026-11-15T20:00:00Z');
@@ -249,6 +249,17 @@ test('a shipment email covering several orders imports each order with its own t
     ['111-0000001-0000001', 'Electronics (1 items)', []],
     ['111-0000002-0000002', 'Toys (2 items)', ['TBA000000000001']],
   ]);
+});
+
+test('a combined box hands over its orders and item count, and a wrong count is reported', () => {
+  const plan = planAutoImport([email({
+    uid: 'm:multi', kind: 'shipped', orderNumber: '111-0000001-0000001', boxUnits: 5,
+    extraOrders: [{ orderNumber: '111-0000002-0000002', itemDescription: '', trackingNumbers: [] }],
+  })], ctx({ knownOrders: () => new Set(['11100000010000001', '11100000020000002']) }));
+  assert.deepEqual(plan.combined, [{ userId: 1, orders: ['11100000010000001', '11100000020000002'], units: 5 }]);
+  assert.equal(combinedBoxProblem(5, [{ id: 1, units: 2 }, { id: 2, units: 3 }]), null);
+  assert.match(combinedBoxProblem(6, [{ id: 1, units: 2 }, { id: 2, units: 3 }])!, /#1 \(2\) and #2 \(3\), which add up to 5\. Check each/);
+  assert.match(combinedBoxProblem(4, [{ id: 1, units: 2 }, { id: 2, units: 3 }])!, /Unless the rest ships separately/);
 });
 
 test('a multi-order shipment waits when any of its orders is not in the tracker yet', () => {

@@ -5,7 +5,7 @@ import { cloudflareCreds, INBOX_MODE_KEY } from '@/lib/emailCreds';
 import { extractLabelPdf } from '@/lib/walmartLabelPdf';
 import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessages, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
 import { mergeEmailImportRows, routeEmail } from '@/lib/emailParse';
-import { planAutoImport, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, sendActionNeededAlerts, parseMissLine, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type AddressUpdateEmail, addressUpdateBuyer, type BgExpiryEmail, type BgPriceChangeEmail, type OrderEvidence } from '@/lib/emailAutoImportPlan';
+import { planAutoImport, combinedBoxProblem, type CombinedBox, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, sendActionNeededAlerts, parseMissLine, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type AddressUpdateEmail, addressUpdateBuyer, type BgExpiryEmail, type BgPriceChangeEmail, type OrderEvidence } from '@/lib/emailAutoImportPlan';
 import type { ParsedEmailOrder } from '@/lib/emailMessage';
 import { carrierKey } from '@/lib/carrierQueue';
 import { applyPayments, type PayPalDb } from '@/lib/paypalApplyDb';
@@ -184,6 +184,20 @@ async function alertHeld(held: HeldEmail[]): Promise<void> {
   const record = fresh.filter(h => h.kind !== 'action-needed').map(h => h.id);
   // Inbox mail expires after 30 days, so the newest ids are all that matter.
   if (record.length) await upsertSetting(null, ALERTED_KEY, JSON.stringify([...seen, ...record].slice(-ALERTED_MAX)));
+}
+
+// One box, several orders: the email's item count must be what the orders' group links add up to. Each order's own
+// count is checked against its Amazon page when its package is matched (lib/bfmrPackageMatch.ts).
+async function checkCombinedBox(box: CombinedBox): Promise<void> {
+  const rows = await prisma.order.findMany({
+    where: { userId: box.userId, platform: 'Amazon', cancelled: false },
+    select: { id: true, orderNumber: true, bfmrLinks: { select: { quantity: true } }, commitmentLinks: { select: { quantity: true } } },
+  });
+  const orders = rows.filter(o => box.orders.includes(digitsOf(o.orderNumber))).map(o => ({ id: o.id, units: [...o.bfmrLinks, ...o.commitmentLinks].reduce((n, l) => n + l.quantity, 0) }));
+  const known = orders.length === box.orders.length && orders.every(o => o.units > 0);
+  const problem = known ? combinedBoxProblem(box.units, orders) : null;
+  console.log(`[combined-box] orders=${orders.map(o => `${o.id}:${o.units}`).join(',')} email=${box.units} ${!known ? 'not-checked' : problem ? 'MISMATCH' : 'ok'}`);
+  if (problem) await notify([box.userId], problem);
 }
 
 // Orders that shipped with no tracking number in the email and still have none
@@ -1057,6 +1071,8 @@ export async function runEmailAutoImport(): Promise<AutoImportResult | null> {
       for (const x of plan.shipped) byUser.set(x.userId, [...(byUser.get(x.userId) ?? []), { order: x.order, date: x.date, platform: x.platform }]);
       for (const [uid, list] of byUser) await recordShippedEmails(uid, list).catch(err => console.error('[shipped-mark] failed:', String(err).slice(0, 160)));
     }
+
+    for (const b of plan.combined) await checkCombinedBox(b).catch(err => console.error('[combined-box] failed:', String(err).slice(0, 160)));
 
     // Cancel emails this code already acted on and left held: nothing is read, written or logged for them again.
     const acted = await actedIds();

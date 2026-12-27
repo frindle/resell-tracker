@@ -17,7 +17,7 @@ import type { AmazonReward } from './amazonReward.ts';
 import { parseAmazonGiftMail, AMAZON_GC_URL_RE, type AmazonGiftMail } from './amazonGiftIngest.ts';
 import { parseCashstarGiftMail, isCashstarSender, CASHSTAR_URL_RE, type CashstarGiftMail } from './cashstarGift.ts';
 import { deliveryRecipient, extractEgiftDelivery, type EgiftDelivery } from './egiftDelivery.ts';
-import { parseOrderEmail, unwrapReverseAlias, isOrderEmail, isGroupSender, GROUP_SENDER, type ActionInfo, htmlToText, plainTextWithMarkup, emailAddresses, parseHeaderDate, orderNumberFromLinks, trackingFromLinks, carriesOrderTracking, itemFromImageAlts, type ExtraOrder, type CancelInfo, type RefundInfo, type DelayInfo, type EmailKind, type EmailPlatform, type ParsedOrderFields } from './emailParse.ts';
+import { parseOrderEmail, unwrapReverseAlias, isOrderEmail, isGroupSender, GROUP_SENDER, type ActionInfo, htmlToText, plainTextWithMarkup, emailAddresses, parseHeaderDate, orderNumberFromLinks, amazonLinkedOrder, trackingFromLinks, carriesOrderTracking, itemFromImageAlts, type ExtraOrder, type CancelInfo, type RefundInfo, type DelayInfo, type EmailKind, type EmailPlatform, type ParsedOrderFields } from './emailParse.ts';
 
 // Gmail messages are identified by numeric IMAP UID, Cloudflare ones by the
 // worker's string key.
@@ -69,6 +69,7 @@ export type ParsedEmailOrder = {
   delay?: DelayInfo; // delay notices: the new estimate when the email gives one
   action?: ActionInfo; // action-needed emails: the store's deadline for the answer, '' when none
   extraOrders?: ExtraOrder[]; // a shipping/delivery email covering more than one order: the others
+  boxUnits?: number; // the item count that email gives for all its orders together
   noise?: NoiseClass; // positively not an order (only when the caller asks): safe to delete
   bgExpiry?: BgExpiry; // a BuyingGroup deal-expired notice (only when the caller asks for them)
   bgUploadDeadline?: BgUploadDeadline; // a BuyingGroup "Tracking Upload Deadline" reminder: held once as an alert, nothing written
@@ -182,6 +183,12 @@ export async function parseRawOrderEmail(
     const fromAlts = itemFromImageAlts(html);
     if (fromAlts) p = { ...p, itemDescription: fromAlts };
   }
+  // One box, two orders: the total, items and tracking are both orders' together, so neither order gets them.
+  if (p.platform === 'Amazon' && (p.kind === 'shipped' || p.kind === 'delivered') && p.orderNumber && !p.extraOrders?.length) {
+    const other = amazonLinkedOrder(`${parsed.text ?? ''}\n${html}`, p.orderNumber);
+    if (other) p = { ...p, itemDescription: '', cost: 0, trackingNumbers: [], extraOrders: [{ orderNumber: other, itemDescription: '', trackingNumbers: [] }] };
+  }
+  const boxUnits = p.extraOrders?.length ? Number(/\b(\d{1,3}) items?\b/i.exec(p.subject)?.[1] ?? 0) : 0;
   // HTML-to-text drops links, and some fields only live in them.
   if (html) {
     if (!p.orderNumber) p = { ...p, orderNumber: orderNumberFromLinks(html) };
@@ -308,6 +315,7 @@ export async function parseRawOrderEmail(
     ...(p.action ? { action: p.action } : {}),
     ...(expectedRange ? { expected: { start: expectedRange.start.toISOString().slice(0, 10), end: expectedRange.end.toISOString().slice(0, 10) } } : {}),
     ...(p.extraOrders?.length ? { extraOrders: p.extraOrders } : {}),
+    ...(boxUnits ? { boxUnits } : {}),
     ...(p.payment ? { payment: p.payment } : {}),
     ...(p.orderLink ? { orderLink: p.orderLink } : {}),
     ...(p.merchandiseSubtotal != null ? { merchandiseSubtotal: p.merchandiseSubtotal } : {}),
