@@ -69,9 +69,9 @@
     "bcryptjs": "^3.0.3",
     "better-sqlite3": "^13.2.0",
     "heic-convert": "^2.1.0",
-    "imapflow": "^2.15.0",
+    "imapflow": "^2.15.2",
     "linkedom": "^0.18.15",
-    "mailparser": "^3.15.5",
+    "mailparser": "^3.15.9",
     "next": "^16.5.3",
     "pdfkit": "^0.21.0",
     "prisma": "^7.10.1",
@@ -81,7 +81,7 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
-    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/core": "^10.2.0",
     "@tailwindcss/postcss": "^4",
     "@types/better-sqlite3": "^9.6.0",
     "@types/heic-convert": "^2.1.1",
