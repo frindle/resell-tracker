@@ -669,6 +669,20 @@ export function amazonOrderParts(body: string): { orderNumber: string; itemDescr
   return parts.length < 2 ? [] : parts;
 }
 
+/**
+ * Amazon's other combined-shipment email prints one order number only; its
+ * "Track package" link carries the other order's. Returns that second order
+ * number, or '' for an ordinary email.
+ */
+export function amazonLinkedOrder(text: string, printed: string): string {
+  for (const u of linkUrls(text)) {
+    if (!/progress-tracker\/package/i.test(u)) continue;
+    const n = /[?&]orderId=(\d{3}-\d{7}-\d{7})/i.exec(u)?.[1];
+    if (n && n !== printed) return n;
+  }
+  return '';
+}
+
 /** Kinds whose tracking numbers are the order's own shipment (a refund's are a return label). */
 export function carriesOrderTracking(kind: EmailKind): boolean {
   return kind !== 'cancelled' && kind !== 'refund' && kind !== 'delayed' && kind !== 'address-updated' && kind !== 'action-needed';

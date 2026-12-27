@@ -20,9 +20,11 @@
 //    left; otherwise manual (quantity_under / ambiguous_lines). When the
 //    pending packages together equal the units left, the whole-order equality
 //    rule applies (split lines are assigned whole).
-//  * Unknown items, a tracking number shared by several orders, a duplicate
-//    tracking row, an already-submitted tracking number, an unmatched item, or
-//    several candidate reservations are all manual, with a plain reason.
+//  * A tracking number shared by several orders is judged per order like any
+//    other box, but only when the items of every one of them are known.
+//  * Unknown items, a duplicate tracking row, an already-submitted tracking
+//    number, an unmatched item, or several candidate reservations are all
+//    manual, with a plain reason.
 //  * Item titles are never assumed equal: a reservation matches a package item
 //    only when enough distinctive words overlap. When both sides carry an ASIN
 //    (BFMR item names end in one), the ASIN alone decides.
@@ -203,9 +205,13 @@ export function matchPackages(packages: PackageIn[], reservations: ReservationLi
     const t = normTracking(p.trackingNumber);
     const same = byTracking.get(t) ?? [];
     const orders = new Set(same.map(j => packages[j].orderId));
-    if (orders.size > 1) return manual(i, 'combined_order', `tracking ${t} appears under ${orders.size} orders (one box holds several orders); submit by hand`);
-    if (same.length > 1) {
-      return manual(i, 'duplicate_package', same.every(j => sig(packages[j]) === sig(p))
+    // A shared box is fine when every order's own items were read: each order's units are then checked against its own reservation below.
+    if (orders.size > 1 && same.some(j => !packages[j].itemsKnown || !packages[j].items.length)) {
+      return manual(i, 'combined_order', `tracking ${t} appears under ${orders.size} orders (one box holds several orders) and the items of at least one could not be read; submit by hand`);
+    }
+    const own = same.filter(j => packages[j].orderId === p.orderId);
+    if (own.length > 1) {
+      return manual(i, 'duplicate_package', own.every(j => sig(packages[j]) === sig(p))
         ? `tracking ${t} is recorded twice for this order; not submitting either copy`
         : `tracking ${t} is recorded twice for this order with different items; not submitting either`);
     }

@@ -159,14 +159,24 @@ test('known units already fill the reservation, an unreadable sibling cannot add
   assert.equal(manual(ds[1]).reason, 'items_unknown');
 });
 
-test('combined orders in one box: same tracking under two orders -> both manual', () => {
-  const pk = [pkg(), pkg({ orderId: 2, orderNumber: ORDER_B })];
+test('combined orders in one box: each order is checked against its own reservation', () => {
+  const lines = [res(10), res(11, { bfmrOrderId: ORDER_B, links: [{ orderId: 2, quantity: 1, trackingNumber: null }] })];
+  const ds = one([pkg(), pkg({ orderId: 2, orderNumber: ORDER_B })], lines);
+  assert.deepEqual(ds.map(d => [d.decision, d.allocations]), [['exact', [{ reservationId: 10, qty: 1 }]], ['exact', [{ reservationId: 11, qty: 1 }]]]);
+  // One order's page shows more units than it reserved: that order is manual, the other still goes.
+  const over = one([pkg(), pkg({ orderId: 2, orderNumber: ORDER_B, items: pkg().items.map(it => ({ ...it, quantity: 3 })) })], lines);
+  assert.equal(over[0].decision, 'exact');
+  assert.equal(over[1].decision, 'manual');
+});
+
+test('combined orders in one box: one order with unknown items -> both manual', () => {
+  const pk = [pkg(), pkg({ orderId: 2, orderNumber: ORDER_B, itemsKnown: false })];
   const ds = one(pk, [res(10), res(11, { bfmrOrderId: ORDER_B, links: [{ orderId: 2, quantity: 1, trackingNumber: null }] })]);
   assert.deepEqual(ds.map(d => manual(d).reason), ['combined_order', 'combined_order']);
 });
 
-test('units in a combined box are not counted for either order', () => {
-  const pk = [pkg({ trackingNumber: 'TBA000000000009' }), pkg({ orderId: 2, orderNumber: ORDER_B, trackingNumber: 'TBA000000000009' }), pkg({ trackingNumber: 'TBA000000000002' })];
+test('units in a combined box that could not be read are not counted for either order', () => {
+  const pk = [pkg({ trackingNumber: 'TBA000000000009' }), pkg({ orderId: 2, orderNumber: ORDER_B, trackingNumber: 'TBA000000000009', itemsKnown: false }), pkg({ trackingNumber: 'TBA000000000002' })];
   const ds = one(pk, [res(10, { qty: 2, links: [{ orderId: 1, quantity: 2, trackingNumber: null }] })]);
   assert.equal(manual(ds[0]).reason, 'combined_order');
   // units in the combined box are not counted for order 1; the lone readable package goes out as a partial 1 of 2

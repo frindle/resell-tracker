@@ -113,7 +113,19 @@ export type OrderEvent = {
 /** The held cancel email: its date (null when undated), and whether it names only some items or doubts the cancel itself. */
 export type HeldCancelInfo = { date: number | null; partial: boolean; doubt: boolean };
 
+/** One box holding several orders: the email's item count is for all of them together. */
+export type CombinedBox = { userId: number; orders: string[]; units: number };
+
+/** The warning for a combined box whose item count is not what its orders add up to; null when it agrees. */
+export function combinedBoxProblem(units: number, orders: readonly { id: number; units: number }[]): string | null {
+  const total = orders.reduce((n, o) => n + o.units, 0);
+  if (total === units) return null;
+  return `Amazon shipped ${units} items in one box for orders ${orders.map(o => `#${o.id} (${o.units})`).join(' and ')}, which add up to ${total}. `
+    + (units < total ? 'Unless the rest ships separately, check' : 'Check') + " each order's quantity.";
+}
+
 export type AutoImportPlan = {
+  combined: CombinedBox[];
   users: Map<number, UserBatch>; held: HeldEmail[]; shippedNoTracking: ShippedNoTracking[]; shipped: ShippedEmail[]; cancels: CancelEmail[];
   /** Walmart refund emails about a return: recorded on the order's returns (lib/emailAutoImport.ts applyRefunds). */
   refunds: RefundEmail[];
@@ -258,6 +270,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
   const held: HeldEmail[] = [];
   const shippedNoTracking: ShippedNoTracking[] = [];
   const shipped: ShippedEmail[] = [];
+  const combined: CombinedBox[] = [];
   const cancels: CancelEmail[] = [];
   const actionNeeded: ActionNeededEmail[] = [];
   const unconfirmedCancels: UnconfirmedCancel[] = [];
@@ -497,6 +510,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     if (email.kind !== 'ordered' && email.trackingNumbers.length === 0) shippedNoTracking.push({ id, userId, platform, order: num });
     // Only a shipping or delivery email says the merchant shipped (an order confirmation or a delay notice does not).
     if (email.kind !== 'ordered' && !email.undated) shipped.push({ userId, platform, order: email.orderNumber.trim(), date: email.date });
+    if (email.boxUnits && email.kind === 'shipped') combined.push({ userId, orders: [email.orderNumber, ...(email.extraOrders ?? []).map(x => x.orderNumber)].map(digitsOf), units: email.boxUnits });
     // The other orders in the same email get their own items and tracking.
     for (const x of email.extraOrders ?? []) {
       const n = digitsOf(x.orderNumber);
@@ -513,7 +527,7 @@ export function planAutoImport(emails: readonly ParsedEmailOrder[], ctx: PlanCon
     users.set(userId, batch);
   }
 
-  return { users, held, shippedNoTracking, shipped, cancels, actionNeeded, unconfirmedCancels, resolvedCancels, refunds, refundChecks, refundDone, amazonVisits, receipts, delays, addressUpdates, expected, expiries, priceChanges, noise, payments, remittances };
+  return { users, held, shippedNoTracking, shipped, combined, cancels, actionNeeded, unconfirmedCancels, resolvedCancels, refunds, refundChecks, refundDone, amazonVisits, receipts, delays, addressUpdates, expected, expiries, priceChanges, noise, payments, remittances };
 }
 
 export type CancelTarget = { id: number; cost: number; cancelled: boolean; locked: boolean };
