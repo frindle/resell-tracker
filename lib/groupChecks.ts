@@ -31,8 +31,8 @@ export type CheckBfmr = {
   raw: Record<string, unknown> | null;
   /** Units of this reservation we submitted tracking for (BfmrSubmittedShipment). */
   submittedQty: number;
-  /** BFMR's deal id, retail price and payout for the line. A line with none of the three is a fee or bonus line, not a unit. Omitted: unknown, treated as a unit. */
-  dealId?: string | null; retailPrice?: number | null; totalPayout?: number | null;
+  /** BFMR's deal id and retail price for the line, see isFeeLine. Omitted: unknown, treated as a unit. */
+  dealId?: string | null; retailPrice?: number | null;
   /** Units of this reservation recorded as returned (OrderReturn quantity on its links). */
   returnedQty?: number;
   links: { orderId: number; quantity: number }[];
@@ -112,14 +112,23 @@ export function rejectedCount(raw: Record<string, unknown> | null): number {
 /** Status of a processed or paid reservation: the group has finished counting the units. */
 const FINISHED = new Set(['processed', 'paid', 'payment_sent', 'complete', 'completed']);
 
+/** A fee or bonus line (insurance, cash bonus) has no deal and no retail price. It can carry a payout, but it is not a shipped unit. */
+export const isFeeLine = (r: { dealId?: string | null; retailPrice?: number | null }) => !r.dealId && !((r.retailPrice ?? 0) > 0);
+
+/** An order's BFMR links that are its units: not fee lines, nor a reservation BFMR dropped while another one took its place. */
+export function unitLinks<L extends { reservation: { status: string; dealId: string | null; retailPrice: number | null } }>(links: L[]): L[] {
+  const real = links.filter(l => !isFeeLine(l.reservation));
+  const live = real.filter(l => !['cancelled', 'closed', 'set_aside'].includes(l.reservation.status.toLowerCase()));
+  return live.length ? live : real;
+}
+
 export function receivedFindings(input: GroupChecksInput): Finding[] {
   const order = new Map(input.orders.map(o => [o.id, o]));
   const out: Finding[] = [];
   for (const r of input.bfmr) {
     const status = r.status.toLowerCase();
     if (status === 'cancelled' || status === 'returned' || status === 'set_aside' || status === 'closed') continue;
-    // A fee or bonus line (insurance, cash bonus) is not a shipped unit.
-    if (r.dealId !== undefined && !r.dealId && !((r.retailPrice ?? 0) > 0) && !((r.totalPayout ?? 0) > 0)) continue;
+    if (r.dealId !== undefined && isFeeLine(r)) continue;
     const live = r.links.filter(l => { const o = order.get(l.orderId); return o != null && !o.cancelled; });
     if (live.length === 0) continue;
     const orderIds = live.map(l => l.orderId);

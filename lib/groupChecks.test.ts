@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyDismissals } from './books/bank/audit.ts';
 import {
-  paidFindings, receivedFindings, commitmentFindings, trackingFindings, statusFindings, groupFindings, planGroupPush, mergeTold, forgettable, toldKey, trackingHeld, rejectedCount, parseBgStamp,
+  paidFindings, receivedFindings, commitmentFindings, trackingFindings, statusFindings, unitLinks, groupFindings, planGroupPush, mergeTold, forgettable, toldKey, trackingHeld, rejectedCount, parseBgStamp,
   type CheckOrder, type CheckBfmr, type CheckCommitment, type GroupChecksInput,
 } from './groupChecks.ts';
 
@@ -324,10 +324,17 @@ test('trackingHeld: an open commitment that needs tracking stays armed even when
 });
 
 // audit false positives
-test('a BFMR fee or bonus line (no deal, no price, no payout) is not a shipped unit', () => {
-  const fee = bfmr(10, { raw: { qty_received: 0 }, dealId: null, retailPrice: 0, totalPayout: 0 });
+test('a BFMR fee or bonus line (no deal, no price) is not a shipped unit', () => {
+  const fee = bfmr(10, { raw: { qty_received: 0, amount_paid: 5 }, dealId: null, retailPrice: 0 });
   assert.deepEqual(receivedFindings(input({ bfmr: [fee] })), []);
   assert.equal(receivedFindings(input({ bfmr: [{ ...fee, dealId: 'D1', retailPrice: 50 }] })).length, 1);
+});
+test('units of an order leave out its bonus line and a reservation another one replaced', () => {
+  const link = (status: string, dealId: string | null, retailPrice: number, quantity = 1) => ({ quantity, reservation: { status, dealId, retailPrice } });
+  const bonus = link('paid', null, 0), real = link('paid', 'D1', 50), closed = link('closed', 'D1', 50, 2);
+  assert.deepEqual(unitLinks([bonus, real, closed]), [real]);
+  assert.deepEqual(unitLinks([bonus, closed]), [closed]);
+  assert.deepEqual(unitLinks([link('paid', null, 50)]).length, 1);
 });
 test('units recorded as returned are not counted as short at BFMR', () => {
   assert.deepEqual(receivedFindings(input({ bfmr: [bfmr(10, { raw: { qty_received: 2 }, returnedQty: 1 })] })), []);

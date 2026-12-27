@@ -24,7 +24,7 @@ export async function loadGroupChecksInput(userId: number, now = new Date(), pai
   const [bfmr, commitments] = await Promise.all([
     prisma.bfmrReservation.findMany({
       where: { userId, orderLinks: { some: {} } },
-      select: { id: true, status: true, qty: true, raw: true, dealId: true, retailPrice: true, totalPayout: true, submittedShipments: { select: { qty: true } }, orderLinks: { select: { id: true, orderId: true, quantity: true } } },
+      select: { id: true, status: true, qty: true, raw: true, dealId: true, retailPrice: true, submittedShipments: { select: { qty: true } }, orderLinks: { select: { id: true, orderId: true, quantity: true } } },
     }),
     prisma.buyingGroupCommitment.findMany({
       where: { userId, dealId: { in: dealIds } },
@@ -59,7 +59,7 @@ export async function loadGroupChecksInput(userId: number, now = new Date(), pai
   } catch (e) { paidFailed = true; paid = []; console.warn('[group-checks] paid check failed:', String(e).slice(0, 160)); }
   return {
     orders, paid, paidFailed, now,
-    bfmr: bfmr.map(r => ({ id: r.id, status: r.status, qty: r.qty, raw: parse(r.raw), submittedQty: r.submittedShipments.reduce((n, s) => n + s.qty, 0), dealId: r.dealId, retailPrice: r.retailPrice, totalPayout: r.totalPayout, returnedQty: returned.get(r.id) ?? 0, links: r.orderLinks.map(l => ({ orderId: l.orderId, quantity: l.quantity })) })),
+    bfmr: bfmr.map(r => ({ id: r.id, status: r.status, qty: r.qty, raw: parse(r.raw), submittedQty: r.submittedShipments.reduce((n, s) => n + s.qty, 0), dealId: r.dealId, retailPrice: r.retailPrice, returnedQty: returned.get(r.id) ?? 0, links: r.orderLinks.map(l => ({ orderId: l.orderId, quantity: l.quantity })) })),
     commitments: commitments.map(c => ({ id: c.id, commitmentId: c.commitmentId, dealId: c.dealId, dealTitle: c.dealTitle, count: c.count, fulfilled: c.fulfilled, status: c.status, expiryDay: c.expiryDay, raw: parse(c.raw), links: c.orderLinks })),
   };
 }
