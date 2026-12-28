@@ -16,8 +16,7 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocal
 export function toCents(s: string): number | null | undefined {
   const t = s.replace(/[$,\s]/g, '');
   if (!t) return null;
-  const n = Math.round(Number(t) * 100);
-  return Number.isFinite(n) && n >= 0 ? n : undefined;
+  return /^(\d+\.?\d{0,2}|\.\d{1,2})$/.test(t) ? Math.round(Number(t) * 100) : undefined;
 }
 
 const GREY = '#8b95a5';

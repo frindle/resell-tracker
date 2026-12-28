@@ -14,10 +14,12 @@ import BillsView from './BillsView';
 import OutlookView from './OutlookView';
 import TrendsView from './TrendsView';
 import TransactionsView from './TransactionsView';
+import YearView from './YearView';
 import { FOCUS, LINK, MonthPick, PANEL, plural, PRIMARY, QUIET, type AssignBody, type Tools } from './look';
 
 const TABS = [
   { key: 'month', label: 'Month' },
+  { key: 'year', label: 'Year' },
   { key: 'review', label: 'Review' },
   { key: 'transactions', label: 'Transactions' },
   { key: 'bills', label: 'Bills' },
@@ -157,6 +159,7 @@ export default function BudgetPage() {
       {err && <p role="alert" className="text-sm text-red-400">{err} <button onClick={bump} className={`min-h-11 ${LINK}`}>Try again</button></p>}
       {(!status.connected || status.syncError) && tab !== 'setup' && <FeedPanel status={status} onChange={bump} />}
       {tab === 'month' && (data ? <MonthView {...props} data={data} tools={tools} go={pick} /> : !err && <p className="text-sm text-gray-400">Loading...</p>)}
+      {tab === 'year' && <YearView {...props} tools={tools} />}
       {tab === 'review' && <ReviewView {...props} month={thisMonth} tools={tools} />}
       {tab === 'transactions' && <TransactionsView {...props} tools={tools} />}
       {tab === 'bills' && <BillsView {...props} tools={tools} />}

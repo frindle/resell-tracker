@@ -7,7 +7,7 @@ import type { CategoryRow } from '@/lib/budget/types';
 import { CatIcon, FOCUS, LINK, PRIMARY, QUIET, type Tools } from './look';
 
 /** Money in can be income or a refund. Money out can never be income. */
-const usable = (cats: CategoryRow[], moneyOut: boolean) => cats.filter(c => !c.archived && !(moneyOut && c.kind === 'income'));
+export const usable = (cats: CategoryRow[], moneyOut: boolean) => cats.filter(c => !c.archived && !(moneyOut && c.kind === 'income'));
 
 export function byGroup(cats: CategoryRow[]): [string, CategoryRow[]][] {
   const out = new Map<string, CategoryRow[]>();
