@@ -13,6 +13,8 @@ import { FETCH_UBER_EGIFT } from '@/lib/uberEgift';
 import { FETCH_CASHSTAR_EGIFT } from '@/lib/cashstarEgift';
 import { queueNextAmazonEgift } from '@/lib/amazonGiftIngestDb';
 import { isSiteBlocked } from '@/lib/amazonEgiftBackoff';
+import { checksMustStop } from '@/lib/buyToday/check';
+import { stopChecks } from '@/lib/buyToday/checkDb';
 import { recordEgiftBlock, resetEgiftBlocks } from '@/lib/amazonEgiftBackoffDb';
 
 // PATCH is exclusively how a poller (sidecar or a real browser extension)
@@ -78,6 +80,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // Tell the user when the browser extension gives up on a tracking lookup.
   if (command.type === TRACK_AMAZON && status === 'failed' && claimedBy) {
     await reportTrackFailure(command.payload, result).catch(e => console.error('[amazon-tracking] failure report failed:', String(e).slice(0, 160)));
+  }
+  // Amazon asked for a sign-in or a robot check on a Buy today page: no more pages are opened until the next Sync click.
+  if (status === 'failed' && !alreadyEnded && checksMustStop(command, result)) {
+    await stopChecks().catch(e => console.error('[buy-today] stopping the page checks failed:', String(e).slice(0, 160)));
   }
   // A block page stops the automatic visits until the next Sync click.
   if (command.type === VISIT_AMAZON && status === 'failed' && (result as { blocked?: boolean } | null)?.blocked) {

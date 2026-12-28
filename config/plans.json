@@ -1,5 +1,5 @@
 {
-  "version": 24,
+  "version": 25,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -2272,6 +2272,179 @@
               ]
             }
           ]
+        }
+      ]
+    },
+    "productCheck": {
+      "format": 2,
+      "minInterpreter": 3,
+      "needs": [
+        "pageWindow"
+      ],
+      "hosts": [
+        "www.amazon.com"
+      ],
+      "inputs": {
+        "pageUrl": {
+          "type": "url",
+          "path": "^/dp/[A-Z0-9]{10}/?$"
+        }
+      },
+      "limits": {
+        "steps": 30,
+        "runMs": 120000,
+        "tabs": 1
+      },
+      "steps": [
+        {
+          "id": "open",
+          "do": "open",
+          "url": "{pageUrl}"
+        },
+        {
+          "id": "ready",
+          "do": "wait",
+          "until": {
+            "any": [
+              {
+                "exists": "#availability, #add-to-cart-button, #buy-now-button"
+              },
+              {
+                "text": "couldn.?t find that page|looking for something\\?"
+              },
+              {
+                "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha|click the button below to continue shopping)\\b"
+              },
+              {
+                "url": "/ap/signin|/ax/claim"
+              }
+            ]
+          },
+          "timeoutMs": 40000,
+          "pollMs": 2000,
+          "else": "page-timeout"
+        },
+        {
+          "id": "signedOut",
+          "do": "if",
+          "when": {
+            "url": "/ap/signin|/ax/claim"
+          },
+          "then": [
+            {
+              "id": "signedOutFail",
+              "do": "fail",
+              "code": "signed-out"
+            }
+          ]
+        },
+        {
+          "id": "checkpoint",
+          "do": "if",
+          "when": {
+            "all": [
+              {
+                "not": {
+                  "exists": "#productTitle"
+                }
+              },
+              {
+                "text": "\\b(enter the characters you see|type the characters you see|not a robot|are you a human|verify you.?re human|solve this puzzle|two-step verification|verification required|authentication required|approve the notification|unusual activity|automated access|captcha|click the button below to continue shopping)\\b"
+              }
+            ]
+          },
+          "then": [
+            {
+              "id": "checkpointFail",
+              "do": "fail",
+              "code": "checkpoint"
+            }
+          ]
+        },
+        {
+          "id": "stateNone",
+          "do": "set",
+          "into": "state",
+          "value": "none"
+        },
+        {
+          "id": "canBuy",
+          "do": "if",
+          "when": {
+            "exists": "#add-to-cart-button, #buy-now-button"
+          },
+          "then": [
+            {
+              "id": "stateBuy",
+              "do": "set",
+              "into": "state",
+              "value": "buy"
+            }
+          ]
+        },
+        {
+          "id": "noPage",
+          "do": "if",
+          "when": {
+            "all": [
+              {
+                "not": {
+                  "exists": "#productTitle"
+                }
+              },
+              {
+                "text": "couldn.?t find that page|looking for something\\?"
+              }
+            ]
+          },
+          "then": [
+            {
+              "id": "stateGone",
+              "do": "set",
+              "into": "state",
+              "value": "gone"
+            }
+          ]
+        },
+        {
+          "id": "read",
+          "do": "read",
+          "into": "page",
+          "fields": {
+            "whole": {
+              "selector": "#corePriceDisplay_desktop_feature_div .a-price:not(.a-text-price) .a-price-whole, #corePrice_feature_div .a-price:not(.a-text-price) .a-price-whole, #apex_desktop .a-price:not(.a-text-price) .a-price-whole",
+              "regex": "([\\d,]+)"
+            },
+            "cents": {
+              "selector": "#corePriceDisplay_desktop_feature_div .a-price:not(.a-text-price) .a-price-fraction, #corePrice_feature_div .a-price:not(.a-text-price) .a-price-fraction, #apex_desktop .a-price:not(.a-text-price) .a-price-fraction",
+              "regex": "(\\d{2})"
+            },
+            "oneWhole": {
+              "selector": "#apex_desktop_newAccordionRow .a-price:not(.a-text-price) .a-price-whole, #newAccordionRow_0 .a-price:not(.a-text-price) .a-price-whole",
+              "regex": "([\\d,]+)"
+            },
+            "oneCents": {
+              "selector": "#apex_desktop_newAccordionRow .a-price:not(.a-text-price) .a-price-fraction, #newAccordionRow_0 .a-price:not(.a-text-price) .a-price-fraction",
+              "regex": "(\\d{2})"
+            },
+            "availability": {
+              "selector": "#availability"
+            }
+          }
+        },
+        {
+          "id": "save",
+          "do": "post",
+          "to": "result",
+          "data": {
+            "pageUrl": "{pageUrl}",
+            "state": "{state}",
+            "whole": "{page.whole}",
+            "cents": "{page.cents}",
+            "oneWhole": "{page.oneWhole}",
+            "oneCents": "{page.oneCents}",
+            "availability": "{page.availability}"
+          }
         }
       ]
     }

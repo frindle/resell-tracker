@@ -22,7 +22,8 @@ export const MAX_ROWS = 12;
 /** A purchase is taken to land on a bill due at least this many days later (the usual grace period). An estimate. */
 export const GRACE_DAYS = 25;
 
-export type Offer = { store: string; url: string; price: number; inStock: boolean | null };
+/** `checkedAt`: when the store's own page gave this price and stock (check.ts). */
+export type Offer = { store: string; url: string; price: number; inStock: boolean | null; checkedAt?: number };
 export type DealIn = {
   group: GroupId;
   id: string;
@@ -84,6 +85,8 @@ export type BuyRow = {
   store: string;
   url: string;
   price: number;
+  /** When the store's own page gave this price and stock; null when only the group did. */
+  checkedAt: number | null;
   quantity: number;
   card: { id: number; name: string; last4: string | null; back: number; points: number };
   /** `points`: pays points, so `back` is 0 and nothing is counted. */
@@ -382,7 +385,7 @@ function rowOf(it: Item, c: Choice, input: PlanInput): BuyRow {
     other && c.exit.payout - other.payout >= 0.01 ? `${GROUP_LABEL_LONG[other.group]} pays ${usd(r2(c.exit.payout - other.payout))} less` : '',
   ].filter(Boolean);
   return {
-    key: it.key, title: c.deal.title, store: c.storeName, url: c.offer.url, price: c.offer.price, quantity: c.quantity,
+    key: it.key, title: c.deal.title, store: c.storeName, url: c.offer.url, price: c.offer.price, checkedAt: c.offer.checkedAt ?? null, quantity: c.quantity,
     card: { id: card.id, name: card.name, last4: card.last4, back: c.cashback, points: c.points },
     portal: c.portal, group: c.exit.group, groupName: group, groupHref: c.exit.href, payout: c.exit.payout,
     reserved: Math.min(c.exit.openUnits, c.quantity), profitEach: r2(c.profit / c.quantity), profitTotal: c.profit, costcoCash: c.costcoCash, cost: c.cost,

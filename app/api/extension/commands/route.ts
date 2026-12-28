@@ -25,6 +25,7 @@ import { FETCH_UBER_EGIFT } from '@/lib/uberEgift';
 import { FETCH_CASHSTAR_EGIFT } from '@/lib/cashstarEgift';
 import { queueUberForChrome } from '@/lib/uberHandoffDb';
 import { gateEgiftClaims } from '@/lib/amazonEgiftBackoffDb';
+import { oneCheckAtATime } from '@/lib/buyToday/check';
 import { kickSidecarPoll } from '@/lib/sidecarKick';
 import { scrapeConfigVersion } from '@/lib/scrapeConfigLoaded';
 
@@ -112,13 +113,13 @@ export async function GET(req: NextRequest) {
   }
   await reapStuckReturnLabelFetches().catch(() => {});
   // No eGift capture is handed out during a block cooldown, and otherwise one at a time (lib/amazonEgiftBackoff.ts).
-  const commands = await gateEgiftClaims(await prisma.extensionCommand.findMany({
+  const commands = oneCheckAtATime(await gateEgiftClaims(await prisma.extensionCommand.findMany({
     where: {
       status: 'pending',
       ...extensionCommandTargetFilter(browser),
     },
     orderBy: { createdAt: 'asc' },
-  }));
+  })));
   // The body stays a plain array; the scrape config version rides in a header so
   // the extension can fetch a newer config (/api/extension/scrape-config) at once.
   return Response.json(commands, scrapeConfigVersion != null ? { headers: { 'X-Scrape-Config-Version': String(scrapeConfigVersion) } } : undefined);

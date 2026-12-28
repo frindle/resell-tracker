@@ -28,7 +28,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const bare = DEALS.map(({ store: _s, upc: _u, ...d }) => { void _s; void _u; return d; });
   if (!slug) return Response.json({ deals: bare });
   const d = DEALS.find(x => x.slug === slug)!;
-  return Response.json({ deal: { ...d, items: [{ id: '1', name: d.title, upc: [d.upc], retailer_links: [{ retailer: d.store, url: `https://shop.example/${slug}`, in_stock: true }] }] } });
+  return Response.json({ deal: { ...d, items: [{ id: '1', name: d.title, upc: [d.upc], retailer_links: [{ retailer: d.store, url: 'url' in d ? String(d.url) : `https://shop.example/${slug}`, in_stock: true }] }] } });
 }) as typeof fetch;
 
 const { prisma, upsertSetting, getSetting } = await import('../db.ts');
@@ -37,6 +37,13 @@ const settings = await import('../../app/api/buy-today/settings/route.ts');
 const cancels = await import('../../app/api/buy-today/cancels/route.ts');
 const { POST: cancelPost, DELETE: cancelUndo } = await import('../../app/api/orders/[id]/cancel/route.ts');
 const { recordBfmrDeals, recordBgDeals } = await import('../dealPriceHistoryDb.ts');
+const { NextRequest } = await import('next/server.js');
+const { POST: checkPost } = await import('../../app/api/buy-today/check/route.ts');
+const { GET: commandsGet } = await import('../../app/api/extension/commands/route.ts');
+const { PATCH: commandPatch } = await import('../../app/api/extension/commands/[id]/route.ts');
+const { PLAN_RESULT_HANDLERS } = await import('../planResultHandlers.ts');
+const { currentPlans } = await import('../stepPlanLoaded.ts');
+const { noteNegotiation } = await import('../extensionNegotiationDb.ts');
 import type { BuyToday, SettingsView } from './load.ts';
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
@@ -207,6 +214,64 @@ test('price history: payout is price plus commission; unchanged prices add nothi
   assert.deepEqual(rows.map(r => [r.retailPrice, r.payoutPrice, r.commission, r.reliable]), [[100, 100, 0, true], [95, 95, 0, true], [95, 98, 3, true]]);
   await recordBfmrDeals([{ slug: 'lamp', title: 'Acme Lamp', retail_price: 10, payout_price: 11 }] as never);
   assert.equal(await prisma.bgDealSnapshot.count({ where: { group: 'bfmr', dealId: 'lamp' } }), 1);
+});
+
+test('stock and price: pages are asked for once and handed out one at a time, the answer changes the list, a robot check stops the rest', async () => {
+  const pages = ['B0TEST0001', 'B0TEST0002'].map((asin, i) => ({ slug: `lamp-${i}`, title: `Initech Desk Lamp Model ${i}X`, retail_price: 100, payout_price: 120, is_reservation_closed: false, is_bundle: false, closing_at: null, store: 'Amazon', upc: `01234567890${i}`, url: `https://www.amazon.com/dp/${asin}` }));
+  const kept = DEALS.splice(0, DEALS.length, ...pages);
+  const wasTracker = process.env.TRACKER_USER_ID;
+  try {
+    const a = await person('Checker'), b = await person('Looker');
+    process.env.TRACKER_USER_ID = String(a.id);
+    const amazon = { stores: { amazon: true }, costco: 'none' };
+    await put(a.id, amazon); await put(b.id, amazon);
+    const ask = async (uid: number | null): Promise<number> => { as(uid); const r = await checkPost(); return r.status === 200 ? (await r.json()).checking : r.status; };
+    const queued = () => prisma.extensionCommand.findMany({ where: { payload: { contains: 'productCheck' } }, orderBy: { id: 'asc' } });
+
+    assert.equal(await ask(null), 401);
+    // An extension that never said it can run the plan is asked nothing.
+    assert.equal(await ask(a.id), 0);
+    const served = currentPlans();
+    assert.ok(served.ok);
+    await noteNegotiation('?interp=5&steps=pause&caps=pageWindow', served.etag);
+    assert.equal(await ask(b.id), 0);
+    assert.equal(await ask(a.id), 2);
+    assert.equal(await ask(a.id), 2);
+    const [one, two] = await queued();
+    assert.equal((await queued()).length, 2);
+    assert.equal((await list(a.id)).checking, 2);
+
+    const poll = await commandsGet(new NextRequest('http://internal.invalid/api/extension/commands', { headers: { 'X-Extension-Browser': 'chrome' } }));
+    assert.deepEqual(((await poll.json()) as { id: number; payload: string | null }[]).filter(c => c.payload?.includes('productCheck')).map(c => c.id), [one.id]);
+
+    const patch = (id: number, body: unknown) => commandPatch(new Request('http://internal.invalid/x', { method: 'PATCH', body: JSON.stringify(body) }) as never, { params: Promise.resolve({ id: String(id) }) } as never);
+    const pageOf = (c: { payload: string | null }) => JSON.parse(c.payload!).inputs.pageUrl as string;
+    const report = (c: { id: number; payload: string | null }, data: Record<string, unknown>) => PLAN_RESULT_HANDLERS.productCheck({ userId: a.id, commandId: c.id, data: { pageUrl: pageOf(c), ...data }, files: [] } as never);
+    assert.equal((await report(one, { state: 'buy' })).status, 400);
+    await patch(one.id, { status: 'running' });
+    assert.equal((await report(one, { state: 'buy', whole: '105', cents: '50', availability: 'In Stock' })).status, 200);
+    await patch(one.id, { status: 'done' });
+    const seen = (await list(b.id)).rows.find(r => r.url === pageOf(one))!;
+    assert.equal(seen.price, 105.5);
+    assert.ok(seen.checkedAt);
+
+    await patch(two.id, { status: 'running' });
+    assert.equal((await report(two, { state: 'none', availability: 'Currently unavailable.' })).status, 200);
+    const l = await list(a.id);
+    assert.deepEqual(l.rows.map(r => r.url), [pageOf(one)]);
+    assert.equal(l.blocked[0].reasons[0].code, 'out_of_stock');
+
+    const waiting = await prisma.extensionCommand.create({ data: { type: 'RUN_PLAN', payload: two.payload } });
+    await patch(two.id, { status: 'failed', result: { error: 'checkpoint at checkpointFail' } });
+    assert.equal(await prisma.extensionCommand.findUnique({ where: { id: waiting.id } }), null);
+    assert.ok(JSON.parse((await getSetting(a.id, 'amazon_visit_state'))!.value).pausedAt);
+    await prisma.extensionCommand.deleteMany({});
+    await prisma.setting.deleteMany({ where: { key: 'buy_today_checks' } });
+    assert.equal(await ask(a.id), 0);
+  } finally {
+    DEALS.splice(0, DEALS.length, ...kept);
+    if (wasTracker === undefined) delete process.env.TRACKER_USER_ID; else process.env.TRACKER_USER_ID = wasTracker;
+  }
 });
 
 test('opening the page asks the groups only: no store page is ever fetched', async () => {
