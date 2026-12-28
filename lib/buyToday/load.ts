@@ -5,6 +5,7 @@ import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { bfmrCandidates, bgCandidates, bigskyCandidates, itemFits } from '@/lib/commitmentMatch';
 import { orderAsins } from '@/lib/commitmentMatchIds';
 import { COSTCO_REWARD_RATE_KEY, parseRewardRate } from '@/lib/costcoReward';
+import { directLink } from '@/lib/linkResolve';
 import { loadOwedByGroup } from '@/lib/owedByGroupDb';
 import type { GroupId } from '@/lib/crossGroup';
 import type { CancelledBy } from '@/lib/cancelBy';
@@ -195,7 +196,8 @@ export async function loadBuyToday(uid: number, opts: { now?: Date; fresh?: bool
     tax: Object.fromEntries([...new Set(reserved.deals.flatMap(d => d.offers.map(o => storeKey(o.store))))].map(s => [s, usualTax(history.tax, s)])),
     costcoRate: parseRewardRate(costco?.value),
   });
-  return { ...plan, asOf: snap?.at ?? null, pending: snap == null, groups: [...states, reserved.bigsky], settingsSaved: prefs.saved, household: names.map(n => n.name) };
+  const rows = await Promise.all(plan.rows.map(async r => ({ ...r, url: await directLink(r.url) })));
+  return { ...plan, rows, asOf: snap?.at ?? null, pending: snap == null, groups: [...states, reserved.bigsky], settingsSaved: prefs.saved, household: names.map(n => n.name) };
 }
 
 // --- settings ---------------------------------------------------------------

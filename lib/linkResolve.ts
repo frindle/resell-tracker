@@ -24,3 +24,16 @@ export async function resolveDealLink(raw: string, deps: Deps = realDeps): Promi
     return cleanUrl(raw);
   }
 }
+
+const direct = new Map<string, string>();
+/** A shortlink's store page, looked up once and remembered; the shortlink itself when the lookup fails. Any other link comes back as it is. */
+export async function directLink(raw: string, deps: Deps = realDeps): Promise<string> {
+  if (!isShortlink(raw)) return raw;
+  const known = direct.get(raw);
+  if (known) return known;
+  const url = await resolveDealLink(raw, deps);
+  if (isShortlink(url)) return raw;
+  if (direct.size >= 2000) direct.delete(direct.keys().next().value as string);
+  direct.set(raw, url);
+  return url;
+}

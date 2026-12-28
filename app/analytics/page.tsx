@@ -276,7 +276,7 @@ export default function AnalyticsPage() {
       {active && (
         <>
           {/* Key metrics */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-none xl:grid-flow-col xl:auto-cols-fr gap-3">
             <StatCard accent label="Profit" value={active.current.profit} prior={active.comparison.profit} />
             <StatCard label="Revenue" value={active.current.revenue} prior={active.comparison.revenue} />
             <StatCard label="Cost" value={active.current.cost} prior={active.comparison.cost} />
