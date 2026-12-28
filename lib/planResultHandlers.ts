@@ -9,6 +9,8 @@ import { CASHSTAR_KIND } from '@/lib/cashstarEgift';
 import { saveUberEgift } from '@/lib/uberEgift';
 import { readFaceValueInBackground } from '@/lib/egiftFaceValueDb';
 import { commitMgcpCapture, saveOrderFile } from '@/lib/mgcpCaptureDb';
+import { checkedAsin, parseCheck } from '@/lib/buyToday/check';
+import { saveCheck } from '@/lib/buyToday/checkDb';
 
 // One handler per plan name. Adding a plan that only reads a page needs none (an unknown plan answers 404 and the
 // extension reports the failure); a plan whose result must be saved adds an entry here and deploys the tracker.
@@ -53,5 +55,13 @@ export const PLAN_RESULT_HANDLERS: PlanResultRegistry = {
     if (text.length > CARRIER_PAGE_MAX_TEXT) return { status: 413, json: { error: 'page too large' } };
     const saved = await saveCarrierPage(ctx.userId, ctx.data.carrier as 'fedex' | 'ups', carrierKey(String(ctx.data.trackingNumber)), text);
     return { status: 200, json: { ok: true, status: saved.status } };
+  },
+  // An Amazon product page read by the productCheck plan: its stock and price for the Buy today list.
+  productCheck: async ctx => {
+    const row = ctx.commandId == null ? null : await prisma.extensionCommand.findUnique({ where: { id: ctx.commandId }, select: { type: true, payload: true, status: true } });
+    const page = checkedAsin(row, ctx.data);
+    if ('error' in page) return { status: 400, json: { error: page.error } };
+    await saveCheck(page.asin, parseCheck(ctx.data, Date.now()));
+    return { status: 200, json: { ok: true } };
   },
 };

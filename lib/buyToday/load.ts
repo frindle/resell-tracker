@@ -1,15 +1,17 @@
 // Reads one person's facts for the Buy today page. EVERY query here is limited to `uid`, except two that read a household
 // member's orders and cancels for store limits, and only when both people marked each other. Those two never select a cost,
-// a card, a group, an address or an order number.
+// a card, a group, an address or an order number. The page checks (checkDb.ts) are public product pages, shared by everyone.
 import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { bfmrCandidates, bgCandidates, bigskyCandidates, itemFits } from '@/lib/commitmentMatch';
 import { orderAsins } from '@/lib/commitmentMatchIds';
 import { COSTCO_REWARD_RATE_KEY, parseRewardRate } from '@/lib/costcoReward';
-import { directLink } from '@/lib/linkResolve';
+import { directLink, knownDirect } from '@/lib/linkResolve';
 import { loadOwedByGroup } from '@/lib/owedByGroupDb';
 import type { GroupId } from '@/lib/crossGroup';
 import type { CancelledBy } from '@/lib/cancelBy';
 import { BFMR_PRICE_SCHEDULE_KEY } from '@/lib/dealPriceHistoryDb';
+import { applyChecks, freshCheck } from './check.ts';
+import { checkingCount, loadChecks } from './checkDb.ts';
 import { groupDealsFor, type GroupDeals, type GroupState } from './deals.ts';
 import { groupHistory, groupOfBuyer, usualTax, type PaidOrder } from './history.ts';
 import { CANCEL_MEMORY_DAYS, STORE_CANCEL_WINDOW_DAYS, type PastCancel, type PastOrder } from './limits.ts';
@@ -170,7 +172,8 @@ async function paidOrders(uid: number, now: Date) {
   return { paid, tax };
 }
 
-export type BuyToday = Plan & { asOf: number | null; pending: boolean; groups: GroupState[]; settingsSaved: boolean; household: string[] };
+/** `checking`: store pages the browser extension is still reading. */
+export type BuyToday = Plan & { asOf: number | null; pending: boolean; checking: number; groups: GroupState[]; settingsSaved: boolean; household: string[] };
 
 export async function loadBuyToday(uid: number, opts: { now?: Date; fresh?: boolean; deals?: GroupDeals | null } = {}): Promise<BuyToday> {
   const now = opts.now ?? new Date();
@@ -179,10 +182,10 @@ export async function loadBuyToday(uid: number, opts: { now?: Date; fresh?: bool
   const everyone = await allPrefs();
   const housemates = householdOf(uid, everyone);
   const people = [uid, ...housemates];
-  const [stores, cards, orders, cancels, reserved, history, owed, portalRates, ignored, costco, names] = await Promise.all([
+  const [stores, cards, orders, cancels, reserved, history, owed, portalRates, ignored, costco, checks, checking, names] = await Promise.all([
     orderedStores(uid, now), cardsWithSpend(uid, now), limitOrders(people, now), limitCancels(uid, people, now),
     withReservations(uid, snap?.deals ?? [], states, now), paidOrders(uid, now), loadOwedByGroup(uid, now),
-    prisma.portalRate.findMany(), getSetting(uid, 'ignored_portals'), getSetting(uid, COSTCO_REWARD_RATE_KEY),
+    prisma.portalRate.findMany(), getSetting(uid, 'ignored_portals'), getSetting(uid, COSTCO_REWARD_RATE_KEY), loadChecks(), checkingCount(now),
     housemates.length ? prisma.user.findMany({ where: { id: { in: housemates } }, select: { name: true } }) : [],
   ]);
   const prefs = withStoreDefaults(everyone.get(uid) ?? parsePrefs(null), stores);
@@ -190,14 +193,18 @@ export async function loadBuyToday(uid: number, opts: { now?: Date; fresh?: bool
   for (const r of owed.rows) { const g = groupOfBuyer(r.group); if (g) owes[g] = (owes[g] ?? 0) + r.total.amount; }
   let ignoredPortals: string[] = [];
   try { const v: unknown = JSON.parse(ignored?.value ?? '[]'); if (Array.isArray(v)) ignoredPortals = v.filter((x): x is string => typeof x === 'string'); } catch { /* none */ }
-  const plan = planBuys({
-    now, deals: reserved.deals, prefs, cards, portalRates, ignoredPortals, orders, cancels, owed: owes,
+  const planNow = () => planBuys({
+    now, deals: applyChecks(reserved.deals, checks, now, knownDirect), prefs, cards, portalRates, ignoredPortals, orders, cancels, owed: owes,
     history: Object.fromEntries(GROUPS.map(g => [g, groupHistory(history.paid, g)])),
     tax: Object.fromEntries([...new Set(reserved.deals.flatMap(d => d.offers.map(o => storeKey(o.store))))].map(s => [s, usualTax(history.tax, s)])),
     costcoRate: parseRewardRate(costco?.value),
   });
-  const rows = await Promise.all(plan.rows.map(async r => ({ ...r, url: await directLink(r.url) })));
-  return { ...plan, rows, asOf: snap?.at ?? null, pending: snap == null, groups: [...states, reserved.bigsky], settingsSaved: prefs.saved, household: names.map(n => n.name) };
+  const linked = (p: Plan) => Promise.all(p.rows.map(async r => ({ ...r, url: await directLink(r.url) })));
+  let plan = planNow();
+  let rows = await linked(plan);
+  // A shortlink's store page is only known once it was looked up, and that page may already be checked.
+  if (rows.some(r => r.checkedAt == null && freshCheck(checks, r.url, now))) { plan = planNow(); rows = await linked(plan); }
+  return { ...plan, rows, asOf: snap?.at ?? null, pending: snap == null, checking, groups: [...states, reserved.bigsky], settingsSaved: prefs.saved, household: names.map(n => n.name) };
 }
 
 // --- settings ---------------------------------------------------------------

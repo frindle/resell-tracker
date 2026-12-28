@@ -44,6 +44,7 @@ function Row({ r, n }: { r: BuyRow; n: number }) {
         <p className="text-xs text-gray-400">Not counted in profit: {[r.costcoCash > 0 ? `${usd(r.costcoCash)} Costco reward` : '', r.card.points > 0 ? `${r.card.points.toLocaleString('en-US')} points` : ''].filter(Boolean).join(', ')}.</p>
       )}
       <p className="text-xs text-gray-400">{payText(r)}</p>
+      {r.checkedAt != null && <p className="text-xs text-green-400">In stock at {usd(r.price)} on {r.store}’s page at {new Date(r.checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</p>}
       {r.notes.length > 0 && <ul className="text-xs text-amber-300 space-y-0.5">{r.notes.map(x => <li key={x}>{x}.</li>)}</ul>}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         {/* The profit counts the portal's cash back, so the portal is the main button whenever there is some. */}
@@ -99,6 +100,20 @@ export default function BuyTodayPage() {
     return () => clearTimeout(t);
   }, [data, load]);
 
+  // Prices and stock come from the store's own pages, read by this person's browser extension one at a time.
+  const ready = !!data && !data.pending;
+  const checking = data?.checking ?? 0;
+  const asOf = data?.asOf;
+  useEffect(() => {
+    if (!ready || checking > 0) return;
+    fetch('/api/buy-today/check', { method: 'POST' }).then(r => r.ok ? r.json() : null).then(j => { if (j?.checking > 0) load(); }).catch(() => { /* the list still shows, unchecked */ });
+  }, [ready, checking, asOf, load]);
+  useEffect(() => {
+    if (checking === 0) return;
+    const t = setTimeout(() => load(), 20_000);
+    return () => clearTimeout(t);
+  }, [data, checking, load]);
+
   async function mine(orderId: number) {
     const r = await fetch('/api/buy-today/cancels', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId }) }).catch(() => null);
     if (r?.ok) load(); else setError('That could not be saved');
@@ -118,6 +133,7 @@ export default function BuyTodayPage() {
         <button onClick={() => load(true)} disabled={busy} className="text-sm text-gray-300 border border-gray-700 hover:border-gray-500 rounded-md px-3 py-1.5 disabled:opacity-50 shrink-0">{busy ? 'Loading' : 'Refresh'}</button>
       </header>
 
+      {checking > 0 && <p role="status" className="text-sm text-gray-400">Checking stock and price on Amazon, about a minute per item: {checking} left.</p>}
       {error && <p role="alert" className="text-sm text-red-400">{error}.</p>}
       {data && !data.settingsSaved && <p className="text-sm text-amber-200 bg-amber-950/40 border border-amber-900 rounded-lg px-3 py-2">These stores are a guess from your past orders. Check your settings at the bottom of this page.</p>}
       {data?.storePauses.map(p => <p key={p.store} role="alert" className="text-sm text-red-200 bg-red-950/40 border border-red-900 rounded-lg px-3 py-2">{p.text}. {p.store} may be limiting your account, so hold off there.</p>)}

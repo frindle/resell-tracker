@@ -26,6 +26,8 @@ export async function resolveDealLink(raw: string, deps: Deps = realDeps): Promi
 }
 
 const direct = new Map<string, string>();
+/** The store page directLink already found for a shortlink; else the link as it is. Never asks the network. */
+export const knownDirect = (raw: string): string => direct.get(raw) ?? raw;
 /** A shortlink's store page, looked up once and remembered; the shortlink itself when the lookup fails. Any other link comes back as it is. */
 export async function directLink(raw: string, deps: Deps = realDeps): Promise<string> {
   if (!isShortlink(raw)) return raw;
