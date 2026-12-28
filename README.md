@@ -415,7 +415,26 @@ Each order shows two separate facts: whether the **carrier delivered** the packa
 - Carrier side: delivery dates come from the browser extension's FedEx and UPS page checks (every order bound for BuyingGroup, BFMR or BigSky, shipped in the last 14 days, a few numbers per run and per day) and from Amazon's and Walmart's own delivered dates. USPS pages are not checked.
 - Group side: BuyingGroup is read from the linked commitment (fully filled = received; partly filled is shown as unknown because the units cannot be matched to one order). BFMR only exposes a received flag and status, so no received date is shown. BigSky is read from the scan that carries the order's tracking number.
 
+### Budget
+
+A monthly budget at `/budget`, separate from the books. Anyone signed in can turn it on from that page (books users already have it); turning it on never turns books on.
+
+- **Connect your bank:** on the Setup tab, open SimpleFIN Bridge, copy the Setup Token and paste it. Each user connects their own bank. Sync now, Reconnect (paste a new token) and Disconnect (saved rows stay) are on the same panel.
+- **What counts:** with books on, only the part of a charge you marked personal (a split charge counts its personal part). With books off, every settled charge on your bank, credit and other accounts counts. Pending charges and duplicates never count. Charges the books link to a business never count.
+- **Sorting:** the Review tab shows one charge at a time. Pick a category, or tick "always" to sort that store automatically from now on. Card payments and transfers between your own accounts are sorted out for you. Money in without a category is not income until you sort it.
+- **Limits:** set a monthly limit per category. Each meter has a line for today, so a bar short of the line is on pace.
+- **Import from Origin:** Setup tab, Import. Drop the exported file in; it is read in your browser or on the server and never stored. Check the preview before you apply. Rows that conflict with your books are listed and left alone.
+- **Reselling memo:** with books on, the Month tab shows profit and owner draws as a memo. They are not added to income, because the draw already shows up as bank rows.
+- **Not detected:** card due dates, when buyers will pay, and any charge the bank has not settled.
+- **Delete all budget data:** Setup tab. Removes categories, limits, rules, bills and goals only; bank rows and books are untouched.
+
+---
+
 ## Changelog
+
+### 2026-12-27
+
+- **Budget:** new `/budget` page with monthly limits, charge sorting, bills, outlook, trends, Origin import, and a per-user SimpleFIN connection that works with books off.
 
 ### 2026-06-14
 

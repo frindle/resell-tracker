@@ -22,8 +22,8 @@ const { upsertSetting } = await import('../../db.ts');
 type Resp = { status: number; ok: boolean; text(): Promise<string> };
 const resp = (status: number, body: string): Resp => ({ status, ok: status >= 200 && status < 300, text: async () => body });
 const E = (d: string) => Math.floor(Date.parse(`${d}T12:00:00Z`) / 1000);
-const TOKEN = Buffer.from('https://bridge.example.test/simplefin/claim/FAKE').toString('base64');
-const ACCESS = 'https://fake-user:fake-pass@bridge.example.test/simplefin';
+const TOKEN = Buffer.from('https://bridge.simplefin.org/simplefin/claim/FAKE').toString('base64');
+const ACCESS = 'https://fake-user:fake-pass@bridge.simplefin.org/simplefin';
 
 let u1 = 0, u2 = 0;
 let claims = 0;
@@ -107,7 +107,7 @@ test('after a sync that records a sign-in error: no credential reaches the statu
   for (const bad of ['fake-pass', 'fake-user', '/simplefin']) assert.ok(!json.includes(bad), `status leaked ${bad}`);
   const e = st.connection!.errors[0];
   assert.equal(e.code, 'con.auth');
-  assert.equal(e.help.link?.url, 'https://bridge.example.test');
+  assert.equal(e.help.link?.url, 'https://bridge.simplefin.org');
   // three syncs recorded the same error; the first one's time is kept
   assert.equal(e.firstSeenAt, '2026-11-12T20:00:00.000Z');
   assert.equal(e.help.since, '2026-11-12');
@@ -153,7 +153,7 @@ test('connectionStatus help for an act.* and a con.* error: meaning, action, lin
   const con = errs.find(e => e.code === 'con.auth')!;
   assert.match(con.help.meaning, /Fake Bank needs you to sign in again/);
   assert.equal(con.help.action, 'Sign in again for Fake Bank at SimpleFIN Bridge.');
-  assert.equal(con.help.link?.url, 'https://bridge.example.test');
+  assert.equal(con.help.link?.url, 'https://bridge.simplefin.org');
   const hist = JSON.parse((await prisma.setting.findFirstOrThrow({ where: { userId: uH, key: HISTORY_KEY } })).value);
   assert.deepEqual(hist.map((h: { code: string }) => h.code).sort(), ['act.missingdata', 'con.auth']);
   assert.ok(hist.every((h: { clearedAt: unknown; firstSeenAt: string }) => h.clearedAt === null && h.firstSeenAt === '2026-11-12T02:00:00.000Z'));

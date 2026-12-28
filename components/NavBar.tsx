@@ -33,6 +33,7 @@ function navItems(booksOn: boolean, unreadErrors: number): NavItem[] {
     { href: '/loans', label: 'Loans' },
     { href: '/bloom', label: 'Bloom' },
     ...(booksOn ? [{ href: '/books', label: 'Books' }] : []),
+    { href: '/budget', label: 'Budget' },
     { href: unreadErrors > 0 ? '/api-errors' : '/sync-history', label: 'Activity' },
   ];
 }

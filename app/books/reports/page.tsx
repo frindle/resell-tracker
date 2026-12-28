@@ -55,7 +55,7 @@ export default function ReportsPage() {
       </div>
 
       <section className="space-y-2">
-        <div className="flex gap-3 items-center"><h2 className="text-sm font-medium text-gray-300">Balance sheet as of {bs.asOf}</h2><Csv href={dl('balance-sheet', { asOf: cleanDate(asOf) })} /></div>
+        <div className="flex gap-3 items-center"><h2 className="text-base font-medium text-gray-100">Balance sheet as of {bs.asOf}</h2><Csv href={dl('balance-sheet', { asOf: cleanDate(asOf) })} /></div>
         <Table head={['Code', 'Account', 'Balance']} rows={[
           ...section(bs.assets, bs.totalAssetsCents, 'Total assets'),
           ...section(bs.liabilities, bs.totalLiabilitiesCents, 'Total liabilities'),
@@ -65,14 +65,14 @@ export default function ReportsPage() {
       </section>
 
       <section className="space-y-2">
-        <div className="flex gap-3 items-center"><h2 className="text-sm font-medium text-gray-300">Cash flow by month</h2><Csv href={dl('cash-flow')} /></div>
+        <div className="flex gap-3 items-center"><h2 className="text-base font-medium text-gray-100">Cash flow by month</h2><Csv href={dl('cash-flow')} /></div>
         <p className="text-xs text-gray-500">Cash = bank and cash accounts (codes 1000-1099). Transfers between them net out.</p>
         <Table head={['Month', 'Begin', 'Operating', 'Investing', 'Financing', 'Opening balances', 'Net', 'End']} rows={(cf?.months ?? []).map(m => [m.month, money(m.beginCents), money(m.operatingCents), money(m.investingCents), money(m.financingCents), money(m.openingCents), money(m.netCents), money(m.endCents)])} />
         {cf && cf.differenceCents !== 0 && <div className="text-xs text-red-400">The last month&apos;s ending cash differs from the ledger&apos;s cash balance by {money(cf.differenceCents)}.</div>}
       </section>
 
       <section className="space-y-2">
-        <div className="flex gap-3 items-center"><h2 className="text-sm font-medium text-gray-300">Inventory on hand, by order (specific ID)</h2><Csv href={dl('inventory', { asOf: cleanDate(asOf) })} /></div>
+        <div className="flex gap-3 items-center"><h2 className="text-base font-medium text-gray-100">Inventory on hand, by order (specific ID)</h2><Csv href={dl('inventory', { asOf: cleanDate(asOf) })} /></div>
         {inv && <>
           <div className="text-sm text-gray-200">Lots total {money(inv.totalCents)}; inventory accounts {money(inv.accountBalanceCents)}{inv.differenceCents !== 0 && <span className="text-red-400"> (differ by {money(inv.differenceCents)})</span>}</div>
           <Table head={['Age (days)', 'Lots', 'Value']} rows={inv.buckets.map(b => [b.bucket, b.lots, money(b.valueCents)])} />
@@ -81,7 +81,7 @@ export default function ReportsPage() {
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-sm font-medium text-gray-300">Schedule C worksheet, {year}</h2>
+        <h2 className="text-base font-medium text-gray-100">Schedule C worksheet, {year}</h2>
         <div className="text-xs border border-amber-700 bg-amber-950/30 text-amber-200 rounded-md p-2">Estimate for your CPA to review. Not tax advice and not a filed return.</div>
         {sc && (['resell', 'darkbloom'] as const).map(b => {
           const s = sc[b];

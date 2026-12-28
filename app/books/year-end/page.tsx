@@ -98,7 +98,7 @@ export default function YearEndPage() {
       {p && t && snap && (
         <div className="space-y-5">
           <div>
-            <h2 className="text-lg font-semibold text-white">Snapshot {snap.id}, as of {p.asOf}</h2>
+            <h2 className="text-base font-semibold text-gray-100">Snapshot {snap.id}, as of {p.asOf}</h2>
             <p className="text-xs text-gray-500">Taken {when(p.takenAt)}{p.late ? ', after the day itself: orders are read as they stood when it was taken' : ''}. Fingerprint {snap.hash.slice(0, 16)}{snap.intact ? '' : ' (DOES NOT MATCH THE RECORD)'}.</p>
           </div>
           <Table head={['What', 'Amount', 'Count']} rows={[

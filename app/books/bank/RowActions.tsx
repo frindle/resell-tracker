@@ -35,8 +35,17 @@ export default function RowActions({ t, h, inline = false }: { t: Txn; h: RowHan
   }, [open, inline]);
   const sg = t.matchStatus === 'suggested' ? t.suggestion : null;
   const isOpen = isOpenTxn(t);
+  const personal = (cls: string) => t.cardPayment && t.amountCents > 0
+    ? <button className={cls} title="A payment onto this card from an account not in Books. Booked as a transfer: not a draw or a contribution." onClick={() => act(t.id, { action: 'personal' })}>Card payment</button>
+    : <button className={cls} onClick={() => act(t.id, { action: 'personal' })}>Personal</button>;
+  const dbOpts = isOpen && t.amountCents < 0 && t.mapped ? darkbloomPurchaseOptions(sg) : [];
   const menu = (
     <>
+      {t.matchStatus === 'suggested' && personal('text-amber-300 block')}
+      {dbOpts.map(o => (
+        <button key={o.key} className="text-blue-400 text-left block" title="Links this charge to the order and marks the order a Darkbloom purchase: its items, cost and order link go to bloom-ledger (category Supplies; change it on the order)."
+          onClick={() => { if (confirm('Mark this order a Darkbloom purchase? Its items and cost go to bloom-ledger.')) act(t.id, o.body); }}>{o.label}</button>
+      ))}
       {t.amountCents !== 0 && (open || inline) && <LinkPicker t={t} focus={!inline} onPick={body => { setOpen(false); act(t.id, body); }} />}
       {t.amountCents < 0 && !t.onCard && !!h.cardAccts?.length && (open || inline) && (
         <label className="block text-gray-300" title="This debit paid a card in Books whose side has no row (its history starts later, or the text names several cards).">Card payment to{' '}
@@ -57,7 +66,7 @@ export default function RowActions({ t, h, inline = false }: { t: Txn; h: RowHan
       <button className="text-blue-400 block" onClick={() => startRule(t)}>Make a rule from this</button>
       {t.amountCents < 0 && t.mapped && <button className="text-blue-400 block" onClick={() => startCost(t)}>Make a cost entry</button>}
       {t.amountCents !== 0 && <button className="text-blue-400 block" onClick={() => startSplit(t)}>Split into parts</button>}
-      <div className="text-gray-500 max-w-56">{t.amountCents < 0 ? 'Pays part or all of one order.' : 'A return\'s refund, or the sale\'s payment for an order with no return (marks a direct sale paid).'}</div>
+      <div className="text-gray-400 max-w-56">{t.amountCents < 0 ? 'Pays part or all of one order.' : 'A return\'s refund, or the sale\'s payment for an order with no return (marks a direct sale paid).'}</div>
       {t.mapped
         ? <>
             <div className="text-amber-300 max-w-56">This account is in your books. Ignoring hides real money; use Personal or link it. Duplicates only.</div>
@@ -67,21 +76,15 @@ export default function RowActions({ t, h, inline = false }: { t: Txn; h: RowHan
     </>
   );
   return (
-    <div className="flex flex-wrap gap-2 text-xs">
-      {(() => { const opts = acceptOptions(sg, money); return opts.map((o, i) => <button key={o.key} className="text-blue-400 text-left break-words max-w-full" title={Array.isArray(o.body.orderIds) ? (o.body.orderIds as number[]).map(x => `#${x}`).join(' + ') : undefined} onClick={() => act(t.id, o.body)}>{inline && opts.length > 1 ? `${i + 1}. ` : ''}{o.label}</button>); })()}
-      {isOpen && t.amountCents < 0 && t.mapped && darkbloomPurchaseOptions(sg).map(o => (
-        <button key={o.key} className="text-blue-400 text-left" title="Links this charge to the order and marks the order a Darkbloom purchase: its items, cost and order link go to bloom-ledger (category Supplies; change it on the order)."
-          onClick={() => { if (confirm('Mark this order a Darkbloom purchase? Its items and cost go to bloom-ledger.')) act(t.id, o.body); }}>{o.label}</button>
-      ))}
+    <div className="flex flex-wrap gap-2 text-xs max-md:[&_button]:min-h-11">
+      {(() => { const opts = acceptOptions(sg, money); return opts.map((o, i) => <button key={o.key} className="text-blue-300 border border-blue-500 rounded-md px-3 py-1 text-left break-words max-w-full" title={Array.isArray(o.body.orderIds) ? (o.body.orderIds as number[]).map(x => `#${x}`).join(' + ') : undefined} onClick={() => act(t.id, o.body)}>{inline && opts.length > 1 ? `${i + 1}. ` : ''}{o.label}</button>); })()}
       {isOpen && <>
-        {t.cardPayment && t.amountCents > 0
-          ? <button className="text-amber-300" title="A payment onto this card from an account not in Books. Booked as a transfer: not a draw or a contribution." onClick={() => act(t.id, { action: 'personal' })}>Card payment</button>
-          : <button className="text-amber-300" onClick={() => act(t.id, { action: 'personal' })}>Personal</button>}
+        {t.matchStatus === 'unmatched' && personal('text-amber-300 border border-amber-700 rounded-md px-3 py-1')}
         {inline
           ? <div className="basis-full space-y-1 border-t border-gray-800 pt-2 mt-1">{menu}</div>
-          : <span ref={ref} className="relative inline-block" data-more>
-              <button className="text-gray-400" aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? '▾' : '▸'} More</button>
-              {open && <div className="absolute right-0 top-full mt-1 w-72 max-w-[85vw] bg-gray-900 border border-gray-700 rounded-md p-2 pr-6 space-y-1 z-20 text-left whitespace-normal"
+          : <span ref={ref} className="md:relative inline-block" data-more>
+              <button className="text-gray-300 border border-gray-700 rounded-md px-3 py-1" aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? '▾' : '▸'} More</button>
+              {open && <div className="absolute right-0 top-full mt-1 w-72 max-md:inset-x-2 max-md:w-auto bg-gray-900 border border-gray-700 rounded-md p-2 pr-6 space-y-1 z-20 text-left whitespace-normal"
                 onClick={e => { const b = (e.target as Element).closest('button'); if (b && !b.closest('form')) setOpen(false); }}>
                 <button className="absolute top-1 right-2 text-gray-400 hover:text-gray-200" aria-label="Close" title="Close (Esc)">×</button>
                 {menu}

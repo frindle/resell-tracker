@@ -49,12 +49,12 @@ export default function Review({ rows, h, busy, paused, onExit }: { rows: Txn[] 
     return () => document.removeEventListener('keydown', key);
   });
 
-  if (!queue) return <div className="text-sm text-gray-500">Loading...</div>;
+  if (!queue) return <div className="text-sm text-gray-400">Loading...</div>;
   const nav = (
     <div className="flex gap-3 text-xs">
-      <button className="text-gray-300 border border-gray-600 rounded-md px-2 py-0.5 disabled:opacity-40" disabled={prevIdx < 0} onClick={back}>Back</button>
-      <button className="text-gray-300 border border-gray-600 rounded-md px-2 py-0.5 disabled:opacity-40" disabled={!cur} onClick={skip}>Skip</button>
-      <button className="text-gray-400" onClick={onExit}>Leave review</button>
+      <button className="text-gray-300 border border-gray-600 rounded-md px-3 min-h-11 disabled:opacity-40" disabled={prevIdx < 0} onClick={back}>Back</button>
+      <button className="text-gray-300 border border-gray-600 rounded-md px-3 min-h-11 disabled:opacity-40" disabled={!cur} onClick={skip}>Skip</button>
+      <button className="min-h-11 px-2 text-gray-400" onClick={onExit}>Leave review</button>
     </div>
   );
   if (!cur) return (
@@ -68,19 +68,19 @@ export default function Review({ rows, h, busy, paused, onExit }: { rows: Txn[] 
   return (
     <div className="space-y-3 text-sm max-w-2xl">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-gray-300">{curIdx + 1} of {queue.length} <span className="text-gray-500">({left} still open)</span></div>
+        <div className="text-gray-300">{curIdx + 1} of {queue.length} <span className="text-gray-400">({left} still open)</span></div>
         {nav}
       </div>
       <div className="border border-gray-700 rounded-md p-4 space-y-3">
         <div className="flex items-baseline justify-between gap-3">
-          <div className="text-gray-300">{cur.postedDate}{cur.pending ? ' (pending)' : ''} · {cur.accountName} · <span className="text-gray-500">t#{cur.id}</span></div>
-          <div className={`text-lg font-medium ${cur.amountCents < 0 ? 'text-red-300' : 'text-green-300'}`}>{money(cur.amountCents)}</div>
+          <div className="text-gray-300">{cur.postedDate}{cur.pending ? ' (pending)' : ''} · {cur.accountName} · <span className="text-gray-400">t#{cur.id}</span></div>
+          <div className={`text-2xl font-semibold tabular-nums ${cur.amountCents < 0 ? 'text-red-300' : 'text-green-300'}`}>{money(cur.amountCents)}</div>
         </div>
-        <div className="text-white break-words">{cur.description}</div>
+        <div className="text-lg text-white break-words">{cur.description}</div>
         <TxnStatus t={cur} />
-        <RowActions key={cur.id} t={cur} h={h} inline />
+        <div className="space-y-2 max-sm:[&_button]:min-h-11 max-sm:[&_button]:w-full max-sm:[&_button]:rounded-md max-sm:[&_button]:border max-sm:[&_button]:border-gray-600 max-sm:[&_select]:min-h-11 max-sm:[&_select]:w-full"><RowActions key={cur.id} t={cur} h={h} inline /></div>
       </div>
-      <div className="text-xs text-gray-500">Keys: Right or S skip, Left back, P personal, A accept (when there is one option), 1-9 the numbered accept option, Esc leave.</div>
+      <div className="hidden sm:block text-xs text-gray-400">Keys: Right or S skip, Left back, P personal, A accept (when there is one option), 1-9 the numbered accept option, Esc leave.</div>
     </div>
   );
 }

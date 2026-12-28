@@ -20,7 +20,7 @@ function Leftovers({ c }: { c: Check }) {
   const s = c.stamps;
   return (
     <section className="space-y-3">
-      <h2 className="text-lg font-semibold text-white">1. Ready to start for real?</h2>
+      <h2 className="text-base font-semibold text-gray-100">1. Ready to start for real?</h2>
       <p className={`text-sm ${c.ready ? 'text-green-400' : 'text-amber-300'}`}>{c.ready ? 'Nothing from a trial is in the way.' : `Not yet: ${count(c.problems.length, 'thing')} to clear.`}</p>
       {!c.ready && <ul className="list-disc pl-5 text-sm text-gray-200 space-y-1">{c.problems.map(p => <li key={p}>{p}</li>)}</ul>}
       {c.notes.length > 0 && <ul className="list-disc pl-5 text-xs text-gray-400 space-y-1">{c.notes.map(p => <li key={p}>{p}</li>)}</ul>}
@@ -49,7 +49,7 @@ function Marks({ rows, reload }: { rows: Source[]; reload: () => void }) {
   const left = rows.filter(r => !r.mark).length;
   return (
     <section className="space-y-3">
-      <h2 className="text-lg font-semibold text-white">2. Which of these are real?</h2>
+      <h2 className="text-base font-semibold text-gray-100">2. Which of these are real?</h2>
       <p className="text-sm text-gray-400 max-w-3xl">The app cannot tell a made-up row from a real one. Rows marked made up are left out of the year-end snapshot and the 2026 view. The row itself is not changed; delete or void it on its own page if you want it gone. {left > 0 ? `${left} not marked yet.` : 'All marked.'}</p>
       {err && <p className="text-sm text-red-400">{err}</p>}
       <div className="max-h-96 overflow-y-auto">
@@ -90,7 +90,7 @@ function Clean({ c, reload }: { c: Check; reload: () => void }) {
   const s = c.stamps;
   return (
     <section className="space-y-3">
-      <h2 className="text-lg font-semibold text-white">3. Start clean</h2>
+      <h2 className="text-base font-semibold text-gray-100">3. Start clean</h2>
       {c.lastClean && <p className="text-sm text-gray-400">Last done {new Date(c.lastClean).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', dateStyle: 'medium', timeStyle: 'short' })}.</p>}
       {c.confirmed ? <p className="text-sm text-gray-400">The opening balances are confirmed as real, so this is off.</p> : (
         <>
@@ -201,7 +201,7 @@ export default function StartPage() {
           <Marks rows={d.check.sources} reload={load} />
           <Clean c={d.check} reload={load} />
           <section className="space-y-3">
-            <h2 className="text-lg font-semibold text-white">4. Opening balances against the real figures</h2>
+            <h2 className="text-base font-semibold text-gray-100">4. Opening balances against the real figures</h2>
             {d.tieOut ? <TieOutView key={d.tieOut.entryId} t={d.tieOut} c={d.check} onChange={() => void load()} />
               : <p className="text-sm text-gray-400">No opening is saved. On or after {d.check.realGoLive}, type the December 31 balances on the <a className="underline" href="/books/opening">Opening balances</a> tab and come back here.</p>}
           </section>

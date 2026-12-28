@@ -35,7 +35,7 @@ export class SimpleFinError extends Error {
   }
 }
 
-export type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ status: number; ok: boolean; text(): Promise<string> }>;
+export type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; redirect?: 'manual' }) => Promise<{ status: number; ok: boolean; text(): Promise<string> }>;
 export type ClientOpts = { fetch?: FetchLike; /** tests only: allow http:// to 127.0.0.1 */ allowInsecureLocal?: boolean };
 
 const realFetch: FetchLike = (url, init) => fetch(url, init as RequestInit) as unknown as ReturnType<FetchLike>;
@@ -44,6 +44,14 @@ function checkHttps(u: URL, opts: ClientOpts) {
   if (u.protocol === 'https:') return;
   if (opts.allowInsecureLocal && u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')) return;
   throw new SimpleFinError('the SimpleFIN address must use https');
+}
+
+/** Claim time only: a Setup Token must not send the server to any other host. Stored addresses are never checked, so live connections keep working. */
+function checkSimpleFinHost(u: URL, opts: ClientOpts) {
+  const h = u.hostname;
+  if (h === 'simplefin.org' || h.endsWith('.simplefin.org')) return;
+  if (opts.allowInsecureLocal && (h === '127.0.0.1' || h === 'localhost')) return;
+  throw new SimpleFinError('That token is not from SimpleFIN. Copy a new one from simplefin.org.');
 }
 
 /** Decode a Setup Token to its claim URL (validated, https only). */
@@ -62,10 +70,11 @@ export function decodeSetupToken(token: string, opts: ClientOpts = {}): string {
 /** Claim a Setup Token: POST once, get the Access URL. The token is single use. */
 export async function claimSetupToken(token: string, opts: ClientOpts = {}): Promise<string> {
   const claimUrl = decodeSetupToken(token, opts);
+  checkSimpleFinHost(new URL(claimUrl), opts);
   const f = opts.fetch ?? realFetch;
   let res;
   try {
-    res = await f(claimUrl, { method: 'POST', headers: { 'Content-Length': '0' } });
+    res = await f(claimUrl, { method: 'POST', headers: { 'Content-Length': '0' }, redirect: 'manual' });
   } catch {
     throw new SimpleFinError('could not reach SimpleFIN to claim the token');
   }
@@ -75,6 +84,7 @@ export async function claimSetupToken(token: string, opts: ClientOpts = {}): Pro
   if (!res.ok) throw new SimpleFinError(`SimpleFIN claim failed (HTTP ${res.status})`, res.status);
   const accessUrl = (await res.text()).trim();
   parseAccessUrl(accessUrl, opts); // validates shape without echoing it
+  checkSimpleFinHost(new URL(accessUrl), opts);
   return accessUrl;
 }
 

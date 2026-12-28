@@ -42,9 +42,9 @@ export default function LinkPicker({ t, onPick, focus = false }: { t: Txn; onPic
       </div>
       {err && <div className="text-red-400">{err}</div>}
       {items == null
-        ? <div className="text-gray-500">Loading…</div>
+        ? <div className="text-gray-400">Loading…</div>
         : items.length === 0
-          ? <div className="text-gray-500">{q.trim() ? 'Nothing open matches; Enter links what you typed.' : 'Nothing open near this row; type to search.'}</div>
+          ? <div className="text-gray-400">{q.trim() ? 'Nothing open matches; Enter links what you typed.' : 'Nothing open near this row; type to search.'}</div>
           : <ul className="max-h-64 overflow-y-auto divide-y divide-gray-800 border border-gray-800 rounded">
               {items.map(c => (
                 <li key={c.key}>
@@ -54,7 +54,7 @@ export default function LinkPicker({ t, onPick, focus = false }: { t: Txn; onPic
                       <span className="text-blue-300">{c.returnId != null ? `r#${c.returnId} on #${c.orderId}` : `#${c.orderId}`} <span className="text-gray-400">{c.platform}</span></span>
                       <span className={fits(c) ? 'text-green-400' : 'text-gray-300'}>{amount(c)}</span>
                     </div>
-                    <div className="text-gray-500 truncate">{[c.day, c.orderNumber, c.item].filter(Boolean).join(' · ')}</div>
+                    <div className="text-gray-400 truncate">{[c.day, c.orderNumber, c.item].filter(Boolean).join(' · ')}</div>
                     {c.tags.length > 0 && <div className="text-amber-300">{c.tags.join(', ')}</div>}
                   </button>
                 </li>

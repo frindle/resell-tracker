@@ -85,7 +85,7 @@ export default function ReconcilePage() {
       {grid?.accounts.map(a => (
         <div key={a.accountId} className="border border-gray-800 rounded-md p-3 space-y-2">
           <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-sm font-medium text-white">{a.accountName}</h2>
+            <h2 className="text-base font-medium text-gray-100">{a.accountName}</h2>
             <span className={a.status === 'unexplained' || a.status === 'no_balance' ? 'text-amber-300 text-sm' : 'text-green-300 text-sm'}>{STATUS[a.status] ?? a.status}</span>
             <button className="text-xs text-blue-400" onClick={() => addBalance(a.accountId)}>Type a statement balance</button>
           </div>

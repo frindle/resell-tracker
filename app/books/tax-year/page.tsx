@@ -8,7 +8,7 @@ import { BooksShell, Table, api, money } from '../ui';
 type View = Omit<YearView, 'lines' | 'ties'> & { unexplainedCount: number; unexplainedCents: number; ties: (YearView['ties'][number] & { count: number })[] };
 
 const Csv = ({ f }: { f: string }) => <a className="text-xs underline text-blue-400" href={`/api/books/tax-year?file=${f}`}>CSV</a>;
-const Head = ({ children, f }: { children: React.ReactNode; f?: string }) => <div className="flex gap-3 items-baseline"><h2 className="text-lg font-semibold text-white">{children}</h2>{f && <Csv f={f} />}</div>;
+const Head = ({ children, f }: { children: React.ReactNode; f?: string }) => <div className="flex gap-3 items-baseline"><h2 className="text-base font-semibold text-gray-100">{children}</h2>{f && <Csv f={f} />}</div>;
 const dollars = (c: number | null) => (c == null ? '' : (c / 100).toFixed(2));
 
 function Worksheet({ s, startOpen }: { s: YearView['resell']; startOpen: boolean }) {

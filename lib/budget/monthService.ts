@@ -1,0 +1,85 @@
+// Month page, limits and trends. Reads the bank rows and writes only BudgetLimit (plus its audit row); takes no lock itself.
+import { prisma } from '../db';
+import { PrismaStore } from '../books/prismaStore.ts';
+import { firstDayOf, lastDayOfMonth, laDay, monthOf, MONTH_RE } from '../books/dates.ts';
+import { BudgetError } from './api.ts';
+import { ensureSeed } from './categories.ts';
+import { loadSlices } from './load.ts';
+import { monthSummary, suggestLimits } from './month.ts';
+import { resellMemo } from './resell.ts';
+import { trends, type TrendsPayload } from './trends.ts';
+import type { MonthPayload, Slice, TxnListRow } from './types.ts';
+
+export async function getMonthPayload(userId: number, month: string, today: string = laDay(new Date())): Promise<MonthPayload> {
+  await ensureSeed(userId);
+  const { slices, categories, limits, meta } = await loadSlices(userId);
+  const core = monthSummary({ slices, categories, limits, month, today });
+  // Books on only; shown beside the totals, never added to them.
+  const reselling = meta.mode === 'links'
+    ? resellMemo(await new PrismaStore().ledgerLines(userId, { from: firstDayOf(month), to: lastDayOfMonth(month) }), month)
+    : null;
+  return {
+    ...core, mode: meta.mode, hasData: meta.firstDate != null, firstDataMonth: meta.firstDate ? monthOf(meta.firstDate) : null,
+    pending: { count: meta.pendingCount, cents: meta.pendingCents }, unreviewed: meta.unreviewedCount, reselling,
+  };
+}
+
+export async function listTxns(userId: number, q: { month: string; categoryId?: number; uncategorised?: boolean; key?: string }): Promise<TxnListRow[]> {
+  if (q.categoryId != null && !(await prisma.budgetCategory.findFirst({ where: { id: q.categoryId, userId }, select: { id: true } }))) throw new BudgetError(404, 'not found');
+  const { rows, slices, categories, meta } = await loadSlices(userId, { from: firstDayOf(q.month), to: lastDayOfMonth(q.month) });
+  const names = new Map(categories.map(c => [c.id, c.name]));
+  const parts = new Map<number, Slice[]>();
+  for (const s of slices) parts.set(s.txnId, [...(parts.get(s.txnId) ?? []), s]);
+  return rows
+    .filter(r => (q.key == null || r.key === q.key)
+      && (q.categoryId == null && !q.uncategorised
+        || parts.get(r.txnId)?.some(s => (q.categoryId != null && s.categoryId === q.categoryId) || (q.uncategorised && s.categoryId == null))))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.txnId - a.txnId)
+    .slice(0, 500)
+    .map(r => ({
+      txnId: r.txnId, date: r.date, desc: r.desc, accountName: meta.accountNames[r.accountId] ?? '', amountCents: r.amountCents, countedCents: r.countedCents,
+      parts: (parts.get(r.txnId) ?? []).map(s => ({ categoryId: s.categoryId, categoryName: s.categoryId == null ? null : names.get(s.categoryId) ?? null, cents: s.cents, source: s.source })),
+    }));
+}
+
+export async function getLimits(userId: number, month: string): Promise<{ categoryId: number; standingCents: number | null; overrideCents: number | null }[]> {
+  const rows = await prisma.budgetLimit.findMany({ where: { userId, month: { in: ['', month] } } });
+  const out = new Map<number, { categoryId: number; standingCents: number | null; overrideCents: number | null }>();
+  for (const r of rows) {
+    const e = out.get(r.categoryId) ?? { categoryId: r.categoryId, standingCents: null, overrideCents: null };
+    if (r.month === '') e.standingCents = r.limitCents; else e.overrideCents = r.limitCents;
+    out.set(r.categoryId, e);
+  }
+  return [...out.values()];
+}
+
+export async function putLimit(userId: number, categoryId: number, month: string, limitCents: number | null): Promise<void> {
+  if (month !== '' && !MONTH_RE.test(month)) throw new BudgetError(400, 'month must be empty or YYYY-MM');
+  if (limitCents != null && (!Number.isInteger(limitCents) || limitCents < 0 || limitCents > 100_000_000)) throw new BudgetError(400, 'limit must be a whole number of cents, from 0 to 100000000');
+  if (!(await prisma.budgetCategory.findFirst({ where: { id: categoryId, userId }, select: { id: true } }))) throw new BudgetError(404, 'not found');
+  const before = await prisma.budgetLimit.findUnique({ where: { categoryId_month: { categoryId, month } } });
+  const write = limitCents == null
+    ? prisma.budgetLimit.deleteMany({ where: { userId, categoryId, month } })
+    : prisma.budgetLimit.upsert({ where: { categoryId_month: { categoryId, month } }, create: { userId, categoryId, month, limitCents }, update: { limitCents } });
+  await prisma.$transaction([
+    write,
+    prisma.auditLog.create({ data: { userId, actor: `user:${userId}`, action: 'budget_limit', entity: 'BudgetLimit', entityId: String(categoryId), before: JSON.stringify({ month, limitCents: before?.limitCents ?? null }), after: JSON.stringify({ month, limitCents }) } }),
+  ]);
+}
+
+export async function suggestAndApply(userId: number, apply: boolean): Promise<{ suggestions: { categoryId: number; name: string; currentCents: number | null; suggestedCents: number; medianCents: number; monthsUsed: number }[]; applied: number }> {
+  const { slices, categories } = await loadSlices(userId);
+  const standing = new Map((await prisma.budgetLimit.findMany({ where: { userId, month: '' } })).map(l => [l.categoryId, l.limitCents]));
+  const names = new Map(categories.map(c => [c.id, c.name]));
+  const suggestions = suggestLimits({ slices, categories, today: laDay(new Date()) })
+    .map(s => ({ categoryId: s.categoryId, name: names.get(s.categoryId) ?? '', currentCents: standing.get(s.categoryId) ?? null, suggestedCents: s.suggestedCents, medianCents: s.medianCents, monthsUsed: s.monthsUsed }));
+  let applied = 0;
+  // An existing limit is never changed by a suggestion.
+  if (apply) for (const s of suggestions) if (s.currentCents == null) { await putLimit(userId, s.categoryId, '', s.suggestedCents); applied++; }
+  return { suggestions, applied };
+}
+
+export async function getTrends(userId: number, months: number): Promise<TrendsPayload> {
+  const { slices, categories } = await loadSlices(userId);
+  return trends({ slices, categories, today: laDay(new Date()), months });
+}

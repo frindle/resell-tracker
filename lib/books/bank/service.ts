@@ -38,6 +38,10 @@ import { groupMerchants } from './merchants.ts';
 import { loadCancelledCharges, returnOrderIds } from './cancelRefundLoad.ts';
 import { cancelRefundKind } from './cancelRefund.ts';
 import { parseOfx, looksLikeOfx, MAX_OFX_BYTES } from './ofx.ts';
+import { budgetAccess } from '../../budget/access.ts';
+import { budgetAfterSync } from '../../budget/afterSync.ts';
+import { sendBudgetAlert } from '../../budget/alertsRun.ts';
+import type { AlertMessage } from '../../budget/types.ts';
 import {
   suggestAll, costcoReceiptNumber, bonusCap, cancelRefundAutoPicks, refundAutoPicks, closedSpreadPairs, uniqueTransferPairs, dayDiff, TRANSFER_DAYS, WAREHOUSE_CHARGE_MAX_DAYS, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName,
   type MatchPayout, type MatchGroupPayment, type DepositPart, type DepositOption, type MatchTxn, type MatchAccount, type MatchOrder, type MatchReturn, type MatchRecv, type CardLastFours, type CashbackOption, type MatchReceipt, type StrayReceipt, type Suggestion,
@@ -178,8 +182,9 @@ function parseErrors(raw: string | null): FeedError[] {
 
 export type SyncSummary = { inserted: number; updated: number; removed: number; moved: number; accounts: number; errors: FeedError[]; requests: number };
 
-export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; manual?: boolean } = {}): Promise<SyncSummary> {
-  return exclusive(userId, async () => {
+export async function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; manual?: boolean } = {}): Promise<SyncSummary> {
+  const out: { alert: AlertMessage | null } = { alert: null }; // an object, not a let: TS narrows a closure-assigned let to null
+  const sum = await exclusive(userId, async () => {
     const now = opts.now ?? new Date();
     const conn = await prisma.bankConnection.findFirst({ where: { userId, provider: 'simplefin' } });
     if (!conn) throw new Error('no SimpleFIN connection');
@@ -219,10 +224,13 @@ export function syncSimpleFin(userId: number, opts: ClientOpts & { now?: Date; m
       await upsertSetting(userId, ERROR_HISTORY_KEY, JSON.stringify(updateHistory(parseHistory((await getSetting(userId, ERROR_HISTORY_KEY))?.value), stamped, now)));
     } catch { console.warn('[bank/sync] could not save the problem history'); }
     console.log(syncLogLine(result.accounts.length, stamped));
-    await runMatchingInner(userId);
-    await postAfterChange(userId);
+    // A budget-only user has no books: matching could write personal/cost links and cost entries.
+    if (await booksEnabled(userId)) { await runMatchingInner(userId); await postAfterChange(userId); }
+    out.alert = await budgetAfterSync(userId, now); // inside the lock, no network
     return sum;
   });
+  if (out.alert) await sendBudgetAlert(userId, out.alert, opts.now ?? new Date()); // outside the lock, never throws
+  return sum;
 }
 
 // v2: fetch every account's history once more, for the rows the old 5-day overlap missed (added late by the bank).
@@ -305,7 +313,7 @@ export async function syncAllBankUsers(now = new Date(), opts: ClientOpts = {}):
   for (const r of rows) {
     try {
       if (!scheduledSyncDue(r.lastSyncAt, now) || triedSlot.get(r.userId) === slot) continue;
-      if (!(await booksEnabled(r.userId))) continue;
+      if (!(await budgetAccess(r.userId))) continue;
       triedSlot.set(r.userId, slot);
       await syncSimpleFin(r.userId, { ...opts, now });
     } catch (e) { console.error('[books] bank sync failed for user', r.userId, e instanceof Error ? e.message : 'error'); }
@@ -333,6 +341,7 @@ export async function importOfx(userId: number, bytes: Uint8Array, bankAccountId
     }
     await runMatchingInner(userId);
     await postAfterChange(userId);
+    await budgetAfterSync(userId, new Date(), { alerts: false });
     return { accounts: stmts.length, inserted, updated };
   });
 }

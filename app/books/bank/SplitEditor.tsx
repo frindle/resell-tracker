@@ -20,12 +20,13 @@ function orderRef(v: string): Record<string, unknown> {
   return { orderNumber: x };
 }
 
-export default function SplitEditor({ row, cats, busy, onSubmit, onCancel }: {
+export default function SplitEditor({ row, cats, busy, onSubmit, onCancel, initial }: {
   row: SplitRow; cats: string[]; busy: boolean; onSubmit: (parts: Record<string, unknown>[]) => void; onCancel: () => void;
+  initial?: { cents: number; kind: 'order' | 'personal' }[];
 }) {
   const credit = row.amountCents > 0, total = Math.abs(row.amountCents);
   const blank = (): Part => ({ amount: '', kind: 'order', ref: '', category: cats[0] ?? '', business: 'resell' });
-  const [parts, setParts] = useState<Part[]>([blank(), { ...blank(), kind: 'personal' }]);
+  const [parts, setParts] = useState<Part[]>(initial?.length ? initial.map(p => ({ ...blank(), kind: p.kind, amount: (p.cents / 100).toFixed(2) })) : [blank(), { ...blank(), kind: 'personal' }]);
   const set = (i: number, patch: Partial<Part>) => setParts(ps => ps.map((p, j) => (j === i ? { ...p, ...patch } : p)));
   const cents = parts.map(p => toCents(p.amount));
   const sum = cents.reduce<number>((a, c) => a + (c ?? 0), 0);
