@@ -34,7 +34,7 @@ export async function ensureSeed(userId: number): Promise<void> {
       try { await prisma.budgetCategory.create({ data: { userId, ...c, sort: i * 10 } }); } catch (e) { if (!p2002(e)) throw e; }
     }
   }
-  await upsertSetting(userId, 'budget.seeded', 'true');
+  try { await upsertSetting(userId, 'budget.seeded', 'true'); } catch (e) { if (!p2002(e)) throw e; }   // a racing call wrote the same mark
 }
 
 export async function listCategories(userId: number, opts: { archived?: boolean } = {}): Promise<(CategoryRow & { txnCount: number; limitCents: number | null })[]> {

@@ -95,11 +95,12 @@ test('a split writes explicit parts, and a repeat leaves them alone', async () =
   const a = await account(u);
   const t = await txn(u, a.id, -5000, 'ORBIT MARKET 12');
   const rows = [row('2026-03-10', -3000, 'Orbit Market', 'Test Groceries', 'ORBIT MARKET 12'), row('2026-03-10', -2000, 'Orbit Market', 'Test Gifts', 'ORBIT MARKET 12')];
-  const r = await runImport(u, { rows, dryRun: false });
+  // only split rows, so nothing votes on the sign: the person picks it, as the page asks them to
+  const r = await runImport(u, { rows, flip: false, dryRun: false });
   assert.deepEqual(r.applied, { assigned: 1, created: 2, rules: 0 });
   const parts = await prisma.budgetTxn.findMany({ where: { userId: u, txnId: t.id }, include: { category: true }, orderBy: { amountCents: 'asc' } });
   assert.deepEqual(parts.map(p => [p.category.name, p.amountCents, p.source]), [['Test Gifts', 2000, 'origin'], ['Test Groceries', 3000, 'origin']]);
-  assert.equal((await runImport(u, { rows, dryRun: false })).applied!.assigned, 0);
+  assert.equal((await runImport(u, { rows, flip: false, dryRun: false })).applied!.assigned, 0);
 });
 
 test('bad input: 413 over 20000 rows, 400 names the row and header but never the cell, a sign tie is refused on apply', async () => {
@@ -129,7 +130,7 @@ test('route: 401 signed out, 404 with the budget off, and one user cannot reach 
 
   const other = await user();
   as(other);
-  const res = await route.POST(post({ rows, dryRun: false }));
+  const res = await route.POST(post({ rows, flip: false, dryRun: false }));   // no bank rows of their own, so no sign vote
   assert.equal(res.status, 200);
   assert.equal(((await res.json()) as { applied: { assigned: number } }).applied.assigned, 0);
   assert.equal(await prisma.budgetTxn.count({ where: { userId: u } }), 0);

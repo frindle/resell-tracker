@@ -272,8 +272,8 @@ test('review: stores biggest first, a suggestion from earlier choices, chips fit
   const deposit = await txn(u, a.id, 4000, 'ACME PAYROLL');
   const split = await txn(u, a.id, -4000, 'ACME HALF');
   // assignTxns cannot leave a slice uncategorised, so the half-assigned split is built directly.
-  await prisma.budgetTxn.create({ data: { userId: u, txnId: split.id, categoryId: groceries, amountCents: -1000, source: 'user' } });
-  await prisma.budgetTxn.create({ data: { userId: u, txnId: split.id, categoryId: dining, amountCents: -1000, source: 'user' } });
+  await prisma.budgetTxn.create({ data: { userId: u, txnId: split.id, categoryId: groceries, amountCents: 1000, source: 'user' } });
+  await prisma.budgetTxn.create({ data: { userId: u, txnId: split.id, categoryId: dining, amountCents: 1000, source: 'user' } });
   const rv = await loadReview(u);
   assert.deepEqual(rv.groups.map(g => g.key), [storeKey('ACME GROCER 2'), storeKey('ACME PAYROLL'), storeKey('ACME CAFE 7')]);
   const cafe = rv.groups[2];

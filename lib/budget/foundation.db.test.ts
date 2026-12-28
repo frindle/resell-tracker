@@ -135,7 +135,7 @@ test('books on: budget work changes no table of the books', async () => {
   const t = await txn(u, a.id, -4000);
   await prisma.bankMatch.create({ data: { userId: u, txnId: t.id, kind: 'personal', amountCents: 4000 } });
   await prisma.statementBalance.create({ data: { bankAccountId: a.id, date: '2026-11-10', balanceCents: 90000, source: 'simplefin' } });
-  const skip = ['BudgetCategory', 'BudgetLimit', 'BudgetTxn', 'BudgetStoreRule', 'BudgetBill', 'BudgetGoal', 'AuditLog', 'Setting'];
+  const skip = ['BudgetCategory', 'BudgetLimit', 'BudgetTxn', 'BudgetStoreRule', 'BudgetBill', 'BudgetGoal', 'AuditLog', 'Setting', 'AlertCheck']; // AlertCheck: when each alert last ran
   const before = await dumpDb(prisma, skip);
   const c = await category(u, 'Fuel');
   await prisma.budgetTxn.create({ data: { userId: u, txnId: t.id, categoryId: c.id, source: 'user' } });
