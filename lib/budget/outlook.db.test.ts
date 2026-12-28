@@ -64,6 +64,21 @@ test('forecast: starts from bank balances and lists a manual bill on its day', a
   assert.ok(f.notes.length >= 2);
 });
 
+test('forecast: repeating pay is left out, and says so, until it is confirmed', async () => {
+  const u = await user();
+  const a = await account(u, 'bank', { balanceCents: 100000, balanceDate: TODAY });
+  for (const postedDate of ['2026-10-30', '2026-11-13', '2026-11-27', '2026-12-11'])
+    await prisma.bankTransaction.create({ data: { userId: u, bankAccountId: a.id, providerTxnId: `t${n++}`, postedDate, amountCents: 200000, description: 'ACME PAYROLL', source: 'ofx' } });
+  const note = /Pay you have not confirmed/;
+  let f = await getForecast(u, 30, TODAY);
+  assert.ok(f.notes.some(x => note.test(x)));
+  assert.equal(f.billsDue.length, 0);
+  await decideBill(u, (await getBills(u, TODAY)).bills[0].key, { action: 'confirm' });
+  f = await getForecast(u, 30, TODAY);
+  assert.ok(!f.notes.some(x => note.test(x)));
+  assert.equal(f.billsDue[0].amountCents, 200000);
+});
+
 test('forecast: a user with no accounts gets an empty, valid answer', async () => {
   const f = await getForecast(await user(), 60, TODAY);
   assert.equal(f.startCents, 0);

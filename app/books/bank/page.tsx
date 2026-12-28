@@ -219,7 +219,7 @@ export default function BankPage() {
               <span className="min-w-0 break-words md:col-start-4 md:row-start-1 max-md:self-center">{t.description}</span>
               <span className={`text-right tabular-nums whitespace-nowrap md:col-start-5 md:row-start-1 max-md:self-center ${t.amountCents < 0 ? 'text-red-300' : 'text-green-300'}`}>{money(t.amountCents)}</span>
               <div className="col-span-2 col-start-2 flex flex-wrap items-start gap-x-3 gap-y-1 text-xs text-gray-300 md:contents md:text-gray-200">
-                <span className="md:col-start-2 md:row-start-1">{dayText(t.postedDate)}{t.pending ? ' (pending)' : ''}<span className="block text-xs text-gray-600" title="Type t#this in another row's Link box to pair the two as a transfer">t#{t.id}</span></span>
+                <span className="md:col-start-2 md:row-start-1">{dayText(t.postedDate)}{t.pending ? ' (pending)' : ''}<span className="block text-xs text-gray-400" title="Type t#this in another row's Link box to pair the two as a transfer">t#{t.id}</span></span>
                 <span className="md:col-start-3 md:row-start-1 md:text-sm">{t.accountName}</span>
                 <span className="min-w-0 max-w-full md:col-start-6 md:row-start-1 md:text-sm"><TxnStatus t={t} /></span>
               </div>
@@ -405,7 +405,7 @@ export default function BankPage() {
               : <button key="h" className="text-xs text-gray-400" title="The bank closed it; history and links stay" onClick={() => markClosed(a)}>Mark closed</button>,
         ])} />
         {hiddenAccts.length > 0 && <button className="text-xs text-gray-400" onClick={() => setShowHidden(v => !v)}>{hiddenAccts.length} hidden account{hiddenAccts.length === 1 ? '' : 's'} ({showHidden ? 'hide' : 'show'})</button>}
-        <label className="text-xs text-gray-400 inline-flex items-center gap-2">Upload OFX / QFX (up to 25 MB):
+        <label className="text-xs text-gray-400 inline-flex flex-wrap items-center gap-2">Upload OFX / QFX (up to 25 MB):
           <input type="file" accept=".ofx,.qfx,.xml" onChange={e => { upload(e.target.files?.[0] ?? null); e.target.value = ''; }} /></label>
       </div>
       </details>

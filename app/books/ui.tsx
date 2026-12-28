@@ -6,6 +6,9 @@ import { usePathname } from 'next/navigation';
 export const money = (c: number | null | undefined) =>
   c == null ? '-' : (c / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
+// Store keys are lower case ("maple street"); typed names keep their own case.
+export const nice = (s: string) => (s === s.toLowerCase() ? s.replace(/(^|\s)[a-z]/g, c => c.toUpperCase()) : s);
+
 export async function api<T = unknown>(url: string, method = 'GET', body?: unknown): Promise<{ ok: boolean; data: T & { error?: string } }> {
   try {
     const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });

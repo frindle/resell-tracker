@@ -187,7 +187,7 @@ export default function MonthView({ month, today, tick, bump }: ViewProps) {
   const over = limited.reduce((t, c) => t + Math.max(0, -(c.leftCents ?? 0)), 0);
   const headline = data.isCurrent
     ? limited.length
-      ? room > 0 || over === 0 ? `${dollars(room)} left in your limits, about ${dollars(data.safePerDayCents ?? 0)} a day.` : `${dollars(over)} over your limits this month.`
+      ? room > 0 || over === 0 ? `${dollars(room)} left in your limits, about ${dollars(data.safePerDayCents ?? 0)} a day.${over > 0 ? ` ${dollars(over)} over in the rest.` : ''}` : `${dollars(over)} over your limits this month.`
       : left >= 0 ? `${dollars(left)} left this month.` : `${dollars(-left)} more spent than taken in this month.`
     : `${monthName(m)}: ${money(data.income.totalCents)} in, ${money(data.spendCents)} out, ${money(left)} left.`;
   const todayPct = data.isCurrent ? (data.dayOfMonth / data.daysInMonth) * 100 : null;

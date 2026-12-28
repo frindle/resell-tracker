@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { api, money } from '@/app/books/ui';
+import { api, money, nice } from '@/app/books/ui';
 import { addDays } from '@/lib/books/dates';
 import type { Bill, BillsPayload, Cadence, ViewProps } from '@/lib/budget/types';
 
@@ -10,8 +10,6 @@ const PRIMARY = `min-h-11 rounded-md bg-blue-600 px-3 text-sm text-white hover:b
 const QUIET = `min-h-11 rounded-md border border-gray-700 px-3 text-sm text-gray-200 hover:text-white ${FOCUS}`;
 const CAD: Record<Cadence, string> = { weekly: 'Weekly', biweekly: 'Every two weeks', semimonthly: 'Twice a month', monthly: 'Monthly', quarterly: 'Every three months', yearly: 'Yearly' };
 const CADENCES = Object.keys(CAD) as Cadence[];
-// Store keys are lower case ("maple street"); typed names keep their own case.
-const nice = (s: string) => (s === s.toLowerCase() ? s.replace(/(^|\s)[a-z]/g, c => c.toUpperCase()) : s);
 const dayText = (d: string, today: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC', ...(d.slice(0, 4) !== today.slice(0, 4) && { year: 'numeric' as const }) });
 const toCents = (v: string) => Math.round(parseFloat(v) * 100);
 const dollars = (c: number) => (Math.abs(c) / 100).toFixed(2);
@@ -62,18 +60,19 @@ export default function BillsView({ today, tick, bump }: ViewProps) {
 
   if (!data) return error ? <p role="alert" className="text-sm text-red-400">{error.text}</p> : <p className="text-sm text-gray-400">Loading...</p>;
   const soon = addDays(today, 30);
+  const bills = [...data.bills].sort((a, b) => a.nextDate.localeCompare(b.nextDate));
   const groups: [string, Bill[]][] = [
-    ['Price went up', data.bills.filter(b => b.priceChange && b.state !== 'missed')],
-    ['Missed', data.bills.filter(b => b.state === 'missed')],
-    ['Coming in the next 30 days', data.bills.filter(b => !b.priceChange && b.state === 'active' && b.nextDate <= soon)],
-    ['Later', data.bills.filter(b => !b.priceChange && b.state === 'active' && b.nextDate > soon)],
+    ['Price went up', bills.filter(b => b.priceChange && b.state !== 'missed')],
+    ['Missed', bills.filter(b => b.state === 'missed')],
+    ['Coming in the next 30 days', bills.filter(b => !b.priceChange && b.state === 'active' && b.nextDate <= soon)],
+    ['Later', bills.filter(b => !b.priceChange && b.state === 'active' && b.nextDate > soon)],
   ];
 
   const line = (b: Bill) => (
     <li key={b.key} className="space-y-1 py-3">
       <div className="flex items-baseline justify-between gap-3">
         <span className="min-w-0 truncate text-gray-100">{nice(b.label)}</span>
-        <span className={`tabular-nums ${b.amountCents < 0 ? 'text-gray-100' : 'text-green-400'}`}>{b.amountCents < 0 ? '' : '+'}{money(b.amountCents)}{b.variable ? ' about' : ''}</span>
+        <span className={`tabular-nums ${b.amountCents < 0 ? 'text-gray-100' : 'text-green-400'}`}>{b.variable && 'about '}{b.amountCents < 0 ? '' : '+'}{money(b.amountCents)}</span>
       </div>
       <p className="text-xs text-gray-400">
         {CAD[b.cadence]}, {b.state === 'missed' ? `was due ${dayText(b.nextDate, today)}` : `next ${dayText(b.nextDate, today)}`}
@@ -81,7 +80,7 @@ export default function BillsView({ today, tick, bump }: ViewProps) {
         {b.status === 'suggested' && ', not confirmed yet'}
       </p>
       <div className="flex flex-wrap gap-2">
-        {b.status === 'suggested' && <button className={QUIET} onClick={() => decide(b.key, 'confirm')}>Confirm bill</button>}
+        {b.status === 'suggested' && <button className={QUIET} onClick={() => decide(b.key, 'confirm')}>{b.amountCents < 0 ? 'Confirm bill' : 'Confirm pay'}</button>}
         {b.status === 'suggested' && <button className={QUIET} onClick={() => decide(b.key, 'dismiss')}>Dismiss</button>}
         <button className={QUIET} onClick={() => edit(b)}>Edit</button>
         {b.status === 'confirmed' && <button className={QUIET} onClick={() => decide(b.key, 'restore')}>Unconfirm</button>}

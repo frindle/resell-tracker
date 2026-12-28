@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { api, money } from '@/app/books/ui';
+import { api, money, nice } from '@/app/books/ui';
 import { LineChart, Meter, SERIES } from '@/components/charts';
 import type { ForecastPayload, GoalRow, NetWorthPayload, ViewProps } from '@/lib/budget/types';
 
@@ -71,7 +71,7 @@ export default function OutlookView({ tick, bump }: ViewProps) {
         {fc.buyersOwedCents != null && fc.buyersOwedCents > 0 && <p className="text-sm text-gray-300">Also owed to you: {money(fc.buyersOwedCents)}, date unknown.</p>}
         {fc.billsDue.length > 0 && (
           <ul className="divide-y divide-gray-800 text-sm">{fc.billsDue.map((b, i) => (
-            <li key={`${b.key}${b.date}${i}`} className="flex justify-between gap-3 py-2"><span className="text-gray-300">{shortDay(b.date)}, {b.label}</span><span className={`tabular-nums ${b.amountCents < 0 ? 'text-gray-100' : 'text-green-400'}`}>{money(b.amountCents)}</span></li>
+            <li key={`${b.key}${b.date}${i}`} className="flex justify-between gap-3 py-2"><span className="text-gray-300">{shortDay(b.date)}, {nice(b.label)}</span><span className={`tabular-nums ${b.amountCents < 0 ? 'text-gray-100' : 'text-green-400'}`}>{money(b.amountCents)}</span></li>
           ))}</ul>
         )}
         {fc.notes.map(n => <p key={n} className="text-xs text-gray-400">{n}</p>)}

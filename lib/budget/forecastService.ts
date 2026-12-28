@@ -25,6 +25,6 @@ export async function getForecast(userId: number, days: 30 | 60, today = laDay(n
   return {
     today, days: f.days, startCents, cardsOwedCents, cardsIncluded: prefs.forecastCards, dailyVariableCents: variable.dailyCents, variableIncluded: prefs.forecastVariable,
     lowest: f.lowest, firstBelowZero: f.firstBelowZero, billsDue: f.billsDue, buyersOwedCents,
-    notes: [...(unknown ? [`${unknown} ${unknown === 1 ? 'account has' : 'accounts have'} no balance yet and ${unknown === 1 ? 'is' : 'are'} counted as 0.`] : []), 'Card payments are shown as one amount on day 1: card due dates are not known.', 'Buyer money has no known pay date.', ...(variable.note ? [variable.note] : [])],
+    notes: [...(bills.some(b => b.status === 'suggested' && b.amountCents > 0) ? ['Pay you have not confirmed in Bills is not counted.'] : []), ...(unknown ? [`${unknown} ${unknown === 1 ? 'account has' : 'accounts have'} no balance yet and ${unknown === 1 ? 'is' : 'are'} counted as 0.`] : []), 'Card payments are shown as one amount on day 1: card due dates are not known.', 'Buyer money has no known pay date.', ...(variable.note ? [variable.note] : [])],
   };
 }
