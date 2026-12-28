@@ -40,6 +40,7 @@ function headline(d: MonthPayload, limited: MonthCat[]): string {
   if (limited.length) return room > 0 || over === 0
     ? `${dollars(room)} left in your limits, about ${dollars(d.safePerDayCents ?? 0)} a day.${n === 1 ? ` 1 category is ${dollars(over)} over.` : n ? ` ${n} categories are ${dollars(over)} over in all.` : ''}`
     : `${dollars(over)} over your limits this month.`;
+  if (!d.income.totalCents && d.uncategorised.inCount) return `${plural(d.uncategorised.inCount, 'deposit')} ${d.uncategorised.inCount === 1 ? 'has' : 'have'} no category yet, so no money in is counted.`;
   return d.leftCents >= 0 ? `${dollars(d.leftCents)} left this month.` : `${dollars(-d.leftCents)} more spent than taken in this month.`;
 }
 
@@ -123,7 +124,12 @@ export default function MonthView({ today, tick, bump, data, tools, go }: ViewPr
           </ul>
           <div className="flex items-center gap-4"><button disabled={busy} onClick={() => applySuggest(suggest)} className={PRIMARY}>Add {plural(suggest.length, 'limit')}</button><button onClick={() => setSuggest(null)} className={`min-h-11 ${LINK}`}>Not now</button></div>
         </>
-      ) : <p className="text-sm text-gray-300">Nothing to suggest yet. This needs at least two full months of data, and only fills categories with no limit.</p>}
+      ) : (
+        <div className="space-y-2 text-sm text-gray-300">
+          <p>Nothing to suggest yet. Suggestions come from sorted charges over at least two full months, for categories with no limit.</p>
+          {un.outCount > 0 && <button onClick={() => go('review')} className={PRIMARY}>Sort charges</button>}
+        </div>
+      )}
     </div>
   );
 

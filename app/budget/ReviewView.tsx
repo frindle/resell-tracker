@@ -29,11 +29,14 @@ function Store({ g, hints, today, tick, tools }: { g: ReviewGroup; hints: number
   const amounts = [g.outCents > 0 && `${money(g.outCents)} out`, g.inCents > 0 && `${money(g.inCents)} in`].filter(Boolean).join(', ');
   const best = g.suggest && find(g.suggest.categoryId);
   return (
-    <li className="space-y-3 py-4">
+    <li className="space-y-3 py-3 sm:py-4">
       <div className="grid gap-x-6 gap-y-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] md:items-start">
         <div className="min-w-0">
           <p className="flex items-baseline justify-between gap-4 text-base text-white"><span className="truncate" title={g.sample}>{nice(g.sample)}</span><span className="shrink-0 tabular-nums">{amounts}</span></p>
-          <p className="text-sm text-gray-400">{plural(g.count, 'charge')}, {days}</p>
+          <div className="flex items-center justify-between gap-4 text-sm text-gray-400">
+            <span>{plural(g.count, 'charge')}, {days}</span>
+            <button aria-expanded={open} onClick={() => setOpen(!open)} className={`min-h-11 shrink-0 sm:min-h-8 ${LINK}`}>{open ? 'Hide the charges' : g.count === 1 ? 'See or split it' : 'Sort one by one'}</button>
+          </div>
         </div>
         <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap gap-2">
@@ -47,10 +50,7 @@ function Store({ g, hints, today, tick, tools }: { g: ReviewGroup; hints: number
           </div>
           {best && <p className="text-sm text-gray-400">{Math.round(g.suggest!.share * 100)}% of the charges you sorted from this store are in {best.name}.</p>}
           {g.broad && <p className="text-sm text-amber-300">This store sells many kinds of things. A choice here covers every charge from it, so you may want to sort them one by one.</p>}
-          <div className="flex flex-wrap gap-x-5">
-            <button aria-expanded={open} onClick={() => setOpen(!open)} className={`min-h-11 sm:min-h-8 ${LINK}`}>{open ? 'Hide the charges' : g.count === 1 ? 'See or split the charge' : 'Sort one by one'}</button>
-            {marks.length > 0 && marks.length < g.count && <button disabled={busy} onClick={() => run(tools.assign({ txnIds: marks, categoryId: transfers!.id }))} className={`min-h-11 sm:min-h-8 ${LINK}`}>{marks.length === 1 ? 'Mark 1 as a transfer' : `Mark ${marks.length} as transfers`}</button>}
-          </div>
+          {marks.length > 0 && marks.length < g.count && <button disabled={busy} onClick={() => run(tools.assign({ txnIds: marks, categoryId: transfers!.id }))} className={`min-h-11 sm:min-h-8 ${LINK}`}>{marks.length === 1 ? 'Mark 1 as a transfer' : `Mark ${marks.length} as transfers`}</button>}
           {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
         </div>
       </div>
