@@ -37,7 +37,7 @@ export async function listTxns(userId: number, q: { month: string; categoryId?: 
     .sort((a, b) => b.date.localeCompare(a.date) || b.txnId - a.txnId)
     .slice(0, 500)
     .map(r => ({
-      txnId: r.txnId, date: r.date, desc: r.desc, accountName: meta.accountNames[r.accountId] ?? '', amountCents: r.amountCents, countedCents: r.countedCents,
+      txnId: r.txnId, key: r.key, date: r.date, desc: r.desc, accountName: meta.accountNames[r.accountId] ?? '', amountCents: r.amountCents, countedCents: r.countedCents,
       parts: (parts.get(r.txnId) ?? []).map(s => ({ categoryId: s.categoryId, categoryName: s.categoryId == null ? null : names.get(s.categoryId) ?? null, cents: s.cents, source: s.source })),
     }));
 }

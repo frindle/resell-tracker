@@ -1,7 +1,7 @@
 // recurring.ts, on made-up rows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addCadence, detectRecurring, mergeBills, occurrences, oneRowPerTxn, realDay } from './recurring.ts';
+import { addCadence, billsByDay, detectRecurring, mergeBills, occurrences, oneRowPerTxn, realDay } from './recurring.ts';
 import type { Bill, BillDecision, CatKind } from './types.ts';
 
 let id = 0;
@@ -83,6 +83,19 @@ test('occurrences: step by cadence, due-now bills land tomorrow, missed bills ar
   assert.deepEqual(occurrences(b, '2026-12-07', '2027-02-10'), ['2026-12-08', '2027-01-05', '2027-02-05']);
   assert.deepEqual(occurrences({ ...b, nextDate: '2026-12-20' }, '2026-12-07', '2027-01-10'), ['2026-12-20']);
   assert.deepEqual(occurrences({ ...b, state: 'missed' }, '2026-12-07', '2027-02-10'), []);
+});
+
+test('billsByDay: paid and coming dates land in their own month, and a bill due earlier never moves into a later month', () => {
+  const [s] = base;
+  const b: Bill = { ...s, status: 'confirmed', label: 'x', categoryId: null, lastDate: '2026-12-05', nextDate: '2027-01-05', count: 3 };
+  const days = (m: string, x = b) => [...billsByDay([x], m, '2026-12-20')].map(([d, l]) => [d, l[0].paid]);
+  assert.deepEqual(days('2026-12'), [['2026-12-05', true]]);
+  assert.deepEqual(days('2027-01'), [['2027-01-05', false]]);
+  assert.deepEqual(days('2027-02'), [['2027-02-05', false]]);
+  // Late but still active: due today, not on the 1st of a later month.
+  assert.deepEqual(days('2026-12', { ...b, nextDate: '2026-12-19' }), [['2026-12-05', true], ['2026-12-20', false]]);
+  assert.deepEqual(days('2027-01', { ...b, nextDate: '2026-12-19' }), [['2027-01-19', false]]);
+  assert.deepEqual(days('2026-12', { ...b, count: 0, lastDate: '2026-12-22', nextDate: '2026-12-22' }), [['2026-12-22', false]]);
 });
 
 test('addCadence clamps month ends without drifting', () => {

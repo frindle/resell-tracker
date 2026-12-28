@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { monthSummary, rolloverCarry, suggestLimits } from './month.ts';
+import { monthSummary, pace, rolloverCarry, suggestLimits } from './month.ts';
 import type { CategoryRow, LimitRow, Slice } from './types.ts';
 
 const cat = (id: number, name: string, kind: CategoryRow['kind'] = 'spending', extra: Partial<CategoryRow> = {}): CategoryRow =>
@@ -98,4 +98,30 @@ test('suggest limits: median of the last three months, rounded up to $5', () => 
   assert.equal(run([s('2026-10', 100), s('2026-11', 200)]).length, 1);
   assert.equal(suggestLimits({ slices: [sl('2026-10-03', 1, -100), s('2026-11', 200)], categories: [dining], today: '2026-12-10' })[0].monthsUsed, 2);
   assert.deepEqual(suggestLimits({ slices: [sl('2026-11-12', 1, -100)], categories: [dining], today: '2026-12-10' }), []);
+});
+
+test('running totals end at spendCents and count only what spendCents counts', () => {
+  const moved = cat(4, 'Transfers', 'excluded');
+  const slices = [
+    sl('2026-10-01', 1, -1000), sl('2026-10-20', 2, -3000), sl('2026-10-31', 1, -500),
+    sl('2026-11-02', 1, -2000), sl('2026-11-02', null, -700), sl('2026-11-04', 1, 400), sl('2026-11-05', 3, 90000), sl('2026-11-05', 4, -80000), sl('2026-11-06', null, 5000),
+    sl('2026-11-09', 2, -100), // dated after today: counted on the last day, as spendCents does
+  ];
+  const m = monthSummary({ slices, categories: [dining, groceries, pay, moved], limits: [], month: '2026-11', today: '2026-11-06' });
+  assert.deepEqual(m.running.now, [0, 2700, 2700, 2300, 2300, 2400]);
+  assert.equal(m.running.now.at(-1), m.spendCents);
+  assert.equal(m.running.last!.length, 31);
+  assert.equal(m.running.last!.at(-1), 4500);
+  // By day 6 last month stood at 1000, and 3500 more was spent after it.
+  assert.deepEqual(pace(m.running), { vsLastCents: 1400, endCents: 5900 });
+});
+
+test('no comparison without a full last month', () => {
+  const run = (first: string, month = '2026-11') => monthSummary({ slices: [sl(first, 1, -1000)], categories: [dining], limits: [], month, today: '2026-11-06' }).running;
+  assert.equal(run('2026-10-08').last, null);
+  assert.equal(pace(run('2026-10-08')), null);
+  assert.notEqual(run('2026-10-07').last, null);
+  assert.deepEqual(run('2026-10-07', '2026-12').now, []); // a month that has not started
+  assert.equal(pace(run('2026-10-07', '2026-12')), null);
+  assert.equal(pace({ now: new Array(31).fill(500), last: new Array(28).fill(200) })!.endCents, 500); // a shorter last month
 });

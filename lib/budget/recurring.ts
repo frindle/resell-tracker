@@ -1,5 +1,5 @@
 // Recurring bills: derived from rows on every read; only the user's decisions are stored.
-import { addDays } from '../books/dates.ts';
+import { addDays, dayBefore, lastDayOfMonth, monthOf } from '../books/dates.ts';
 import { addMonthsClamped, diffDays } from './dates.ts';
 import { isBroadKey } from './storeKey.ts';
 import type { Bill, BillDecision, Cadence, CatKind, Series } from './types.ts';
@@ -147,6 +147,17 @@ export function occurrences(b: Bill, from: string, to: string): string[] {
       d = addDays(from, 1); // still active, so it is due any day now
     }
     out.push(d);
+  }
+  return out;
+}
+
+/** What the bills calendar shows for one month: each date still to come, and the last time a detected bill was charged. */
+export function billsByDay(bills: Bill[], month: string, today: string): Map<string, { bill: Bill; paid: boolean }[]> {
+  const out = new Map<string, { bill: Bill; paid: boolean }[]>();
+  const put = (day: string, bill: Bill, paid: boolean) => { if (monthOf(day) === month) out.set(day, [...(out.get(day) ?? []), { bill, paid }]); };
+  for (const b of bills) {
+    if (b.count > 0) put(b.lastDate, b, true); // count 0 = added by hand, so nothing was charged yet
+    for (const d of occurrences(b, dayBefore(today), lastDayOfMonth(month))) put(d, b, false);
   }
   return out;
 }

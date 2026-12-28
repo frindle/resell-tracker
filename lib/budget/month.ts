@@ -18,6 +18,29 @@ export function rolloverCarry(p: { rolloverFrom: string | null; month: string; l
   return carry;
 }
 
+/** Running total of spending per day, by the same rules as spendCents: the last value is the month's spendCents. A row dated after `days` counts on the last day. */
+function runningSpend(slices: Slice[], catById: Map<number, CategoryRow>, month: string, days: number): number[] {
+  const out = new Array<number>(days).fill(0);
+  if (days) for (const s of slices) {
+    if (monthOf(s.date) !== month) continue;
+    if (s.categoryId == null ? s.cents < 0 : catById.get(s.categoryId)?.kind === 'spending') out[Math.min(dayOfMonth(s.date), days) - 1] -= s.cents;
+  }
+  for (let d = 1; d < days; d++) out[d] += out[d - 1];
+  return out;
+}
+
+/** A first-data month that starts after the 7th is a part month. */
+const isFullMonth = (first: string, m: string) => m > monthOf(first) || (m === monthOf(first) && dayOfMonth(first) <= 7);
+const firstDate = (slices: Slice[]) => slices.reduce((m, s) => (s.date < m ? s.date : m), slices[0].date);
+
+/** Spending so far against the same day last month, and where the month ends if its remaining days go like last month's did. */
+export function pace(r: MonthCore['running']): { vsLastCents: number; endCents: number } | null {
+  if (!r.last || !r.now.length) return null;
+  const now = r.now[r.now.length - 1];
+  const then = r.last[Math.min(r.now.length, r.last.length) - 1];
+  return { vsLastCents: now - then, endCents: now + r.last[r.last.length - 1] - then };
+}
+
 export function monthSummary(i: { slices: Slice[]; categories: CategoryRow[]; limits: LimitRow[]; month: string; today: string }): MonthCore {
   const { month, today } = i;
   const isCurrent = monthOf(today) === month;
@@ -75,6 +98,7 @@ export function monthSummary(i: { slices: Slice[]; categories: CategoryRow[]; li
   const incomeCats = i.categories.filter(c => c.kind === 'income' && per.has(c.id)).map(c => ({ id: c.id, name: c.name, groupName: c.groupName, amountCents: per.get(c.id)!.cents }));
   const incomeTotal = sum(incomeCats.map(c => c.amountCents));
   const spendCents = sum(categories.map(c => c.spentCents)) + uncategorised.outCents;
+  const last = prevMonth(month);
   const room = isCurrent ? sum(categories.filter(c => c.limitCents != null).map(c => Math.max(0, c.leftCents!))) : 0;
   return {
     month, today, isCurrent, isFuture, dayOfMonth: dom, daysInMonth: dim, categories,
@@ -83,17 +107,21 @@ export function monthSummary(i: { slices: Slice[]; categories: CategoryRow[]; li
     autoSortedCount: inMonth.filter(s => s.source === 'auto').length,
     unsortedCount: uncategorised.outCount + uncategorised.inCount,
     leftCents: incomeTotal - spendCents,
+    running: {
+      now: runningSpend(i.slices, catById, month, dom),
+      last: i.slices.length && isFullMonth(firstDate(i.slices), last) ? runningSpend(i.slices, catById, last, daysInMonth(last)) : null,
+    },
     safePerDayCents: isCurrent ? Math.floor(room / (dim - dom + 1)) : null,
   };
 }
 
 export function suggestLimits(i: { slices: Slice[]; categories: CategoryRow[]; today: string }): { categoryId: number; medianCents: number; suggestedCents: number; monthsUsed: number }[] {
   if (!i.slices.length) return [];
-  const first = i.slices.reduce((m, s) => (s.date < m ? s.date : m), i.slices[0].date);
+  const first = firstDate(i.slices);
   const cur = monthOf(i.today);
   const prev3 = [prevMonth(prevMonth(prevMonth(cur))), prevMonth(prevMonth(cur)), prevMonth(cur)];
-  // A first-data month that starts after the 7th is a part month and would drag the median down.
-  const months = prev3.filter(m => m > monthOf(first) || (m === monthOf(first) && dayOfMonth(first) <= 7));
+  // A part month would drag the median down.
+  const months = prev3.filter(m => isFullMonth(first, m));
   if (months.length < 2) return [];
   const out: { categoryId: number; medianCents: number; suggestedCents: number; monthsUsed: number }[] = [];
   for (const c of i.categories) {
