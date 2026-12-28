@@ -27,7 +27,7 @@ export function Meter({ pct, todayPct, tone, label }: { pct: number; todayPct?: 
   );
 }
 
-function arrows(e: KeyboardEvent<HTMLElement>) {
+export function arrows(e: KeyboardEvent<HTMLElement>) {
   const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
   if (!d) return;
   const b = Array.from(e.currentTarget.querySelectorAll('button'));
@@ -76,13 +76,13 @@ function Frame({ title, scale, zero, labels, children }: {
   );
 }
 
-function Tip({ at, children }: { at: number; children: ReactNode }) {
+export function Tip({ at, children }: { at: number; children: ReactNode }) {
   return (
     <div aria-hidden className="pointer-events-none absolute top-0 z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border border-gray-700 bg-gray-900 px-2 py-1 text-xs tabular-nums text-gray-100" style={{ left: `${Math.min(75, Math.max(25, at))}%` }}>{children}</div>
   );
 }
 
-function TableToggle({ head, rows }: { head: string[]; rows: string[][] }) {
+export function TableToggle({ head, rows }: { head: string[]; rows: string[][] }) {
   const [open, setOpen] = useState(false);
   return (
     <div>

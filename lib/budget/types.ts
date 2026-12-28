@@ -36,6 +36,7 @@ export type MonthCore = {
   autoSortedCount: number;                        // slices of this month with source 'auto'
   unsortedCount: number;                          // uncategorised.outCount + uncategorised.inCount
   leftCents: number;                              // income.totalCents - spendCents
+  running: { now: number[]; last: number[] | null }; // running total of spending per day (index 0 = the 1st): this month up to dayOfMonth, last month in full; last is null without a full last month of data
   safePerDayCents: number | null;                 // sum(max(0,left) of categories with a limit) / days left incl. today; current month only
 };
 export type MonthPayload = MonthCore & {
@@ -44,7 +45,7 @@ export type MonthPayload = MonthCore & {
   unreviewed: number | null;                      // books-on rows not yet marked (links mode), null in 'all'
   reselling: { profitCents: number; drawsCents: number; contributionsCents: number; byBusiness: { business: string; profitCents: number }[] } | null;  // books on only, never added to totals
 };
-export type TxnListRow = { txnId: number; date: string; desc: string; accountName: string; amountCents: number; countedCents: number; parts: { categoryId: number | null; categoryName: string | null; cents: number; source: Source | null }[] };
+export type TxnListRow = { txnId: number; key: string; date: string; desc: string; accountName: string; amountCents: number; countedCents: number; parts: { categoryId: number | null; categoryName: string | null; cents: number; source: Source | null }[] };
 
 export type ReviewGroup = {
   key: string; sample: string; count: number; outCents: number; inCents: number; firstDate: string; lastDate: string;

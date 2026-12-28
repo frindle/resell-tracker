@@ -2,133 +2,237 @@
 
 import { useEffect, useState } from 'react';
 import { api, money, nice } from '@/app/books/ui';
-import { addDays } from '@/lib/books/dates';
+import { addDays, monthOf, nextMonth } from '@/lib/books/dates';
+import { daysInMonth, monthsBetween } from '@/lib/budget/dates';
+import { billsByDay } from '@/lib/budget/recurring';
 import type { Bill, BillsPayload, Cadence, ViewProps } from '@/lib/budget/types';
+import { CatIcon, dollars, FOCUS, LINK, MonthPick, monthOnly, PANEL, plural, PRIMARY, QUIET, shortDay, toCents, type Tools } from './look';
 
-const FOCUS = 'focus-visible:outline-2 focus-visible:outline-blue-400';
-const PRIMARY = `min-h-11 rounded-md bg-blue-600 px-3 text-sm text-white hover:bg-blue-500 ${FOCUS}`;
-const QUIET = `min-h-11 rounded-md border border-gray-700 px-3 text-sm text-gray-200 hover:text-white ${FOCUS}`;
 const CAD: Record<Cadence, string> = { weekly: 'Weekly', biweekly: 'Every two weeks', semimonthly: 'Twice a month', monthly: 'Monthly', quarterly: 'Every three months', yearly: 'Yearly' };
 const CADENCES = Object.keys(CAD) as Cadence[];
-const dayText = (d: string, today: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC', ...(d.slice(0, 4) !== today.slice(0, 4) && { year: 'numeric' as const }) });
-const toCents = (v: string) => Math.round(parseFloat(v) * 100);
-const dollars = (c: number) => (Math.abs(c) / 100).toFixed(2);
+const API = '/api/budget/bills';
+const amountText = (b: Bill) => `${b.variable ? 'about ' : ''}${b.amountCents < 0 ? '' : '+'}${money(Math.abs(b.amountCents))}`;
 
 type Draft = { key: string | null; label: string; amount: string; out: boolean; cadence: Cadence; nextDate: string };
+type Act = (text: string, method: string, body: unknown, undo?: { method: string; body?: unknown; key?: string }) => Promise<string | null>;
 
-export default function BillsView({ today, tick, bump }: ViewProps) {
+function BillForm({ start, was, act, onClose }: { start: Draft; was?: Bill; act: Act; onClose: () => void }) {
+  const [d, setD] = useState(start);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    const cents = toCents(d.amount);
+    if (!cents) return setErr('Enter an amount above zero, like 12.50.');
+    const amountCents = d.out ? -cents : cents;
+    setBusy(true);
+    // A date sent for a detected bill pins it (rolled forward, shown active), so send only what changed.
+    const e = was
+      ? await act(`Saved ${d.label}.`, 'PATCH', { key: was.key, action: 'confirm', amountCents, ...(d.label !== was.label && { label: d.label }), ...(d.cadence !== was.cadence && { cadence: d.cadence }), ...(d.nextDate !== was.nextDate && { nextDate: d.nextDate }) }, was.status === 'suggested' ? { method: 'PATCH', body: { key: was.key, action: 'restore' } } : undefined)
+      : await act(`Added ${d.label}.`, 'POST', { label: d.label, amountCents, cadence: d.cadence, nextDate: d.nextDate });
+    setBusy(false);
+    if (e) setErr(e); else onClose();
+  }
+  const field = 'block text-sm text-gray-300', input = 'input mt-1 min-h-11';
+  return (
+    <form className={`space-y-4 ${PANEL}`} onSubmit={e => { e.preventDefault(); save(); }}>
+      <h3 className="text-base font-medium text-white">{was ? `Change ${nice(was.label)}` : 'Add a bill or pay'}</h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className={field}>Name<input autoFocus required maxLength={60} value={d.label} onChange={e => setD({ ...d, label: e.target.value })} className={input} /></label>
+        <label className={field}>Amount in dollars<input required inputMode="decimal" value={d.amount} onChange={e => setD({ ...d, amount: e.target.value })} className={input} /></label>
+        <label className={field}>Money<select value={d.out ? 'out' : 'in'} onChange={e => setD({ ...d, out: e.target.value === 'out' })} className={input}><option value="out">Goes out</option><option value="in">Comes in</option></select></label>
+        <label className={field}>How often<select value={d.cadence} onChange={e => setD({ ...d, cadence: e.target.value as Cadence })} className={input}>{CADENCES.map(c => <option key={c} value={c}>{CAD[c]}</option>)}</select></label>
+        <label className={field}>Next date<input type="date" required value={d.nextDate} onChange={e => setD({ ...d, nextDate: e.target.value })} className={input} /></label>
+      </div>
+      {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
+      <div className="flex gap-3"><button disabled={busy} className={PRIMARY}>Save</button><button type="button" onClick={onClose} className={QUIET}>Cancel</button></div>
+    </form>
+  );
+}
+
+const TICK = <svg aria-hidden viewBox="0 0 24 24" className="size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5L20 7" /></svg>;
+
+function Calendar({ bills, today }: { bills: Bill[]; today: string }) {
+  const start = monthOf(today);
+  const [month, setMonth] = useState(start);
+  const [day, setDay] = useState('');
+  let end = start;
+  for (let i = 0; i < 5; i++) end = nextMonth(end);
+  const map = billsByDay(bills, month, today);
+  const still = [...map.values()].flat().filter(x => !x.paid).map(x => x.bill.amountCents);
+  const out = -still.filter(c => c < 0).reduce((s, c) => s + c, 0), inn = still.filter(c => c > 0).reduce((s, c) => s + c, 0);
+  const lead = new Date(`${month}-01T12:00:00Z`).getUTCDay(), tail = (7 - (lead + daysInMonth(month)) % 7) % 7;
+  const open = map.get(day);
+  return (
+    <section aria-label="Bills calendar" className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-base text-white">{out > 0 || inn > 0 ? <>{dollars(out)} still due{month === start ? ' this month' : ''}{inn > 0 && `, ${dollars(inn)} coming in`}</> : `Nothing more due in ${monthOnly(month)}`}</p>
+        <MonthPick month={month} months={monthsBetween(start, end)} onPick={m => { setMonth(m); setDay(''); }} />
+      </div>
+      <div className="grid grid-cols-7 gap-px overflow-hidden rounded-xl border border-gray-800 bg-gray-800">
+        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => <span key={d} aria-hidden className="bg-gray-950 py-1.5 text-center text-xs text-gray-400">{d}</span>)}
+        {lead > 0 && <span className="bg-gray-950" style={{ gridColumn: `span ${lead}` }} />}
+        {Array.from({ length: daysInMonth(month) }, (_, i) => {
+          const d = `${month}-${String(i + 1).padStart(2, '0')}`, list = map.get(d) ?? [];
+          const num = <span className={`grid size-6 place-items-center rounded-full text-xs tabular-nums ${d === today ? 'bg-blue-600 font-medium text-white' : d < today ? 'text-gray-500' : 'text-gray-300'}`}>{i + 1}</span>;
+          if (!list.length) return <span key={d} className="min-h-14 bg-gray-950 p-1 sm:min-h-20">{num}</span>;
+          return (
+            <button key={d} aria-pressed={day === d} onClick={() => setDay(day === d ? '' : d)} aria-label={`${shortDay(d, today)}: ${list.map(x => `${nice(x.bill.label)} ${amountText(x.bill)}${x.paid ? ', paid' : ''}`).join('; ')}`}
+              className={`flex min-h-14 min-w-0 flex-col items-start gap-1 p-1 text-left hover:bg-gray-800 sm:min-h-20 ${day === d ? 'bg-gray-800' : 'bg-gray-900'} ${FOCUS} -outline-offset-2`}>
+              {num}
+              <span aria-hidden className="flex w-full flex-wrap gap-1 px-1 sm:hidden">{list.slice(0, 4).map((x, n) => <span key={n} className={`size-2 rounded-full ${x.paid ? 'bg-gray-500' : x.bill.amountCents > 0 ? 'bg-emerald-400' : 'bg-blue-400'}`} />)}</span>
+              {list.slice(0, 2).map((x, n) => (
+                <span key={n} aria-hidden className={`hidden w-full items-center gap-1 rounded px-1 text-xs leading-5 sm:flex ${x.paid ? 'text-gray-400' : x.bill.amountCents > 0 ? 'bg-emerald-950 text-emerald-300' : 'bg-blue-950 text-blue-200'}`}>{x.paid && TICK}<span className="truncate">{nice(x.bill.label)}</span></span>
+              ))}
+              {list.length > 2 && <span aria-hidden className="hidden px-1 text-xs text-gray-400 sm:block">{list.length - 2} more</span>}
+            </button>
+          );
+        })}
+        {tail > 0 && <span className="bg-gray-950" style={{ gridColumn: `span ${tail}` }} />}
+      </div>
+      {open && (
+        <ul aria-live="polite" className={PANEL}>
+          <li className="pb-1 text-sm text-gray-400">{shortDay(day, today)}</li>
+          {open.map((x, n) => <li key={n} className="flex justify-between gap-4 py-1 text-base text-white"><span className="min-w-0 truncate">{nice(x.bill.label)}{x.paid && <span className="text-sm text-gray-400"> paid</span>}</span><span className="tabular-nums">{amountText(x.bill)}</span></li>)}
+        </ul>
+      )}
+      <p className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-gray-400">
+        <span className="flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-blue-400" />Going out</span>
+        <span className="flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-emerald-400" />Coming in</span>
+        <span className="flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-gray-500" />Already charged</span>
+      </p>
+    </section>
+  );
+}
+
+export default function BillsView({ today, tick, bump, tools }: ViewProps & { tools: Tools }) {
   const [data, setData] = useState<BillsPayload | null>(null);
   const [dismissed, setDismissed] = useState<Bill[] | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [error, setError] = useState<{ at: string; text: string } | null>(null);
+  const [form, setForm] = useState('');            // a bill key, 'new', or closed
+  const [every, setEvery] = useState(false);
+  const [err, setErr] = useState<{ at: string; text: string } | null>(null);
 
   useEffect(() => {
     let live = true;
-    api<BillsPayload>('/api/budget/bills')
-      .then(r => { if (!live) return; if (r.ok) setData(r.data); else setError({ at: 'top', text: r.data.error ?? 'Could not load bills. Reload the page to try again.' }); })
-      .catch(() => { if (live) setError({ at: 'top', text: 'Could not reach the server. Try again in a moment.' }); });
+    api<BillsPayload>(API).then(r => { if (!live) return; if (r.ok) { setData(r.data); setErr(null); } else setErr({ at: 'top', text: r.data.error ?? 'Could not load bills.' }); });
     return () => { live = false; };
   }, [tick]);
 
-  // `at` is the control the error belongs to: a bill key, 'form', 'dismissed' or 'top'.
-  const send = async (at: string, method: string, url: string, body?: unknown) => {
-    const r = await api(url, method, body);
-    if (!r.ok) { setError({ at, text: r.data.error ?? 'That did not work. Try again.' }); return false; }
-    setError(null); setDismissed(null); setDraft(null); bump();
-    return true;
+  const act: Act = async (text, method, body, undo) => {
+    const r = await api(API, method, body);
+    if (!r.ok) return r.data.error ?? 'That did not work. Try again.';
+    setDismissed(null);
+    if (undo) tools.done(text, async () => { const u = await api(undo.key ? `${API}?key=${encodeURIComponent(undo.key)}` : API, undo.method, undo.body); return u.ok ? null : u.data.error ?? 'Could not undo. Try again.'; });
+    else bump();
+    return null;
   };
-  const decide = (key: string, action: 'confirm' | 'dismiss' | 'restore') => send(key, 'PATCH', '/api/budget/bills', { key, action });
-  const showDismissed = async () => {
-    const r = await api<BillsPayload>('/api/budget/bills?dismissed=1');
-    if (!r.ok) return setError({ at: 'dismissed', text: r.data.error ?? 'Could not load dismissed bills. Try again.' });
+  async function decide(b: Bill, action: 'confirm' | 'dismiss' | 'restore') {
+    const name = nice(b.label);
+    const e = await act(action === 'confirm' ? `${name} is on your bills.` : action === 'dismiss' ? `${name} is not a bill.` : `${name} is back to a question.`, 'PATCH', { key: b.key, action },
+      { method: 'PATCH', body: { key: b.key, action: action === 'restore' ? 'dismiss' : action === 'dismiss' && b.status === 'confirmed' ? 'confirm' : 'restore' } });
+    setErr(e ? { at: b.key, text: e } : null);
+  }
+  async function remove(b: Bill) {
+    const r = await api(`${API}?key=${encodeURIComponent(b.key)}`, 'DELETE');
+    if (!r.ok) return setErr({ at: b.key, text: r.data.error ?? 'Could not delete. Try again.' });
+    setForm('');
+    tools.done(`Deleted ${nice(b.label)}.`, async () => { const u = await api(API, 'POST', { label: b.label, amountCents: b.amountCents, cadence: b.cadence, nextDate: b.nextDate }); return u.ok ? null : u.data.error ?? 'Could not undo. Try again.'; });
+  }
+  async function showDismissed() {
+    const r = await api<BillsPayload>(`${API}?dismissed=1`);
+    if (!r.ok) return setErr({ at: 'dismissed', text: r.data.error ?? 'Could not load them. Try again.' });
     const live = new Set(data?.bills.map(b => b.key));
     setDismissed(r.data.bills.filter(b => !live.has(b.key)));
-  };
-  const save = async () => {
-    if (!draft) return;
-    const cents = toCents(draft.amount);
-    if (!Number.isFinite(cents) || cents <= 0) return setError({ at: 'form', text: 'Enter an amount above zero, like 12.50.' });
-    const signed = draft.out ? -cents : cents;
-    // A date sent for a detected bill pins it (rolled forward, shown active), so send only what changed.
-    const was = data?.bills.find(b => b.key === draft.key);
-    if (draft.key) await send('form', 'PATCH', '/api/budget/bills', { key: draft.key, action: 'confirm', amountCents: signed, ...(draft.label !== was?.label && { label: draft.label }), ...(draft.cadence !== was?.cadence && { cadence: draft.cadence }), ...(draft.nextDate !== was?.nextDate && { nextDate: draft.nextDate }) });
-    else await send('form', 'POST', '/api/budget/bills', { label: draft.label, amountCents: signed, cadence: draft.cadence, nextDate: draft.nextDate });
-  };
-  const edit = (b: Bill) => setDraft({ key: b.key, label: b.label, amount: dollars(b.amountCents), out: b.amountCents < 0, cadence: b.cadence, nextDate: b.nextDate });
+  }
+  const problem = (at: string) => err?.at === at && <p role="alert" className="text-sm text-red-400">{err.text}</p>;
 
-  const alert = (at: string) => error?.at === at && <div role="alert" className="flex items-start justify-between gap-3 rounded-md border border-red-800 bg-red-950/40 p-3 text-sm text-red-300"><span>{error.text}</span><button className="min-h-11 px-2 underline" onClick={() => setError(null)}>Dismiss</button></div>;
-
-  if (!data) return error ? <p role="alert" className="text-sm text-red-400">{error.text}</p> : <p className="text-sm text-gray-400">Loading...</p>;
+  if (!data) return err ? <p role="alert" className="text-sm text-red-400">{err.text} <button onClick={bump} className={`min-h-11 ${LINK}`}>Try again</button></p> : <p className="text-sm text-gray-400">Loading...</p>;
+  const sorted = [...data.bills].sort((a, b) => a.nextDate.localeCompare(b.nextDate));
+  const asks = sorted.filter(b => b.status === 'suggested');
+  const bills = sorted.filter(b => b.status !== 'suggested');
   const soon = addDays(today, 30);
-  const bills = [...data.bills].sort((a, b) => a.nextDate.localeCompare(b.nextDate));
   const groups: [string, Bill[]][] = [
     ['Price went up', bills.filter(b => b.priceChange && b.state !== 'missed')],
     ['Missed', bills.filter(b => b.state === 'missed')],
-    ['Coming in the next 30 days', bills.filter(b => !b.priceChange && b.state === 'active' && b.nextDate <= soon)],
+    ['Next 30 days', bills.filter(b => !b.priceChange && b.state === 'active' && b.nextDate <= soon)],
     ['Later', bills.filter(b => !b.priceChange && b.state === 'active' && b.nextDate > soon)],
   ];
+  const draft = (b: Bill): Draft => ({ key: b.key, label: b.label, amount: (Math.abs(b.amountCents) / 100).toFixed(2), out: b.amountCents < 0, cadence: b.cadence, nextDate: b.nextDate });
+  const cat = (b: Bill) => tools.cats.find(c => c.id === b.categoryId) ?? null;
+  const price = (b: Bill) => b.priceChange && <p className="text-sm text-amber-300">Was {money(Math.abs(b.priceChange.fromCents))}, now {money(Math.abs(b.priceChange.toCents))}</p>;
 
-  const line = (b: Bill) => (
-    <li key={b.key} className="space-y-1 py-3">
-      <div className="flex items-baseline justify-between gap-3">
-        <span className="min-w-0 truncate text-gray-100">{nice(b.label)}</span>
-        <span className={`tabular-nums ${b.amountCents < 0 ? 'text-gray-100' : 'text-green-400'}`}>{b.variable && 'about '}{b.amountCents < 0 ? '' : '+'}{money(b.amountCents)}</span>
+  const line = (b: Bill) => form === b.key ? <li key={b.key} className="py-2"><BillForm start={draft(b)} was={b} act={act} onClose={() => setForm('')} /></li> : (
+    <li key={b.key} className="py-2">
+      <div className="flex items-center gap-3">
+        {cat(b) && <CatIcon cat={cat(b)} />}
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-base text-white">{nice(b.label)}</p>
+          <p className="text-sm text-gray-400">{b.state === 'missed' ? `Was due ${shortDay(b.nextDate, today)}` : shortDay(b.nextDate, today)}, {CAD[b.cadence].toLowerCase()}</p>
+          {price(b)}
+        </div>
+        <span className={`text-base tabular-nums ${b.amountCents > 0 ? 'text-emerald-300' : 'text-white'}`}>{amountText(b)}</span>
       </div>
-      <p className="text-xs text-gray-400">
-        {CAD[b.cadence]}, {b.state === 'missed' ? `was due ${dayText(b.nextDate, today)}` : `next ${dayText(b.nextDate, today)}`}
-        {b.priceChange && `, price went from ${money(Math.abs(b.priceChange.fromCents))} to ${money(Math.abs(b.priceChange.toCents))}`}
-        {b.status === 'suggested' && ', not confirmed yet'}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        {b.status === 'suggested' && <button className={QUIET} onClick={() => decide(b.key, 'confirm')}>{b.amountCents < 0 ? 'Confirm bill' : 'Confirm pay'}</button>}
-        {b.status === 'suggested' && <button className={QUIET} onClick={() => decide(b.key, 'dismiss')}>Dismiss</button>}
-        <button className={QUIET} onClick={() => edit(b)}>Edit</button>
-        {b.status === 'confirmed' && <button className={QUIET} onClick={() => decide(b.key, 'restore')}>Unconfirm</button>}
-        {b.status === 'manual' && <button className={QUIET} onClick={() => confirm('Delete this bill?') && send(b.key, 'DELETE', `/api/budget/bills?key=${encodeURIComponent(b.key)}`)}>Delete</button>}
+      <div className="flex gap-5">
+        <button onClick={() => setForm(b.key)} className={`min-h-11 sm:min-h-8 ${LINK}`}>Change</button>
+        {b.status === 'confirmed' ? <button onClick={() => decide(b, 'dismiss')} className={`min-h-11 sm:min-h-8 ${LINK}`}>Not a bill</button> : <button onClick={() => remove(b)} className={`min-h-11 sm:min-h-8 ${LINK}`}>Delete</button>}
       </div>
-      {alert(b.key)}
+      {problem(b.key)}
     </li>
   );
 
   return (
-    <div className="space-y-6">
-      {alert('top')}
-      <p className="text-xs text-gray-400">Found from {data.monthsOfData} {data.monthsOfData === 1 ? 'month' : 'months'} of history; quarterly and yearly bills must be added by hand.</p>
-      {data.bills.length === 0 && <p className="text-sm text-gray-300">No repeating bills found yet. They show up after three matching charges. You can also add one below.</p>}
-      {groups.filter(([, l]) => l.length).map(([title, l]) => (
-        <section key={title}>
-          <h2 className="text-base text-gray-100">{title}</h2>
-          <ul className="divide-y divide-gray-800">{l.map(line)}</ul>
+    <div className="space-y-8">
+      {problem('top')}
+      {asks.length > 0 && (
+        <section aria-label="Questions">
+          <h2 className="text-lg font-medium text-white">{asks.length === 1 ? 'Is this recurring?' : 'Are these recurring?'}</h2>
+          <p className="text-sm text-gray-400">Found in your charges. Pay counts in the outlook only after you say yes.</p>
+          <ul className="mt-2 divide-y divide-gray-800 border-y border-gray-800">
+            {(every ? asks : asks.slice(0, 5)).map(b => form === b.key ? <li key={b.key} className="py-3"><BillForm start={draft(b)} was={b} act={act} onClose={() => setForm('')} /></li> : (
+              <li key={b.key} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
+                <div className="min-w-44 flex-1">
+                  <p className="truncate text-base text-white">{nice(b.label)} <span className={`tabular-nums ${b.amountCents > 0 ? 'text-emerald-300' : ''}`}>{amountText(b)}</span></p>
+                  <p className="text-sm text-gray-400">{CAD[b.cadence]}, seen {plural(b.count, 'time')}, last on {shortDay(b.lastDate, today)}</p>
+                  {price(b)}{problem(b.key)}
+                </div>
+                <div className="flex items-center gap-3">
+                  <button aria-label={`Yes, ${nice(b.label)} is recurring`} onClick={() => decide(b, 'confirm')} className={PRIMARY}>Yes</button>
+                  <button aria-label={`No, ${nice(b.label)} is not recurring`} onClick={() => decide(b, 'dismiss')} className={QUIET}>No</button>
+                  <button onClick={() => setForm(b.key)} className={`min-h-11 ${LINK}`}>Change</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+          {asks.length > 5 && <button onClick={() => setEvery(!every)} className={`min-h-11 ${LINK}`}>{every ? 'Show fewer' : `Show all ${asks.length}`}</button>}
         </section>
-      ))}
+      )}
 
-      {draft ? (
-        <form className="space-y-3 rounded-md border border-gray-800 p-4" onSubmit={e => { e.preventDefault(); save(); }}>
-          <h2 className="text-base text-gray-100">{draft.key ? 'Edit bill' : 'Add bill'}</h2>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div><label className="label" htmlFor="bill-label">Name</label><input id="bill-label" className="input" required maxLength={60} value={draft.label} onChange={e => setDraft({ ...draft, label: e.target.value })} /></div>
-            <div><label className="label" htmlFor="bill-amount">Amount in dollars</label><input id="bill-amount" className="input" required inputMode="decimal" value={draft.amount} onChange={e => setDraft({ ...draft, amount: e.target.value })} /></div>
-            <div><label className="label" htmlFor="bill-dir">Money</label><select id="bill-dir" className="input" value={draft.out ? 'out' : 'in'} onChange={e => setDraft({ ...draft, out: e.target.value === 'out' })}><option value="out">Goes out</option><option value="in">Comes in</option></select></div>
-            <div><label className="label" htmlFor="bill-cadence">How often</label><select id="bill-cadence" className="input" value={draft.cadence} onChange={e => setDraft({ ...draft, cadence: e.target.value as Cadence })}>{CADENCES.map(c => <option key={c} value={c}>{CAD[c]}</option>)}</select></div>
-            <div><label className="label" htmlFor="bill-date">Next date</label><input id="bill-date" type="date" className="input" required value={draft.nextDate} onChange={e => setDraft({ ...draft, nextDate: e.target.value })} /></div>
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-10">
+        <Calendar bills={sorted} today={today} />
+        <div className="min-w-0 space-y-5">
+          <div className="flex min-h-11 items-center justify-between gap-3">
+            <h2 className="text-lg font-medium text-white">Your bills</h2>
+            {form !== 'new' && <button onClick={() => setForm('new')} className={QUIET}>Add a bill</button>}
           </div>
-          <div className="flex gap-2"><button type="submit" className={PRIMARY}>{draft.key ? 'Save bill' : 'Add bill'}</button><button type="button" className={QUIET} onClick={() => setDraft(null)}>Cancel</button></div>
-          {alert('form')}
-        </form>
-      ) : (
-        <button className={QUIET} onClick={() => setDraft({ key: null, label: '', amount: '', out: true, cadence: 'monthly', nextDate: addDays(today, 7) })}>Add bill</button>
-      )}
-
-      {data.dismissedCount > 0 && !dismissed && <button className={`${QUIET} border-transparent`} onClick={showDismissed}>Show {data.dismissedCount} dismissed</button>}
-      {alert('dismissed')}
-      {dismissed && (
-        <section>
-          <h2 className="text-base text-gray-100">Dismissed</h2>
-          <ul className="divide-y divide-gray-800">{dismissed.map(b => (
-            <li key={b.key} className="py-2"><div className="flex items-center justify-between gap-3"><span className="min-w-0 truncate text-gray-300">{nice(b.label)}, {money(Math.abs(b.amountCents))}, {CAD[b.cadence].toLowerCase()}</span><button className={QUIET} onClick={() => decide(b.key, 'restore')}>Restore</button></div>{alert(b.key)}</li>
-          ))}</ul>
-        </section>
-      )}
+          {form === 'new' && <BillForm start={{ key: null, label: '', amount: '', out: true, cadence: 'monthly', nextDate: addDays(today, 7) }} act={act} onClose={() => setForm('')} />}
+          {!data.bills.length && <p className="text-sm text-gray-300">No repeating bills found yet. They show up after three matching charges, or you can add one yourself.</p>}
+          {data.bills.length > 0 && !bills.length && <p className="text-sm text-gray-300">None yet. Answer yes above, or add one yourself.</p>}
+          {groups.filter(([, l]) => l.length).map(([title, l]) => (
+            <section key={title}>
+              <h3 className="border-b border-gray-800 pb-2 text-sm text-gray-400">{title}</h3>
+              <ul className="divide-y divide-gray-900">{l.map(line)}</ul>
+            </section>
+          ))}
+          <p className="text-sm text-gray-400">Found from {plural(data.monthsOfData, 'month')} of history. Add quarterly and yearly bills by hand.</p>
+          {data.dismissedCount > 0 && !dismissed && <button onClick={showDismissed} className={`min-h-11 ${LINK}`}>Show {data.dismissedCount} you said no to</button>}
+          {problem('dismissed')}
+          {dismissed && (
+            <section>
+              <h3 className="border-b border-gray-800 pb-2 text-sm text-gray-400">Not bills</h3>
+              <ul className="divide-y divide-gray-900">{dismissed.map(b => <li key={b.key} className="flex items-center justify-between gap-3 py-1"><span className="min-w-0 truncate text-sm text-gray-300">{nice(b.label)}, {money(Math.abs(b.amountCents))}</span><button onClick={() => decide(b, 'restore')} className={`min-h-11 ${LINK}`}>Ask again</button></li>)}</ul>
+            </section>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

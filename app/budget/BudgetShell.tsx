@@ -1,7 +1,10 @@
-export default function BudgetShell({ children }: { children: React.ReactNode }) {
+export default function BudgetShell({ side, children }: { side?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="max-w-4xl mx-auto px-4 py-4 space-y-4">
-      <h1 className="text-xl font-semibold text-white">Budget</h1>
+    <div className="mx-auto max-w-6xl space-y-5 pb-20 scheme-dark">
+      <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4">
+        <h1 className="text-2xl font-semibold tracking-tight text-white">Budget</h1>
+        {side}
+      </div>
       {children}
     </div>
   );
