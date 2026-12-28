@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { useHideCashback } from '@/lib/useHideCashback';
 import CommitNumberInput from '@/components/CommitNumberInput';
-import { bestPortal, goHref, type PortalRateRow } from '@/lib/portalPicker';
+import { POINTS_PORTALS, bestPortal, compareRates, goHref, rateValue, type PortalRateRow } from '@/lib/portalPicker';
 import { reserveResultView } from '@/lib/bfmrReservationHealth';
 import { CrossGroupBadge, DismissedToggle, SkippedNote, useCrossGroup } from '@/components/CrossGroupBadge';
 
@@ -82,20 +82,6 @@ function DiffBadge({ value, retail }: { value: string; retail: string | null }) 
   );
 }
 
-const POINTS_PORTALS = new Set(['rakuten']);
-
-function rateValue(portalName: string, rateStr: string, dealValue: number | null): string | null {
-  const n = parseFloat(rateStr.replace('%', ''));
-  if (isNaN(n) || dealValue === null) return null;
-  const isPoints = POINTS_PORTALS.has(portalName.toLowerCase());
-  if (isPoints) {
-    const pts = Math.round(dealValue * n);
-    return `${pts.toLocaleString()} pts`;
-  }
-  const dollars = dealValue * n / 100;
-  return `$${dollars.toFixed(2)}`;
-}
-
 function DirectLinkButton({ linkUrl, vendorName, inStock, portalRates, dealValue, ignoredPortals }: {
   linkUrl: string; vendorName: string; inStock: boolean; portalRates: PortalRate[]; dealValue: string | null; ignoredPortals: string[];
 }) {
@@ -118,7 +104,7 @@ function DirectLinkButton({ linkUrl, vendorName, inStock, portalRates, dealValue
     const cash = base.filter(r => !isPoints(r.portal));
     // Keep only top 5 cashback rates by rate value
     const topCash = [...cash]
-      .sort((a, b) => (parseFloat(b.rate) || 0) - (parseFloat(a.rate) || 0))
+      .sort((a, b) => compareRates(a.rate, b.rate))
       .slice(0, 5);
     return [...pts, ...topCash];
   }, [portalRates, vendorName, ignoredPortals]);

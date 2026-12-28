@@ -51,11 +51,25 @@ const atMs = (v: Date | string | null | undefined): number | null => {
   return Number.isFinite(t) ? t : null;
 };
 
-/** Dollar (or point) value of a rate on a deal; null when the rate is not a number or the value unknown. */
+/** A one-time amount ("$8", "8500 mi."), not a rate per dollar spent. */
+export const isFlatRate = (rate: string) => /^\s*(up to\s+)?\$/i.test(rate) || /(mi|pt)s?\.(?!\/\$)/i.test(rate);
+
+/** Best first: set rates per dollar, then "up to" ones, then one-time amounts, then the rest. A point or mile counts as 1%. */
+export function compareRates(a: string, b: string): number {
+  const rank = (s: string) => {
+    const n = Number(/\d[\d,]*(?:\.\d+)?|\.\d+/.exec(s)?.[0].replace(/,/g, '') ?? 0);
+    return { n, tier: !n ? 0 : isFlatRate(s) ? 1 : /^\s*up to/i.test(s) ? 2 : 3 };
+  };
+  const x = rank(a), y = rank(b);
+  return y.tier - x.tier || y.n - x.n;
+}
+
+/** Dollar (or point) value of a rate on a deal; null when it is not a set rate per dollar or the deal value is unknown. */
 export function rateValue(portal: string, rate: string, dealValue: number | null): string | null {
-  const n = parseFloat(rate.replace('%', ''));
-  if (isNaN(n) || dealValue === null || !Number.isFinite(dealValue)) return null;
-  if (POINTS_PORTALS.has(portal.toLowerCase())) return `${Math.round(dealValue * n).toLocaleString('en-US')} pts`;
+  const n = parseFloat(rate);
+  if (isNaN(n) || isFlatRate(rate) || dealValue === null || !Number.isFinite(dealValue)) return null;
+  // "10 mi./$" pays miles, not 10% cash; "10% (5 pt./$)" is cash first.
+  if (POINTS_PORTALS.has(portal.toLowerCase()) || /^[^%]*\/\$/.test(rate)) return `${Math.round(dealValue * n).toLocaleString('en-US')} pts`;
   return `$${(dealValue * n / 100).toFixed(2)}`;
 }
 
@@ -120,9 +134,8 @@ export function portalOptions(rates: readonly PortalRateRow[], opts: {
     ratesAt: atMs(r.ratesAt),
   }));
 
-  const num = (o: PortalOption) => parseFloat(o.rate) || 0;
   const tier = (o: PortalOption) => (o.excluded ? 2 : o.isPoints ? 1 : 0);
-  return out.sort((a, b) => tier(a) - tier(b) || num(b) - num(a) || a.portal.localeCompare(b.portal));
+  return out.sort((a, b) => tier(a) - tier(b) || compareRates(a.rate, b.rate) || a.portal.localeCompare(b.portal));
 }
 
 /** The rate a deal link shows: the first row of its /go page, an excluded one only when there is nothing else. */

@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { useHideCashback } from '@/lib/useHideCashback';
-import { goHref } from '@/lib/portalPicker';
+import { POINTS_PORTALS, compareRates, goHref, rateValue } from '@/lib/portalPicker';
 import { CrossGroupBadge, DismissedToggle, SkippedNote, useCrossGroup } from '@/components/CrossGroupBadge';
 
 type ItemStore = {
@@ -57,18 +57,18 @@ type Commitment = {
 
 type PortalRate = { id: number; merchant: string; category: string | null; portal: string; rate: string };
 
-const POINTS_PORTALS = new Set(['rakuten']);
-
-function rateValue(r: PortalRate, dealValue: number | null): string {
-  const pct = parseFloat(r.rate) || 0;
+function rateText(r: PortalRate, dealValue: number | null): string {
   if (POINTS_PORTALS.has(r.portal.toLowerCase())) {
+    const pct = parseFloat(r.rate) || 0;
     const pts = Math.round(pct * (dealValue ?? 0));
     return pts > 0 ? `${Math.round(pct)}x pts (≈${pts} pts)` : `${Math.round(pct)}x pts`;
   }
-  const dollar = dealValue !== null ? ` (≈$${((pct / 100) * dealValue).toFixed(2)})` : '';
-  return `${pct}%${dollar}`;
+  const rate = /^[\d.]+$/.test(r.rate) ? `${r.rate}%` : r.rate;
+  const value = rateValue(r.portal, rate, dealValue);
+  return value ? `${rate} (≈${value})` : rate;
 }
 
+/** The best plain percentage: the button shows it as "N%", so miles, one-time and "up to" offers do not count. */
 function bestCashRate(storeName: string, rates: PortalRate[], ignoredPortals: string[]): PortalRate | null {
   const ignoredLower = ignoredPortals.map(p => p.toLowerCase());
   return rates
@@ -76,9 +76,10 @@ function bestCashRate(storeName: string, rates: PortalRate[], ignoredPortals: st
       r.merchant.toLowerCase() === storeName.toLowerCase() &&
       !r.category &&
       !ignoredLower.includes(r.portal.toLowerCase()) &&
-      !POINTS_PORTALS.has(r.portal.toLowerCase())
+      !POINTS_PORTALS.has(r.portal.toLowerCase()) &&
+      /^[\d.]+\s*(%|$)/.test(r.rate) && parseFloat(r.rate) > 0
     )
-    .sort((a, b) => (parseFloat(b.rate) || 0) - (parseFloat(a.rate) || 0))[0] ?? null;
+    .sort((a, b) => compareRates(a.rate, b.rate))[0] ?? null;
 }
 
 function topRates(storeName: string, rates: PortalRate[], ignoredPortals: string[]): PortalRate[] {
@@ -91,7 +92,7 @@ function topRates(storeName: string, rates: PortalRate[], ignoredPortals: string
   const pts = base.filter(r => POINTS_PORTALS.has(r.portal.toLowerCase()));
   const cash = base
     .filter(r => !POINTS_PORTALS.has(r.portal.toLowerCase()))
-    .sort((a, b) => (parseFloat(b.rate) || 0) - (parseFloat(a.rate) || 0))
+    .sort((a, b) => compareRates(a.rate, b.rate))
     .slice(0, 5);
   return [...pts, ...cash];
 }
@@ -142,7 +143,7 @@ function StoreRateButton({ store, portalRates, ignoredPortals, dealValue }: {
           {rates.map(r => (
             <div key={r.id} className="flex justify-between px-3 py-1 text-xs hover:bg-gray-800">
               <span className="text-gray-300">{r.portal}</span>
-              <span className="text-green-400 ml-4 shrink-0">{rateValue(r, dealValue)}</span>
+              <span className="text-green-400 ml-4 shrink-0">{rateText(r, dealValue)}</span>
             </div>
           ))}
           {store.link && (
@@ -595,7 +596,7 @@ function StoreRateBadge({ store, portalRates, ignoredPortals, dealValue }: {
           {rates.map(r => (
             <div key={r.id} className="flex justify-between px-3 py-1 text-xs hover:bg-gray-800">
               <span className="text-gray-300">{r.portal}</span>
-              <span className="text-green-400 ml-4 shrink-0">{rateValue(r, dealValue)}</span>
+              <span className="text-green-400 ml-4 shrink-0">{rateText(r, dealValue)}</span>
             </div>
           ))}
         </div>

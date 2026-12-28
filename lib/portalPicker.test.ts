@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bestPortal, clickUrlBody, goHref, merchantForHost, parseClickUrl, portalOptions, rateValue, type PortalRateRow } from './portalPicker.ts';
+import { bestPortal, clickUrlBody, compareRates, goHref, isFlatRate, merchantForHost, parseClickUrl, portalOptions, rateValue, type PortalRateRow } from './portalPicker.ts';
 
 const r = (id: number, merchant: string, portal: string, rate: string, category = '', clickUrl: string | null = null): PortalRateRow =>
   ({ id, merchant, category, portal, rate, clickUrl });
@@ -10,6 +10,24 @@ test('rateValue in dollars and points', () => {
   assert.equal(rateValue('Rakuten', '5', 200), '1,000 pts');
   assert.equal(rateValue('TopCashback', 'Excluded', 200), null);
   assert.equal(rateValue('TopCashback', '4%', null), null);
+});
+
+test('rateValue: miles per dollar are points; a one-time amount or "up to" has no value on a deal', () => {
+  assert.equal(rateValue('Airline', '10 mi./$', 200), '2,000 pts');
+  assert.equal(rateValue('Bank', '10% (5 pt./$)', 200), '$20.00');
+  for (const rate of ['8500 mi.', '$8', 'Up to 10%']) assert.equal(rateValue('Airline', rate, 200), null);
+});
+
+test('compareRates: set rates, then "up to", then one-time amounts, then none', () => {
+  const best = ['12 mi./$', '10% (15%*)', '9 (2) mi./$', '5', '.5%', 'Up to 10%', 'up to 4 mi./$', '8,500 mi.', 'up to 600 pt.', '$8 ($10*)', 'Up to $5', '0%'];
+  assert.deepEqual([...best].reverse().sort(compareRates), best);
+  assert.ok(compareRates('Excluded', '$1') > 0);
+  assert.deepEqual(best.filter(isFlatRate), ['8,500 mi.', 'up to 600 pt.', '$8 ($10*)', 'Up to $5']);
+});
+
+test('a one-time mileage offer is not the best rate', () => {
+  const rates = [r(1, 'Best Buy', 'Airline', '8500 mi.'), r(2, 'Best Buy', 'Bank', 'Up to 10%'), r(3, 'Best Buy', 'TopCashback', '1%')];
+  assert.deepEqual(portalOptions(rates, { merchant: 'Best Buy' }).map(o => o.portal), ['TopCashback', 'Bank', 'Airline']);
 });
 
 test('merchantForHost matches names after dropping punctuation', () => {
