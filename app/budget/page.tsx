@@ -103,9 +103,9 @@ export default function BudgetPage() {
       {err && <p role="alert" className="text-sm text-red-400">{err} <button onClick={bump} className="min-h-11 underline focus-visible:outline-2 focus-visible:outline-blue-400">Try again</button></p>}
       {tab === 'trends' && (
         <div className="flex items-center gap-2">
-          <button aria-label="Previous month" disabled={month <= earliest} onClick={() => setMonth(prevMonth(month))} className={`${step} disabled:opacity-40`}>&lt;</button>
+          <button aria-label="Previous month" disabled={month <= earliest} onClick={() => setMonth(prevMonth(month))} className={`${step} disabled:opacity-40`}>‹</button>
           <span className="min-w-36 text-center text-sm text-gray-300">{label}</span>
-          <button aria-label="Next month" disabled={month >= thisMonth} onClick={() => setMonth(nextMonth(month))} className={`${step} disabled:opacity-40`}>&gt;</button>
+          <button aria-label="Next month" disabled={month >= thisMonth} onClick={() => setMonth(nextMonth(month))} className={`${step} disabled:opacity-40`}>›</button>
         </div>
       )}
       {(!status.connected || status.syncError) && tab !== 'setup' && <FeedPanel status={status} onChange={bump} />}

@@ -380,7 +380,7 @@ export default function BankPage() {
           a.kind,
           a.last4 ?? '-',
           <div key="b">{money(a.balanceCents)}<div className="text-xs text-gray-400">{a.balanceDate ?? ''}</div></div>,
-          <select key="c" className="input" value={a.creditCardId ?? ''} onChange={e => link(a.id, { creditCardId: e.target.value ? Number(e.target.value) : null })}>
+          <select key="c" className="input min-w-36" value={a.creditCardId ?? ''} onChange={e => link(a.id, { creditCardId: e.target.value ? Number(e.target.value) : null })}>
             <option value="">none</option>{ov.cards.map(k => <option key={k.id} value={k.id}>{k.name}{k.last4 ? ` ${k.last4}` : ''}{k.closedOn ? ' (closed)' : ''}</option>)}
           </select>,
           <select key="l" className="input" value={a.ledgerAccountId ?? ''} onChange={e => link(a.id, { ledgerAccountId: e.target.value ? Number(e.target.value) : null })}>
@@ -391,7 +391,7 @@ export default function BankPage() {
               <option value="resell">Resell</option><option value="darkbloom">AI (Darkbloom)</option><option value="shared">Shared</option>
             </select>
             : <span key="biz" className="text-xs text-gray-400">-</span>,
-          <select key="i" className="input" title="Where this account's interest rows go on their own. Automatic follows how earlier interest was classified, then the mapping." value={a.interestMode ?? ''} onChange={e => link(a.id, { interestMode: e.target.value || null })}>
+          <select key="i" className="input min-w-44" title="Where this account's interest rows go on their own. Automatic follows how earlier interest was classified, then the mapping." value={a.interestMode ?? ''} onChange={e => link(a.id, { interestMode: e.target.value || null })}>
             <option value="">Automatic{a.interestEffective ? ` (${a.interestEffective.mode})` : ''}</option>
             <option value="business">Business interest income</option><option value="personal">Personal</option><option value="ask">Ask me</option>
           </select>,
