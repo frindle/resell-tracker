@@ -4,7 +4,7 @@ import { isBgSessionExpired } from '@/lib/bgAuthTokens';
 import { storeBgPaymentRaw, syncBgClaims } from '@/lib/bgClaimsRun';
 import { syncBgDisputes } from '@/lib/bgDisputesRun';
 import { getAllReceipts, getAllOrders, getPayments, getActivities, getClaims, getDisputes } from '@/lib/buyinggroup';
-import { ledgerFromFeed, heldReceiptKeys, openPaymentIds, bgRefKey, orderCentsOfReceipts, paymentBonusCents, type PaymentLedger } from '@/lib/bgPaymentLedger';
+import { ledgerFromFeed, heldReceiptKeys, openPaymentIds, bgRefKey, orderCentsOfReceipts, paymentBonusCents, withLedgerPaid, type PaymentLedger } from '@/lib/bgPaymentLedger';
 import { syncBgReturns } from '@/lib/bgReturnsRun';
 import { submitBgTicketLabels } from '@/lib/bgTicketLabelRun';
 import { logApiError } from '@/lib/apiErrorLog';
@@ -12,7 +12,7 @@ import { isOrderFullyCredited } from '@/lib/bgCredited';
 import { finalShortPay } from '@/lib/bgShortPaid';
 import { orderOverLink, committedValue, overLinkPaidPayout } from '@/lib/commitmentUnits';
 import { loadCommitmentUnits } from '@/lib/commitmentUnitsDb';
-import { attributeReceipts, isCardCenterBuyer, keepPaid } from '@/lib/bgReceiptAttribution';
+import { attributeReceipts, isCardCenterBuyer } from '@/lib/bgReceiptAttribution';
 import { bgReceiptExpectedPayout } from '@/lib/groupPayoutOwnership';
 import { parseUserEditedFields } from '@/lib/orderFieldSync';
 import { recordGroupPayment, recordGroupPaymentTotal, commonBuyerId, dayOf } from '@/lib/groupPayments';
@@ -53,7 +53,7 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
         const syncStartSetting = await getSetting(user.id, 'bg_sync_start_date');
         const syncStartDate = syncStartSetting?.value ? new Date(syncStartSetting.value) : null;
 
-        const [payments, allReceipts] = await Promise.all([
+        const [payments, fetchedReceipts] = await Promise.all([
           getPayments(token),
           getAllReceipts(token) as Promise<unknown[]>,
         ]);
@@ -71,6 +71,7 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
         } catch (e) {
           console.warn(`[bg/payment-ledger] user ${user.id}: activities failed, using the heuristic:`, String(e).slice(0, 160));
         }
+        const allReceipts = ledger ? withLedgerPaid(fetchedReceipts, ledger, openPaymentIds(payments)) : fetchedReceipts;
 
         // Use payments API to determine which receipts are truly paid out.
         // REQUESTED payments haven't been sent yet — sum their amounts to get
@@ -237,7 +238,7 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
           if (order.lost) continue;
           // inBalance covers paid + verified (ACH pending) — used for bgPaidAmount/mismatch
           const inBalanceAmount = inBalanceAmountByOrder.get(order.id) ?? null;
-          const trulyPaidAmount = keepPaid(paidAmountByOrder.get(order.id) ?? null, order.bgPaidAmount, force);
+          const trulyPaidAmount = paidAmountByOrder.get(order.id) ?? null;
           const updateData: Record<string, unknown> = {};
           const buyerName = (order.buyer as { name?: string } | null)?.name ?? '';
           const isBfmrBuyer = /bfmr/i.test(buyerName);
