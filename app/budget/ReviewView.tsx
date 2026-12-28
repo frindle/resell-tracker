@@ -15,10 +15,12 @@ function Store({ g, hints, today, tick, tools }: { g: ReviewGroup; hints: number
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const find = (id: number) => tools.cats.find(c => c.id === id && !c.archived);
+  const find = (id?: number) => tools.cats.find(c => c.id === id && !c.archived);
   const transfers = tools.cats.find(c => c.name === 'Transfers' && c.kind === 'excluded' && !c.archived);
   const marks = transfers ? g.txnIds.filter(id => hints.includes(id)) : [];
-  const chips = [...new Set([...(g.suggest ? [g.suggest.categoryId] : []), ...g.chips])].map(find).filter(c => c != null).slice(0, 4);
+  // Nothing sorted yet means no ranking, so offer the everyday ones.
+  const usual = (g.inCents > g.outCents ? ['Pay', 'Other income'] : ['Groceries', 'Dining out', 'Shopping', 'Fuel']).map(n => tools.cats.find(c => c.name === n)?.id);
+  const chips = [...new Set([g.suggest?.categoryId, ...g.chips, ...usual])].map(find).filter(c => c != null).slice(0, 4);
   const choose = (categoryId: number | null) => tools.assign({ key: g.key, categoryId, always: true });
   async function run(work: Promise<string | null>) {
     setBusy(true);

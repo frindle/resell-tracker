@@ -67,7 +67,7 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
         <select aria-label="Money in or out" value={dir} onChange={e => setDir(e.target.value)} className={`input min-h-11 ${accounts.length > 1 ? 'col-span-2 lg:col-span-1' : ''}`}><option value="">In and out</option><option value="out">Money out</option><option value="in">Money in</option></select>
       </div>
 
-      <div className="sticky top-0 z-10 flex min-h-14 flex-wrap items-center gap-x-4 gap-y-1 border-b border-gray-800 bg-gray-950 px-2 sm:px-3">
+      <div className="sticky top-0 z-10 flex min-h-14 flex-wrap items-center gap-x-4 gap-y-1 border-b border-gray-800 bg-gray-950 px-2 pb-2 sm:px-3 sm:pb-0">
         <label className="flex min-h-11 items-center gap-3 text-sm text-gray-300">
           <input ref={all} type="checkbox" disabled={!shown.length} checked={shown.length > 0 && chosen.length === shown.length} onChange={() => setPicked(new Set(chosen.length === shown.length ? [] : shown.map(r => r.txnId)))} className={box} />
           {chosen.length ? `${chosen.length} selected` : plural(shown.length, 'charge')}
