@@ -26,7 +26,7 @@ function Gauge({ spent, avail, todayPct }: { spent: number; avail: number; today
       </svg>
       <div aria-hidden className="absolute inset-x-0 bottom-0 text-center">
         <p className="text-3xl font-semibold tabular-nums tracking-tight text-white">{dollars(spent)}</p>
-        <p className="text-sm text-gray-400">spent of {dollars(avail)}</p>
+        <p className="text-sm text-gray-400">of {dollars(avail)} in limits</p>
       </div>
     </div>
   );
@@ -35,9 +35,10 @@ function Gauge({ spent, avail, todayPct }: { spent: number; avail: number; today
 function headline(d: MonthPayload, limited: MonthCat[]): string {
   const room = limited.reduce((s, c) => s + Math.max(0, c.leftCents ?? 0), 0);
   const over = limited.reduce((s, c) => s + Math.max(0, -(c.leftCents ?? 0)), 0);
+  const n = limited.filter(c => (c.leftCents ?? 0) < 0).length;
   if (!d.isCurrent) return `${dollars(d.income.totalCents)} in, ${dollars(d.spendCents)} out, ${d.leftCents >= 0 ? `${dollars(d.leftCents)} left over` : `${dollars(-d.leftCents)} more spent than taken in`}.`;
   if (limited.length) return room > 0 || over === 0
-    ? `${dollars(room)} left in your limits, about ${dollars(d.safePerDayCents ?? 0)} a day.${over > 0 ? ` ${dollars(over)} over in the rest.` : ''}`
+    ? `${dollars(room)} left in your limits, about ${dollars(d.safePerDayCents ?? 0)} a day.${n === 1 ? ` 1 category is ${dollars(over)} over.` : n ? ` ${n} categories are ${dollars(over)} over in all.` : ''}`
     : `${dollars(over)} over your limits this month.`;
   return d.leftCents >= 0 ? `${dollars(d.leftCents)} left this month.` : `${dollars(-d.leftCents)} more spent than taken in this month.`;
 }

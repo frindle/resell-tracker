@@ -32,9 +32,8 @@ function Store({ g, hints, today, tick, tools }: { g: ReviewGroup; hints: number
     <li className="space-y-3 py-4">
       <div className="grid gap-x-6 gap-y-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] md:items-start">
         <div className="min-w-0">
-          <p className="truncate text-base text-white" title={g.sample}>{nice(g.sample)}</p>
-          <p className="text-sm text-gray-400">{plural(g.count, 'charge')}, {amounts}</p>
-          <p className="text-sm text-gray-400">{days}</p>
+          <p className="flex items-baseline justify-between gap-4 text-base text-white"><span className="truncate" title={g.sample}>{nice(g.sample)}</span><span className="shrink-0 tabular-nums">{amounts}</span></p>
+          <p className="text-sm text-gray-400">{plural(g.count, 'charge')}, {days}</p>
         </div>
         <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap gap-2">

@@ -48,7 +48,10 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
   const filtered = !!(want || cat || account || dir);
   const clear = () => { setQ(''); setCat(''); setAccount(''); setDir(''); };
   const accounts = [...new Set(rows.map(r => r.accountName))].sort();
-  const sum = (sign: number) => shown.reduce((s, r) => s + Math.max(0, sign * r.countedCents), 0);
+  // Transfers and card payments are listed but stay out of the totals, as on the Month tab.
+  const aside = new Set<number | null>(tools.cats.filter(c => c.kind === 'excluded').map(c => c.id));
+  const parts = shown.flatMap(r => r.parts), counted = parts.filter(p => !aside.has(p.categoryId));
+  const sum = (sign: number) => counted.reduce((s, p) => s + Math.max(0, sign * p.cents), 0);
   const box = 'size-5 accent-blue-500';
 
   return (
@@ -76,7 +79,7 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
           </>
         ) : (
           <>
-            <span className="text-sm tabular-nums text-gray-400">{money(sum(-1))} out, {money(sum(1))} in</span>
+            <span className="text-sm tabular-nums text-gray-400">{money(sum(-1))} out, {money(sum(1))} in{counted.length < parts.length && `, ${plural(parts.length - counted.length, 'transfer')} not counted`}</span>
             {filtered && <button onClick={clear} className={`ml-auto min-h-11 ${LINK}`}>Clear filters</button>}
           </>
         )}
@@ -87,11 +90,11 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
           <h2 className="px-2 pb-1 text-sm text-gray-400 sm:px-3">{dayName(d, today)}</h2>
           <ul className="divide-y divide-gray-900">
             {list.map(r => (
-              <li key={r.txnId} className={`grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg px-2 py-2 sm:px-3 md:grid-cols-[auto_minmax(0,1fr)_14rem_7rem] ${picked.has(r.txnId) ? 'bg-blue-950/40' : ''}`}>
-                <label className="grid size-11 -translate-x-3 place-items-center sm:size-9"><input type="checkbox" aria-label={`Select ${r.desc}, ${money(Math.abs(r.countedCents))}`} checked={picked.has(r.txnId)} onChange={() => flip(r.txnId)} className={box} /></label>
-                <span className="-ml-3 min-w-0"><span className="block truncate text-base text-gray-100" title={r.desc}>{r.desc}</span><span className="block truncate text-sm text-gray-400">{r.accountName}</span></span>
+              <li key={r.txnId} className={`grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-2 py-2 sm:px-3 md:grid-cols-[auto_minmax(0,1fr)_14rem_7rem] ${picked.has(r.txnId) ? 'bg-blue-950/40' : ''}`}>
+                <label className="grid size-11 -translate-x-3 place-items-center sm:size-9 sm:-translate-x-2"><input type="checkbox" aria-label={`Select ${r.desc}, ${money(Math.abs(r.countedCents))}`} checked={picked.has(r.txnId)} onChange={() => flip(r.txnId)} className={box} /></label>
+                <span className="-ml-3 min-w-0"><span className="block truncate text-base text-gray-100" title={r.desc}>{r.desc}</span><span className="hidden truncate text-sm text-gray-400 md:block">{r.accountName}</span></span>
                 <span className={`text-right text-base tabular-nums md:order-last ${r.countedCents > 0 ? 'text-emerald-300' : 'text-gray-100'}`}>{r.countedCents > 0 ? '+' : ''}{money(Math.abs(r.countedCents))}</span>
-                <span className="col-span-2 col-start-2 -ml-3 min-w-0 md:col-span-1 md:col-start-auto md:ml-0"><CategoryChip row={r} tools={tools} /></span>
+                <span className="col-span-2 col-start-2 -ml-3 flex min-w-0 items-center gap-3 md:col-span-1 md:col-start-auto md:ml-0"><CategoryChip row={r} tools={tools} /><span className="truncate text-sm text-gray-400 md:hidden">{r.accountName}</span></span>
               </li>
             ))}
           </ul>

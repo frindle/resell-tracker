@@ -145,7 +145,7 @@ export default function BudgetPage() {
 
   return (
     <BudgetShell side={picker}>
-      <div ref={tabs} role="tablist" aria-label="Budget" className="-mx-4 flex overflow-x-auto border-b border-gray-800 px-4 [scrollbar-width:none]">
+      <div ref={tabs} role="tablist" aria-label="Budget" className="-mx-4 flex overflow-x-auto border-b border-gray-800 px-4 sm:mx-0 sm:px-0 [scrollbar-width:none]">
         {TABS.map(t => (
           <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => pick(t.key)}
             className={`-mb-px flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-3 text-sm focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-blue-400 ${tab === t.key ? 'border-blue-500 font-medium text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>

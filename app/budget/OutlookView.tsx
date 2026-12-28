@@ -87,7 +87,12 @@ export default function OutlookView({ today, tick, bump }: ViewProps) {
             ))}</ul>
           </details>
         )}
-        {fc.notes.map(n => <p key={n} className="text-sm text-gray-400">{n}</p>)}
+        {fc.notes.length > 0 && (
+          <details>
+            <summary className={`flex min-h-11 cursor-pointer items-center ${LINK}`}>What this line cannot know</summary>
+            {fc.notes.map(n => <p key={n} className="pb-2 text-sm text-gray-400">{n}</p>)}
+          </details>
+        )}
       </section>
 
       <div className="min-w-0 space-y-8">

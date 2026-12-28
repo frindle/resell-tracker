@@ -23,7 +23,7 @@ export default function SpendLine({ running, days, now, last }: { running: Month
   return (
     <figure>
       <figcaption className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-300">
-        <span className="mr-auto">Spending day by day</span>
+        <span className="w-full">Spending day by day</span>
         <span className="flex items-center gap-1.5 text-xs"><svg aria-hidden className="h-2 w-5"><path d="M0 4h20" stroke={SERIES.spending} strokeWidth={2} /></svg>{now}</span>
         {running.last && <span className="flex items-center gap-1.5 text-xs"><svg aria-hidden className="h-2 w-5"><path d="M0 4h20" stroke={LAST} strokeWidth={2} strokeDasharray="4 3" /></svg>{last}</span>}
       </figcaption>

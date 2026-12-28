@@ -60,7 +60,7 @@ function Calendar({ bills, today }: { bills: Bill[]; today: string }) {
   const map = billsByDay(bills, month, today);
   const still = [...map.values()].flat().filter(x => !x.paid).map(x => x.bill.amountCents);
   const out = -still.filter(c => c < 0).reduce((s, c) => s + c, 0), inn = still.filter(c => c > 0).reduce((s, c) => s + c, 0);
-  const lead = new Date(`${month}-01T12:00:00Z`).getUTCDay();
+  const lead = new Date(`${month}-01T12:00:00Z`).getUTCDay(), tail = (7 - (lead + daysInMonth(month)) % 7) % 7;
   const open = map.get(day);
   return (
     <section aria-label="Bills calendar" className="space-y-4">
@@ -70,7 +70,7 @@ function Calendar({ bills, today }: { bills: Bill[]; today: string }) {
       </div>
       <div className="grid grid-cols-7 gap-px overflow-hidden rounded-xl border border-gray-800 bg-gray-800">
         {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => <span key={d} aria-hidden className="bg-gray-950 py-1.5 text-center text-xs text-gray-400">{d}</span>)}
-        {Array.from({ length: lead }, (_, i) => <span key={`x${i}`} className="bg-gray-950" />)}
+        {lead > 0 && <span className="bg-gray-950" style={{ gridColumn: `span ${lead}` }} />}
         {Array.from({ length: daysInMonth(month) }, (_, i) => {
           const d = `${month}-${String(i + 1).padStart(2, '0')}`, list = map.get(d) ?? [];
           const num = <span className={`grid size-6 place-items-center rounded-full text-xs tabular-nums ${d === today ? 'bg-blue-600 font-medium text-white' : d < today ? 'text-gray-500' : 'text-gray-300'}`}>{i + 1}</span>;
@@ -87,6 +87,7 @@ function Calendar({ bills, today }: { bills: Bill[]; today: string }) {
             </button>
           );
         })}
+        {tail > 0 && <span className="bg-gray-950" style={{ gridColumn: `span ${tail}` }} />}
       </div>
       {open && (
         <ul aria-live="polite" className={PANEL}>
