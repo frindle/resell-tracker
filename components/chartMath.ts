@@ -28,7 +28,27 @@ export function pos(v: number, lo: number, hi: number): number {
   return hi === lo ? 0 : ((v - lo) / (hi - lo)) * 100;
 }
 
-/** Show every Nth x label so that labels at least minPx wide fit across widthPx. */
-export function labelStep(count: number, widthPx: number, minPx: number): number {
-  return Math.max(1, Math.ceil((count * minPx) / widthPx));
+/** Whole-dollar axis text for cents: $800, $2k, $1.5k, -$20k, $1.2M. */
+export function moneyAxis(cents: number): string {
+  const d = Math.round(Math.abs(cents) / 100);
+  const s = d >= 1e6 ? `${+(d / 1e6).toFixed(1)}M` : d >= 1000 ? `${+(d / 1000).toFixed(1)}k` : `${d}`;
+  return `${cents < 0 && d > 0 ? '-' : ''}$${s}`;
+}
+
+/**
+ * Which x labels to draw and where (left edge in px). Each label is centred on its position,
+ * pushed inside [0, width]; the first and last always stay, the rest only with `gap` px to spare.
+ */
+export function placeLabels(items: { at: number; w: number }[], width: number, gap = 8): { i: number; left: number }[] {
+  const n = items.length;
+  if (n === 0 || width <= 0) return [];
+  const left = items.map(l => Math.max(0, Math.min(width - l.w, (l.at / 100) * width - l.w / 2)));
+  const out = [{ i: 0, left: left[0] }];
+  let edge = left[0] + items[0].w;
+  const stop = n > 1 ? left[n - 1] - gap : width;
+  for (let i = 1; i < n - 1; i++) {
+    if (left[i] >= edge + gap && left[i] + items[i].w <= stop) { out.push({ i, left: left[i] }); edge = left[i] + items[i].w; }
+  }
+  if (n > 1) out.push({ i: n - 1, left: left[n - 1] });
+  return out;
 }

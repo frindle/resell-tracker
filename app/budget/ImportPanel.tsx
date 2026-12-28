@@ -80,7 +80,7 @@ export default function ImportPanel() {
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-gray-300">The file stays on this device. Only the date, store, category and amount of each row are sent to your tracker, and it keeps only category names and store names.</p>
+      <p className="text-sm text-gray-300">The file stays on this device and is not kept. Account names stay on this device too. Only the date, store, category and amount of each row are sent to your tracker, and it keeps only category names and store names. If your file has Tags or Notes columns, delete them first.</p>
       {err && <div role="alert" className="flex items-start justify-between gap-2 rounded-md border border-red-900 bg-red-950 p-3 text-sm text-red-300"><span>{err}</span><button onClick={() => setErr('')} aria-label="Dismiss" className="min-h-11 px-2">x</button></div>}
       {msg && <p role="status" className="text-sm text-green-400">{msg}</p>}
 

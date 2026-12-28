@@ -51,9 +51,5 @@ test('loans: a card loan on a linked card is skipped; installments count from fu
 
 test('no balances at all gives no points and no throw', () => {
   const r = run({ balances: [] });
-  assert.deepEqual([r.points, r.accounts, r.suspectSignAccountIds], [[], [], []]);
-});
-
-test('only the last maxDays days are returned', () => {
-  assert.equal(run({ maxDays: 3 }).points.length, 3);
+  assert.deepEqual([r.points, r.accounts.map(a => [a.id, a.balanceCents, a.asset]), r.suspectSignAccountIds], [[], [[1, null, false], [2, null, false], [3, null, false]], []]);
 });

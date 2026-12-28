@@ -36,8 +36,8 @@ export default function TrendsView({ month, tick }: ViewProps) {
       <p className="text-sm text-gray-400">{data.monthsOfData === 1 ? '1 month so far' : `${data.monthsOfData} months so far`}. This month is not finished.</p>
 
       <section className="space-y-3">
-        <label className="block text-sm text-gray-300" htmlFor="trend-category">Show
-          <select id="trend-category" className="input mt-1 min-h-11 w-auto" value={pick} onChange={e => setPick(e.target.value)}>
+        <label className="flex flex-wrap items-center gap-2 text-sm text-gray-300" htmlFor="trend-category">Show
+          <select id="trend-category" className="input min-h-11 w-auto" value={pick} onChange={e => setPick(e.target.value)}>
             <option value="all">All spending</option>
             {data.series.map(s => <option key={s.categoryId} value={s.categoryId}>{s.name}</option>)}
           </select>

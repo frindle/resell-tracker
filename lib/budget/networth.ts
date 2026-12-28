@@ -11,7 +11,7 @@ export type NwLoan = LoanLite & { id: number; name: string; cardId: number | nul
 
 const RANK: Record<string, number> = { manual: 0, simplefin: 1, ofx: 2 };
 
-export function netWorth(i: { accounts: NwAccount[]; balances: NwBalance[]; loans: NwLoan[]; flips: Set<number>; today: string; maxDays?: number }): NetWorthPayload {
+export function netWorth(i: { accounts: NwAccount[]; balances: NwBalance[]; loans: NwLoan[]; flips: Set<number>; today: string }): NetWorthPayload {
   // One balance per account and day: manual beats simplefin beats ofx.
   const series = new Map<number, { date: string; cents: number; rank: number }[]>();
   for (const b of [...i.balances].sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0))) {
@@ -57,7 +57,7 @@ export function netWorth(i: { accounts: NwAccount[]; balances: NwBalance[]; loan
 
   const first = i.balances.reduce<string | null>((m, b) => (m == null || b.date < m ? b.date : m), null);
   const points: NwPoint[] = [];
-  const oldest = addDays(i.today, 1 - (i.maxDays ?? 400));
+  const oldest = addDays(i.today, -399);
   if (first) for (let d = first > oldest ? first : oldest; d <= i.today; d = addDays(d, 1)) points.push({ day: d, ...at(d) });
 
   const accounts: NetWorthPayload['accounts'] = [];

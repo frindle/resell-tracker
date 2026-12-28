@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, money } from '@/app/books/ui';
 import { LineChart, Meter, SERIES } from '@/components/charts';
 import type { ForecastPayload, GoalRow, NetWorthPayload, ViewProps } from '@/lib/budget/types';
@@ -9,7 +9,7 @@ const FOCUS = 'focus-visible:outline-2 focus-visible:outline-blue-400';
 const PRIMARY = `min-h-11 rounded-md bg-blue-600 px-3 text-sm text-white hover:bg-blue-500 ${FOCUS}`;
 const QUIET = `min-h-11 rounded-md border border-gray-700 px-3 text-sm text-gray-200 hover:text-white ${FOCUS}`;
 const toCents = (v: string) => Math.round(parseFloat(v) * 100);
-const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(d.slice(0, 4) === String(new Date().getFullYear()) ? {} : { year: 'numeric' as const }), timeZone: 'UTC' });
 
 export default function OutlookView({ tick, bump }: ViewProps) {
   const [days, setDays] = useState<30 | 60>(30);
@@ -19,13 +19,16 @@ export default function OutlookView({ tick, bump }: ViewProps) {
   const [form, setForm] = useState({ name: '', target: '', manual: '', due: '', accountId: '' });
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
-    const [f, n, g] = await Promise.all([api<ForecastPayload>(`/api/budget/forecast?days=${days}`), api<NetWorthPayload>('/api/budget/networth'), api<{ goals: GoalRow[] }>('/api/budget/goals')]);
-    const bad = [f, n, g].find(r => !r.ok);
-    if (bad) return setError(bad.data.error ?? 'Could not load the outlook');
-    setFc(f.data); setNw(n.data); setGoals(g.data.goals);
-  }, [days]);
-  useEffect(() => { load(); }, [load, tick]);
+  useEffect(() => {
+    let live = true;
+    Promise.all([api<ForecastPayload>(`/api/budget/forecast?days=${days}`), api<NetWorthPayload>('/api/budget/networth'), api<{ goals: GoalRow[] }>('/api/budget/goals')]).then(([f, n, g]) => {
+      if (!live) return;
+      const bad = [f, n, g].find(r => !r.ok);
+      if (bad) return setError(bad.data.error ?? 'Could not load the outlook. Try again in a moment.');
+      setFc(f.data); setNw(n.data); setGoals(g.data.goals); setError('');
+    });
+    return () => { live = false; };
+  }, [days, tick]);
 
   const send = async (method: string, url: string, body?: unknown) => {
     const r = await api(url, method, body);
@@ -59,11 +62,11 @@ export default function OutlookView({ tick, bump }: ViewProps) {
       <section className="space-y-3">
         <h2 className="text-2xl font-semibold text-gray-100">{headline}</h2>
         <div className="flex flex-wrap items-center gap-x-4">
-          {([30, 60] as const).map(d => <button key={d} aria-pressed={days === d} className={`${QUIET} ${days === d ? 'border-blue-500 text-white' : ''}`} onClick={() => setDays(d)}>Next {d} days</button>)}
+          {([30, 60] as const).map(d => <button key={d} aria-pressed={days === d} className={`min-h-11 rounded-md border px-3 text-sm ${FOCUS} ${days === d ? 'border-blue-500 bg-blue-950/40 text-white' : 'border-gray-700 text-gray-300 hover:text-white'}`} onClick={() => setDays(d)}>Next {d} days</button>)}
           {toggle('Include day-to-day spending', fc.variableIncluded, 'forecastVariable')}
           {toggle('Include card balances', fc.cardsIncluded, 'forecastCards')}
         </div>
-        <LineChart title={`Cash over the next ${days} days`} color={SERIES.spending} format={money} zeroLine marks={marks} points={fc.days.map(d => ({ key: d.date, label: shortDay(d.date), cents: d.balanceCents }))} />
+        <LineChart title={`Cash over the next ${days} days`} color={SERIES.spending} format={money} marks={marks} points={fc.days.map(d => ({ key: d.date, label: shortDay(d.date), cents: d.balanceCents }))} />
         <p className="text-sm text-gray-300">Starting from {money(fc.startCents)} in bank accounts.{fc.cardsIncluded && fc.cardsOwedCents > 0 && ` Cards owe ${money(fc.cardsOwedCents)}, taken on the first day.`}{fc.variableIncluded && fc.dailyVariableCents > 0 && ` Day-to-day spending is about ${money(fc.dailyVariableCents)} a day.`}</p>
         {fc.buyersOwedCents != null && fc.buyersOwedCents > 0 && <p className="text-sm text-gray-300">Also owed to you: {money(fc.buyersOwedCents)}, date unknown.</p>}
         {fc.billsDue.length > 0 && (
@@ -77,15 +80,14 @@ export default function OutlookView({ tick, bump }: ViewProps) {
       <section className="space-y-3 border-t border-gray-800 pt-6">
         <h2 className="text-base text-gray-100">Net worth</h2>
         {nw.points.length > 0 && <p className="text-2xl font-semibold tabular-nums text-gray-100">{money(nw.points[nw.points.length - 1].netCents)}</p>}
-        <LineChart title="Net worth" color={SERIES.income} format={money} zeroLine points={nw.points.map(p => ({ key: p.day, label: shortDay(p.day), cents: p.netCents }))} />
-        {nw.suspectSignAccountIds.length > 0 && <p role="alert" className="rounded-md border border-amber-800 p-3 text-sm text-amber-400">A card shows money in the account, which usually means the bank reports what you owe as a positive number. If that is the case, flip it below.</p>}
+        <LineChart title="Day by day" color={SERIES.income} format={money} points={nw.points.map(p => ({ key: p.day, label: shortDay(p.day), cents: p.netCents }))} />
+        {nw.suspectSignAccountIds.length > 0 && <p role="alert" className="rounded-md border border-amber-800 p-3 text-sm text-amber-400">A card shows money in the account, which usually means the bank reports what you owe as a positive number. If a sign is wrong, fix it in Setup.</p>}
         <ul className="divide-y divide-gray-800 text-sm">
           {nw.accounts.map(a => (
             <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
               <span className="min-w-0 truncate text-gray-300">{a.name}{a.hidden && ' (hidden)'}</span>
               <span className="flex items-center gap-3">
                 {a.balanceCents == null ? <span className="text-gray-400">No balance yet</span> : <span className={`tabular-nums ${a.asset ? 'text-gray-100' : 'text-red-400'}`}>{money(a.balanceCents)}</span>}
-                {(a.kind === 'credit' || a.flipped) && <button className={QUIET} onClick={() => send('PATCH', '/api/budget/accounts', { accountId: a.id, flip: !a.flipped })}>{a.flipped ? 'Unflip sign' : 'Flip sign'}</button>}
               </span>
             </li>
           ))}

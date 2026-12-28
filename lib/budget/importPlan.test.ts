@@ -20,7 +20,7 @@ const part = (cents: number, category: string, o: Partial<CsvRowIn> = {}) => row
 
 test('sign: outflows written positive in the file vote for a flip; an explicit flip:false matches nothing', () => {
   const amounts = [1000, 1050, 1100, 1150, 1200, 1250, 1300, 1350, 1400];
-  const csv = [...amounts.map(a => row(D, a, 'Orbit Cafe', 'Dining')), row(D, -1500, 'Orbit Cafe', 'Dining')];
+  const csv = [...amounts.map((a, k) => row(D, a, 'Orbit Cafe', 'Dining', { account: `a${k}` })), row(D, -1500, 'Orbit Cafe', 'Dining', { account: 'a9' })];   // own accounts: one same-day group would be too big and set aside
   const candidates = [...amounts.map((a, k) => cand(k + 1, -a, D, 'ORBIT CAFE 3')), cand(20, -1500, D, 'ORBIT CAFE 3')];
   const p = plan({ csv, candidates });
   assert.deepEqual([p.flip, p.flipAuto, p.vote], [true, true, { same: 1, opposite: 9 }]);
@@ -113,6 +113,11 @@ test('a split group whose rows each match a real charge is listed, not applied',
   assert.deepEqual([p.splits, p.matches, p.checkThese], [[], [], [{ reason: 'ambiguous_split', csvIndexes: [0, 1], txnId: 3 }]]);
 });
 
+test('a split group is listed when a single file row elsewhere (another account) is the whole charge', () => {
+  const p = plan({ csv: [part(-3000, 'Groceries'), part(-2000, 'Gifts'), part(-5000, 'Dining', { account: 'a1' })], candidates: [cand(1, -5000, D, 'ORBIT MARKET 12')] });
+  assert.deepEqual([p.splits, p.checkThese], [[], [{ reason: 'ambiguous_split', csvIndexes: [0, 1], txnId: 1 }]]);
+});
+
 test('a split on a row the tracker has not decided: check these, nothing marked', () => {
   const p = plan({ csv: [part(-3000, 'Groceries'), part(-2000, 'Gifts')], candidates: [cand(1, -5000, D, 'ORBIT MARKET 12', { undecided: true, countedCents: 0 })] });
   assert.deepEqual([p.splits, p.checkThese], [[], [{ reason: 'undecided_row', csvIndexes: [0, 1], txnId: 1 }]]);
@@ -180,7 +185,7 @@ test('rows without a category are not counted anywhere', () => {
 });
 
 test('a split teaches no store rule, not even from the original full row of a parts-plus-original file', () => {
-  const days = ['2026-03-10', '2026-03-11'];
+  const days = ['2026-03-10', '2026-03-20'];   // further apart than the matching window, or the two tracker rows would be ambiguous
   const csv = days.flatMap(d => [part(-600, 'Groceries', { date: d }), part(-400, 'Gifts', { date: d }), part(-1000, 'Groceries', { date: d })]);
   const p = plan({ csv, candidates: [cand(1, -1000, days[0], 'ORBIT MARKET 5'), cand(2, -1000, days[1], 'ORBIT MARKET 5')] });
   assert.equal(p.splits.length, 2);

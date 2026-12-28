@@ -104,7 +104,10 @@ export async function deleteCategory(userId: number, id: number): Promise<void> 
   if (!(await prisma.budgetCategory.findFirst({ where: { id, userId }, select: { id: true } }))) throw new BudgetError(404, 'not found');
   const [txns, rules] = await Promise.all([prisma.budgetTxn.count({ where: { userId, categoryId: id } }), prisma.budgetStoreRule.count({ where: { userId, categoryId: id } })]);
   if (txns || rules) throw new BudgetError(409, 'in use, archive or merge instead');
-  await prisma.budgetCategory.delete({ where: { id } }); // limits cascade
+  await prisma.$transaction([
+    prisma.budgetBill.updateMany({ where: { userId, categoryId: id }, data: { categoryId: null } }),
+    prisma.budgetCategory.delete({ where: { id } }), // limits cascade
+  ]);
 }
 
 const RANK: Record<string, number> = { user: 3, origin: 2, rule: 1, auto: 0 };
@@ -126,6 +129,7 @@ export async function mergeCategories(userId: number, fromId: number, toId: numb
       await tx.budgetTxn.update({ where: { id: t.id }, data: { amountCents, source } });
     }
     await tx.budgetStoreRule.updateMany({ where: { userId, categoryId: fromId }, data: { categoryId: toId } });
+    await tx.budgetBill.updateMany({ where: { userId, categoryId: fromId }, data: { categoryId: toId } });
     const has = new Set((await tx.budgetLimit.findMany({ where: { userId, categoryId: toId } })).map(l => l.month));
     for (const l of await tx.budgetLimit.findMany({ where: { userId, categoryId: fromId } })) {
       if (!has.has(l.month)) await tx.budgetLimit.update({ where: { id: l.id }, data: { categoryId: toId } });

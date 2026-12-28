@@ -4,10 +4,11 @@ import { api, money } from '@/app/books/ui';
 import type { AssignResult, CategoryRow, ReviewGroup, ReviewPayload, UndoToken, ViewProps } from '@/lib/budget/types';
 
 const BTN = 'min-h-11 rounded-md px-3 py-1.5 text-sm focus-visible:outline-2 outline-blue-400 motion-reduce:transition-none';
+const shortDay = (d: string, today: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(d.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' as const }), timeZone: 'UTC' });
 const PRIMARY = `${BTN} bg-blue-600 hover:bg-blue-500 text-white`;
 const QUIET = `${BTN} bg-gray-800 hover:bg-gray-700 text-gray-100`;
 
-export default function ReviewView({ month, tick, bump }: ViewProps) {
+export default function ReviewView({ month, today, tick, bump }: ViewProps) {
   const [data, setData] = useState<ReviewPayload | null>(null);
   const [cats, setCats] = useState<CategoryRow[]>([]);
   const [auto, setAuto] = useState(0);
@@ -25,7 +26,7 @@ export default function ReviewView({ month, tick, bump }: ViewProps) {
       api<{ categories: CategoryRow[] }>('/api/budget/categories'),
       api<{ autoSortedCount?: number }>(`/api/budget/month?month=${month}`),
     ]);
-    if (r.ok) setData(r.data); else setError(r.data.error ?? 'Could not load the review list');
+    if (r.ok) { setData(r.data); setError(''); } else setError(r.data.error ?? 'Could not load the review list');
     if (c.ok) setCats(c.data.categories.filter(x => !x.archived));
     setAuto(m.ok ? m.data.autoSortedCount ?? 0 : 0);
   }, [month]);
@@ -83,14 +84,14 @@ export default function ReviewView({ month, tick, bump }: ViewProps) {
     </select>
   );
 
-  if (!data) return <p className="text-sm text-gray-400">{error || 'Loading...'}</p>;
+  if (!data) return error ? <p role="alert" className="text-sm text-red-400">{error} <button className="min-h-11 underline" onClick={() => { setError(''); load(); }}>Try again</button></p> : <p className="text-sm text-gray-400">Loading...</p>;
   const rows = data.groups.reduce((t, g) => t + g.count, 0);
   const marks = group ? group.txnIds.filter(id => data.hintTxnIds.includes(id)) : [];
 
   return (
     <section className="space-y-4">
       {error && <div role="alert" className="flex items-start justify-between gap-3 rounded-md border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-300"><span>{error}</span><button className="underline" onClick={() => setError('')}>Dismiss</button></div>}
-      {auto > 0 && <p className="text-sm text-gray-300">Auto-sorted {auto} {auto === 1 ? 'row' : 'rows'}. <button className="underline" onClick={undoAuto}>Undo</button></p>}
+      {auto > 0 && <p className="text-sm text-gray-300">Auto-sorted {auto} {auto === 1 ? 'charge' : 'charges'}. <button className="underline" onClick={undoAuto}>Undo</button></p>}
 
       {!sorting || !group ? (
         data.totalGroups === 0
@@ -98,19 +99,19 @@ export default function ReviewView({ month, tick, bump }: ViewProps) {
           : (
             <div className="space-y-2">
               <p className="text-sm text-gray-300">{money(data.uncategorisedOutCents)} out and {money(data.uncategorisedInCents)} in have no category yet.</p>
-              <button className={PRIMARY} onClick={() => { setIdx(0); setSorting(true); }}>Sort {data.groups.length} {data.groups.length === 1 ? 'store' : 'stores'} (about {rows} rows)</button>
+              <button className={PRIMARY} onClick={() => { setIdx(0); setSorting(true); }}>Sort {data.groups.length} {data.groups.length === 1 ? 'store' : 'stores'} (about {rows} {rows === 1 ? 'charge' : 'charges'})</button>
             </div>
           )
       ) : (
         <div className="space-y-3 rounded-md border border-gray-800 bg-gray-900 p-4">
-          <p className="text-xs text-gray-400">{idx + 1} of {data.groups.length}</p>
+          <p className="text-sm text-gray-300">{idx + 1} of {data.groups.length}</p>
           <div>
             <p className="text-2xl font-semibold text-white break-words">{group.sample}</p>
-            <p className="text-sm text-gray-300">{group.count} {group.count === 1 ? 'row' : 'rows'}, {group.firstDate === group.lastDate ? group.firstDate : `${group.firstDate} to ${group.lastDate}`}</p>
+            <p className="text-sm text-gray-300">{group.count} {group.count === 1 ? 'charge' : 'charges'}, {group.firstDate === group.lastDate ? shortDay(group.firstDate, today) : `${shortDay(group.firstDate, today)} to ${shortDay(group.lastDate, today)}`}</p>
             <p className="text-sm text-gray-300 tabular-nums">{group.outCents > 0 && <>Out {money(group.outCents)}</>}{group.outCents > 0 && group.inCents > 0 && ', '}{group.inCents > 0 && <>In {money(group.inCents)}</>}</p>
-            <p className="text-xs text-gray-400">{group.broad ? 'This choice applies to every row from this store, and a big store sells many kinds of things.' : 'Your choice is remembered for this store.'}</p>
+            <p className="text-xs text-gray-400">{group.broad ? 'This choice applies to every charge from this store, and a big store sells many kinds of things.' : 'Your choice is remembered for this store.'}</p>
           </div>
-          {group.suggest && <p className="text-xs text-gray-400">{Math.round(group.suggest.share * 100)}% of the rows you sorted from this store are in {name(group.suggest.categoryId)}.</p>}
+          {group.suggest && <p className="text-xs text-gray-400">{Math.round(group.suggest.share * 100)}% of the charges you sorted from this store are in {name(group.suggest.categoryId)}.</p>}
           <div className="flex flex-wrap gap-2">
             {group.looksLikeTransfer && transfers && <button disabled={busy} className={QUIET} onClick={() => send({ key: group.key, categoryId: transfers.id, always: true })}>Not counted</button>}
             {group.chips.filter(id => cats.some(c => c.id === id)).map(id => <button key={id} disabled={busy} className={PRIMARY} onClick={() => send({ key: group.key, categoryId: id, always: true })}>{name(id)}</button>)}

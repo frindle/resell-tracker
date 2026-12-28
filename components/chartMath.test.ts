@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { extent, labelStep, niceScale, pos } from './chartMath.ts';
+import { extent, moneyAxis, niceScale, placeLabels, pos } from './chartMath.ts';
 
 test('extent: all null and empty give [0, 0]', () => {
   assert.deepEqual(extent([null, null], true), [0, 0]);
@@ -49,9 +49,14 @@ test('pos: percent along the scale, flat scale is 0', () => {
   assert.equal(pos(7, 7, 7), 0);
 });
 
-test('labelStep: fewer labels on a narrow chart, never below 1', () => {
-  assert.equal(labelStep(3, 272, 40), 1);
-  assert.equal(labelStep(12, 272, 40), 2);
-  assert.equal(labelStep(31, 260, 56), 7);
-  assert.equal(labelStep(0, 272, 40), 1);
+test('moneyAxis: whole dollars with k and M', () => {
+  assert.deepEqual([80000, 200000, 150000, 2000000, -150000, 0, -20].map(moneyAxis), ['$800', '$2k', '$1.5k', '$20k', '-$1.5k', '$0', '$0']);
+});
+
+test('placeLabels: keeps first and last, drops crowded ones, stays inside the box', () => {
+  const items = [0, 25, 50, 75, 100].map(at => ({ at, w: 40 }));
+  assert.deepEqual(placeLabels(items, 400).map(l => l.i), [0, 1, 2, 3, 4]);
+  assert.deepEqual(placeLabels(items, 120).map(l => l.i), [0, 4]);
+  assert.deepEqual(placeLabels(items, 400).map(l => l.left), [0, 80, 180, 280, 360]);
+  assert.deepEqual(placeLabels(items, 0), []);
 });

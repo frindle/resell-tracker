@@ -7,17 +7,26 @@ import type { StatusPayload } from '@/lib/budget/types';
 const BRIDGE = 'https://bridge.simplefin.org/simplefin/create';
 const btn = 'min-h-11 rounded-md border border-gray-700 px-3 text-sm text-gray-300 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-400 disabled:opacity-50';
 
+export function syncWhen(iso: string) {
+  const d = new Date(iso), now = new Date();
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return `today ${time}`;
+  return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() && { year: 'numeric' as const }) })}, ${time}`;
+}
+
 export default function FeedPanel({ status, onChange }: { status: StatusPayload; onChange: () => void }) {
   const [token, setToken] = useState('');
   const [reconnect, setReconnect] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [bad, setBad] = useState(false);
 
   async function run(label: string, url: string, method: string, body?: unknown) {
     setBusy(true); setMsg(`${label}...`);
     const r = await api<{ syncError?: string; inserted?: number; updated?: number }>(url, method, body);
     setBusy(false);
-    if (!r.ok) setMsg(r.data.error ?? `${label} failed.`);
+    setBad(!r.ok || !!r.data.syncError);
+    if (!r.ok) setMsg(r.data.error ?? `${label} did not work. Try again.`);
     else if (r.data.syncError) setMsg(`Bank connected, but the first sync failed: ${r.data.syncError}`);
     else setMsg(r.data.inserted != null ? `${label} done: ${r.data.inserted} new, ${r.data.updated ?? 0} updated.` : `${label} done.`);
     if (r.ok) { setToken(''); setReconnect(false); }
@@ -46,9 +55,9 @@ export default function FeedPanel({ status, onChange }: { status: StatusPayload;
       ) : (
         <div className="space-y-3">
           <p className="text-sm text-gray-300">
-            {status.accountCount} {status.accountCount === 1 ? 'account' : 'accounts'} found. {status.lastSyncAt ? `Last synced ${new Date(status.lastSyncAt).toLocaleString()}.` : 'Not synced yet.'}
+            {status.accountCount} {status.accountCount === 1 ? 'account' : 'accounts'} found. {status.lastSyncAt ? `Last synced ${syncWhen(status.lastSyncAt)}.` : 'Not synced yet.'}
           </p>
-          {status.syncError && <p className="text-sm text-red-400">{status.syncError}</p>}
+          {status.syncError && <p role="alert" className="text-sm text-red-400">{status.syncError}</p>}
           <div className="flex flex-wrap gap-2">
             <button disabled={busy} onClick={() => run('Sync', '/api/budget/feed/sync', 'POST')} className={btn}>Sync now</button>
             <button disabled={busy} onClick={() => setReconnect(v => !v)} className={btn}>Reconnect</button>
@@ -58,7 +67,7 @@ export default function FeedPanel({ status, onChange }: { status: StatusPayload;
         </div>
       )}
       {status.booksOn && <p className="text-xs text-gray-400">Matching charges to your books happens on the <a className="underline" href="/books/bank">bank feed page</a>.</p>}
-      {msg && <p role="status" className="text-sm text-gray-300">{msg}</p>}
+      {msg && <p role={bad ? 'alert' : 'status'} className={`text-sm ${bad ? 'text-red-400' : 'text-gray-300'}`}>{msg}</p>}
     </div>
   );
 }

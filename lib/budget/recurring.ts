@@ -6,6 +6,18 @@ import type { Bill, BillDecision, Cadence, CatKind, Series } from './types.ts';
 
 type Row = { txnId: number; date: string; key: string; cents: number; categoryKind: CatKind | null };
 
+/** A split charge is several slices of one bank transaction: one row per transaction, so its parts do not look like a repeat on one date. `excluded` only when every part is. */
+export function oneRowPerTxn(rows: Row[]): Row[] {
+  const by = new Map<number, Row>();
+  for (const r of rows) {
+    const have = by.get(r.txnId);
+    if (!have) { by.set(r.txnId, { ...r }); continue; }
+    have.cents += r.cents;
+    if (have.categoryKind === 'excluded') have.categoryKind = r.categoryKind;
+  }
+  return [...by.values()];
+}
+
 const median = (a: number[]): number => {
   const s = [...a].sort((x, y) => x - y);
   const m = s.length >> 1;
@@ -13,7 +25,7 @@ const median = (a: number[]): number => {
 };
 const spread = (a: number[]): number => (Math.max(...a) - Math.min(...a)) / median(a);
 
-// Weekly, biweekly, monthly only: the feed is too short to see a quarterly or yearly pattern.
+// Weekly, biweekly, semimonthly (found separately in asSeries), monthly only: the feed is too short to see a quarterly or yearly pattern.
 const CLASSES: { cadence: Cadence; lo: number; hi: number; tol: number }[] = [
   { cadence: 'weekly', lo: 6, hi: 8, tol: 1 }, { cadence: 'biweekly', lo: 13, hi: 16, tol: 2 }, { cadence: 'monthly', lo: 27, hi: 34, tol: 4 },
 ];
@@ -21,6 +33,15 @@ const CLASSES: { cadence: Cadence; lo: number; hi: number; tol: number }[] = [
 export function addCadence(day: string, c: Cadence, n = 1): string {
   if (c === 'weekly') return addDays(day, 7 * n);
   if (c === 'biweekly') return addDays(day, 14 * n);
+  if (c === 'semimonthly') {
+    // Pay that lands early or late around a weekend snaps back to the 1st or 15th; other pairs (5th and 20th) step half a month.
+    for (let k = 0; k < n; k++) {
+      const d = +day.slice(8);
+      const next = (dd: number) => `${addMonthsClamped(day, 1).slice(0, 8)}${String(dd).padStart(2, '0')}`;
+      day = d <= 3 ? `${day.slice(0, 8)}15` : d <= 11 ? addDays(day, 15) : d <= 17 ? next(1) : next(d >= 28 ? 15 : d - 15);
+    }
+    return day;
+  }
   return addMonthsClamped(day, (c === 'monthly' ? 1 : c === 'quarterly' ? 3 : 12) * n);
 }
 
@@ -29,7 +50,9 @@ function asSeries(rows: Row[], key: string, storeKey: string, dir: 'out' | 'in',
   const r = [...rows].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const gaps = r.slice(1).map((x, i) => diffDays(r[i].date, x.date));
   const g = median(gaps);
-  const cls = CLASSES.find(c => g >= c.lo && g <= c.hi);
+  // Pay on the 1st and 15th has gaps of 14 to 17 days: not 14-day pay when under 80% of the gaps are within a day of 14.
+  const semi = g >= 13 && g <= 17 && gaps.filter(x => Math.abs(x - 14) <= 1).length < 0.8 * gaps.length && gaps.every(x => x >= 12 && x <= 18);
+  const cls = semi ? { cadence: 'semimonthly' as Cadence, tol: 6 } : CLASSES.find(c => g >= c.lo && g <= c.hi);
   if (!cls || gaps.filter(x => Math.abs(x - g) <= cls.tol).length < 0.8 * gaps.length) return null;
   const a = r.map(x => Math.abs(x.cents));
   if (median(a) === 0 || spread(a) > 0.5) return null;
@@ -40,7 +63,7 @@ function asSeries(rows: Row[], key: string, storeKey: string, dir: 'out' | 'in',
   const priceChange = n >= 4 && spread(earlier) <= 0.03 && Math.abs(a[n - 1] - medEarlier) > Math.max(100, 0.03 * medEarlier)
     ? { fromCents: sign * Math.round(medEarlier), toCents: sign * a[n - 1] } : null;
   const lastDate = r[n - 1].date;
-  const nextDate = cls.cadence === 'monthly' ? addMonthsClamped(lastDate, 1) : addDays(lastDate, Math.round(g));
+  const nextDate = cls.cadence === 'monthly' || semi ? addCadence(lastDate, cls.cadence) : addDays(lastDate, Math.round(g));
   const grace = Math.max(3, Math.round(0.1 * g));
   return {
     key, storeKey, dir, cadence: cls.cadence, variable: spread(a) > 0.15 && !priceChange, lastDate, nextDate, count: n, priceChange,

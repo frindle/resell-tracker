@@ -1,7 +1,7 @@
 export type CatKind = 'spending' | 'income' | 'excluded';
 export type Mode = 'links' | 'all';
 export type Source = 'user' | 'rule' | 'origin' | 'auto';
-export type Cadence = 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'yearly';   // quarterly and yearly exist only on manual or confirmed-edited bills
+export type Cadence = 'weekly' | 'biweekly' | 'semimonthly' | 'monthly' | 'quarterly' | 'yearly';   // quarterly and yearly exist only on manual or confirmed-edited bills
 
 export type CategoryRow = { id: number; groupName: string; name: string; kind: CatKind; sort: number; rolloverFrom: string | null; archived: boolean; aliases: string[] };
 export type LimitRow = { categoryId: number; month: string; limitCents: number };   // month '' = standing
@@ -60,9 +60,7 @@ export type AssignResult = { changed: number; skipped: number; rule: { key: stri
 
 // ---- request bodies shared across lanes (frozen; B's MonthView calls C's PATCH) [R12] ----
 export type CategoryPatchIn = { name?: string; groupName?: string; kind?: CatKind; sort?: number; archived?: boolean; rolloverOn?: boolean };   // PATCH /api/budget/categories/[id] -> CategoryRow
-export type AssignRequest = { txnIds?: number[]; key?: string; categoryId: number | null; parts?: { categoryId: number; amountCents: number | null }[]; always?: boolean };   // POST /api/budget/assign -> AssignResult
 export type LimitPutIn = { categoryId: number; month: string; limitCents: number | null };   // PUT /api/budget/limits -> { ok: true }; month '' = standing
-export type ResetRequest = { confirm: 'delete' };   // POST /api/budget/reset -> { ok: true }
 
 // ---- import ----
 /** One mapped file row. date/amountCents are null when the user deleted those columns (store rules only). stmt = "Statement description". account = an opaque token ('a0','a1',...) the BROWSER assigns per distinct Account cell: the real account text never leaves the browser. */

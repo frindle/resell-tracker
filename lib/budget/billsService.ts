@@ -5,18 +5,18 @@ import { laDay, monthOf } from '../books/dates.ts';
 import { BudgetError } from './api.ts';
 import { monthsBetween } from './dates.ts';
 import { loadSlices } from './load.ts';
-import { detectRecurring, mergeBills, realDay } from './recurring.ts';
+import { detectRecurring, mergeBills, oneRowPerTxn, realDay } from './recurring.ts';
 import { cents, dayParam, str } from './validate.ts';
 import type { BillDecision, BillsPayload, Cadence, CatKind } from './types.ts';
 
-const CADENCES: Cadence[] = ['weekly', 'biweekly', 'monthly', 'quarterly', 'yearly'];
+const CADENCES: Cadence[] = ['weekly', 'biweekly', 'semimonthly', 'monthly', 'quarterly', 'yearly'];
 type BillIn = { label?: string; amountCents?: number; cadence?: Cadence; nextDate?: string; categoryId?: number | null };
 
 /** Slices as recurring rows: a slice in an excluded category is dropped by detectRecurring, an uncategorised one counts. */
 export async function recurringRows(userId: number) {
   const { slices, categories } = await loadSlices(userId);
   const kinds = new Map<number, CatKind>(categories.map(c => [c.id, c.kind]));
-  return slices.map(s => ({ txnId: s.txnId, date: s.date, key: s.key, cents: s.cents, categoryKind: s.categoryId == null ? null : kinds.get(s.categoryId) ?? null }));
+  return oneRowPerTxn(slices.map(s => ({ txnId: s.txnId, date: s.date, key: s.key, cents: s.cents, categoryKind: s.categoryId == null ? null : kinds.get(s.categoryId) ?? null })));
 }
 
 const toDecision = (r: { key: string; status: string; label: string | null; amountCents: number | null; cadence: string | null; nextDate: string | null; categoryId: number | null }): BillDecision =>

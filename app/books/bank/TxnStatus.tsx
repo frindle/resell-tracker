@@ -2,8 +2,11 @@ import { money } from '../ui';
 import type { Txn } from './txnTypes';
 import { LINK_LABEL } from '@/lib/books/bank/orderLinks';
 
-// "Savings - 2022, 2026-11-27" for the other row of a transfer or pair; its id only when the list does not have it.
-const peerText = (t: Txn, id: number) => { const p = t.peers?.[id]; return p ? `${p.accountName}, ${p.postedDate}` : `row #${id}`; };
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "2026-12-26" as "Dec 26" (with the year when it is not this year); anything else comes back as it was. */
+export const dayText = (d: string) => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(d); return m ? `${MON[+m[2] - 1]} ${+m[3]}${+m[1] === new Date().getFullYear() ? '' : `, ${m[1]}`}` : d; };
+// "Savings - 2022, Nov 27" for the other row of a transfer or pair; its id only when the list does not have it.
+const peerText = (t: Txn, id: number) => { const p = t.peers?.[id]; return p ? `${p.accountName}, ${dayText(p.postedDate)}` : `row #${id}`; };
 const cardText = (t: Txn, id: number) => t.cards?.[id] ?? `account #${id}`;
 // Who made a match: rules and auto matches get a badge (the Undo button is on every matched row).
 const byLabel = (m: string) => (m.startsWith('rule:') ? `rule #${m.slice(5)}` : m.startsWith('auto:') ? 'auto' : null);
@@ -20,8 +23,8 @@ export default function TxnStatus({ t }: { t: Txn }) {
       {sg?.kind === 'pair' && <div className="text-xs text-gray-400">charge and refund with {peerText(t, sg.txnId)}</div>}
       {sg?.kind === 'personal_like' && <div className="text-xs text-gray-400">Personal, like t#{sg.txnId}</div>}
       {sg?.kind === 'costco_receipt' && (sg.gifts.length
-        ? <div className="text-xs text-amber-400">the Costco receipt of {sg.day} has gift cards ({sg.gifts.map(g => `${g.name} ${money(g.cents)}`).join(', ')}) but no order has its receipt number: add the order and this row links by itself</div>
-        : <div className="text-xs text-gray-400">Costco receipt of {sg.day}: no gift cards on it, so probably Personal</div>)}
+        ? <div className="text-xs text-amber-400">the Costco receipt of {dayText(sg.day)} has gift cards ({sg.gifts.map(g => `${g.name} ${money(g.cents)}`).join(', ')}) but no order has its receipt number: add the order and this row links by itself</div>
+        : <div className="text-xs text-gray-400">Costco receipt of {dayText(sg.day)}: no gift cards on it, so probably Personal</div>)}
       {sg?.kind === 'order' && <div className="text-xs text-gray-400">order{sg.orderIds.length > 1 ? 's' : ''}: {sg.orderIds.map(o => `#${o}`).join(', ')}{sg.late ? ' (charged late: exact amount, 8-21 days after the order)' : ''}</div>}
       {sg?.kind === 'darkbloom_cost' && <div className="text-xs text-gray-400">Darkbloom purchase{sg.orderIds.length > 1 ? 's' : ''}: {sg.orderIds.map(o => `#${o}`).join(', ')} (links as a Darkbloom cost)</div>}
       {sg?.kind === 'personal_order' && <div className="text-xs text-gray-400">Personal: blocked order{sg.orderIds.length > 1 ? 's' : ''} {sg.orderIds.map((o, i) => `#${sg.numbers?.[i] ?? o}`).join(', ')}</div>}
@@ -39,7 +42,7 @@ export default function TxnStatus({ t }: { t: Txn }) {
         {Object.entries(t.orders).slice(0, 3).map(([id, o]) => (
           <a key={id} href={`/orders/${id}`} target="_blank" rel="noreferrer" title={o.items ?? undefined}
             className="block text-xs text-blue-300 hover:underline">
-            #{id} {o.platform}{o.orderNumber ? ` ${o.orderNumber}` : ''} · {o.orderDate} · {money(o.totalCents)}{o.buyer ? ` · ${o.buyer}` : ''}
+            #{id} {o.platform}{o.orderNumber ? ` ${o.orderNumber}` : ''}, {dayText(o.orderDate)}, {money(o.totalCents)}{o.buyer ? `, ${o.buyer}` : ''}
             {o.items && <span className="block text-gray-400 truncate">{o.items}</span>}
           </a>
         ))}

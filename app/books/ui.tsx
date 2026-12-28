@@ -7,10 +7,14 @@ export const money = (c: number | null | undefined) =>
   c == null ? '-' : (c / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
 export async function api<T = unknown>(url: string, method = 'GET', body?: unknown): Promise<{ ok: boolean; data: T & { error?: string } }> {
-  const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
-  let data: unknown = {};
-  try { data = await r.json(); } catch { /* empty */ }
-  return { ok: r.ok, data: data as T & { error?: string } };
+  try {
+    const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+    let data: unknown = {};
+    try { data = await r.json(); } catch { /* empty */ }
+    return { ok: r.ok, data: data as T & { error?: string } };
+  } catch {
+    return { ok: false, data: { error: 'Could not reach the server. Try again in a moment.' } as T & { error?: string } };
+  }
 }
 
 const TABS = [
@@ -42,7 +46,7 @@ export function BooksShell({ title, children }: { title: string; children: React
       <nav aria-label="Books" className="space-y-2 text-sm">
         <div className="flex flex-wrap gap-2">{TABS.map(tab)}</div>
         <details open={inSetup}>
-          <summary className="flex min-h-11 w-fit cursor-pointer items-center rounded-md px-1 text-gray-300 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-400">Setup and year end</summary>
+          <summary className="w-fit cursor-pointer rounded-md px-1 py-3 text-gray-300 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-400">Setup and year end</summary>
           <div className="mt-2 flex flex-wrap gap-2">{SETUP_TABS.map(tab)}</div>
         </details>
       </nav>
@@ -53,7 +57,7 @@ export function BooksShell({ title, children }: { title: string; children: React
 }
 
 export function Off() {
-  return <div className="text-sm text-gray-400 border border-gray-800 rounded-md p-4">Books are off. Turn them on from the <a className="underline" href="/books">Books overview</a> (or Settings key <code>accounting.enabled</code>).</div>;
+  return <div className="text-sm text-gray-400 border border-gray-800 rounded-md p-4">Books are off. Turn them on from the <a className="underline" href="/books">Books overview</a>.</div>;
 }
 
 const NUMERIC = /^[-+(]*\$?[\d,.]+%?\)?$/;
@@ -66,9 +70,9 @@ export function Table({ head, rows }: { head: string[]; rows: React.ReactNode[][
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
-        <thead className="text-gray-400 text-xs"><tr className="border-b border-gray-800">{head.map((h, j) => <th key={h} className={`font-medium px-3 py-2 ${align(j)}`}>{h}</th>)}</tr></thead>
-        <tbody>{rows.length === 0 ? <tr><td className="px-3 py-3 text-gray-400" colSpan={head.length}>Nothing yet.</td></tr> : rows.map((r, i) => (
-          <tr key={i} className="border-t border-gray-800 first:border-t-0">{r.map((c, j) => <td key={j} className={`px-3 py-1.5 text-gray-200 ${align(j)}`}>{c}</td>)}</tr>
+        <thead className="text-gray-400 text-xs"><tr className="border-b border-gray-800">{head.map((h, j) => <th key={h} className={`font-medium px-3 py-2 first:pl-0 last:pr-0 sm:first:pl-3 sm:last:pr-3 ${align(j)}`}>{h}</th>)}</tr></thead>
+        <tbody>{rows.length === 0 ? <tr><td className="px-0 py-3 text-gray-400 sm:px-3" colSpan={head.length}>Nothing yet.</td></tr> : rows.map((r, i) => (
+          <tr key={i} className="border-t border-gray-800 first:border-t-0">{r.map((c, j) => <td key={j} className={`px-3 py-1.5 text-gray-200 first:pl-0 last:pr-0 sm:first:pl-3 sm:last:pr-3 ${align(j)}`}>{c}</td>)}</tr>
         ))}</tbody>
       </table>
     </div>

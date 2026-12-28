@@ -173,8 +173,8 @@ test('resetBudget: this user only, budget.enabled kept, bank rows untouched', as
 });
 
 test('books-off sync: the scheduled run picks up a budget user, skips one with neither, writes no books rows', async () => {
-  const claim = Buffer.from('https://feed.invalid/simplefin/claim/test').toString('base64');
-  const access = `https://${'u'}:${'p'}@feed.invalid/simplefin`; // built at run time, no credential-shaped literal
+  const claim = Buffer.from('https://bridge.simplefin.org/simplefin/claim/test').toString('base64');
+  const access = `https://${'u'}:${'p'}@bridge.simplefin.org/simplefin`; // built at run time, no credential-shaped literal
   const E = (d: string) => Math.floor(Date.parse(`${d}T12:00:00Z`) / 1000);
   const body = JSON.stringify({ errlist: [], connections: [], accounts: [{ id: 'A1', name: 'Everyday Checking', currency: 'USD', balance: '100.00', 'balance-date': E('2026-11-10'), transactions: [
     { id: 'T1', posted: E('2026-11-09'), amount: '-42.10', description: 'ACME CAFE' }, { id: 'T2', posted: E('2026-11-09'), amount: '100.00', description: 'ACME PAY' },

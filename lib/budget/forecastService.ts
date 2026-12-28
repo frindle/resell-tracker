@@ -19,7 +19,7 @@ export async function getForecast(userId: number, days: 30 | 60, today = laDay(n
   const cardsOwedCents = accounts.filter(a => a.kind === 'credit').reduce((s, a) => s + Math.max(0, -a.cents), 0);
 
   const { bills } = await getBills(userId, today);
-  const variable = dailyVariable({ rows: await recurringRows(userId), billKeys: new Set(bills.map(b => b.key)), today });
+  const variable = dailyVariable({ rows: await recurringRows(userId), billKeys: new Set(bills.map(b => b.key)), manualOutDollars: new Set(bills.filter(b => b.status === 'manual' && b.amountCents < 0).map(b => Math.round(-b.amountCents / 100))), today });
   const f = buildForecast({ today, days, startCents, cardsOwedCents, includeCards: prefs.forecastCards, bills, dailyVariableCents: variable.dailyCents, includeVariable: prefs.forecastVariable });
   const buyersOwedCents = (await booksEnabled(userId)) ? [...(await loadOpenOrderShortfalls(userId)).values()].reduce((s, c) => s + c, 0) : null;
   return {

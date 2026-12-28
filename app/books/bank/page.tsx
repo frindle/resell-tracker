@@ -12,10 +12,10 @@ import RowActions from './RowActions';
 import NeedsLook from './NeedsLook';
 import Review from './Review';
 import DarkbloomCostForm from './DarkbloomCostForm';
-import TxnStatus from './TxnStatus';
+import TxnStatus, { dayText } from './TxnStatus';
 import AmazonPayments from './AmazonPayments';
 import CardTies, { type TieData } from './CardTies';
-import type { Txn } from './txnTypes';
+import { isOpenTxn, type Txn } from './txnTypes';
 
 type Acct = {
   id: number; name: string; bankName?: string; orgName: string | null; kind: string; last4: string | null; provider: string;
@@ -172,96 +172,16 @@ export default function BankPage() {
   const needSorting = shownAccts.reduce((t, a) => t + (a.counts.unmatched ?? 0) + (a.counts.suggested ?? 0), 0);
   return (
     <BooksShell title="Bank feed">
-      <p className="text-2xl font-semibold text-white">{needSorting === 0 ? 'Nothing needs sorting.' : `${needSorting} ${needSorting === 1 ? 'charge needs' : 'charges need'} sorting.`}</p>
-      <p className="text-xs text-gray-400">Read-only feed from SimpleFIN Bridge, plus OFX/QFX file upload for any bank it cannot reach. Accepting a suggestion links the transaction; it posts to the books only when bank posting is on (Reconcile tab). Ignore is for accounts that are not in your books; on a mapped account use Personal.</p>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <p className="text-2xl font-semibold text-white">{needSorting === 0 ? 'Nothing needs sorting.' : `${needSorting} ${needSorting === 1 ? 'charge needs' : 'charges need'} sorting.`}</p>
+        {c && <button disabled={busy} className="border border-gray-500 text-gray-100 hover:bg-gray-800 disabled:opacity-50 text-sm px-3 py-1.5 min-h-11 sm:min-h-0 rounded-md focus-visible:outline-2 focus-visible:outline-blue-400" onClick={sync}>Sync now</button>}
+      </div>
       {!ov.encryptionConfigured && <div className="text-sm text-amber-300 border border-amber-700 rounded-md p-3">The server has no valid <code>EXTENSION_DATA_KEY</code> (64 hex characters), so a SimpleFIN connection cannot be saved. File upload still works.</div>}
       {msg && <div className="text-xs text-gray-400 break-all">{msg}</div>}
       {/* A failed row action used to show only up here, out of sight of the row: repeat it where it is seen. */}
       {msg && / failed: /.test(msg) && <div role="alert" className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] text-sm text-red-200 bg-red-950 border border-red-700 rounded-md px-3 py-2 shadow-lg flex gap-3">
         <span className="break-words">{msg}</span><button className="text-red-300" aria-label="Dismiss" onClick={() => setMsg('')}>×</button>
       </div>}
-
-      <div className="space-y-2">
-        <h2 className="text-base font-medium text-gray-100">SimpleFIN</h2>
-        {c ? (
-          <div className="flex flex-wrap items-center gap-3 text-sm text-gray-300">
-            <span>Connected. Last sync: {c.lastSyncAt ? new Date(c.lastSyncAt).toLocaleString() : 'never'}</span>
-            <button disabled={busy} className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white px-3 py-1.5 rounded-md" onClick={sync}>Sync now</button>
-            <button disabled={busy} className="border border-gray-600 text-gray-200 px-3 py-1.5 rounded-md" onClick={rematch}>Re-run matching</button>
-            <button disabled={busy} className="text-xs text-red-400" onClick={() => { if (confirm('Disconnect SimpleFIN? Saved accounts and transactions stay.')) run('Disconnect', () => api('/api/books/bank/connect', 'DELETE')); }}>Disconnect</button>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="text-xs text-gray-400 space-y-1"><span>Setup Token (from bridge.simplefin.org)</span>
-              <input className="input w-96" type="password" autoComplete="off" value={token} onChange={e => setToken(e.target.value)} placeholder="paste the Setup Token" /></label>
-            <button disabled={busy || !token.trim() || !ov.encryptionConfigured} className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm px-3 py-1.5 rounded-md" onClick={connect}>Connect</button>
-          </div>
-        )}
-        {c?.lastError && <div className="text-sm text-red-400">Last sync failed: {c.lastError}</div>}
-        {c && c.errors.length > 0 && (
-          <div className="text-sm text-amber-300 border border-amber-700 rounded-md p-3 space-y-1">
-            <div className="font-medium">SimpleFIN reported problems:</div>
-            {c.errors.map((e, i) => (
-              <div key={i} className="space-y-0.5">
-                <div><span className="font-medium">{e.help.who}</span>: {e.help.meaning}{e.help.since && <span className="text-amber-200/70"> Since {e.help.since} ({e.help.days} day{e.help.days === 1 ? '' : 's'}).</span>}</div>
-                <div>{e.help.action}{e.help.link && <> <a href={e.help.link.url} target="_blank" rel="noopener noreferrer" className="inline-block ml-1 border border-amber-600 text-amber-200 px-2 py-0.5 rounded-md">{e.help.link.label}</a></>}</div>
-                {e.detail && <div className="text-xs text-amber-200/70">
-                  Last clean balance {e.detail.lastCleanBalanceDate ?? 'unknown'}; newest transaction held {e.detail.newestPostedDate ?? 'none'}; balance as of {e.detail.balanceDate ?? 'unknown'}.
-                  {e.detail.unaccountedCents != null && <> About {money(Math.abs(e.detail.unaccountedCents))} unaccounted for since {e.detail.unaccountedSince}.</>}
-                </div>}
-                <div className="text-xs text-gray-400"><code>{e.code}</code> {e.msg}</div>
-              </div>
-            ))}
-          </div>
-        )}
-        {c && c.recent.length > 0 && (
-          <details className="text-xs text-gray-400">
-            <summary className="cursor-pointer">Recent problems (30 days)</summary>
-            <ul className="mt-1 space-y-0.5">{c.recent.map((r, i) => <li key={i}>{r.who}: {r.meaning} {r.from} → {r.to} <code className="text-gray-400">{r.code}</code></li>)}</ul>
-          </details>
-        )}
-      </div>
-
-      <div className="space-y-2">
-        <h2 className="text-base font-medium text-gray-100">Accounts</h2>
-        <Table head={['Account', 'Kind', 'Last 4', 'Balance', 'Card', 'Ledger account', 'Business', 'Interest', 'Open / suggested', '']} rows={shownAccts.map(a => [
-          <div key="n"><div>{a.name}{a.closedOn && <span className="ml-2 text-xs text-gray-400 border border-gray-600 rounded px-1">Closed {a.closedOn}</span>}</div><div className="text-xs text-gray-400">{a.orgName ?? a.provider}{a.bankName && a.bankName !== a.name ? ` · ${a.bankName}` : ''}</div>
-            {tieBlockShown(a, tieData) ? <CardTies accountId={a.id} data={tieData} cards={ov.cards} ownCardIds={new Set(ov.accounts.map(x => x.creditCardId).filter((x): x is number => x != null))} onChanged={load} /> : null}
-            {a.closedOn && a.leftoverMessage && <div className="text-xs text-amber-300">{a.leftoverMessage}{a.ledgerAccountId || a.creditCardId ? <> <button className="underline" onClick={() => writeOff(a)}>write off</button></> : null}</div>}
-            {a.closedOn && !!a.postCloseRows && <div className="text-xs text-amber-300">{a.postCloseRows} row{a.postCloseRows === 1 ? '' : 's'} after the close, left for review</div>}</div>,
-          a.kind,
-          a.last4 ?? '-',
-          <div key="b">{money(a.balanceCents)}<div className="text-xs text-gray-400">{a.balanceDate ?? ''}</div></div>,
-          <select key="c" className="input" value={a.creditCardId ?? ''} onChange={e => link(a.id, { creditCardId: e.target.value ? Number(e.target.value) : null })}>
-            <option value="">none</option>{ov.cards.map(k => <option key={k.id} value={k.id}>{k.name}{k.last4 ? ` ${k.last4}` : ''}{k.closedOn ? ' (closed)' : ''}</option>)}
-          </select>,
-          <select key="l" className="input" value={a.ledgerAccountId ?? ''} onChange={e => link(a.id, { ledgerAccountId: e.target.value ? Number(e.target.value) : null })}>
-            <option value="">none</option>{ov.ledger.map(k => <option key={k.id} value={k.id}>{k.code} {k.name}{k.closedOn ? ' (closed)' : ''}</option>)}
-          </select>,
-          a.ledgerAccountId && a.business != null
-            ? <select key="biz" className="input" title="Where this account's interest is credited" value={a.business ?? 'shared'} onChange={e => link(a.id, { business: e.target.value })}>
-              <option value="resell">Resell</option><option value="darkbloom">AI (Darkbloom)</option><option value="shared">Shared</option>
-            </select>
-            : <span key="biz" className="text-xs text-gray-400">-</span>,
-          <select key="i" className="input" title="Where this account's interest rows go on their own. Automatic follows how earlier interest was classified, then the mapping." value={a.interestMode ?? ''} onChange={e => link(a.id, { interestMode: e.target.value || null })}>
-            <option value="">Automatic{a.interestEffective ? ` (${a.interestEffective.mode})` : ''}</option>
-            <option value="business">Business interest income</option><option value="personal">Personal</option><option value="ask">Ask me</option>
-          </select>,
-          `${a.counts.unmatched ?? 0} / ${a.counts.suggested ?? 0}`,
-          a.closedOn
-            ? <button key="h" className="text-xs text-blue-400" onClick={() => reopen(a)}>Reopen</button>
-          : a.hidden
-            ? <button key="h" className="text-xs text-blue-400" onClick={() => link(a.id, { hidden: false })}>Unhide</button>
-            : !a.creditCardId && !a.ledgerAccountId
-              ? <span key="h" className="space-x-2"><button className="text-xs text-gray-400" title="Leave this account out of the lists, review and matching" onClick={() => link(a.id, { hidden: true })}>Hide</button><button className="text-xs text-gray-400" title="The bank closed it" onClick={() => markClosed(a)}>Mark closed</button></span>
-              : <button key="h" className="text-xs text-gray-400" title="The bank closed it; history and links stay" onClick={() => markClosed(a)}>Mark closed</button>,
-        ])} />
-        {hiddenAccts.length > 0 && <button className="text-xs text-gray-400" onClick={() => setShowHidden(v => !v)}>{hiddenAccts.length} hidden account{hiddenAccts.length === 1 ? '' : 's'} ({showHidden ? 'hide' : 'show'})</button>}
-        <label className="text-xs text-gray-400 inline-flex items-center gap-2">Upload OFX / QFX (up to 25 MB):
-          <input type="file" accept=".ofx,.qfx,.xml" onChange={e => { upload(e.target.files?.[0] ?? null); e.target.value = ''; }} /></label>
-      </div>
-
-      <AmazonPayments onChanged={load} />
       <NeedsLook onChanged={load} />
 
       <div className="flex flex-wrap gap-x-4 text-sm border-b border-gray-800">
@@ -280,27 +200,33 @@ export default function BankPage() {
       <div className="space-y-2">
         <h2 className="text-base font-medium text-gray-100">Transactions</h2>
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <select className="input" value={fAcct} onChange={e => setFAcct(e.target.value)}><option value="">All accounts</option>{ov.accounts.filter(a => !a.hidden).map(a => <option key={a.id} value={a.id}>{a.name}{a.closedOn ? ' (closed)' : ''}</option>)}</select>
-          <select className="input" value={fStatus} onChange={e => setFStatus(e.target.value)}>
+          <select aria-label="Account" className="input sm:w-auto max-sm:min-h-11" value={fAcct} onChange={e => setFAcct(e.target.value)}><option value="">All accounts</option>{ov.accounts.filter(a => !a.hidden).map(a => <option key={a.id} value={a.id}>{a.name}{a.closedOn ? ' (closed)' : ''}</option>)}</select>
+          <select aria-label="Status" className="input sm:w-auto max-sm:min-h-11" value={fStatus} onChange={e => setFStatus(e.target.value)}>
             <option value="">Any status</option>{['unmatched', 'suggested', 'matched', 'ignored'].map(s => <option key={s} value={s}>{s === 'unmatched' ? 'unmatched (with suggested)' : s}</option>)}
           </select>
-          <label className="flex items-center gap-1 text-gray-300"><input type="checkbox" checked={hidePersonal} onChange={e => setHidePersonal(e.target.checked)} />Hide personal</label>
-          <label className="flex items-center gap-1 text-gray-300"><input type="checkbox" checked={hidePending} onChange={e => setHidePending(e.target.checked)} />Hide pending</label>
-          {sel.size > 0 && <button disabled={busy} className="text-amber-300 border border-amber-700 rounded-md px-2" onClick={personalSelected}>Mark {sel.size} personal</button>}
-          {sel.size > 0 && <button disabled={busy || !canIgnoreSel} title={canIgnoreSel ? '' : 'Some selected rows are on an account in your books'} className="text-gray-300 border border-gray-600 rounded-md px-2 disabled:opacity-50" onClick={ignoreSelected}>Ignore {sel.size}</button>}
+          <label className="flex items-center gap-2 min-h-11 sm:min-h-0 text-gray-300"><input type="checkbox" checked={hidePersonal} onChange={e => setHidePersonal(e.target.checked)} />Hide personal</label>
+          <label className="flex items-center gap-2 min-h-11 sm:min-h-0 text-gray-300"><input type="checkbox" checked={hidePending} onChange={e => setHidePending(e.target.checked)} />Hide pending</label>
+          {sel.size > 0 && <button disabled={busy} className="text-amber-300 border border-amber-700 rounded-md px-3 min-h-11 sm:min-h-0" onClick={personalSelected}>Mark {sel.size} personal</button>}
+          {sel.size > 0 && <button disabled={busy || !canIgnoreSel} title={canIgnoreSel ? '' : 'Some selected rows are on an account in your books'} className="text-gray-300 border border-gray-600 rounded-md px-3 min-h-11 sm:min-h-0 disabled:opacity-50" onClick={ignoreSelected}>Ignore {sel.size}</button>}
         </div>
-        <Table head={['', 'Date', 'Account', 'Description', 'Amount', 'Status', '']} rows={txns.map(t => {
-          const isOpen = t.matchStatus === 'unmatched' || t.matchStatus === 'suggested';
-          return [
-            isOpen ? <input key="k" type="checkbox" aria-label="select" checked={sel.has(t.id)} onChange={() => toggle(t.id)} /> : <span key="k" />,
-            <span key="d">{t.postedDate}{t.pending ? ' (pending)' : ''}<span className="block text-xs text-gray-600" title="Type t#this in another row's Link box to pair the two as a transfer">t#{t.id}</span></span>,
-            t.accountName,
-            t.description,
-            <span key="a" className={t.amountCents < 0 ? 'text-red-300' : 'text-green-300'}>{money(t.amountCents)}</span>,
-            <TxnStatus key="s" t={t} />,
-            <RowActions key="x" t={t} h={rowHandlers} />,
-          ];
-        })} />
+        <ul className="border-t border-gray-800 text-sm text-gray-200">
+          {txns.length === 0 && <li className="py-3 text-gray-400">Nothing yet.</li>}
+          {txns.map(t => (
+            <li key={t.id} className="relative grid grid-cols-[2.75rem_minmax(0,1fr)_auto] gap-x-2 gap-y-1 py-2 border-b border-gray-800 md:grid-cols-[2.75rem_5.5rem_9rem_minmax(0,1fr)_7rem_12rem_auto]">
+              {isOpenTxn(t)
+                ? <label className="flex items-center justify-center max-md:min-h-11 md:col-start-1 md:row-start-1"><input type="checkbox" aria-label="select" className="size-5" checked={sel.has(t.id)} onChange={() => toggle(t.id)} /></label>
+                : <span className="md:col-start-1 md:row-start-1" />}
+              <span className="min-w-0 break-words md:col-start-4 md:row-start-1 max-md:self-center">{t.description}</span>
+              <span className={`text-right tabular-nums whitespace-nowrap md:col-start-5 md:row-start-1 max-md:self-center ${t.amountCents < 0 ? 'text-red-300' : 'text-green-300'}`}>{money(t.amountCents)}</span>
+              <div className="col-span-2 col-start-2 flex flex-wrap items-start gap-x-3 gap-y-1 text-xs text-gray-300 md:contents md:text-gray-200">
+                <span className="md:col-start-2 md:row-start-1">{dayText(t.postedDate)}{t.pending ? ' (pending)' : ''}<span className="block text-xs text-gray-600" title="Type t#this in another row's Link box to pair the two as a transfer">t#{t.id}</span></span>
+                <span className="md:col-start-3 md:row-start-1 md:text-sm">{t.accountName}</span>
+                <span className="min-w-0 max-w-full md:col-start-6 md:row-start-1 md:text-sm"><TxnStatus t={t} /></span>
+              </div>
+              <div className="col-span-2 col-start-2 md:col-start-7 md:row-start-1 md:col-span-1"><RowActions t={t} h={rowHandlers} /></div>
+            </li>
+          ))}
+        </ul>
       </div>
 
       </>}
@@ -357,25 +283,6 @@ export default function BankPage() {
         </div>
       )}
 
-      {tab === 'txns' && <>
-      <div className="space-y-2">
-        <h2 className="text-base font-medium text-gray-100">Rules</h2>
-        {rules.length === 0 ? <div className="text-xs text-gray-400">No rules yet. Use "Make a rule from this" on a transaction.</div> : (
-          <Table head={['Matches', 'Account', 'Amount', 'Does', 'Hits', '']} rows={rules.map(r => [
-            <span key="p" className={r.enabled ? '' : 'text-gray-400'}>{r.isRegex ? `/${r.pattern}/` : `"${r.pattern}"`} ({r.sign})</span>,
-            r.bankAccountId ? (ov.accounts.find(a => a.id === r.bankAccountId)?.name ?? `#${r.bankAccountId}`) : 'any',
-            r.minCents != null || r.maxCents != null ? `${r.minCents != null ? money(r.minCents) : ''} - ${r.maxCents != null ? money(r.maxCents) : ''}` : 'any',
-            r.action.startsWith('transfer_to:') ? `transfer to ${ov.accounts.find(a => a.id === Number(r.action.slice(12)))?.name ?? r.action.slice(12)}` : `${r.action}${r.costCategory ? ` (${r.costCategory})` : ''}`,
-            String(r.hits),
-            <div key="x" className="flex gap-2 text-xs">
-              <button className="text-blue-400" onClick={() => api(`/api/books/bank/rules/${r.id}`, 'PATCH', { enabled: !r.enabled }).then(load)}>{r.enabled ? 'Disable' : 'Enable'}</button>
-              <button className="text-red-400" onClick={() => { if (confirm('Delete this rule? Rows it already matched stay matched.')) api(`/api/books/bank/rules/${r.id}`, 'DELETE').then(load); }}>Delete</button>
-            </div>,
-          ])} />
-        )}
-      </div>
-      </>}
-
       {draft && (
         <div className="border border-gray-700 rounded-md p-3 space-y-2 text-sm">
           <div className="font-medium text-white">New rule</div>
@@ -401,6 +308,109 @@ export default function BankPage() {
           <div className="text-xs text-gray-400">A rule acts on every open row it matches, now and after each sync, and is applied without asking. Undo on a row keeps that row out of the rules.</div>
         </div>
       )}
+
+      {tab === 'txns' && <>
+      <div className="space-y-2">
+        <h2 className="text-base font-medium text-gray-100">Rules</h2>
+        {rules.length === 0 ? <div className="text-xs text-gray-400">No rules yet. Use "Make a rule from this" on a transaction.</div> : (
+          <Table head={['Matches', 'Account', 'Amount', 'Does', 'Hits', '']} rows={rules.map(r => [
+            <span key="p" className={r.enabled ? '' : 'text-gray-400'}>{r.isRegex ? `/${r.pattern}/` : `"${r.pattern}"`} ({r.sign})</span>,
+            r.bankAccountId ? (ov.accounts.find(a => a.id === r.bankAccountId)?.name ?? `#${r.bankAccountId}`) : 'any',
+            r.minCents != null || r.maxCents != null ? `${r.minCents != null ? money(r.minCents) : ''} - ${r.maxCents != null ? money(r.maxCents) : ''}` : 'any',
+            r.action.startsWith('transfer_to:') ? `transfer to ${ov.accounts.find(a => a.id === Number(r.action.slice(12)))?.name ?? r.action.slice(12)}` : `${r.action}${r.costCategory ? ` (${r.costCategory})` : ''}`,
+            String(r.hits),
+            <div key="x" className="flex gap-2 text-xs">
+              <button className="text-blue-400" onClick={() => api(`/api/books/bank/rules/${r.id}`, 'PATCH', { enabled: !r.enabled }).then(load)}>{r.enabled ? 'Disable' : 'Enable'}</button>
+              <button className="text-red-400" onClick={() => { if (confirm('Delete this rule? Rows it already matched stay matched.')) api(`/api/books/bank/rules/${r.id}`, 'DELETE').then(load); }}>Delete</button>
+            </div>,
+          ])} />
+        )}
+      </div>
+      </>}
+
+      <details open={!c || !!c.lastError || c.errors.length > 0} className="border border-gray-800 rounded-md p-3 space-y-3">
+        <summary className="text-sm font-medium text-white cursor-pointer py-3">Bank connection and accounts<span className="ml-3 text-xs font-normal text-gray-400">{c ? `Last sync ${c.lastSyncAt ? new Date(c.lastSyncAt).toLocaleString() : 'never'}` : 'Not connected'}</span></summary>
+      <p className="text-xs text-gray-400">Read-only feed from SimpleFIN Bridge, plus OFX/QFX file upload for any bank it cannot reach. Accepting a suggestion links the transaction; it posts to the books only when bank posting is on (Reconcile tab). Ignore is for accounts that are not in your books; on a mapped account use Personal.</p>
+      <div className="space-y-2">
+        <h2 className="text-base font-medium text-gray-100">SimpleFIN</h2>
+        {c ? (
+          <div className="flex flex-wrap items-center gap-3 text-sm text-gray-300">
+            <span>Connected. Last sync: {c.lastSyncAt ? new Date(c.lastSyncAt).toLocaleString() : 'never'}</span>
+            <button disabled={busy} className="border border-gray-600 text-gray-200 px-3 py-1.5 min-h-11 sm:min-h-0 rounded-md" onClick={rematch}>Re-run matching</button>
+            <button disabled={busy} className="text-xs text-red-400 min-h-11 sm:min-h-0 px-2" onClick={() => { if (confirm('Disconnect SimpleFIN? Saved accounts and transactions stay.')) run('Disconnect', () => api('/api/books/bank/connect', 'DELETE')); }}>Disconnect</button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-xs text-gray-400 space-y-1"><span>Setup Token (from bridge.simplefin.org)</span>
+              <input className="input w-full sm:w-96" type="password" autoComplete="off" value={token} onChange={e => setToken(e.target.value)} placeholder="paste the Setup Token" /></label>
+            <button disabled={busy || !token.trim() || !ov.encryptionConfigured} className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm px-3 py-1.5 min-h-11 sm:min-h-0 rounded-md" onClick={connect}>Connect</button>
+          </div>
+        )}
+        {c?.lastError && <div role="alert" className="text-sm text-red-400">Last sync failed: {c.lastError}. Use Sync now to try again.</div>}
+        {c && c.errors.length > 0 && (
+          <div className="text-sm text-amber-300 border border-amber-700 rounded-md p-3 space-y-1">
+            <div className="font-medium">SimpleFIN reported problems:</div>
+            {c.errors.map((e, i) => (
+              <div key={i} className="space-y-0.5">
+                <div><span className="font-medium">{e.help.who}</span>: {e.help.meaning}{e.help.since && <span className="text-amber-200/70"> Since {e.help.since} ({e.help.days} day{e.help.days === 1 ? '' : 's'}).</span>}</div>
+                <div>{e.help.action}{e.help.link && <> <a href={e.help.link.url} target="_blank" rel="noopener noreferrer" className="inline-block ml-1 border border-amber-600 text-amber-200 px-2 py-0.5 rounded-md">{e.help.link.label}</a></>}</div>
+                {e.detail && <div className="text-xs text-amber-200/70">
+                  Last clean balance {e.detail.lastCleanBalanceDate ?? 'unknown'}; newest transaction held {e.detail.newestPostedDate ?? 'none'}; balance as of {e.detail.balanceDate ?? 'unknown'}.
+                  {e.detail.unaccountedCents != null && <> About {money(Math.abs(e.detail.unaccountedCents))} unaccounted for since {e.detail.unaccountedSince}.</>}
+                </div>}
+                <div className="text-xs text-gray-400"><code>{e.code}</code> {e.msg}</div>
+              </div>
+            ))}
+          </div>
+        )}
+        {c && c.recent.length > 0 && (
+          <details className="text-xs text-gray-400">
+            <summary className="cursor-pointer">Recent problems (30 days)</summary>
+            <ul className="mt-1 space-y-0.5">{c.recent.map((r, i) => <li key={i}>{r.who}: {r.meaning} {r.from} to {r.to} <code className="text-gray-400">{r.code}</code></li>)}</ul>
+          </details>
+        )}
+      </div>
+      <div className="space-y-2">
+        <h2 className="text-base font-medium text-gray-100">Accounts</h2>
+        <Table head={['Account', 'Kind', 'Last 4', 'Balance', 'Card', 'Ledger account', 'Business', 'Interest', 'Open / suggested', '']} rows={shownAccts.map(a => [
+          <div key="n"><div>{a.name}{a.closedOn && <span className="ml-2 text-xs text-gray-400 border border-gray-600 rounded px-1">Closed {a.closedOn}</span>}</div><div className="text-xs text-gray-400">{a.orgName ?? a.provider}{a.bankName && a.bankName !== a.name ? `, ${a.bankName}` : ''}</div>
+            {tieBlockShown(a, tieData) ? <CardTies accountId={a.id} data={tieData} cards={ov.cards} ownCardIds={new Set(ov.accounts.map(x => x.creditCardId).filter((x): x is number => x != null))} onChanged={load} /> : null}
+            {a.closedOn && a.leftoverMessage && <div className="text-xs text-amber-300">{a.leftoverMessage}{a.ledgerAccountId || a.creditCardId ? <> <button className="underline" onClick={() => writeOff(a)}>write off</button></> : null}</div>}
+            {a.closedOn && !!a.postCloseRows && <div className="text-xs text-amber-300">{a.postCloseRows} row{a.postCloseRows === 1 ? '' : 's'} after the close, left for review</div>}</div>,
+          a.kind,
+          a.last4 ?? '-',
+          <div key="b">{money(a.balanceCents)}<div className="text-xs text-gray-400">{a.balanceDate ?? ''}</div></div>,
+          <select key="c" className="input" value={a.creditCardId ?? ''} onChange={e => link(a.id, { creditCardId: e.target.value ? Number(e.target.value) : null })}>
+            <option value="">none</option>{ov.cards.map(k => <option key={k.id} value={k.id}>{k.name}{k.last4 ? ` ${k.last4}` : ''}{k.closedOn ? ' (closed)' : ''}</option>)}
+          </select>,
+          <select key="l" className="input" value={a.ledgerAccountId ?? ''} onChange={e => link(a.id, { ledgerAccountId: e.target.value ? Number(e.target.value) : null })}>
+            <option value="">none</option>{ov.ledger.map(k => <option key={k.id} value={k.id}>{k.code} {k.name}{k.closedOn ? ' (closed)' : ''}</option>)}
+          </select>,
+          a.ledgerAccountId && a.business != null
+            ? <select key="biz" className="input" title="Where this account's interest is credited" value={a.business ?? 'shared'} onChange={e => link(a.id, { business: e.target.value })}>
+              <option value="resell">Resell</option><option value="darkbloom">AI (Darkbloom)</option><option value="shared">Shared</option>
+            </select>
+            : <span key="biz" className="text-xs text-gray-400">-</span>,
+          <select key="i" className="input" title="Where this account's interest rows go on their own. Automatic follows how earlier interest was classified, then the mapping." value={a.interestMode ?? ''} onChange={e => link(a.id, { interestMode: e.target.value || null })}>
+            <option value="">Automatic{a.interestEffective ? ` (${a.interestEffective.mode})` : ''}</option>
+            <option value="business">Business interest income</option><option value="personal">Personal</option><option value="ask">Ask me</option>
+          </select>,
+          `${a.counts.unmatched ?? 0} / ${a.counts.suggested ?? 0}`,
+          a.closedOn
+            ? <button key="h" className="text-xs text-blue-400" onClick={() => reopen(a)}>Reopen</button>
+          : a.hidden
+            ? <button key="h" className="text-xs text-blue-400" onClick={() => link(a.id, { hidden: false })}>Unhide</button>
+            : !a.creditCardId && !a.ledgerAccountId
+              ? <span key="h" className="space-x-2"><button className="text-xs text-gray-400" title="Leave this account out of the lists, review and matching" onClick={() => link(a.id, { hidden: true })}>Hide</button><button className="text-xs text-gray-400" title="The bank closed it" onClick={() => markClosed(a)}>Mark closed</button></span>
+              : <button key="h" className="text-xs text-gray-400" title="The bank closed it; history and links stay" onClick={() => markClosed(a)}>Mark closed</button>,
+        ])} />
+        {hiddenAccts.length > 0 && <button className="text-xs text-gray-400" onClick={() => setShowHidden(v => !v)}>{hiddenAccts.length} hidden account{hiddenAccts.length === 1 ? '' : 's'} ({showHidden ? 'hide' : 'show'})</button>}
+        <label className="text-xs text-gray-400 inline-flex items-center gap-2">Upload OFX / QFX (up to 25 MB):
+          <input type="file" accept=".ofx,.qfx,.xml" onChange={e => { upload(e.target.files?.[0] ?? null); e.target.value = ''; }} /></label>
+      </div>
+      </details>
+
+      <AmazonPayments onChanged={load} />
     </BooksShell>
   );
 }

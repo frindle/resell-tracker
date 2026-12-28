@@ -1867,7 +1867,7 @@ model BudgetBill {
   status      String  // confirmed | dismissed | manual
   label       String?
   amountCents Int?    // signed expected amount (negative = bill)
-  cadence     String? // weekly | biweekly | monthly | quarterly | yearly
+  cadence     String? // weekly | biweekly | semimonthly | monthly | quarterly | yearly
   nextDate    String? // 'YYYY-MM-DD'
   categoryId  Int?
 

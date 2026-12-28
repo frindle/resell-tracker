@@ -30,13 +30,14 @@ export function buildForecast(i: { today: string; days: 30 | 60; startCents: num
   return { days, lowest: { date: low.date, cents: low.balanceCents }, firstBelowZero: days.find(d => d.balanceCents < 0)?.date ?? null, billsDue };
 }
 
-export function dailyVariable(i: { rows: { date: string; key: string; cents: number; categoryKind: CatKind | null }[]; billKeys: Set<string>; today: string }): { dailyCents: number; note: string | null } {
+export function dailyVariable(i: { rows: { date: string; key: string; cents: number; categoryKind: CatKind | null }[]; billKeys: Set<string>; manualOutDollars: Set<number>; today: string }): { dailyCents: number; note: string | null } {
   const from = addDays(i.today, -89);
   const rows = i.rows.filter(r => r.date >= from && r.date <= i.today);
   const span = rows.length ? diffDays(rows.reduce((m, r) => (r.date < m ? r.date : m), rows[0].date), i.today) + 1 : 0;
   if (span < 28) return { dailyCents: 0, note: 'Not enough history for day-to-day spending yet' };
+  // shortcut: matches on whole dollars only, so an unrelated charge of the same dollar amount is left out too; upgrade if that shows up
   const total = rows
-    .filter(r => r.cents < 0 && (r.categoryKind === 'spending' || r.categoryKind == null) && !i.billKeys.has(`${r.key}|out`) && !i.billKeys.has(`${r.key}|${Math.round(-r.cents / 100)}|out`))
+    .filter(r => r.cents < 0 && !i.manualOutDollars.has(Math.round(-r.cents / 100)) && (r.categoryKind === 'spending' || r.categoryKind == null) && !i.billKeys.has(`${r.key}|out`) && !i.billKeys.has(`${r.key}|${Math.round(-r.cents / 100)}|out`))
     .reduce((s, r) => s - r.cents, 0);
   return { dailyCents: Math.round(total / Math.min(90, span)), note: null };
 }

@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, type KeyboardEvent, type ReactNode } from 'react';
-import { extent, labelStep, niceScale, pos } from './chartMath';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { extent, moneyAxis, niceScale, placeLabels, pos } from './chartMath';
 
 export const SERIES = { spending: '#338ced', resell: '#338ced', second: '#e76624', income: '#00a888' };
 
@@ -35,22 +35,31 @@ function arrows(e: KeyboardEvent<HTMLElement>) {
   e.preventDefault();
 }
 
-function Frame({ title, format, scale, zero, step, labels, children }: {
+function Frame({ title, scale, zero, labels, children }: {
   title: string;
-  format: (c: number) => string;
   scale: { ticks: number[]; lo: number; hi: number };
   zero: boolean;
-  step: number;
   labels: { text: string; at: number }[];
   children: ReactNode;
 }) {
+  const row = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  // 7px a character is a safe width for text-xs digits and letters.
+  const shown = placeLabels(labels.map(l => ({ at: l.at, w: l.text.length * 7 })), width);
   return (
     <figure className="space-y-1">
       <figcaption className="text-base text-gray-100">{title}</figcaption>
       <div className="flex gap-2 py-6">
         <div className="relative h-48 w-14 shrink-0" aria-hidden>
           {scale.ticks.map(t => (
-            <span key={t} className="absolute right-0 translate-y-1/2 whitespace-nowrap text-xs tabular-nums text-gray-400" style={{ bottom: `${pos(t, scale.lo, scale.hi)}%` }}>{format(t)}</span>
+            <span key={t} className="absolute right-0 translate-y-1/2 whitespace-nowrap text-xs tabular-nums text-gray-400" style={{ bottom: `${pos(t, scale.lo, scale.hi)}%` }}>{moneyAxis(t)}</span>
           ))}
         </div>
         <div className="relative h-48 min-w-0 flex-1">
@@ -60,10 +69,8 @@ function Frame({ title, format, scale, zero, step, labels, children }: {
           {children}
         </div>
       </div>
-      <div aria-hidden className="relative ml-16 h-4 text-xs text-gray-400">
-        {labels.map((l, i) => (labels.length - 1 - i) % step === 0 && (
-          <span key={i} className="absolute whitespace-nowrap" style={{ left: `${l.at}%`, transform: `translateX(${l.at < 15 ? '0%' : l.at > 85 ? '-100%' : '-50%'})` }}>{l.text}</span>
-        ))}
+      <div ref={row} aria-hidden className="relative ml-16 h-4 text-xs text-gray-400">
+        {shown.map(s => <span key={s.i} className="absolute whitespace-nowrap" style={{ left: s.left }}>{labels[s.i].text}</span>)}
       </div>
     </figure>
   );
@@ -107,7 +114,7 @@ export function MonthColumns({ months, series, format, title, selectedKey }: {
   const current = active == null ? undefined : months[active];
   return (
     <div>
-      <Frame title={title} format={format} scale={scale} zero step={labelStep(n, 272, 40)} labels={months.map((m, i) => ({ text: m.label, at: ((i + 0.5) / n) * 100 }))}>
+      <Frame title={title} scale={scale} zero labels={months.map((m, i) => ({ text: m.label, at: ((i + 0.5) / n) * 100 }))}>
         <div className="absolute inset-0 flex" onKeyDown={arrows} onMouseLeave={() => setActive(null)} onBlur={() => setActive(null)}>
           {months.map((m, i) => (
             <button key={m.key} type="button" aria-label={text(m)} tabIndex={i === (active ?? n - 1) ? 0 : -1} onMouseEnter={() => setActive(i)} onFocus={() => setActive(i)} onClick={() => setActive(i)} className={`flex h-full min-w-0 flex-1 justify-center gap-0.5 px-px ${active === i ? 'bg-gray-800/60' : ''} ${FOCUS}`}>
@@ -141,25 +148,26 @@ export function MonthColumns({ months, series, format, title, selectedKey }: {
   );
 }
 
-export function LineChart({ points, color, format, title, marks, zeroLine }: {
+export function LineChart({ points, color, format, title, marks }: {
   points: { key: string; label: string; cents: number }[];
   color: string;
   format: (cents: number) => string;
   title: string;
   marks?: { key: string; text: string }[];
-  zeroLine?: boolean;
 }) {
   const [active, setActive] = useState<number | null>(null);
   const n = points.length;
   if (n === 0) return <p className="text-sm text-gray-400">{title}: nothing to chart yet.</p>;
-  const scale = niceScale(...extent(points.map(p => p.cents), !!zeroLine));
+  const [lo, hi] = extent(points.map(p => p.cents), false);
+  const scale = niceScale(lo, hi);
   const x = (i: number) => (n === 1 ? 50 : (i / (n - 1)) * 100);
   const y = (i: number) => 100 - pos(points[i].cents, scale.lo, scale.hi);
   const low = points.reduce((m, p, i) => (p.cents < points[m].cents ? i : m), 0);
   const line = points.map((_, i) => `${i ? 'L' : 'M'}${x(i)} ${y(i)}`).join(' ');
   // One tag per point: a caller's mark wins over the last value and the lowest value.
   const tags = new Map<number, { text: string; below: boolean }>();
-  tags.set(n - 1, { text: format(points[n - 1].cents), below: false });
+  // The line arrives from the left: put the end label on the side away from it.
+  tags.set(n - 1, { text: format(points[n - 1].cents), below: n > 1 && points[n - 2].cents > points[n - 1].cents });
   if (low !== n - 1) tags.set(low, { text: format(points[low].cents), below: true });
   for (const m of marks ?? []) {
     const i = points.findIndex(p => p.key === m.key);
@@ -169,7 +177,7 @@ export function LineChart({ points, color, format, title, marks, zeroLine }: {
   const dot = (i: number, k: string) => <span key={k} aria-hidden className="absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-gray-950" style={{ left: `${x(i)}%`, top: `${y(i)}%`, backgroundColor: color }} />;
   return (
     <div>
-      <Frame title={title} format={format} scale={scale} zero={!!zeroLine} step={labelStep(n, 260, 56)} labels={points.map((p, i) => ({ text: p.label, at: x(i) }))}>
+      <Frame title={title} scale={scale} zero={lo <= 0 && hi >= 0} labels={points.map((p, i) => ({ text: p.label, at: x(i) }))}>
         <div className="absolute inset-y-0 inset-x-1" onKeyDown={arrows} onMouseLeave={() => setActive(null)} onBlur={() => setActive(null)}>
           <svg aria-hidden viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible">
             <path d={`${line} L${x(n - 1)} 100 L${x(0)} 100 Z`} fill={color} fillOpacity={0.1} />
@@ -178,7 +186,7 @@ export function LineChart({ points, color, format, title, marks, zeroLine }: {
           {[...tags.keys()].map(i => dot(i, `d${i}`))}
           {active != null && !tags.has(active) && dot(active, 'a')}
           {[...tags].map(([i, t]) => (
-            <span key={i} aria-hidden className="absolute whitespace-nowrap text-xs tabular-nums text-gray-100" style={{ left: `${x(i)}%`, top: `${y(i)}%`, transform: `translate(${x(i) < 15 ? '0%' : x(i) > 85 ? '-100%' : '-50%'}, ${t.below ? '8px' : 'calc(-100% - 8px)'})` }}>{t.text}</span>
+            <span key={i} aria-hidden className="absolute whitespace-nowrap text-xs tabular-nums text-gray-100 [text-shadow:0_0_3px_#030712,0_0_3px_#030712,0_0_6px_#030712]" style={{ left: `${x(i)}%`, top: `${y(i)}%`, transform: `translate(${x(i) < 15 ? '0%' : x(i) > 85 ? '-100%' : '-50%'}, ${(y(i) < 15 || (y(i) <= 85 && t.below)) ? '8px' : 'calc(-100% - 8px)'})` }}>{t.text}</span>
           ))}
           {points.map((p, i) => (
             <button key={p.key} type="button" aria-label={`${p.label}: ${format(p.cents)}`} tabIndex={i === (active ?? n - 1) ? 0 : -1} onMouseEnter={() => setActive(i)} onFocus={() => setActive(i)} onClick={() => setActive(i)} className={`absolute inset-y-0 ${FOCUS}`} style={{ left: `${Math.max(0, x(i) - w / 2)}%`, width: `${Math.min(100, x(i) + w / 2) - Math.max(0, x(i) - w / 2)}%` }} />

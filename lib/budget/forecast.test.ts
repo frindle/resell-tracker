@@ -41,16 +41,21 @@ test('dailyVariable: average of unbilled spending, nothing for a short history',
   const row = (date: string, cents: number, key = 'acme cafe', categoryKind: 'spending' | 'excluded' | null = 'spending') => ({ date, key, cents, categoryKind });
   const rows = [row('2026-10-01', -9000), row('2026-11-01', -9000, 'streamo'), row('2026-11-05', -5000, 'acme cafe', 'excluded'), row('2026-12-01', 20000, 'pay', null)];
   // 88 days from the first row; only the first row is unbilled, spending and money out
-  const r = dailyVariable({ rows, billKeys: new Set(['streamo|out']), today: '2026-12-27' });
+  const r = dailyVariable({ rows, billKeys: new Set(['streamo|out']), manualOutDollars: new Set(), today: '2026-12-27' });
   assert.deepEqual(r, { dailyCents: Math.round(9000 / 88), note: null });
-  const short = dailyVariable({ rows: [row('2026-12-10', -9000)], billKeys: new Set(), today: '2026-12-27' });
+  const short = dailyVariable({ rows: [row('2026-12-10', -9000)], billKeys: new Set(), manualOutDollars: new Set(), today: '2026-12-27' });
   assert.deepEqual(short, { dailyCents: 0, note: 'Not enough history for day-to-day spending yet' });
-  assert.equal(dailyVariable({ rows: [], billKeys: new Set(), today: '2026-12-27' }).dailyCents, 0);
+  assert.equal(dailyVariable({ rows: [], billKeys: new Set(), manualOutDollars: new Set(), today: '2026-12-27' }).dailyCents, 0);
 });
 
 test('dailyVariable: a broad-key bill is matched by its dollar amount', () => {
   const rows = [{ date: '2026-10-01', key: 'amazon', cents: -1499, categoryKind: null }, { date: '2026-10-02', key: 'amazon', cents: -2300, categoryKind: null }];
-  assert.equal(dailyVariable({ rows, billKeys: new Set(['amazon|15|out']), today: '2026-12-27' }).dailyCents, Math.round(2300 / 88));
+  assert.equal(dailyVariable({ rows, billKeys: new Set(['amazon|15|out']), manualOutDollars: new Set(), today: '2026-12-27' }).dailyCents, Math.round(2300 / 88));
+});
+
+test('dailyVariable: past charges equal to a manual bill are left out so the bill is not counted twice', () => {
+  const rows = [{ date: '2026-10-01', key: 'acme gym', cents: -4000, categoryKind: 'spending' as const }, { date: '2026-10-02', key: 'acme cafe', cents: -2300, categoryKind: 'spending' as const }];
+  assert.equal(dailyVariable({ rows, billKeys: new Set(), manualOutDollars: new Set([40]), today: '2026-12-27' }).dailyCents, Math.round(2300 / 88));
 });
 
 test('a suggested card payment is not counted again when card debt is taken on day 1', () => {

@@ -1,7 +1,7 @@
 // recurring.ts, on made-up rows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addCadence, detectRecurring, mergeBills, occurrences, realDay } from './recurring.ts';
+import { addCadence, detectRecurring, mergeBills, occurrences, oneRowPerTxn, realDay } from './recurring.ts';
 import type { Bill, BillDecision, CatKind } from './types.ts';
 
 let id = 0;
@@ -46,6 +46,18 @@ test('weekly and biweekly pay are found; a deposit is an inflow', () => {
   assert.deepEqual([pay[0].dir, pay[0].cadence, pay[0].nextDate, pay[0].amountCents], ['in', 'biweekly', '2026-12-18', 250000]);
 });
 
+test('pay on the 1st and 15th, with weekend shifts, is semimonthly; 14-day pay stays biweekly', () => {
+  const semi = detectRecurring({ rows: rows('acme pay', [250000], ['2026-09-01', '2026-09-15', '2026-10-01', '2026-10-15', '2026-11-02', '2026-11-15']), today: '2026-11-20' });
+  assert.deepEqual([semi[0].cadence, semi[0].nextDate, semi[0].state], ['semimonthly', '2026-12-01', 'active']);
+  const two = detectRecurring({ rows: rows('acme pay', [250000], ['2026-11-06', '2026-11-20', '2026-12-04', '2026-12-17', '2027-01-01']), today: '2027-01-02' });
+  assert.equal(two[0].cadence, 'biweekly');
+});
+
+test('oneRowPerTxn: parts of one transaction become one row, excluded only if every part is', () => {
+  const part = (txnId: number, cents: number, categoryKind: CatKind | null) => ({ txnId, date: '2026-11-05', key: 'k', cents, categoryKind });
+  assert.deepEqual(oneRowPerTxn([part(1, -600, 'excluded'), part(1, -400, 'spending'), part(2, -300, 'excluded'), part(2, -200, 'excluded'), part(3, -50, null)]), [part(1, -1000, 'spending'), part(2, -500, 'excluded'), part(3, -50, null)]);
+});
+
 test('a broad retailer key is detected per dollar amount', () => {
   const noise = [2300, 870, 4100, 1260, 5500, 330, 7200, 990, 2750, 6100, 480, 3900];
   const days = ['2026-09-02', '2026-09-09', '2026-09-20', '2026-09-21', '2026-10-01', '2026-10-12', '2026-10-13', '2026-10-25', '2026-11-02', '2026-11-03', '2026-11-17', '2026-11-28'];
@@ -78,6 +90,13 @@ test('addCadence clamps month ends without drifting', () => {
   assert.equal(addCadence('2026-01-31', 'monthly', 2), '2026-03-31');
   assert.equal(addCadence('2026-01-31', 'yearly'), '2027-01-31');
   assert.equal(addCadence('2026-12-01', 'biweekly'), '2026-12-15');
+});
+
+test('addCadence semimonthly: 1st and 15th, across a year end and February', () => {
+  const next = (d: string, n = 1) => addCadence(d, 'semimonthly', n);
+  assert.deepEqual([next('2026-12-01'), next('2026-12-15'), next('2026-12-31'), next('2026-12-01', 2)], ['2026-12-15', '2027-01-01', '2027-01-15', '2027-01-01']);
+  assert.deepEqual([next('2027-02-01'), next('2027-02-15'), next('2027-02-28'), next('2026-01-31')], ['2027-02-15', '2027-03-01', '2027-03-15', '2026-02-15']);
+  assert.deepEqual([next('2026-11-13'), next('2026-10-30'), next('2026-11-05'), next('2026-11-20')], ['2026-12-01', '2026-11-15', '2026-11-20', '2026-12-05']); // weekend shifts; 5th and 20th
 });
 
 test('mergeBills: a stored decision with an impossible date is skipped, not thrown on', () => {

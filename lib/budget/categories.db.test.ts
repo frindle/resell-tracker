@@ -207,6 +207,18 @@ test('merge: parts of one row combine, rules and limits move, kinds must match, 
   assert.equal((await cats.listCategories(u, { archived: true })).find(c => c.id === from.id)!.archived, true);
 });
 
+test('bills: a merge repoints their category and a delete clears it', async () => {
+  const u = await user();
+  const mk = (name: string) => prisma.budgetCategory.create({ data: { userId: u, groupName: 'Test', name, kind: 'spending' } });
+  const [from, to, lone] = [await mk('Test A'), await mk('Test B'), await mk('Test C')];
+  const bill = (key: string, categoryId: number) => prisma.budgetBill.create({ data: { userId: u, key, status: 'manual', label: 'Test bill', amountCents: -1000, cadence: 'monthly', nextDate: '2026-12-01', categoryId } });
+  const [b1, b2] = [await bill('m:00000001', from.id), await bill('m:00000002', lone.id)];
+  await cats.mergeCategories(u, from.id, to.id);
+  assert.equal((await prisma.budgetBill.findUniqueOrThrow({ where: { id: b1.id } })).categoryId, to.id);
+  await cats.deleteCategory(u, lone.id);
+  assert.equal((await prisma.budgetBill.findUniqueOrThrow({ where: { id: b2.id } })).categoryId, null);
+});
+
 test('auto-sort: both sides of a card payment leave the spending, undo-auto restores them and stays off; a lone debit stays', async () => {
   const u = await user(false, true);
   await cats.ensureSeed(u);
@@ -255,6 +267,7 @@ test('review: stores biggest first, a suggestion from earlier choices, chips fit
   const dining = await cat(u, 'Dining out'), groceries = await cat(u, 'Groceries'), pay = await cat(u, 'Pay');
   const sorted = await txn(u, a.id, -1000, 'ACME CAFE 1');
   await assignTxns(u, { txnIds: [sorted.id], categoryId: dining });
+  await assignTxns(u, { txnIds: [(await txn(u, a.id, 3000, 'ZETA BONUS')).id], categoryId: pay });   // chips only offer categories already in use
   const big = await txn(u, a.id, -9000, 'ACME GROCER 2'), small = await txn(u, a.id, -1500, 'ACME CAFE 7'), small2 = await txn(u, a.id, -500, 'ACME CAFE 8');
   const deposit = await txn(u, a.id, 4000, 'ACME PAYROLL');
   const split = await txn(u, a.id, -4000, 'ACME HALF');

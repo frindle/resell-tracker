@@ -144,7 +144,9 @@ export function planImport(i: {
     used.add(cand.txnId);
     rows.forEach(m => { done.add(m); noTeach.add(m); });
     G.filter(m => !rows.includes(m) && cents(m) === cand.amountCents).forEach(m => { done.add(m); noTeach.add(m); });   // the original full row of a parts-plus-original file: never counted twice
-    if (s.both) return check('ambiguous_split', rows, cand.txnId);
+    // a lone file row outside the group that is the bank row's whole amount may be that same charge, unsplit
+    const wholeElsewhere = pool.some(m => !G.includes(m) && cents(m) === cand.amountCents && gapOf(csv[m].date!, cand) <= 3 && sameStore(csv[m], cand));
+    if (s.both || wholeElsewhere) return check('ambiguous_split', rows, cand.txnId);
     if (cand.userAssigned) return void skippedUser.push(...rows);
     if (cand.undecided) return check('undecided_row', rows, cand.txnId);
     const rest = partsOf(rows).filter(p => p.kind !== 'excluded');

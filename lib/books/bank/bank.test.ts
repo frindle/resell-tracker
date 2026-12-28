@@ -72,6 +72,19 @@ test('SimpleFIN: claim once, a second claim is refused with the compromise warni
   assert.throws(() => decodeSetupToken('   '), /paste/);
 });
 
+test('SimpleFIN: a token for another host is refused before any request, and so is an access address on another host', async () => {
+  const msg = /not from SimpleFIN/;
+  let calls = 0;
+  const token = (u: string) => Buffer.from(u).toString('base64');
+  await assert.rejects(claimSetupToken(token('https://evil.example.com/claim/x'), { fetch: async () => { calls++; throw new Error('no'); } }), msg);
+  await assert.rejects(claimSetupToken(token('https://evilsimplefin.org/claim/x'), { fetch: async () => { calls++; throw new Error('no'); } }), msg);
+  assert.equal(calls, 0);
+  const ok = token('https://bridge.simplefin.org/simplefin/claim/x');
+  const reply = (body: string) => async () => ({ status: 200, ok: true, text: async () => body });
+  await assert.rejects(claimSetupToken(ok, { fetch: reply('https://u:p@evil.example.com/simplefin') }), msg);
+  assert.equal(await claimSetupToken(ok, { fetch: reply('https://u:p@beta-bridge.simplefin.org/simplefin') }), 'https://u:p@beta-bridge.simplefin.org/simplefin');
+});
+
 test('SimpleFIN: accounts sent with Basic auth and window params, errors surfaced, pending kept', async () => {
   const f = await fakeServer();
   try {
