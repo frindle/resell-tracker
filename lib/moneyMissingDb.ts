@@ -80,10 +80,17 @@ async function loadTierShorts(userId: number, now: Date): Promise<GroupShort[]> 
  * already matched, for a month that got at least one (so a card paid in points, or redeemed elsewhere, is never called short),
  * and an Amex offer on a card whose bank rows reach back past the order.
  */
-function rewardShorts(rows: readonly Row[], links: readonly { refId: number; cb: number; ax: number }[], cardNames: ReadonlyMap<number, string>, feedStart: ReadonlyMap<number, string | null>, today: string): RewardShort[] {
+function rewardShorts(rows: readonly Row[], links: readonly { txnId: number; refId: number; cb: number; ax: number }[], txnCard: ReadonlyMap<number, number>, cardNames: ReadonlyMap<number, string>, feedStart: ReadonlyMap<number, string | null>, today: string): RewardShort[] {
   const got = new Map<number, { cb: number; ax: number }>();
   for (const l of links) { const g = got.get(l.refId) ?? { cb: 0, ax: 0 }; g.cb += l.cb; g.ax += l.ax; got.set(l.refId, g); }
   const cardsWithCredits = new Set(rows.filter(o => o.cardId != null && got.has(o.id)).map(o => o.cardId!));
+  // Cash back rows of card A linked to an order now on card B (its card was corrected after the link): said, never moved.
+  const cardOf = new Map(rows.map(o => [o.id, o.cardId]));
+  const stray = new Map<number, string[]>();
+  for (const l of links) {
+    const card = txnCard.get(l.txnId), on = cardOf.get(l.refId);
+    if (card != null && on != null && on !== card && l.cb > 0) stray.set(card, [...(stray.get(card) ?? []), `$${(l.cb / 100).toFixed(2)} of this card's reward is linked to order ${l.refId}, which is on another card.`]);
+  }
   const months = new Map<string, { cardId: number; month: string; earned: number; paid: number }>();
   const out: RewardShort[] = [];
   for (const o of rows) {
@@ -106,7 +113,7 @@ function rewardShorts(rows: readonly Row[], links: readonly { refId: number; cb:
     if (m.paid <= 0 || dayDiff(lastPost, today) < REWARD_WAIT_DAYS) continue;
     const start = feedStart.get(m.cardId);
     if (!start || start > `${m.month}-01`) continue; // bank rows begin after this month did: earlier credits are not in the data
-    out.push({ key: `reward:${k}`, orderId: null, card: cardNames.get(m.cardId) ?? 'Card', missingCents: m.earned - m.paid, since: noon(lastPost), detail: `Cash back of ${m.month}: the credits linked cover part of what the orders earned.` });
+    out.push({ key: `reward:${k}`, orderId: null, card: cardNames.get(m.cardId) ?? 'Card', missingCents: m.earned - m.paid, since: noon(lastPost), detail: [`Cash back of ${m.month}: the credits linked cover part of what the orders earned.`, ...(stray.get(m.cardId) ?? [])].join(' ') });
   }
   return out;
 }
@@ -129,7 +136,7 @@ export async function loadMoneyMissing(userId: number, now = new Date()): Promis
   ]);
 
   const deposited = clearedByOrder(links);
-  const cashback = links.filter(l => l.kind === 'cashback').map(l => ({ refId: l.refId, ...parseCashbackNote(l.note, l.amountCents) }));
+  const cashback = links.filter(l => l.kind === 'cashback').map(l => ({ txnId: l.txnId, refId: l.refId, ...parseCashbackNote(l.note, l.amountCents) }));
   const portalPaid = new Map<number, number>();
   for (const l of cashback) if (l.portal) portalPaid.set(l.refId, (portalPaid.get(l.refId) ?? 0) + l.portal);
 
@@ -188,7 +195,10 @@ export async function loadMoneyMissing(userId: number, now = new Date()): Promis
       portalCashback: o.portalCashback, portalPaidCents: portalPaid.get(o.id) ?? 0, claimSuggested: suggested.has(o.id),
     };
   });
-  const rewards = audit ? rewardShorts(rows, cashback, new Map(cards.map(c => [c.id, c.name])), audit.input.feedStart, today) : [];
+  const accts = audit ? await part('bank accounts', () => prisma.bankAccount.findMany({ where: { userId, creditCardId: { not: null } }, select: { id: true, creditCardId: true } }), []) : [];
+  const acctCard = new Map(accts.map(a => [a.id, a.creditCardId!]));
+  const txnCard = new Map((audit?.input.txns ?? []).flatMap(t => (acctCard.has(t.accountId) ? [[t.id, acctCard.get(t.accountId)!] as const] : [])));
+  const rewards = audit ? rewardShorts(rows, cashback, txnCard, new Map(cards.map(c => [c.id, c.name])), audit.input.feedStart, today) : [];
   const disputes = await part('disputes', () => loadDisputes(userId), {});
   return { items: withDisputes(moneyMissing({ orders, shortfalls, cancelled, groupShorts, rewards, now }), disputes), failed };
 }
