@@ -129,6 +129,9 @@ jobs:
       - name: Order-keyed delivery DB tests
         run: npm run test:order-delivery-db
 
+      - name: Budget DB tests
+        run: npm run test:budget-db
+
       - name: Order returns check
         run: npm run test:order-returns-check
 

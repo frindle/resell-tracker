@@ -15,33 +15,39 @@ export async function api<T = unknown>(url: string, method = 'GET', body?: unkno
 
 const TABS = [
   { href: '/books', label: 'Overview' },
-  { href: '/books/costs', label: 'Costs' },
   { href: '/books/bank', label: 'Bank feed' },
+  { href: '/books/costs', label: 'Costs' },
   { href: '/books/commissions', label: 'Commissions' },
   { href: '/books/reconcile', label: 'Reconcile' },
+  { href: '/books/reports', label: 'Reports' },
+];
+const SETUP_TABS = [
   { href: '/books/year-end', label: 'Year end' },
   { href: '/books/tax-year', label: '2026 taxes' },
   { href: '/books/start', label: 'Start for real' },
   { href: '/books/opening', label: 'Opening balances' },
   { href: '/books/parity', label: 'Parity' },
-  { href: '/books/reports', label: 'Reports' },
   { href: '/books/locks', label: 'Period locks' },
 ];
 
 export function BooksShell({ title, children }: { title: string; children: React.ReactNode }) {
   const path = usePathname();
+  const inSetup = SETUP_TABS.some(t => t.href === path);
+  const tab = (t: { href: string; label: string }) => (
+    <Link key={t.href} href={t.href} aria-current={path === t.href ? 'page' : undefined} className={`flex min-h-11 items-center rounded-md border px-3 focus-visible:outline-2 focus-visible:outline-blue-400 ${path === t.href ? 'border-blue-500 text-white bg-blue-950/40' : 'border-gray-700 text-gray-300 hover:text-white'}`}>{t.label}</Link>
+  );
   return (
     <div className="max-w-6xl mx-auto px-4 py-6 space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold text-white">{title}</h1>
-        <p className="text-xs text-gray-500 mt-1">Bookkeeping estimate for your records. Figures are estimates, not tax advice.</p>
-      </div>
-      <div className="flex flex-wrap gap-2 text-sm">
-        {TABS.map(t => (
-          <Link key={t.href} href={t.href} className={`px-3 py-1 rounded-md border ${path === t.href ? 'border-blue-500 text-white bg-blue-950/40' : 'border-gray-700 text-gray-400 hover:text-white'}`}>{t.label}</Link>
-        ))}
-      </div>
+      <h1 className="text-xl font-semibold text-white">{title}</h1>
+      <nav aria-label="Books" className="space-y-2 text-sm">
+        <div className="flex flex-wrap gap-2">{TABS.map(tab)}</div>
+        <details open={inSetup}>
+          <summary className="flex min-h-11 w-fit cursor-pointer items-center rounded-md px-1 text-gray-300 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-400">Setup and year end</summary>
+          <div className="mt-2 flex flex-wrap gap-2">{SETUP_TABS.map(tab)}</div>
+        </details>
+      </nav>
       {children}
+      <p className="border-t border-gray-800 pt-3 text-xs text-gray-400">Bookkeeping estimate for your records. Figures are estimates, not tax advice.</p>
     </div>
   );
 }
@@ -50,13 +56,19 @@ export function Off() {
   return <div className="text-sm text-gray-400 border border-gray-800 rounded-md p-4">Books are off. Turn them on from the <a className="underline" href="/books">Books overview</a> (or Settings key <code>accounting.enabled</code>).</div>;
 }
 
+const NUMERIC = /^[-+(]*\$?[\d,.]+%?\)?$/;
+const isNum = (c: React.ReactNode) => typeof c === 'number' || (typeof c === 'string' && NUMERIC.test(c));
+
 export function Table({ head, rows }: { head: string[]; rows: React.ReactNode[][] }) {
+  // A column is numeric when every cell is a number, a money string or a "-" placeholder.
+  const right = head.map((_, j) => rows.some(r => isNum(r[j])) && rows.every(r => isNum(r[j]) || r[j] === '-'));
+  const align = (j: number) => (right[j] ? 'text-right tabular-nums whitespace-nowrap' : 'text-left');
   return (
-    <div className="overflow-x-auto border border-gray-800 rounded-md">
+    <div className="overflow-x-auto">
       <table className="w-full text-sm">
-        <thead className="text-gray-400 text-xs"><tr>{head.map(h => <th key={h} className="text-left font-medium px-3 py-2">{h}</th>)}</tr></thead>
-        <tbody>{rows.length === 0 ? <tr><td className="px-3 py-3 text-gray-500" colSpan={head.length}>Nothing yet.</td></tr> : rows.map((r, i) => (
-          <tr key={i} className="border-t border-gray-800">{r.map((c, j) => <td key={j} className="px-3 py-1.5 text-gray-200">{c}</td>)}</tr>
+        <thead className="text-gray-400 text-xs"><tr className="border-b border-gray-800">{head.map((h, j) => <th key={h} className={`font-medium px-3 py-2 ${align(j)}`}>{h}</th>)}</tr></thead>
+        <tbody>{rows.length === 0 ? <tr><td className="px-3 py-3 text-gray-400" colSpan={head.length}>Nothing yet.</td></tr> : rows.map((r, i) => (
+          <tr key={i} className="border-t border-gray-800 first:border-t-0">{r.map((c, j) => <td key={j} className={`px-3 py-1.5 text-gray-200 ${align(j)}`}>{c}</td>)}</tr>
         ))}</tbody>
       </table>
     </div>

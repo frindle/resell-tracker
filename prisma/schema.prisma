@@ -1340,6 +1340,7 @@ model BankTransaction {
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @updatedAt
   links            BankMatch[]
+  budgetTxns       BudgetTxn[]
 
   @@unique([bankAccountId, providerTxnId])
   @@index([userId, postedDate])
@@ -1794,4 +1795,94 @@ model AlertCheck {
   updatedAt DateTime  @updatedAt
 
   @@unique([userId, name])
+}
+
+// ---- Budget (labels and plans only; nothing here posts to the books) ----
+model BudgetCategory {
+  id           Int       @id @default(autoincrement())
+  userId       Int
+  groupName    String
+  name         String                       // unique per user, compared case-insensitively in the service
+  kind         String                       // spending | income | excluded
+  sort         Int       @default(0)
+  rolloverFrom String?                      // 'YYYY-MM' when rollover was switched on; null = off
+  aliases      String    @default("[]")     // JSON string[] of lowercase names that map here on CSV import (old names, merged names)
+  archivedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  limits       BudgetLimit[]
+  txns         BudgetTxn[]
+  rules        BudgetStoreRule[]
+
+  @@unique([userId, name])
+  @@index([userId])
+}
+
+model BudgetLimit {
+  id         Int            @id @default(autoincrement())
+  userId     Int
+  categoryId Int
+  category   BudgetCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  month      String         @default("")   // "" = standing limit, 'YYYY-MM' = one-month override ("" not NULL: SQLite lets NULLs repeat in a unique index)
+  limitCents Int
+
+  @@unique([categoryId, month])
+  @@index([userId])
+}
+
+// One row = one slice of a bank row. amountCents is a magnitude (> 0); null = "the rest of the counted part".
+// A whole-row category is one row with amountCents null. A split is several rows (at most one null).
+model BudgetTxn {
+  id          Int             @id @default(autoincrement())
+  userId      Int
+  txnId       Int
+  txn         BankTransaction @relation(fields: [txnId], references: [id], onDelete: Cascade)
+  categoryId  Int
+  category    BudgetCategory  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  amountCents Int?
+  source      String          // user | rule | origin | auto   (user is never overwritten by rule/origin/auto; auto = decision 21)
+  createdAt   DateTime        @default(now())
+
+  @@unique([txnId, categoryId])
+  @@index([userId, categoryId])
+}
+
+model BudgetStoreRule {
+  id         Int            @id @default(autoincrement())
+  userId     Int
+  key        String         // storeKey(description)
+  categoryId Int
+  category   BudgetCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  source     String         // user | origin
+  hits       Int            @default(0)
+  updatedAt  DateTime       @updatedAt
+
+  @@unique([userId, key])
+}
+
+// Only the user's decisions about detected series, and manual bills. Detection itself is recomputed on read.
+model BudgetBill {
+  id          Int     @id @default(autoincrement())
+  userId      Int
+  key         String  // detected: `${storeKey}|out` or `${storeKey}|in`; for a broad retailer key `${storeKey}|${dollars}|out` (dollars = round(|cents|/100)); manual: `m:${8 hex chars}`
+  status      String  // confirmed | dismissed | manual
+  label       String?
+  amountCents Int?    // signed expected amount (negative = bill)
+  cadence     String? // weekly | biweekly | monthly | quarterly | yearly
+  nextDate    String? // 'YYYY-MM-DD'
+  categoryId  Int?
+
+  @@unique([userId, key])
+}
+
+model BudgetGoal {
+  id            Int      @id @default(autoincrement())
+  userId        Int
+  name          String
+  targetCents   Int
+  bankAccountId Int?     // progress = this account's balance (after flip); missing/deleted account = manualCents
+  manualCents   Int      @default(0)
+  dueDate       String?
+  createdAt     DateTime @default(now())
+
+  @@index([userId])
 }
