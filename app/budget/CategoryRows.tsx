@@ -16,21 +16,21 @@ export async function saveLimit(categoryId: number, month: string, limitCents: n
 }
 
 /** The charges behind a row. Every one carries its category button, so a wrong one is fixed right here. */
-function Charges({ query, categoryId, ctx }: { query: string; categoryId: number | null; ctx: RowCtx }) {
+export function Charges({ query, categoryId, ctx }: { query: string; categoryId: number | null; ctx: Omit<RowCtx, 'month'> }) {
   const [rows, setRows] = useState<TxnListRow[] | null>(null);
   const [err, setErr] = useState('');
   const [again, setAgain] = useState(0);
   useEffect(() => {
     let live = true;
-    api<{ rows: TxnListRow[] }>(`/api/budget/txns?month=${ctx.month}&${query}`).then(r => {
+    api<{ rows: TxnListRow[] }>(`/api/budget/txns?${query}`).then(r => {
       if (!live) return;
       if (r.ok) { setRows(r.data.rows); setErr(''); } else setErr(r.data.error ?? 'Could not load the charges.');
     });
     return () => { live = false; };
-  }, [ctx.month, query, ctx.tick, again]);
+  }, [query, ctx.tick, again]);
   if (err) return <p role="alert" className="text-sm text-red-400">{err} <button onClick={() => setAgain(a => a + 1)} className={`min-h-11 ${LINK}`}>Try again</button></p>;
   if (!rows) return <p className="text-sm text-gray-400">Loading charges...</p>;
-  if (!rows.length) return <p className="text-sm text-gray-400">No charges here this month.</p>;
+  if (!rows.length) return <p className="text-sm text-gray-400">No charges here.</p>;
   return (
     <ul className="divide-y divide-gray-800">
       {rows.map(r => {
@@ -140,7 +140,7 @@ export function CategoryRow({ cat, open, onToggle, todayPct, scale, total, ctx }
       {open && (
         <div className="space-y-4 px-3 pb-4 pt-1 sm:pl-15">
           <LimitForm key={`${cat.standingCents}|${cat.overrideCents}`} cat={cat} ctx={ctx} />
-          <Charges query={`categoryId=${cat.id}`} categoryId={cat.id} ctx={ctx} />
+          <Charges query={`month=${ctx.month}&categoryId=${cat.id}`} categoryId={cat.id} ctx={ctx} />
         </div>
       )}
     </li>
@@ -157,7 +157,7 @@ export function PlainRow({ cat, name, sub, amount, query, open, onToggle, ctx }:
         <span className="text-base tabular-nums text-white">{amount}</span>
         <Chevron open={open} />
       </button>
-      {open && <div className="px-3 pb-4 pt-1 sm:pl-15"><Charges query={query} categoryId={cat?.id ?? null} ctx={ctx} /></div>}
+      {open && <div className="px-3 pb-4 pt-1 sm:pl-15"><Charges query={`month=${ctx.month}&${query}`} categoryId={cat?.id ?? null} ctx={ctx} /></div>}
     </li>
   );
 }

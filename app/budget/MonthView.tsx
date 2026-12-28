@@ -213,7 +213,7 @@ export default function MonthView({ today, tick, bump, data, tools, go }: ViewPr
               <div>
                 <p>Reselling this month (from your books, not added to the totals above):</p>
                 <ul className="tabular-nums">
-                  {data.reselling.byBusiness.map(b => <li key={b.business}>{b.business} profit {money(b.profitCents)}</li>)}
+                  {data.reselling.byBusiness.map(b => <li key={b.business}>{b.business.charAt(0).toUpperCase() + b.business.slice(1)} profit {money(b.profitCents)}</li>)}
                   <li>Owner draws {money(data.reselling.drawsCents)}</li>
                   <li>Owner contributions {money(data.reselling.contributionsCents)}</li>
                 </ul>
