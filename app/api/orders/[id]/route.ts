@@ -11,6 +11,7 @@ import { cleanSubtotal } from '@/lib/costcoReward';
 import { syncMemberReward } from '@/lib/memberRewardSync';
 import { movePhotosToPool } from '@/lib/unassignedMove';
 import { putCardWrite, patchCardWrite } from '@/lib/storeCardWrite';
+import { cashbackOnOtherCardNote } from '@/lib/cashbackCardNote';
 import { FILES_DIR, UNASSIGNED_DIR } from '@/lib/unassignedPhotos';
 import { NextRequest } from 'next/server';
 import { deleteOrdersGuarded } from '@/lib/books/commissionService';
@@ -77,7 +78,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   const incomingTrackingValues = body.trackingValues || null;
   const before = await prisma.order.findUnique({
     where: { id: parseInt(id), userId: userId ?? null },
-    select: { trackingNumbers: true, trackingValues: true, updatedAt: true, userEditedAt: true, userEditedFields: true, itemDescription: true, deliveryDeadline: true },
+    select: { cardId: true, trackingNumbers: true, trackingValues: true, updatedAt: true, userEditedAt: true, userEditedFields: true, itemDescription: true, deliveryDeadline: true },
   });
   const trackingChanged = before != null
     && (before.trackingNumbers !== incomingTracking
@@ -167,6 +168,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     },
     include: { buyer: true, card: true },
   });
+  const cardNote = before?.cardId !== order.cardId ? await cashbackOnOtherCardNote(userId ?? null, order.id, order.cardId).catch(() => null) : null;
+  const out = <T extends object>(o: T) => Response.json(cardNote ? { ...o, cashbackNote: cardNote } : o);
   const reward = await syncMemberReward(order.id);
   if (reward !== undefined) order.memberReward = reward;
 
@@ -222,7 +225,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       where: { id: parseInt(id), userId: userId ?? null },
       include: { buyer: true, card: true },
     });
-    if (refreshed) return Response.json(refreshed);
+    if (refreshed) return out(refreshed);
   }
   // If recalc ran, the response `order` still has the stale (pre-recalc)
   // salePrice. Re-read so the client sees the recalc-derived value.
@@ -231,9 +234,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       where: { id: parseInt(id), userId: userId ?? null },
       include: { buyer: true, card: true },
     });
-    if (post) return Response.json(post);
+    if (post) return out(post);
   }
-  return Response.json(order);
+  return out(order);
   } catch (e) {
     reportRouteFailure('app/api/orders/[id]/route.ts', e);
     const msg = e instanceof Error ? e.message : String(e);
