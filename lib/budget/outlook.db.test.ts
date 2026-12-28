@@ -80,9 +80,10 @@ test('net worth: balances, an installment loan, empty data', async () => {
   const nw = await getNetWorth(u, TODAY);
   assert.equal(nw.accounts[0].balanceCents, 50000);
   assert.equal(nw.loans.length, 1);
-  assert.ok(nw.loans[0].balanceCents > 0 && nw.loans[0].balanceCents <= 120000);
+  const owed = nw.loans[0].balanceCents ?? 0;
+  assert.ok(owed > 0 && owed <= 120000);
   assert.equal(nw.points[nw.points.length - 1].day, TODAY);
-  assert.equal(nw.points[nw.points.length - 1].netCents, 50000 - nw.loans[0].balanceCents);
+  assert.equal(nw.points[nw.points.length - 1].netCents, 50000 - owed);
 });
 
 test('goals: account-tracked and manual progress, validation, 404 for a stranger', async () => {
