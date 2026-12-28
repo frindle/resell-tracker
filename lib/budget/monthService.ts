@@ -24,9 +24,10 @@ export async function getMonthPayload(userId: number, month: string, today: stri
   };
 }
 
-export async function listTxns(userId: number, q: { month: string; categoryId?: number; uncategorised?: boolean; key?: string }): Promise<TxnListRow[]> {
+/** One month, or every month when only a store key is given. */
+export async function listTxns(userId: number, q: { month?: string; categoryId?: number; uncategorised?: boolean; key?: string }): Promise<TxnListRow[]> {
   if (q.categoryId != null && !(await prisma.budgetCategory.findFirst({ where: { id: q.categoryId, userId }, select: { id: true } }))) throw new BudgetError(404, 'not found');
-  const { rows, slices, categories, meta } = await loadSlices(userId, { from: firstDayOf(q.month), to: lastDayOfMonth(q.month) });
+  const { rows, slices, categories, meta } = await loadSlices(userId, q.month ? { from: firstDayOf(q.month), to: lastDayOfMonth(q.month) } : undefined);
   const names = new Map(categories.map(c => [c.id, c.name]));
   const parts = new Map<number, Slice[]>();
   for (const s of slices) parts.set(s.txnId, [...(parts.get(s.txnId) ?? []), s]);

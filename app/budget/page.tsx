@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { laDay, nextMonth } from '@/lib/books/dates';
-import { addMonthsClamped, prevMonth } from '@/lib/budget/dates';
+import { useEffect, useRef, useState } from 'react';
+import { laDay } from '@/lib/books/dates';
+import { addMonthsClamped, monthsBetween } from '@/lib/budget/dates';
 import { api } from '@/app/books/ui';
-import type { StatusPayload } from '@/lib/budget/types';
+import type { AssignResult, CategoryRow, MonthPayload, ReviewPayload, StatusPayload } from '@/lib/budget/types';
 import BudgetShell from './BudgetShell';
 import FeedPanel from './FeedPanel';
 import SetupView from './SetupView';
@@ -13,18 +13,19 @@ import ReviewView from './ReviewView';
 import BillsView from './BillsView';
 import OutlookView from './OutlookView';
 import TrendsView from './TrendsView';
+import TransactionsView from './TransactionsView';
+import { FOCUS, LINK, MonthPick, PANEL, plural, PRIMARY, QUIET, type AssignBody, type Tools } from './look';
 
 const TABS = [
   { key: 'month', label: 'Month' },
   { key: 'review', label: 'Review' },
+  { key: 'transactions', label: 'Transactions' },
   { key: 'bills', label: 'Bills' },
   { key: 'outlook', label: 'Outlook' },
   { key: 'trends', label: 'Trends' },
   { key: 'setup', label: 'Setup' },
 ] as const;
 type TabKey = (typeof TABS)[number]['key'];
-
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 export default function BudgetPage() {
   const [status, setStatus] = useState<StatusPayload | null>(null);
@@ -33,15 +34,42 @@ export default function BudgetPage() {
   const today = laDay(new Date());
   const [month, setMonth] = useState(today.slice(0, 7));
   const [err, setErr] = useState('');
+  const [cats, setCats] = useState<CategoryRow[]>([]);
+  const [data, setData] = useState<MonthPayload | null>(null);
+  const [toSort, setToSort] = useState(0);
+  const [undos, setUndos] = useState<{ text: string; undo: () => Promise<string | null> }[]>([]);
+  const [undoErr, setUndoErr] = useState('');
+  const [undoing, setUndoing] = useState(false);
+  const tabs = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let live = true;
     api<StatusPayload>('/api/budget/status').then(r => {
       if (!live) return;
-      if (r.ok) { setStatus(r.data); setErr(''); } else setErr(r.data.error ?? 'Could not load the budget. Try again in a moment.');
+      if (r.ok) setStatus(r.data); else setErr(r.data.error ?? 'Could not load the budget. Try again in a moment.');
     });
     return () => { live = false; };
   }, [tick]);
+  const access = status?.access;
+  useEffect(() => {
+    if (!access) return;
+    let live = true;
+    api<{ categories: CategoryRow[] }>('/api/budget/categories').then(r => { if (live && r.ok) setCats(r.data.categories); });
+    // Only the count of stores is used here, for the number on the Review tab.
+    api<ReviewPayload>('/api/budget/review?limit=1').then(r => { if (live && r.ok) setToSort(r.data.totalGroups); });
+    return () => { live = false; };
+  }, [access, tick]);
+  useEffect(() => {
+    if (!access) return;
+    let live = true;
+    api<MonthPayload>(`/api/budget/month?month=${month}`).then(r => {
+      if (!live) return;
+      if (r.ok) { setData(r.data); setErr(''); } else setErr(r.data.error ?? 'Could not load this month. Try again in a moment.');
+    });
+    return () => { live = false; };
+  }, [access, month, tick]);
+  // On a phone the chosen tab can sit outside the strip.
+  useEffect(() => { tabs.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, [tab, access]);
   useEffect(() => {
     const fromHash = () => {
       const h = location.hash.slice(1);
@@ -52,7 +80,7 @@ export default function BudgetPage() {
     return () => removeEventListener('hashchange', fromHash);
   }, []);
 
-  const bump = () => setTick(t => t + 1);
+  const bump = () => { setErr(''); setTick(t => t + 1); };
   const pick = (k: TabKey) => { setTab(k); history.replaceState(null, '', `#${k}`); };
 
   async function turnOn() {
@@ -66,7 +94,7 @@ export default function BudgetPage() {
         {err ? (
           <div className="space-y-2">
             <p role="alert" className="text-sm text-red-400">{err}</p>
-            <button onClick={bump} className="min-h-11 rounded-md border border-gray-700 px-4 text-sm text-gray-100 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-400">Try again</button>
+            <button onClick={bump} className={QUIET}>Try again</button>
           </div>
         ) : <p className="text-sm text-gray-400">Loading...</p>}
       </BudgetShell>
@@ -76,45 +104,76 @@ export default function BudgetPage() {
   if (!status.access) {
     return (
       <BudgetShell>
-        <div className="space-y-3 rounded-md border border-gray-800 bg-gray-900 p-4">
+        <div className={`max-w-xl space-y-3 ${PANEL}`}>
           <h2 className="text-base font-semibold text-white">Turn on Budget</h2>
           <p className="text-sm text-gray-300">Budget sorts your bank charges into categories, sets monthly limits and shows whether you are ahead or behind. It never touches the books.</p>
-          <button onClick={turnOn} className="min-h-11 rounded-md bg-blue-600 px-4 text-sm text-white hover:bg-blue-500 focus-visible:outline-2 focus-visible:outline-blue-400">Turn on Budget</button>
+          <button onClick={turnOn} className={PRIMARY}>Turn on Budget</button>
           {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
         </div>
       </BudgetShell>
     );
   }
 
-  const props = { month, today, tick, bump };
-  const thisMonth = today.slice(0, 7);
-  const earliest = addMonthsClamped(`${thisMonth}-01`, -11).slice(0, 7); // Trends shows 12 months
+  const done: Tools['done'] = (text, undo) => { setUndos(u => [...u, { text, undo }]); setUndoErr(''); bump(); };
+  async function assign(body: AssignBody): Promise<string | null> {
+    const r = await api<AssignResult>('/api/budget/assign', 'POST', body);
+    if (!r.ok) return r.data.error ?? 'Could not save. Try again.';
+    const { changed, skipped, rule, undo } = r.data;
+    const name = cats.find(c => c.id === body.categoryId)?.name;
+    const what = body.parts ? 'Split the charge.' : name ? `${plural(changed, 'charge')} now in ${name}.` : `Removed the category from ${plural(changed, 'charge')}.`;
+    done([what, rule && 'New charges from this store will follow.', skipped > 0 && `${plural(skipped, 'charge')} did not fit and stayed as they were.`].filter(Boolean).join(' '), async () => {
+      const u = await api('/api/budget/assign/undo', 'POST', { undo });
+      return u.ok ? null : u.data.error ?? 'Could not undo. Try again.';
+    });
+    return null;
+  }
+  const last = undos[undos.length - 1];
+  async function undoLast() {
+    setUndoing(true);
+    const e = await last.undo();
+    setUndoing(false);
+    if (e) return setUndoErr(e);
+    setUndoErr(''); setUndos(u => u.slice(0, -1)); bump();
+  }
 
-  const label = `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`;
-  const step = 'min-h-11 min-w-11 rounded-md border border-gray-700 text-gray-300 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-400';
+  const props = { month, today, tick, bump };
+  const tools: Tools = { cats, assign, done };
+  const thisMonth = today.slice(0, 7);
+  const first = tab === 'trends' ? addMonthsClamped(`${thisMonth}-01`, -11).slice(0, 7) : data?.firstDataMonth ?? month; // Trends shows 12 months
+  const picker = (tab === 'month' || tab === 'transactions' || tab === 'trends')
+    && <MonthPick month={month} months={monthsBetween(first < thisMonth ? first : thisMonth, thisMonth)} onPick={setMonth} />;
 
   return (
-    <BudgetShell>
-      <div role="tablist" aria-label="Budget" className="grid grid-cols-3 gap-2 text-sm sm:flex">
+    <BudgetShell side={picker}>
+      <div ref={tabs} role="tablist" aria-label="Budget" className="-mx-4 flex overflow-x-auto border-b border-gray-800 px-4 [scrollbar-width:none]">
         {TABS.map(t => (
-          <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => pick(t.key)} className={`min-h-11 rounded-md border px-3 focus-visible:outline-2 focus-visible:outline-blue-400 ${tab === t.key ? 'border-blue-500 text-white bg-blue-950/40' : 'border-gray-700 text-gray-300 hover:text-white'}`}>{t.label}</button>
+          <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => pick(t.key)}
+            className={`-mb-px flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-3 text-sm focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-blue-400 ${tab === t.key ? 'border-blue-500 font-medium text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>
+            {t.label}
+            {t.key === 'review' && toSort > 0 && <span aria-label={`${plural(toSort, 'store')} to sort`} className="rounded-full bg-gray-800 px-2 text-xs leading-5 text-gray-200">{toSort}</span>}
+          </button>
         ))}
       </div>
-      {err && <p role="alert" className="text-sm text-red-400">{err} <button onClick={bump} className="min-h-11 underline focus-visible:outline-2 focus-visible:outline-blue-400">Try again</button></p>}
-      {tab === 'trends' && (
-        <div className="flex items-center gap-2">
-          <button aria-label="Previous month" disabled={month <= earliest} onClick={() => setMonth(prevMonth(month))} className={`${step} disabled:opacity-40`}>‹</button>
-          <span className="min-w-36 text-center text-sm text-gray-300">{label}</span>
-          <button aria-label="Next month" disabled={month >= thisMonth} onClick={() => setMonth(nextMonth(month))} className={`${step} disabled:opacity-40`}>›</button>
-        </div>
-      )}
+      {err && <p role="alert" className="text-sm text-red-400">{err} <button onClick={bump} className={`min-h-11 ${LINK}`}>Try again</button></p>}
       {(!status.connected || status.syncError) && tab !== 'setup' && <FeedPanel status={status} onChange={bump} />}
-      {tab === 'month' && <MonthView {...props} />}
-      {tab === 'review' && <ReviewView {...props} month={thisMonth} />}
-      {tab === 'bills' && <BillsView {...props} />}
+      {tab === 'month' && (data ? <MonthView {...props} data={data} tools={tools} go={pick} /> : !err && <p className="text-sm text-gray-400">Loading...</p>)}
+      {tab === 'review' && <ReviewView {...props} month={thisMonth} tools={tools} />}
+      {tab === 'transactions' && <TransactionsView {...props} tools={tools} />}
+      {tab === 'bills' && <BillsView {...props} tools={tools} />}
       {tab === 'outlook' && <OutlookView {...props} />}
       {tab === 'trends' && <TrendsView {...props} />}
       {tab === 'setup' && <SetupView {...props} status={status} onChange={bump} />}
+      <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-4 z-40 flex justify-center px-4">
+        {last && (
+          <div className="pointer-events-auto flex max-w-xl items-center gap-4 rounded-lg border border-gray-600 bg-gray-800 py-1 pl-4 pr-2 text-sm text-white shadow-2xl">
+            <p className="py-2">{undoErr || last.text}</p>
+            <button disabled={undoing} onClick={undoLast} className={`min-h-11 shrink-0 font-medium text-blue-300 hover:text-blue-200 disabled:opacity-50 ${FOCUS}`}>Undo</button>
+            <button aria-label="Hide this message" onClick={() => { setUndos([]); setUndoErr(''); }} className={`grid size-11 shrink-0 place-items-center text-gray-400 hover:text-white ${FOCUS}`}>
+              <svg aria-hidden viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
+            </button>
+          </div>
+        )}
+      </div>
     </BudgetShell>
   );
 }

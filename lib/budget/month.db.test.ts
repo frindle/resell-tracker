@@ -69,6 +69,7 @@ test('month payload: totals, limit, drill-down rows and the identity left = inco
   assert.deepEqual((await listTxns(u, { month: '2026-11', categoryId: food.id })).map(r => r.parts[0].categoryName), ['Zz Food']);
   assert.deepEqual((await listTxns(u, { month: '2026-11', uncategorised: true })).map(r => r.amountCents), [-1200]);
   assert.equal((await listTxns(u, { month: '2026-11', key: 'corner' })).length, 1);
+  assert.equal((await listTxns(u, { key: 'corner' })).length, 1);
   assert.deepEqual(await listTxns(u, { month: '2026-10' }), []);
   assert.equal((await (await txnsRoute.GET(req(`/api/budget/txns?month=2026-11&categoryId=${food.id}`))).json()).rows.length, 1);
   assert.equal((await txnsRoute.GET(req('/api/budget/txns'))).status, 400);
