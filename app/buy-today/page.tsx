@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { BuyToday } from '@/lib/buyToday/load';
 import type { BlockedRow, BuyRow } from '@/lib/buyToday/plan';
+import { isShortlink } from '@/lib/linkClean';
 import { goHref } from '@/lib/portalPicker';
 import BuySettings from './BuySettings';
 
@@ -46,7 +47,7 @@ function Row({ r, n }: { r: BuyRow; n: number }) {
       {r.notes.length > 0 && <ul className="text-xs text-amber-300 space-y-0.5">{r.notes.map(x => <li key={x}>{x}.</li>)}</ul>}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         {/* The profit counts the portal's cash back, so the portal is the main button whenever there is some. */}
-        <a href={r.url} target="_blank" rel="noopener noreferrer" className={`${r.portal && r.portal.back > 0 ? 'order-2 text-blue-400 hover:text-blue-300 py-2' : 'bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-md'} text-sm`}>{r.portal && r.portal.back > 0 ? `Open at ${r.store} without it` : `Open at ${r.store}`}</a>
+        <a href={r.url} target="_blank" rel="noopener noreferrer" className={`${r.portal && r.portal.back > 0 ? 'order-2 text-blue-400 hover:text-blue-300 py-2' : 'bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-md'} text-sm`}>{isShortlink(r.url) ? `Open ${r.groupName}'s link` : r.portal && r.portal.back > 0 ? `Open at ${r.store} without it` : `Open at ${r.store}`}</a>
         {r.portal && <a href={goHref({ url: r.url, src: r.group, merchant: r.store, value: r.price })} className={`${r.portal.back > 0 ? 'order-1 bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-md' : 'text-blue-400 hover:text-blue-300 py-2'} text-sm`}>Go through {r.portal.name}</a>}
       </div>
     </li>
