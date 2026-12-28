@@ -25,9 +25,9 @@ export default function SetupView({ status, bump, onChange }: ViewProps & { stat
 
   const section = (title: string, line: string | undefined, open: boolean, body: React.ReactNode) => (
     <details open={open} className="group border-t border-gray-800 pt-2 first:border-t-0 first:pt-0">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 focus-visible:outline-2 focus-visible:outline-blue-400 [&::-webkit-details-marker]:hidden">
-        <svg aria-hidden="true" viewBox="0 0 12 12" className="size-3 shrink-0 fill-none stroke-gray-400 stroke-2 group-open:rotate-90"><path d="M4 2l4 4-4 4" /></svg>
-        <h2 className="shrink-0 text-base font-semibold text-white">{title}</h2>
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-md hover:bg-gray-900 focus-visible:outline-2 focus-visible:outline-blue-400 [&::-webkit-details-marker]:hidden">
+        <svg aria-hidden="true" viewBox="0 0 12 12" className="size-3 shrink-0 fill-none stroke-gray-400 stroke-2 group-open:rotate-90 motion-safe:transition-transform"><path d="M4 2l4 4-4 4" /></svg>
+        <h2 className="shrink-0 text-base font-medium text-white">{title}</h2>
         <span className="ml-auto min-w-0 text-right text-sm text-gray-400">{line}</span>
       </summary>
       <div className="space-y-3 pb-3 pt-2">{body}</div>
@@ -35,7 +35,7 @@ export default function SetupView({ status, bump, onChange }: ViewProps & { stat
   );
 
   return (
-    <div className="space-y-2">
+    <div className="max-w-3xl space-y-2">
       {section('Bank connection', status.connected ? `Connected, last sync ${status.lastSyncAt ? syncWhen(status.lastSyncAt) : 'not yet'}` : 'Not connected', !status.connected, <FeedPanel status={status} onChange={onChange} />)}
       {section('Accounts that count', sum.accounts, status.connected && status.accountCount === 0, <AccountsPanel onSummary={onSummary} />)}
       {section('Import', 'Optional, from a file', false, <ImportPanel />)}
