@@ -117,7 +117,7 @@ export default function YearView({ today, tick, tools }: ViewProps & { tools: To
         </h2>
         <div className="flex gap-2">
           {Array.from({ length: now + 2 - data.firstYear }, (_, n) => data.firstYear + n).map(y => (
-            <button key={y} aria-pressed={y === year} onClick={() => { setYear(y); setOpen(null); }} className={`${QUIET} aria-pressed:border-blue-500 aria-pressed:text-white`}>{y}</button>
+            <button key={y} aria-pressed={y === data.year} onClick={() => { setYear(y); setOpen(null); }} className={`${QUIET} aria-pressed:border-blue-500 aria-pressed:text-white`}>{y}</button>
           ))}
         </div>
       </div>
@@ -149,7 +149,7 @@ export default function YearView({ today, tick, tools }: ViewProps & { tools: To
               {rows.filter(r => r.groupName === g).flatMap(r => {
                 const at = open && open.id === r.categoryId ? open.at : null;
                 return [
-                  <tr key={r.name}>
+                  <tr key={r.categoryId ?? 'none'}>
                     <th scope="row" className={`${NAME} text-gray-200`}>{r.name}</th>
                     {r.cells.map((c, n) => editable(r, c, n) ? (
                       <td key={n} className={CELL}>
@@ -160,7 +160,7 @@ export default function YearView({ today, tick, tools }: ViewProps & { tools: To
                     <td className={`${CELL} py-2 pl-2 font-medium text-white`}>{amount(r.totalCents)}</td>
                   </tr>,
                   at != null && (
-                    <tr key={`${r.name}-edit`}><td colSpan={14} className="pb-3"><div className="sticky left-0 w-[100cqi]"><CellForm key={at} row={r} at={at} data={data} tools={tools} onClose={close} /></div></td></tr>
+                    <tr key={`${r.categoryId}-edit`}><td colSpan={14} className="pb-3"><div className="sticky left-0 w-[100cqi]"><CellForm key={at} row={r} at={at} data={data} tools={tools} onClose={close} /></div></td></tr>
                   ),
                 ];
               })}

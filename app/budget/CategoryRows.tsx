@@ -115,8 +115,9 @@ function Cover({ cat, over, limit, ctx }: { cat: MonthCat; over: number; limit: 
   async function move() {
     setBusy(true);
     const e = await saveLimits([{ categoryId: cat.id, month: ctx.month, limitCents: limit + cents }, { categoryId: src.id, month: ctx.month, limitCents: src.limitCents! - cents }]);
-    setBusy(false); setErr(e ?? '');
-    if (!e) ctx.tools.done(`Moved ${money(cents)} from ${src.name} to ${cat.name} for ${monthOnly(ctx.month)}.`,
+    if (e) { setBusy(false); return setErr(e); }
+    // Stays busy after a move, because a second one would use the old limits. The new limit remounts this form.
+    ctx.tools.done(`Moved ${money(cents)} from ${src.name} to ${cat.name} for ${monthOnly(ctx.month)}.`,
       () => saveLimits([cat, src].map(c => ({ categoryId: c.id, month: ctx.month, limitCents: c.overrideCents }))));
   }
   return (
@@ -168,7 +169,7 @@ export function CategoryRow({ cat, open, onToggle, todayPct, scale, total, ctx }
       </button>
       {open && (
         <div className="space-y-4 px-3 pb-4 pt-1 sm:pl-15">
-          {cat.status === 'over' && cat.limitCents != null && ctx.month >= ctx.today.slice(0, 7) && <Cover cat={cat} over={-cat.leftCents!} limit={cat.limitCents} ctx={ctx} />}
+          {cat.status === 'over' && cat.limitCents != null && ctx.month >= ctx.today.slice(0, 7) && <Cover key={cat.limitCents} cat={cat} over={-cat.leftCents!} limit={cat.limitCents} ctx={ctx} />}
           <LimitForm key={`${cat.standingCents}|${cat.overrideCents}`} cat={cat} ctx={ctx} />
           <Charges query={`month=${ctx.month}&categoryId=${cat.id}`} categoryId={cat.id} ctx={ctx} />
         </div>

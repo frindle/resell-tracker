@@ -98,3 +98,10 @@ test('a budget with no charges yet still gives twelve months', () => {
   const p = plan({ slices: [] });
   assert.deepEqual([p.months.length, p.spendByMonth[11], p.spendByMonth[0], p.incomeFrom], [12, 0, null, null]);
 });
+
+test('a frequent bill is part of usual spending, a quarterly one comes on top', () => {
+  const every2 = bill('gym', -12000, '2027-01-08', { cadence: 'biweekly', categoryId: 1 }), quarter = bill('club', -5000, '2027-02-10', { cadence: 'quarterly', categoryId: 1 });
+  // Three payments in April and October. Two are more than the usual 200 dollars.
+  assert.deepEqual(cells(plan({ year: 2027, bills: [every2] }), 1), [24000, 24000, 24000, 36000, 24000, 24000, 24000, 24000, 24000, 36000, 24000, 24000]);
+  assert.deepEqual(cells(plan({ year: 2027, bills: [{ ...every2, amountCents: -1000 }, quarter] }), 1), [20000, 25000, 20000, 20000, 25000, 20000, 20000, 25000, 20000, 20000, 25000, 20000]);
+});
