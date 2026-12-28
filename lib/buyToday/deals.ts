@@ -6,6 +6,7 @@ import { restDealItems, type RestItem } from '@/lib/bfmrDealItems';
 import { getBgAccessToken, isBgConfigured } from '@/lib/bgAuth';
 import { getCommitmentItems, type BGCommitmentItem, type BGDeal } from '@/lib/buyinggroup';
 import { asinFromUrl } from '@/lib/asinPrices';
+import { resolveOffline } from '@/lib/linkClean';
 import { bfmrEntry, bgEntry } from '@/lib/crossGroupSources';
 import type { GroupId } from '@/lib/crossGroup';
 import { allBfmrDeals, allBgDeals, recordBfmrDeals, recordBgDeals } from '@/lib/dealPriceHistoryDb';
@@ -42,6 +43,8 @@ async function each<T, R>(list: readonly T[], run: (x: T) => Promise<R>): Promis
 }
 
 const isLink = (u: unknown): u is string => typeof u === 'string' && /^https?:\/\//i.test(u);
+/** The store's own page when the group's link names it (most go through FatCoupon), else the link as it came. */
+const storePage = (u: string): string => resolveOffline(u) ?? u;
 /** One offer per store: the first in-stock link, else the first. */
 function perStore(offers: Offer[]): Offer[] {
   const by = new Map<string, Offer>();
@@ -68,8 +71,8 @@ export function bfmrDealIn(d: Deal, items: RestItem[], inStock: boolean | null):
   return {
     group: 'bfmr', id: d.slug, title: d.title, payout: Number.isFinite(payout) ? payout : 0,
     // A bundle's parts are not the product itself: never matched to another group's deal.
-    upcs: d.is_bundle ? [] : e.upcs, models: d.is_bundle ? [] : e.models, asins: asinsOf(links.map(l => l.url!)),
-    offers: perStore(links.map(l => ({ store: l.retailer!, url: l.url!, price, inStock: inStock === false ? false : l.in_stock ?? inStock }))),
+    upcs: d.is_bundle ? [] : e.upcs, models: d.is_bundle ? [] : e.models, asins: asinsOf(links.map(l => storePage(l.url!))),
+    offers: perStore(links.map(l => ({ store: l.retailer!, url: storePage(l.url!), price, inStock: inStock === false ? false : l.in_stock ?? inStock }))),
     mustReserve: true, closed: !!d.is_reservation_closed, openUnits: 0, limit: null, expires: dateOf(d.closing_at), href: e.href,
   };
 }
@@ -83,8 +86,8 @@ export function bgDealIn(d: BGDeal, items: BGCommitmentItem[] | null): DealIn | 
   const stock = open.length ? open.some(i => i.in_stock) : null;
   const limits = open.map(i => i.limit_user);
   return {
-    group: 'bg', id: String(d.deal_id ?? d.key), title: e.title, payout: Math.round(e.payout * 100) / 100, upcs: e.upcs, models: e.models, asins: asinsOf(stores.map(s => s.link!)),
-    offers: perStore(stores.map(s => ({ store: s.store_name, url: s.link!, price, inStock: stock }))),
+    group: 'bg', id: String(d.deal_id ?? d.key), title: e.title, payout: Math.round(e.payout * 100) / 100, upcs: e.upcs, models: e.models, asins: asinsOf(stores.map(s => storePage(s.link!))),
+    offers: perStore(stores.map(s => ({ store: s.store_name, url: storePage(s.link!), price, inStock: stock }))),
     mustReserve: !!d.commit_required, closed: !d.active || !!d.commit_locked || (items != null && items.length > 0 && open.length === 0), openUnits: 0,
     limit: limits.length && limits.every((n): n is number => typeof n === 'number') ? Math.max(...limits) : null,
     expires: dateOf(d.expiry_day), href: e.href,

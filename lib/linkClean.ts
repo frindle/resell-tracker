@@ -35,7 +35,7 @@ export function cleanUrl(raw: string): string {
   const host = u.hostname.replace(/^www\./, '');
 
   if (host === 'amazon.com' || host.endsWith('.amazon.com')) {
-    const m = u.pathname.match(/\/dp\/([A-Z0-9]{10})/i);
+    const m = u.pathname.match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})/i);
     if (m) return `https://www.amazon.com/dp/${m[1]}`;
   }
   if (host === 'walmart.com') return `https://www.walmart.com${u.pathname}`;

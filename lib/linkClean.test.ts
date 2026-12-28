@@ -4,6 +4,7 @@ import { cleanUrl, extractDestParam, hostOf, httpHref, isHttpUrl, resolveLanded,
 
 test('amazon links reduce to /dp/ASIN', () => {
   assert.equal(cleanUrl('https://www.amazon.com/Some-Title/dp/B0ABCDEFGH/ref=sr_1_1?tag=x&linkCode=ll1'), 'https://www.amazon.com/dp/B0ABCDEFGH');
+  assert.equal(cleanUrl('https://www.amazon.com/gp/product/B0ABCDEFGH/ref=ox_sc_saved_image_6?smid=X&psc=1'), 'https://www.amazon.com/dp/B0ABCDEFGH');
 });
 
 test('walmart, bestbuy, target, dell keep only the path', () => {
