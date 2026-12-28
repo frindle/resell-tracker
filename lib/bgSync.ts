@@ -12,7 +12,7 @@ import { isOrderFullyCredited } from '@/lib/bgCredited';
 import { finalShortPay } from '@/lib/bgShortPaid';
 import { orderOverLink, committedValue, overLinkPaidPayout } from '@/lib/commitmentUnits';
 import { loadCommitmentUnits } from '@/lib/commitmentUnitsDb';
-import { attributeReceipts, isCardCenterBuyer } from '@/lib/bgReceiptAttribution';
+import { attributeReceipts, isCardCenterBuyer, keepPaid } from '@/lib/bgReceiptAttribution';
 import { bgReceiptExpectedPayout } from '@/lib/groupPayoutOwnership';
 import { parseUserEditedFields } from '@/lib/orderFieldSync';
 import { recordGroupPayment, recordGroupPaymentTotal, commonBuyerId, dayOf } from '@/lib/groupPayments';
@@ -237,7 +237,7 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
           if (order.lost) continue;
           // inBalance covers paid + verified (ACH pending) — used for bgPaidAmount/mismatch
           const inBalanceAmount = inBalanceAmountByOrder.get(order.id) ?? null;
-          const trulyPaidAmount = paidAmountByOrder.get(order.id) ?? null;
+          const trulyPaidAmount = keepPaid(paidAmountByOrder.get(order.id) ?? null, order.bgPaidAmount, force);
           const updateData: Record<string, unknown> = {};
           const buyerName = (order.buyer as { name?: string } | null)?.name ?? '';
           const isBfmrBuyer = /bfmr/i.test(buyerName);

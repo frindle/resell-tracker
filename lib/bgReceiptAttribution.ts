@@ -17,6 +17,15 @@ export function receiptPayoutDay(modified: unknown): string | null {
   return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== day ? null : day;
 }
 
+/**
+ * What an order is paid after this sync: the sum of the receipts fetched now, but never less than what is stored. A later sync that
+ * sees only a small correction receipt (the original fell off the fetched list, or before the sync start) must not replace the
+ * original payment with it. `force` is the user's full re-sync and may lower it.
+ */
+export function keepPaid(fetched: number | null, stored: number | null, force: boolean): number | null {
+  return fetched == null || stored == null || force ? fetched : Math.max(fetched, stored);
+}
+
 export type AttributionOrder = {
   id: number;
   orderNumber: string | null;
