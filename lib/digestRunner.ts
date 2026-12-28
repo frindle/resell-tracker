@@ -20,6 +20,7 @@ import { mineUserWhere, mineAnd } from './digestScope.ts';
 import { loadCommitmentRisks } from './commitmentExpiryRiskDb.ts';
 import { loadTimeSensitive } from './timeSensitiveDb';
 import { openCardIssues } from './cardcenterIssue.ts';
+import { budgetOverCount } from './budget/alertsRun.ts';
 
 // Hourly: posts count-only lines for the homelab digest email's "Resell"
 // section (see lib/digestLines.ts). Does nothing unless DIGEST_QUEUE_URL and
@@ -204,6 +205,8 @@ export async function runDigestLines(now: Date = new Date()): Promise<string | n
     const cardIssues = ownerId == null ? undefined : await openCardIssues(ownerId, now).catch(e => { console.warn('[digest-lines] card issue query failed:', String(e).slice(0, 160)); return undefined; });
     // Bank-link audit counts for the owner; a failed audit costs only its line.
     const bankAudit = ownerId == null ? undefined : await auditCountsFor(ownerId).then(c => ({ unexplained: c.unexplained, problems: c.problems })).catch(e => { console.warn('[digest-lines] bank audit failed:', String(e).slice(0, 160)); return undefined; });
+    // Budget categories over their limit, a count; a failed read costs only this line.
+    const budgetOver = ownerId == null ? undefined : await budgetOverCount(ownerId).catch(() => undefined);
     for (const back of daysToPost(now)) {
       const { day, start, end } = dayWindow(now, back);
       const counts = await countsFor(start, end, now, ownerId);
@@ -211,7 +214,7 @@ export async function runDigestLines(now: Date = new Date()): Promise<string | n
       const orders = await resetOrdersFor(day, ownerId).catch(e => { console.warn('[digest-lines] reset query failed:', String(e).slice(0, 160)); return null; });
       // Only while Pushover does not work: this email is then the only thing that says it.
       const money = owner == null ? null : await moneyFallback(owner, day, now).catch(e => { console.warn('[digest-lines] money missing failed:', String(e).slice(0, 160)); return null; });
-      const { lines, needsYou } = buildDigestLines({ ...counts, ...(money?.lines.length ? { moneyMissing: money.lines } : {}), ...(payout ? { payout } : {}), ...(bankAudit ? { bankAudit } : {}), ...(cardIssues ? { cardIssues } : {}), ...(orders ? { resets: { day, orders } } : {}), ...(actions ? { actions } : {}), ...(expiryRisks ? { expiryRisks } : {}), ...(timeSensitive ? { timeSensitive } : {}) });
+      const { lines, needsYou } = buildDigestLines({ ...counts, ...(money?.lines.length ? { moneyMissing: money.lines } : {}), ...(payout ? { payout } : {}), ...(bankAudit ? { bankAudit } : {}), ...(cardIssues ? { cardIssues } : {}), ...(orders ? { resets: { day, orders } } : {}), ...(actions ? { actions } : {}), ...(expiryRisks ? { expiryRisks } : {}), ...(timeSensitive ? { timeSensitive } : {}), ...(budgetOver ? { budget: { over: budgetOver } } : {}) });
       const r = await postDigestLines(day, lines, needsYou);
       // 404: the queue has no such route. 503: it has no key yet. Tried again next tick, but nobody gets the lines meanwhile.
       problem = r.result === 'sent' ? null : r.result === 'skipped' ? `the email queue answered ${r.status}: it does not take the lines yet` : `${r.status ?? 'no answer'} ${r.error ?? ''}`.trim();

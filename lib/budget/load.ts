@@ -7,7 +7,7 @@ import type { AssignIn, BudgetRow, CatKind, CategoryRow, LimitRow, LoadMeta, Sli
 
 const CHUNK = 500;
 
-async function inChunks<T, R>(ids: number[], fn: (part: number[]) => Promise<R[]>): Promise<R[]> {
+export async function inChunks<T, R>(ids: T[], fn: (part: T[]) => Promise<R[]>): Promise<R[]> {
   const out: R[] = [];
   for (let i = 0; i < ids.length; i += CHUNK) out.push(...(await fn(ids.slice(i, i + CHUNK))));
   return out;

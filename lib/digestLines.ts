@@ -56,6 +56,8 @@ export type DigestCounts = {
   cardIssues?: { orderId: number; files: number }[];
   /** Bank-link audit (lib/books/bank/audit.ts): open unexplained charges and other problems, counts only. Nothing is said when both are 0. */
   bankAudit?: { unexplained: number; problems: number };
+  /** Budget categories over their limit this month (lib/budget/alertsRun.ts), a count only. */
+  budget?: { over: number };
   triage?: { found: number; ignore: number; ingest: number; review: number };
 };
 
@@ -86,6 +88,7 @@ export function buildDigestLines(c: DigestCounts): { lines: string[]; needsYou: 
 
   const alertLines = alerts.map(cutLine).filter(l => !lineLooksPrivate(l)).slice(0, MAX_LINES);
   const counted = [...alertLines];
+  if (c.budget && c.budget.over > 0) counted.push(...[`Budget: ${plural(c.budget.over, 'category', 'categories')} over the limit this month.`].filter(l => !lineLooksPrivate(l)));
   if (c.resets) counted.push(...buildResetLines(c.resets.day, c.resets.orders, Math.min(RESET_LINE_BUDGET, MAX_LINES - counted.length)));
 
   // Cut, then test: the queue tests the line it receives, and a cut can end on a refused word ("…Eurostar" -> "…Eur").

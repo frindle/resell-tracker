@@ -1,0 +1,89 @@
+// recurring.ts, on made-up rows.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { addCadence, detectRecurring, mergeBills, occurrences, realDay } from './recurring.ts';
+import type { Bill, BillDecision, CatKind } from './types.ts';
+
+let id = 0;
+const rows = (key: string, cents: number[], dates: string[]) => dates.map((date, i) => ({ txnId: ++id, date, key, cents: cents[i] ?? cents[0], categoryKind: null as CatKind | null }));
+const D3 = ['2026-09-05', '2026-10-05', '2026-11-05'];
+
+test('a monthly series: next date, then missed after the grace and active before it', () => {
+  const r = rows('streamo', [-1599], D3);
+  const [s] = detectRecurring({ rows: r, today: '2026-12-07' });
+  assert.deepEqual([s.key, s.cadence, s.amountCents, s.nextDate, s.state], ['streamo|out', 'monthly', -1599, '2026-12-05', 'active']);
+  assert.equal(detectRecurring({ rows: r, today: '2026-12-10' })[0].state, 'missed');
+});
+
+test('a price change is flagged and becomes the amount', () => {
+  const [s] = detectRecurring({ rows: rows('streamo', [-1599, -1599, -1599, -1799], [...D3, '2026-12-05']), today: '2026-12-06' });
+  assert.deepEqual(s.priceChange, { fromCents: -1599, toCents: -1799 });
+  assert.equal(s.amountCents, -1799);
+  assert.equal(s.variable, false);
+});
+
+test('a variable bill uses the median of the last three and has no price change', () => {
+  const [s] = detectRecurring({ rows: rows('city utility', [-6000, -7500, -5200, -8100], ['2026-09-10', '2026-10-10', '2026-11-10', '2026-12-10']), today: '2026-12-11' });
+  assert.equal(s.variable, true);
+  assert.equal(s.priceChange, null);
+  assert.equal(s.amountCents, -7500);
+});
+
+test('not a series: two rows, uneven gaps, wild amounts, a quarterly pattern, an excluded category, a stopped series', () => {
+  const none = (r: ReturnType<typeof rows>, today = '2026-12-01') => assert.deepEqual(detectRecurring({ rows: r, today }), []);
+  none(rows('a', [-500], ['2026-10-05', '2026-11-05']));
+  none(rows('a', [-500], ['2026-09-01', '2026-09-11', '2026-10-31', '2026-11-20']));
+  none(rows('a', [-500, -5000, -500], D3));
+  none(rows('a', [-500], ['2026-03-05', '2026-06-03', '2026-09-01']), '2026-12-01');
+  none(rows('a', [-500], D3).map(x => ({ ...x, categoryKind: 'excluded' as CatKind | null })));
+  none(rows('a', [-500], D3), '2027-03-01');
+});
+
+test('weekly and biweekly pay are found; a deposit is an inflow', () => {
+  const weekly = detectRecurring({ rows: rows('gym', [-1000], ['2026-11-05', '2026-11-12', '2026-11-19', '2026-11-26']), today: '2026-11-27' });
+  assert.deepEqual([weekly[0].cadence, weekly[0].nextDate], ['weekly', '2026-12-03']);
+  const pay = detectRecurring({ rows: rows('acme pay', [250000], ['2026-11-06', '2026-11-20', '2026-12-04']), today: '2026-12-05' });
+  assert.deepEqual([pay[0].dir, pay[0].cadence, pay[0].nextDate, pay[0].amountCents], ['in', 'biweekly', '2026-12-18', 250000]);
+});
+
+test('a broad retailer key is detected per dollar amount', () => {
+  const noise = [2300, 870, 4100, 1260, 5500, 330, 7200, 990, 2750, 6100, 480, 3900];
+  const days = ['2026-09-02', '2026-09-09', '2026-09-20', '2026-09-21', '2026-10-01', '2026-10-12', '2026-10-13', '2026-10-25', '2026-11-02', '2026-11-03', '2026-11-17', '2026-11-28'];
+  const found = detectRecurring({ rows: [...rows('amazon', [-1499], D3), ...rows('amazon', noise.map(n => -n), days)], today: '2026-11-29' });
+  assert.deepEqual(found.map(s => [s.key, s.storeKey, s.cadence, s.amountCents]), [['amazon|15|out', 'amazon', 'monthly', -1499]]);
+});
+
+const base = detectRecurring({ rows: rows('streamo', [-1599], D3), today: '2026-12-07' });
+const dec = (d: Partial<BillDecision> & Pick<BillDecision, 'key' | 'status'>): BillDecision => ({ label: null, amountCents: null, cadence: null, nextDate: null, categoryId: null, ...d });
+
+test('mergeBills: dismissed hides and counts, confirmed overrides, manual rolls forward', () => {
+  assert.deepEqual(mergeBills(base, [dec({ key: 'streamo|out', status: 'dismissed' })], '2026-12-07'), { bills: [], dismissedCount: 1 });
+  const [c] = mergeBills(base, [dec({ key: 'streamo|out', status: 'confirmed', label: 'Streaming', amountCents: -1799 })], '2026-12-07').bills;
+  assert.deepEqual([c.status, c.label, c.amountCents], ['confirmed', 'Streaming', -1799]);
+  assert.equal(mergeBills(base, [], '2026-12-07').bills[0].status, 'suggested');
+  const m = mergeBills([], [dec({ key: 'm:0a1b2c3d', status: 'manual', label: 'Rent', amountCents: -90000, cadence: 'monthly', nextDate: '2026-10-31' })], '2026-12-07').bills[0];
+  assert.deepEqual([m.nextDate, m.state, m.count, m.lastDate], ['2026-12-31', 'active', 0, '2026-12-31']);
+});
+
+test('occurrences: step by cadence, due-now bills land tomorrow, missed bills are skipped', () => {
+  const [s] = base;
+  const b: Bill = { ...s, status: 'confirmed', label: 'x', categoryId: null };
+  assert.deepEqual(occurrences(b, '2026-12-07', '2027-02-10'), ['2026-12-08', '2027-01-05', '2027-02-05']);
+  assert.deepEqual(occurrences({ ...b, nextDate: '2026-12-20' }, '2026-12-07', '2027-01-10'), ['2026-12-20']);
+  assert.deepEqual(occurrences({ ...b, state: 'missed' }, '2026-12-07', '2027-02-10'), []);
+});
+
+test('addCadence clamps month ends without drifting', () => {
+  assert.equal(addCadence('2026-01-31', 'monthly'), '2026-02-28');
+  assert.equal(addCadence('2026-01-31', 'monthly', 2), '2026-03-31');
+  assert.equal(addCadence('2026-01-31', 'yearly'), '2027-01-31');
+  assert.equal(addCadence('2026-12-01', 'biweekly'), '2026-12-15');
+});
+
+test('mergeBills: a stored decision with an impossible date is skipped, not thrown on', () => {
+  const bad = dec({ key: 'streamo|out', status: 'confirmed', nextDate: '2026-99-99', cadence: 'weekly' });
+  assert.equal(mergeBills(base, [bad], '2026-12-07').bills[0].state, base[0].state);
+  assert.deepEqual(mergeBills([], [dec({ key: 'm:0a1b2c3d', status: 'manual', amountCents: -100, cadence: 'weekly', nextDate: '0001-01-01' })], '2026-12-07').bills, []);
+  assert.equal(realDay('2026-02-30'), false);
+  assert.equal(realDay('2026-12-07'), true);
+});

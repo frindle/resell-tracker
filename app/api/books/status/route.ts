@@ -4,7 +4,6 @@ import { booksEnabled, getGoLive, setBooksEnabled } from '@/lib/books/service';
 import { bankPostingEnabled } from '@/lib/books/bank/posting';
 import { prisma, upsertSetting } from '@/lib/db';
 import { DAY_RE } from '@/lib/books/dates';
-import { budgetAccess } from '@/lib/budget/access';
 
 export async function GET() {
   return withBooks(async userId => Response.json({
@@ -12,7 +11,6 @@ export async function GET() {
     goLive: await getGoLive(userId),
     tallyConfigured: !!process.env.BLOOM_LEDGER_URL,
     bankPosting: await bankPostingEnabled(userId),
-    budget: await budgetAccess(userId),
   }), { allowDisabled: true });
 }
 

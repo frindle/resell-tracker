@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { formatReconcileSummary, type ReconcileSummaryInput } from '@/lib/books/reconcileSummary';
 import { laDay } from '@/lib/books/dates';
+import { MonthColumns, SERIES } from '@/components/charts';
 import { BooksShell, Off, Table, api, money } from './ui';
 
 type Status = { enabled: boolean; goLive: string; tallyConfigured: boolean };
@@ -39,30 +40,44 @@ export default function BooksPage() {
   async function act(url: string, label: string) {
     setMsg(`${label}...`);
     const r = await api<Record<string, unknown>>(url, 'POST');
-    setMsg(r.ok ? (url.endsWith('/reconcile') ? formatReconcileSummary(r.data as ReconcileSummaryInput, status?.goLive, laDay(new Date())) : `${label}: ${JSON.stringify(r.data)}`) : `${label} failed: ${r.data.error}`);
+    const t = r.data as { posted?: number; reversed?: number; errors?: string[] };
+    setMsg(r.ok ? (url.endsWith('/reconcile') ? formatReconcileSummary(r.data as ReconcileSummaryInput, status?.goLive, laDay(new Date())) : `${label} done: ${t.posted ?? 0} posted, ${t.reversed ?? 0} reversed.${t.errors?.length ? ` ${t.errors.length} errors: ${t.errors.join('; ')}` : ''}`) : `${label} failed: ${r.data.error}`);
     load();
   }
   async function toggle(enabled: boolean) {
     const r = await api('/api/books/status', 'POST', enabled ? { enabled, goLive } : { enabled });
-    setMsg(r.ok ? '' : r.data.error ?? 'failed');
+    setMsg(r.ok ? '' : r.data.error ?? 'Could not change books. Try again.');
     load();
   }
 
+  const thisMonth = laDay(new Date()).slice(0, 7);
+  const months = [...new Set(pnl.map(p => p.month))].sort().slice(-12);
+  const businesses = [...new Set(pnl.map(p => p.business))].sort().slice(0, 3);
+  const shown = asOf ? months[months.length - 1] ?? thisMonth : thisMonth;
+  const name = (b: string) => b.charAt(0).toUpperCase() + b.slice(1);
+  const color = (b: string) => (b === 'resell' ? SERIES.resell : b === 'darkbloom' ? SERIES.second : '#9ca3af');
+  const nowNet = (b: string) => pnl.filter(p => p.month === shown && p.business === b).reduce((t, p) => t + p.netCents, 0);
+  const headline = businesses.length === 0 ? 'No activity in the books yet.' : `${asOf ? `Net in ${shown}` : 'Net this month'}: ${businesses.map(b => `${name(b)} ${money(nowNet(b))}`).join(', ')}.`;
   if (!status) return <BooksShell title="Books"><div className="text-gray-500 text-sm">Loading...</div></BooksShell>;
   return (
     <BooksShell title="Books">
-      <div className="flex flex-wrap items-end gap-3 text-sm">
-        <label className="text-xs text-gray-400 space-y-1"><span>Go-live date</span>
-          <input className="input" value={goLive} disabled={status.enabled} title={status.enabled ? 'Turn books off to change the go-live date' : undefined} onChange={e => setGoLive(e.target.value)} placeholder="YYYY-MM-DD" /></label>
-        <button className="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1.5 rounded-md" onClick={() => toggle(!status.enabled)}>{status.enabled ? 'Turn books off' : 'Turn books on'}</button>
-        {status.enabled && <button className="border border-gray-600 text-gray-200 px-3 py-1.5 rounded-md" onClick={() => act('/api/books/reconcile', 'Reconcile')}>Reconcile now</button>}
-        {status.enabled && status.tallyConfigured && <button className="border border-gray-600 text-gray-200 px-3 py-1.5 rounded-md" onClick={() => act('/api/books/tally', 'Darkbloom tally sync')}>Sync Darkbloom tally</button>}
-      </div>
-      {msg && <div className="text-xs text-gray-400 break-all">{msg}</div>}
+      {!status.enabled && (
+        <div className="flex flex-wrap items-end gap-3 text-sm">
+          <label className="text-xs text-gray-400 space-y-1"><span>Go-live date</span>
+            <input className="input" value={goLive} onChange={e => setGoLive(e.target.value)} placeholder="YYYY-MM-DD" /></label>
+          <button className="min-h-11 bg-blue-600 hover:bg-blue-500 text-white px-3 py-1.5 rounded-md focus-visible:outline-2 focus-visible:outline-blue-400" onClick={() => toggle(!status.enabled)}>Turn books on</button>
+        </div>
+      )}
+      {!status.enabled && msg && <div className="text-xs text-gray-400 break-all">{msg}</div>}
       {!status.enabled ? <Off /> : (
         <>
+          <section className="space-y-3">
+            <p className="text-2xl font-semibold text-white">{headline}</p>
+            <MonthColumns title="Net profit by month" format={money} selectedKey={shown} series={businesses.map(b => ({ name: name(b), color: color(b) }))}
+              months={months.map(m => ({ key: m, label: m, values: businesses.map(b => pnl.filter(p => p.month === m && p.business === b).reduce<number | null>((t, p) => (t ?? 0) + p.netCents, null)) }))} />
+          </section>
           <section className="space-y-2">
-            <h2 className="text-sm font-medium text-gray-300">Profit and loss by month</h2>
+            <h2 className="text-base font-medium text-gray-100">Profit and loss by month</h2>
             <Table head={['Month', 'Business', 'Income', 'COGS', 'Expenses', 'Net']} rows={pnl.map(p => [p.month, p.business, money(p.incomeCents), money(p.cogsCents), money(p.expenseCents), money(p.netCents)])} />
           </section>
           <section className="space-y-2">
@@ -71,7 +86,7 @@ export default function BooksPage() {
                 <input type="date" className="input" value={asOf} onChange={e => setAsOf(e.target.value)} /></label>
               {asOf && <button className="text-xs text-gray-400 underline" onClick={() => setAsOf('')}>today</button>}
             </div>
-            <h2 className="text-sm font-medium text-gray-300">Trial balance {trial && trial.totalCents !== 0 && <span className="text-red-400">(does not sum to zero: {money(trial.totalCents)})</span>}</h2>
+            <h2 className="text-base font-medium text-gray-100">Trial balance {trial && trial.totalCents !== 0 && <span className="text-red-400">(does not sum to zero: {money(trial.totalCents)})</span>}</h2>
             <Table head={['Code', 'Account', 'Type', 'Balance (debit +, credit -)']} rows={(trial?.rows ?? []).map(r => [r.code, r.name, r.type, money(r.balanceCents)])} />
           </section>
           {tally && (() => {
@@ -80,7 +95,7 @@ export default function BooksPage() {
             const diff = last?.withdrawableCents != null ? booksBal - last.withdrawableCents : null;
             return (
               <section className="space-y-2">
-                <h2 className="text-sm font-medium text-gray-300">Darkbloom tally {tally.configured ? '' : '(BLOOM_LEDGER_URL not set, disabled)'}</h2>
+                <h2 className="text-base font-medium text-gray-100">Darkbloom tally {tally.configured ? '' : '(BLOOM_LEDGER_URL not set, disabled)'}</h2>
                 <div className="grid grid-cols-3 gap-3 text-sm">
                   <div className="border border-gray-700 rounded-md p-2"><div className="text-xs text-gray-400">Books Darkbloom balance</div>{money(booksBal)}</div>
                   <div className="border border-gray-700 rounded-md p-2"><div className="text-xs text-gray-400">Tally withdrawable{last ? ` (${last.month})` : ''}</div>{last ? money(last.withdrawableCents) : 'not computed'}</div>
@@ -94,7 +109,7 @@ export default function BooksPage() {
             );
           })()}
           <section className="space-y-2">
-            <h2 className="text-sm font-medium text-gray-300">Recent journal entries</h2>
+            <h2 className="text-base font-medium text-gray-100">Recent journal entries</h2>
             <div className="flex flex-wrap gap-3 text-xs text-gray-400">
               <label className="space-y-1"><span>Account code</span><input className="input" value={fAccount} onChange={e => setFAccount(e.target.value)} placeholder="e.g. 1400" /></label>
               <label className="space-y-1"><span>Order id</span><input className="input" value={fOrder} onChange={e => setFOrder(e.target.value)} placeholder="e.g. 123" /></label>
@@ -108,6 +123,17 @@ export default function BooksPage() {
               <div key="l" className="text-xs text-gray-400 space-y-0.5">{e.lines.map(l => <div key={l.id}>{l.account.code} {l.account.name}: {money(l.amountCents)}</div>)}</div>,
             ])} />
           </section>
+          {msg && <div className="text-xs text-gray-400 break-all">{msg}</div>}
+          <details className="border-t border-gray-800 pt-3 text-sm">
+            <summary className="flex min-h-11 w-fit cursor-pointer items-center text-gray-300 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-400">Books settings</summary>
+            <div className="mt-2 flex flex-wrap items-end gap-3">
+              <label className="text-xs text-gray-400 space-y-1"><span>Go-live date</span>
+                <input className="input" value={goLive} disabled={status.enabled} title="Turn books off to change the go-live date" onChange={e => setGoLive(e.target.value)} placeholder="YYYY-MM-DD" /></label>
+              <button className="min-h-11 border border-gray-600 text-gray-200 px-3 py-1.5 rounded-md focus-visible:outline-2 focus-visible:outline-blue-400" onClick={() => act('/api/books/reconcile', 'Reconcile')}>Reconcile now</button>
+              {status.tallyConfigured && <button className="min-h-11 border border-gray-600 text-gray-200 px-3 py-1.5 rounded-md focus-visible:outline-2 focus-visible:outline-blue-400" onClick={() => act('/api/books/tally', 'Darkbloom tally sync')}>Sync Darkbloom tally</button>}
+              <button className="min-h-11 border border-red-800 text-red-300 px-3 py-1.5 rounded-md focus-visible:outline-2 focus-visible:outline-blue-400" onClick={() => toggle(!status.enabled)}>Turn books off</button>
+            </div>
+          </details>
         </>
       )}
     </BooksShell>

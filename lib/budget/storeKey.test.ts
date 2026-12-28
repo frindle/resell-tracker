@@ -27,4 +27,6 @@ test('retailer names key to the retailer, and only those are broad', () => {
   assert.equal(storeKey('AMZN Mktp US*AB1CD2'), 'amazon');
   for (const k of ['amazon', 'walmart', 'costco', 'best buy', 'target']) assert.equal(isBroadKey(k), true, k);
   assert.equal(isBroadKey('acme cafe'), false);
+  assert.equal(isBroadKey('ach'), true);
+  assert.equal(isBroadKey('unknown'), true);
 });

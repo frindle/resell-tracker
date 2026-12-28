@@ -33,7 +33,7 @@ export default function NeedsLook({ onChanged }: { onChanged: () => void }) {
   };
 
   if (!a) return msg ? <div className="text-sm text-red-400">{msg}</div> : null;
-  if (a.findings.length === 0) return <div className="text-sm text-gray-500">Needs a look: nothing. Every link checks out.</div>;
+  if (a.findings.length === 0) return <div className="text-sm text-gray-400">Needs a look: nothing. Every link checks out.</div>;
   const un = a.findings.filter(f => f.kind === 'unexplained');
   const rest = a.findings.filter(f => f.kind !== 'unexplained');
   const orderName = (id: number) => { const o = a.orders[id]; return o ? `${o.platform} ${o.orderNumber ?? `#${id}`}` : `#${id}`; };

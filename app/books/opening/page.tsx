@@ -52,15 +52,15 @@ export default function OpeningPage() {
       <p className="text-sm text-gray-400">As of the day before go-live ({data.goLive}). Inventory and receivables for orders placed before go-live are computed from your orders; the difference goes to Opening balance equity. Saving again replaces the previous opening entry. Save the real figures on or after {data.goLive}, then compare them on the <a className="underline" href="/books/start">Start for real</a> tab.</p>
       <div className="text-sm text-gray-300">From orders: inventory {money(data.preview.inventoryCents)}, receivables {money(data.preview.receivableCents)}</div>
       <div className="max-w-md space-y-2">
-        <h2 className="text-sm font-medium text-gray-300 pt-2">Bank and cash (add accounts on the Costs tab)</h2>
+        <h2 className="text-base font-medium text-gray-100 pt-2">Bank and cash (add accounts on the Costs tab)</h2>
         {data.banks.length === 0 && <div className="text-xs text-gray-500">No bank accounts yet.</div>}
         {data.banks.map(b => row(`${b.code} ${b.name}`, `b${b.id}`))}
-        <h2 className="text-sm font-medium text-gray-300 pt-2">Other assets</h2>
+        <h2 className="text-base font-medium text-gray-100 pt-2">Other assets</h2>
         {row('Payouts received, not yet deposited', 'undeposited')}
         {row('Darkbloom balance', 'darkbloom')}
-        <h2 className="text-sm font-medium text-gray-300 pt-2">Credit card balances owed</h2>
+        <h2 className="text-base font-medium text-gray-100 pt-2">Credit card balances owed</h2>
         {data.cards.map(c => row(c.name, `c${c.id}`))}
-        <h2 className="text-sm font-medium text-gray-300 pt-2">Loan balances owed</h2>
+        <h2 className="text-base font-medium text-gray-100 pt-2">Loan balances owed</h2>
         {data.loans.map(l => row(l.name, `l${l.id}`))}
         <button className="bg-blue-600 hover:bg-blue-500 text-white text-sm px-3 py-1.5 rounded-md mt-2" onClick={save}>Save opening balances</button>
         {msg && <div className="text-xs text-gray-400">{msg}</div>}

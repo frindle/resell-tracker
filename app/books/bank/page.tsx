@@ -164,14 +164,16 @@ export default function BankPage() {
   }
 
   if (off) return <BooksShell title="Bank feed"><Off /></BooksShell>;
-  if (!ov) return <BooksShell title="Bank feed"><div className="text-gray-500 text-sm">Loading...</div></BooksShell>;
+  if (!ov) return <BooksShell title="Bank feed"><div className="text-gray-400 text-sm">Loading...</div></BooksShell>;
   const c = ov.connection;
   const hiddenAccts = ov.accounts.filter(a => a.hidden);
   const shownAccts = showHidden ? ov.accounts : ov.accounts.filter(a => !a.hidden);
 
+  const needSorting = shownAccts.reduce((t, a) => t + (a.counts.unmatched ?? 0) + (a.counts.suggested ?? 0), 0);
   return (
     <BooksShell title="Bank feed">
-      <p className="text-sm text-gray-400">Read-only feed from SimpleFIN Bridge, plus OFX/QFX file upload for any bank it cannot reach. Accepting a suggestion links the transaction; it posts to the books only when bank posting is on (Reconcile tab). Ignore is for accounts that are not in your books; on a mapped account use Personal.</p>
+      <p className="text-2xl font-semibold text-white">{needSorting === 0 ? 'Nothing needs sorting.' : `${needSorting} ${needSorting === 1 ? 'charge needs' : 'charges need'} sorting.`}</p>
+      <p className="text-xs text-gray-400">Read-only feed from SimpleFIN Bridge, plus OFX/QFX file upload for any bank it cannot reach. Accepting a suggestion links the transaction; it posts to the books only when bank posting is on (Reconcile tab). Ignore is for accounts that are not in your books; on a mapped account use Personal.</p>
       {!ov.encryptionConfigured && <div className="text-sm text-amber-300 border border-amber-700 rounded-md p-3">The server has no valid <code>EXTENSION_DATA_KEY</code> (64 hex characters), so a SimpleFIN connection cannot be saved. File upload still works.</div>}
       {msg && <div className="text-xs text-gray-400 break-all">{msg}</div>}
       {/* A failed row action used to show only up here, out of sight of the row: repeat it where it is seen. */}
@@ -180,7 +182,7 @@ export default function BankPage() {
       </div>}
 
       <div className="space-y-2">
-        <h2 className="text-sm font-medium text-white">SimpleFIN</h2>
+        <h2 className="text-base font-medium text-gray-100">SimpleFIN</h2>
         {c ? (
           <div className="flex flex-wrap items-center gap-3 text-sm text-gray-300">
             <span>Connected. Last sync: {c.lastSyncAt ? new Date(c.lastSyncAt).toLocaleString() : 'never'}</span>
@@ -207,7 +209,7 @@ export default function BankPage() {
                   Last clean balance {e.detail.lastCleanBalanceDate ?? 'unknown'}; newest transaction held {e.detail.newestPostedDate ?? 'none'}; balance as of {e.detail.balanceDate ?? 'unknown'}.
                   {e.detail.unaccountedCents != null && <> About {money(Math.abs(e.detail.unaccountedCents))} unaccounted for since {e.detail.unaccountedSince}.</>}
                 </div>}
-                <div className="text-xs text-gray-500"><code>{e.code}</code> {e.msg}</div>
+                <div className="text-xs text-gray-400"><code>{e.code}</code> {e.msg}</div>
               </div>
             ))}
           </div>
@@ -215,21 +217,21 @@ export default function BankPage() {
         {c && c.recent.length > 0 && (
           <details className="text-xs text-gray-400">
             <summary className="cursor-pointer">Recent problems (30 days)</summary>
-            <ul className="mt-1 space-y-0.5">{c.recent.map((r, i) => <li key={i}>{r.who}: {r.meaning} {r.from} → {r.to} <code className="text-gray-500">{r.code}</code></li>)}</ul>
+            <ul className="mt-1 space-y-0.5">{c.recent.map((r, i) => <li key={i}>{r.who}: {r.meaning} {r.from} → {r.to} <code className="text-gray-400">{r.code}</code></li>)}</ul>
           </details>
         )}
       </div>
 
       <div className="space-y-2">
-        <h2 className="text-sm font-medium text-white">Accounts</h2>
+        <h2 className="text-base font-medium text-gray-100">Accounts</h2>
         <Table head={['Account', 'Kind', 'Last 4', 'Balance', 'Card', 'Ledger account', 'Business', 'Interest', 'Open / suggested', '']} rows={shownAccts.map(a => [
-          <div key="n"><div>{a.name}{a.closedOn && <span className="ml-2 text-xs text-gray-400 border border-gray-600 rounded px-1">Closed {a.closedOn}</span>}</div><div className="text-xs text-gray-500">{a.orgName ?? a.provider}{a.bankName && a.bankName !== a.name ? ` · ${a.bankName}` : ''}</div>
+          <div key="n"><div>{a.name}{a.closedOn && <span className="ml-2 text-xs text-gray-400 border border-gray-600 rounded px-1">Closed {a.closedOn}</span>}</div><div className="text-xs text-gray-400">{a.orgName ?? a.provider}{a.bankName && a.bankName !== a.name ? ` · ${a.bankName}` : ''}</div>
             {tieBlockShown(a, tieData) ? <CardTies accountId={a.id} data={tieData} cards={ov.cards} ownCardIds={new Set(ov.accounts.map(x => x.creditCardId).filter((x): x is number => x != null))} onChanged={load} /> : null}
             {a.closedOn && a.leftoverMessage && <div className="text-xs text-amber-300">{a.leftoverMessage}{a.ledgerAccountId || a.creditCardId ? <> <button className="underline" onClick={() => writeOff(a)}>write off</button></> : null}</div>}
             {a.closedOn && !!a.postCloseRows && <div className="text-xs text-amber-300">{a.postCloseRows} row{a.postCloseRows === 1 ? '' : 's'} after the close, left for review</div>}</div>,
           a.kind,
           a.last4 ?? '-',
-          <div key="b">{money(a.balanceCents)}<div className="text-xs text-gray-500">{a.balanceDate ?? ''}</div></div>,
+          <div key="b">{money(a.balanceCents)}<div className="text-xs text-gray-400">{a.balanceDate ?? ''}</div></div>,
           <select key="c" className="input" value={a.creditCardId ?? ''} onChange={e => link(a.id, { creditCardId: e.target.value ? Number(e.target.value) : null })}>
             <option value="">none</option>{ov.cards.map(k => <option key={k.id} value={k.id}>{k.name}{k.last4 ? ` ${k.last4}` : ''}{k.closedOn ? ' (closed)' : ''}</option>)}
           </select>,
@@ -240,7 +242,7 @@ export default function BankPage() {
             ? <select key="biz" className="input" title="Where this account's interest is credited" value={a.business ?? 'shared'} onChange={e => link(a.id, { business: e.target.value })}>
               <option value="resell">Resell</option><option value="darkbloom">AI (Darkbloom)</option><option value="shared">Shared</option>
             </select>
-            : <span key="biz" className="text-xs text-gray-500">-</span>,
+            : <span key="biz" className="text-xs text-gray-400">-</span>,
           <select key="i" className="input" title="Where this account's interest rows go on their own. Automatic follows how earlier interest was classified, then the mapping." value={a.interestMode ?? ''} onChange={e => link(a.id, { interestMode: e.target.value || null })}>
             <option value="">Automatic{a.interestEffective ? ` (${a.interestEffective.mode})` : ''}</option>
             <option value="business">Business interest income</option><option value="personal">Personal</option><option value="ask">Ask me</option>
@@ -262,12 +264,12 @@ export default function BankPage() {
       <AmazonPayments onChanged={load} />
       <NeedsLook onChanged={load} />
 
-      <div className="flex gap-3 text-sm border-b border-gray-800 pb-1">
-        <button className={tab === 'txns' ? 'text-white' : 'text-gray-500'} onClick={() => setTab('txns')}>Transactions</button>
-        <button className={tab === 'review' ? 'text-white' : 'text-gray-500'} onClick={() => { setRvRows(null); setTab('review'); }}>Review</button>
-        <button className={tab === 'shortfalls' ? 'text-white' : 'text-gray-500'} onClick={() => setTab('shortfalls')}>Shortfalls</button>
-        <button className={tab === 'payees' ? 'text-white' : 'text-gray-500'} onClick={() => setTab('payees')}>Payers</button>
-        <button className={tab === 'merchants' ? 'text-white' : 'text-gray-500'} onClick={() => setTab('merchants')}>Merchants</button>
+      <div className="flex flex-wrap gap-x-4 text-sm border-b border-gray-800">
+        <button aria-current={tab === 'txns' ? 'page' : undefined} className={`min-h-11 focus-visible:outline-2 focus-visible:outline-blue-400 ${tab === 'txns' ? 'text-white' : 'text-gray-400'}`} onClick={() => setTab('txns')}>Transactions</button>
+        <button aria-current={tab === 'review' ? 'page' : undefined} className={`min-h-11 focus-visible:outline-2 focus-visible:outline-blue-400 ${tab === 'review' ? 'text-white' : 'text-gray-400'}`} onClick={() => { setRvRows(null); setTab('review'); }}>Review</button>
+        <button aria-current={tab === 'shortfalls' ? 'page' : undefined} className={`min-h-11 focus-visible:outline-2 focus-visible:outline-blue-400 ${tab === 'shortfalls' ? 'text-white' : 'text-gray-400'}`} onClick={() => setTab('shortfalls')}>Shortfalls</button>
+        <button aria-current={tab === 'payees' ? 'page' : undefined} className={`min-h-11 focus-visible:outline-2 focus-visible:outline-blue-400 ${tab === 'payees' ? 'text-white' : 'text-gray-400'}`} onClick={() => setTab('payees')}>Payers</button>
+        <button aria-current={tab === 'merchants' ? 'page' : undefined} className={`min-h-11 focus-visible:outline-2 focus-visible:outline-blue-400 ${tab === 'merchants' ? 'text-white' : 'text-gray-400'}`} onClick={() => setTab('merchants')}>Merchants</button>
       </div>
       {tab === 'shortfalls' && <Shortfalls onChanged={load} />}
       {tab === 'payees' && <Payees onChanged={load} />}
@@ -276,8 +278,8 @@ export default function BankPage() {
 
       {tab === 'txns' && <>
       <div className="space-y-2">
-        <h2 className="text-sm font-medium text-white">Transactions</h2>
-        <div className="flex gap-2 text-sm">
+        <h2 className="text-base font-medium text-gray-100">Transactions</h2>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
           <select className="input" value={fAcct} onChange={e => setFAcct(e.target.value)}><option value="">All accounts</option>{ov.accounts.filter(a => !a.hidden).map(a => <option key={a.id} value={a.id}>{a.name}{a.closedOn ? ' (closed)' : ''}</option>)}</select>
           <select className="input" value={fStatus} onChange={e => setFStatus(e.target.value)}>
             <option value="">Any status</option>{['unmatched', 'suggested', 'matched', 'ignored'].map(s => <option key={s} value={s}>{s === 'unmatched' ? 'unmatched (with suggested)' : s}</option>)}
@@ -316,7 +318,7 @@ export default function BankPage() {
                   <span>#{r.orderId}{r.orderNumber ? ` ${r.orderNumber}` : ''} {r.buyer ?? ''} {r.platform}, paid {r.paidDay}, owed {money(r.openCents)}{r.item ? ` - ${r.item.slice(0, 40)}` : ''}</span>
                 </label>
               ))}
-              {pick.rows.filter(r => !r.preFeed).length === 0 && <div className="text-xs text-gray-500">No paid orders are waiting for a deposit.</div>}
+              {pick.rows.filter(r => !r.preFeed).length === 0 && <div className="text-xs text-gray-400">No paid orders are waiting for a deposit.</div>}
               {pick.rows.some(r => r.preFeed) && (
                 <button className="text-xs text-blue-400" onClick={() => setShowPreFeed(v => !v)}>
                   {showPreFeed ? 'Hide' : 'Show'} {pick.rows.filter(r => r.preFeed).length} paid before your bank history starts
@@ -341,7 +343,7 @@ export default function BankPage() {
       {costFor && (
         <div className="border border-gray-700 rounded-md p-3 space-y-2 text-sm">
           <div className="font-medium text-white">Make a cost entry from row #{costFor.id}</div>
-          <div className="text-xs text-gray-500">Uses the row's date, amount and description, paid from this account. The cost posts the expense; the row is linked as a cost and posts nothing itself.</div>
+          <div className="text-xs text-gray-400">Uses the row's date, amount and description, paid from this account. The cost posts the expense; the row is linked as a cost and posts nothing itself.</div>
           <div className="flex flex-wrap gap-2">
             <select className="input" value={costFor.category} onChange={e => setCostFor({ ...costFor, category: e.target.value })}>{cats.map(k => <option key={k} value={k}>{k}</option>)}</select>
             <select className="input" value={costFor.business} onChange={e => setCostFor({ ...costFor, business: e.target.value })}><option value="resell">Resell</option><option value="darkbloom">Darkbloom</option><option value="shared">Shared</option></select>
@@ -357,10 +359,10 @@ export default function BankPage() {
 
       {tab === 'txns' && <>
       <div className="space-y-2">
-        <h2 className="text-sm font-medium text-white">Rules</h2>
-        {rules.length === 0 ? <div className="text-xs text-gray-500">No rules yet. Use "Make a rule from this" on a transaction.</div> : (
+        <h2 className="text-base font-medium text-gray-100">Rules</h2>
+        {rules.length === 0 ? <div className="text-xs text-gray-400">No rules yet. Use "Make a rule from this" on a transaction.</div> : (
           <Table head={['Matches', 'Account', 'Amount', 'Does', 'Hits', '']} rows={rules.map(r => [
-            <span key="p" className={r.enabled ? '' : 'text-gray-500'}>{r.isRegex ? `/${r.pattern}/` : `"${r.pattern}"`} ({r.sign})</span>,
+            <span key="p" className={r.enabled ? '' : 'text-gray-400'}>{r.isRegex ? `/${r.pattern}/` : `"${r.pattern}"`} ({r.sign})</span>,
             r.bankAccountId ? (ov.accounts.find(a => a.id === r.bankAccountId)?.name ?? `#${r.bankAccountId}`) : 'any',
             r.minCents != null || r.maxCents != null ? `${r.minCents != null ? money(r.minCents) : ''} - ${r.maxCents != null ? money(r.maxCents) : ''}` : 'any',
             r.action.startsWith('transfer_to:') ? `transfer to ${ov.accounts.find(a => a.id === Number(r.action.slice(12)))?.name ?? r.action.slice(12)}` : `${r.action}${r.costCategory ? ` (${r.costCategory})` : ''}`,
@@ -396,7 +398,7 @@ export default function BankPage() {
             <button disabled={busy || !draft.pattern.trim()} className="bg-blue-600 text-white px-3 py-1 rounded-md disabled:opacity-50" onClick={saveRule}>Save rule</button>
             <button className="text-gray-400" onClick={() => setDraft(null)}>Cancel</button>
           </div>
-          <div className="text-xs text-gray-500">A rule acts on every open row it matches, now and after each sync, and is applied without asking. Undo on a row keeps that row out of the rules.</div>
+          <div className="text-xs text-gray-400">A rule acts on every open row it matches, now and after each sync, and is applied without asking. Undo on a row keeps that row out of the rules.</div>
         </div>
       )}
     </BooksShell>

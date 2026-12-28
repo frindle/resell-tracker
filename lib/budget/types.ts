@@ -105,8 +105,8 @@ export type ForecastPayload = {
 export type NwPoint = { day: string; assetsCents: number; debtCents: number; netCents: number };
 export type NetWorthPayload = {
   points: NwPoint[];                              // one per day from the first stored balance (max 400 last days)
-  accounts: { id: number; name: string; kind: string; hidden: boolean; balanceCents: number; asset: boolean; flipped: boolean }[];
-  loans: { id: number; name: string; balanceCents: number }[];     // balanceCents = amount owed (positive)
+  accounts: { id: number; name: string; kind: string; hidden: boolean; balanceCents: number | null; asset: boolean; flipped: boolean }[]; // null = no balance yet
+  loans: { id: number; name: string; balanceCents: number | null }[];     // balanceCents = amount owed (positive)
   suspectSignAccountIds: number[];
 };
 export type GoalRow = { id: number; name: string; targetCents: number; bankAccountId: number | null; manualCents: number; dueDate: string | null; currentCents: number; pct: number; remainingCents: number; neededPerMonthCents: number | null; reached: boolean };

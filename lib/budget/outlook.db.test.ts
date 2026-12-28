@@ -1,0 +1,121 @@
+// Budget outlook (bills, forecast, net worth, goals, accounts) against a real SQLite file.
+// Run with `npm run test:budget-db`. All data is made up.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const dir = mkdtempSync(path.join(tmpdir(), 'budget-outlook-'));
+process.env.DATABASE_URL = `file:${path.join(dir, 'test.db')}`;
+process.env.EXTENSION_DATA_KEY = 'cd'.repeat(32); // made-up 64-hex key
+execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 'pipe' });
+
+const { prisma, upsertSetting } = await import('../db.ts');
+const { BudgetError } = await import('./api.ts');
+const { getBills, decideBill, addManualBill, deleteManualBill } = await import('./billsService.ts');
+const { getForecast } = await import('./forecastService.ts');
+const { getNetWorth } = await import('./networthService.ts');
+const { listGoals, createGoal, updateGoal, deleteGoal } = await import('./goalsService.ts');
+const { listAccounts, patchAccount } = await import('./accountsService.ts');
+const { getPrefs } = await import('./prefs.ts');
+const accountsRoute = await import('../../app/api/budget/accounts/route.ts');
+
+after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
+
+const TODAY = '2026-12-20';
+let n = 0;
+const user = async () => {
+  const id = (await prisma.user.create({ data: { name: `user${n++}` } })).id;
+  await upsertSetting(id, 'budget.enabled', 'true');
+  return id;
+};
+const account = (userId: number, kind = 'bank', extra: object = {}) => prisma.bankAccount.create({ data: { userId, provider: 'ofx', providerAccountId: `p${n++}`, name: `Test Account ${n}`, kind, ...extra } });
+const as = (id: number | null) => { (globalThis as { __testCookies?: Record<string, string> }).__testCookies = id == null ? {} : { resell_uid: String(id) }; };
+const status = (p: Promise<unknown>) => p.then(() => 0, (e: unknown) => (e instanceof BudgetError ? e.status : -1));
+
+test('bills: manual bill, edit through confirm, delete, foreign key 404', async () => {
+  const u = await user(), other = await user();
+  const b = await addManualBill(u, { label: 'Test Gym', amountCents: -4000, cadence: 'monthly', nextDate: '2026-12-25' });
+  assert.match(b.key, /^m:/);
+  let list = await getBills(u, TODAY);
+  assert.deepEqual(list.bills.map(x => [x.key, x.amountCents, x.status]), [[b.key, -4000, 'manual']]);
+  await decideBill(u, b.key, { action: 'confirm', amountCents: -4500 });
+  list = await getBills(u, TODAY);
+  assert.equal(list.bills[0].amountCents, -4500);
+  assert.equal(await status(deleteManualBill(other, b.key)), 404);
+  assert.equal(await status(decideBill(u, b.key, { action: 'dismiss' })), 400);
+  await deleteManualBill(u, b.key);
+  assert.equal((await getBills(u, TODAY)).bills.length, 0);
+  assert.equal(await status(deleteManualBill(u, b.key)), 404);
+});
+
+test('forecast: starts from bank balances and lists a manual bill on its day', async () => {
+  const u = await user();
+  await account(u, 'bank', { balanceCents: 100000, balanceDate: TODAY });
+  await account(u, 'credit', { balanceCents: -20000, balanceDate: TODAY });
+  await addManualBill(u, { label: 'Test Rent', amountCents: -60000, cadence: 'monthly', nextDate: '2026-12-28' });
+  const f = await getForecast(u, 30, TODAY);
+  assert.equal(f.startCents, 100000);
+  assert.equal(f.cardsOwedCents, 20000);
+  assert.deepEqual(f.billsDue.map(b => [b.date, b.amountCents]).slice(0, 1), [['2026-12-28', -60000]]);
+  assert.equal(f.days.length, 30);
+  assert.ok(f.notes.length >= 2);
+});
+
+test('forecast: a user with no accounts gets an empty, valid answer', async () => {
+  const f = await getForecast(await user(), 60, TODAY);
+  assert.equal(f.startCents, 0);
+  assert.equal(f.firstBelowZero, null);
+});
+
+test('net worth: balances, an installment loan, empty data', async () => {
+  assert.deepEqual((await getNetWorth(await user(), TODAY)).points, []);
+  const u = await user();
+  const a = await account(u, 'bank', { balanceCents: 50000, balanceDate: TODAY });
+  await prisma.statementBalance.create({ data: { bankAccountId: a.id, date: '2026-12-01', balanceCents: 40000, source: 'ofx' } });
+  await prisma.statementBalance.create({ data: { bankAccountId: a.id, date: TODAY, balanceCents: 50000, source: 'ofx' } });
+  await prisma.loan.create({ data: { userId: u, kind: 'installment', name: 'Test Loan', principalCents: 120000, aprPercent: 0, termMonths: 12, startDate: new Date('2026-06-01T12:00:00Z'), firstPaymentDate: new Date('2026-07-01T12:00:00Z') } });
+  const nw = await getNetWorth(u, TODAY);
+  assert.equal(nw.accounts[0].balanceCents, 50000);
+  assert.equal(nw.loans.length, 1);
+  assert.ok(nw.loans[0].balanceCents > 0 && nw.loans[0].balanceCents <= 120000);
+  assert.equal(nw.points[nw.points.length - 1].day, TODAY);
+  assert.equal(nw.points[nw.points.length - 1].netCents, 50000 - nw.loans[0].balanceCents);
+});
+
+test('goals: account-tracked and manual progress, validation, 404 for a stranger', async () => {
+  const u = await user(), other = await user();
+  const a = await account(u, 'bank', { balanceCents: 25000, balanceDate: TODAY });
+  const tracked = await createGoal(u, { name: 'Test Fund', targetCents: 100000, bankAccountId: a.id });
+  assert.equal(tracked.currentCents, 25000);
+  const manual = await createGoal(u, { name: 'Test Trip', targetCents: 50000, manualCents: 5000 });
+  assert.equal(manual.currentCents, 5000);
+  assert.equal((await listGoals(u, TODAY)).length, 2);
+  assert.equal(await status(createGoal(u, { name: 'Bad', targetCents: 0 })), 400);
+  assert.equal(await status(createGoal(other, { name: 'Theirs', targetCents: 100, bankAccountId: a.id })), 400);
+  assert.equal(await status(updateGoal(other, manual.id, { name: 'x' })), 404);
+  assert.equal(await status(deleteGoal(other, manual.id)), 404);
+  assert.equal((await updateGoal(u, manual.id, { manualCents: 9000 })).currentCents, 9000);
+  await deleteGoal(u, manual.id);
+  assert.equal((await listGoals(u, TODAY)).length, 1);
+});
+
+test('accounts: skip and flip are saved in prefs, a stranger gets 404, signed out gets 401', async () => {
+  const u = await user(), other = await user();
+  const a = await account(u, 'credit', { balanceCents: 3000, balanceDate: TODAY });
+  assert.equal((await listAccounts(u))[0].suspectSign, true);
+  const row = await patchAccount(u, a.id, { flip: true, skip: true });
+  assert.deepEqual([row.flip, row.skip, row.suspectSign], [true, true, false]);
+  assert.deepEqual((await getPrefs(u)).flipAccounts, [a.id]);
+  assert.equal(await status(patchAccount(other, a.id, { skip: true })), 404);
+  assert.equal(await status(patchAccount(u, a.id, { skip: 'yes' as unknown as boolean })), 400);
+  assert.equal((await patchAccount(u, a.id, { skip: false })).skip, false);
+  as(null);
+  assert.equal((await accountsRoute.GET()).status, 401);
+  as(u);
+  const ok = await accountsRoute.GET();
+  assert.equal(ok.status, 200);
+  assert.equal(((await ok.json()) as { accounts: unknown[] }).accounts.length, 1);
+});

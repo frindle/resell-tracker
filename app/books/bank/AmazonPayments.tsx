@@ -29,7 +29,7 @@ export default function AmazonPayments({ onChanged }: { onChanged: () => void })
   return (
     <details className="border border-gray-800 rounded-md p-3 space-y-2">
       <summary className="text-sm font-medium text-white cursor-pointer">Amazon Your Payments</summary>
-      <p className="text-xs text-gray-500">Open amazon.com/cpe/yourpayments/transactions, select all, copy, and paste here. The list has pages: paste each one in turn, repeated rows are dropped. Charges then link to their orders on the next matching pass.</p>
+      <p className="text-xs text-gray-400">Open amazon.com/cpe/yourpayments/transactions, select all, copy, and paste here. The list has pages: paste each one in turn, repeated rows are dropped. Charges then link to their orders on the next matching pass.</p>
       <textarea className="input w-full h-32 font-mono text-xs" placeholder="Paste the page text" value={text} onChange={e => setText(e.target.value)} />
       <div className="flex flex-wrap items-center gap-3">
         <button disabled={busy || !text.trim()} className="px-3 py-1 rounded-md border border-gray-600 text-sm text-white disabled:opacity-50" onClick={() => send(text)}>{busy ? 'Reading...' : 'Add this page'}</button>
@@ -38,7 +38,7 @@ export default function AmazonPayments({ onChanged }: { onChanged: () => void })
       </div>
       {err && <div className="text-xs text-red-400">{err}</div>}
       {res && <div className="text-xs text-gray-300">{res.reason ? (REASONS[res.reason] ?? res.reason) : `${res.rows} row${res.rows === 1 ? '' : 's'} read, ${res.added} new, ${res.rows - res.added} already stored`}{res.skipped ? `, ${res.skipped} skipped (a charge naming several orders or no date)` : ''}{res.unsigned ? `, ${res.unsigned} skipped because the amount had no +/- sign` : ''}{res.unreadCard ? `, ${res.unreadCard} skipped because the card was not recognized (no "ending in" or masked number)` : ''}</div>}
-      {info && <div className="text-xs text-gray-500">{info.stored} charge row{info.stored === 1 ? '' : 's'} stored. {info.status ? `Last capture ${new Date(info.status.at).toLocaleString()}: ${info.status.rows} row${info.status.rows === 1 ? '' : 's'}${info.status.reason ? ` (${info.status.reason})` : ''}.` : 'Nothing captured yet.'}</div>}
+      {info && <div className="text-xs text-gray-400">{info.stored} charge row{info.stored === 1 ? '' : 's'} stored. {info.status ? `Last capture ${new Date(info.status.at).toLocaleString()}: ${info.status.rows} row${info.status.rows === 1 ? '' : 's'}${info.status.reason ? ` (${info.status.reason})` : ''}.` : 'Nothing captured yet.'}</div>}
     </details>
   );
 }

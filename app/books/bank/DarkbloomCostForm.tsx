@@ -54,9 +54,9 @@ export default function DarkbloomCostForm({ row, onDone, onCancel }: { row: Txn;
   return (
     <div className="border border-gray-700 rounded-md p-3 space-y-2 text-sm">
       <div className="font-medium text-white">Darkbloom cost: post to bloom-ledger from row #{row.id}</div>
-      <div className="text-xs text-gray-500">Date {row.postedDate} and amount {money(Math.abs(row.amountCents))} come from the row. Undo voids the entry posted here.</div>
+      <div className="text-xs text-gray-400">Date {row.postedDate} and amount {money(Math.abs(row.amountCents))} come from the row. Undo voids the entry posted here.</div>
       {info && !info.configured && <div className="text-xs text-amber-300">Set the bloom-ledger address and key first.</div>}
-      {info?.listing === 'unavailable' && <div className="text-xs text-gray-500">The ledger's entries cannot be listed with this key, so a duplicate is not checked for; posting twice is blocked by the row's own reference only.</div>}
+      {info?.listing === 'unavailable' && <div className="text-xs text-gray-400">The ledger's entries cannot be listed with this key, so a duplicate is not checked for; posting twice is blocked by the row's own reference only.</div>}
       {cands.length > 0 && (
         <div className="border border-amber-700 rounded-md p-2 space-y-1">
           <div className="text-xs text-amber-300">The ledger already has {cands.length === 1 ? 'an entry' : 'entries'} with this amount and date. Link instead of posting a second one:</div>

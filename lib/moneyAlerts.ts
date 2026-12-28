@@ -59,7 +59,7 @@ async function markTold(userId: number, keys: readonly string[], via: 'pushover'
 }
 
 /** Pushover's keys when it works right now. A channel that failed last time, or was not used for a day, is asked first. */
-async function workingPushover(userId: number, now: Date): Promise<{ key: string; token: string } | null> {
+export async function workingPushover(userId: number, now: Date): Promise<{ key: string; token: string } | null> {
   const { creds } = await pushoverSetup(userId);
   if (!creds) return null;
   const rec = await prisma.alertChannel.findUnique({ where: { userId_channel: { userId, channel: 'pushover' } } });

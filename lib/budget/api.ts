@@ -3,8 +3,11 @@ import { getSessionUserId } from '../auth';
 import { budgetAccess } from './access.ts';
 
 export class BudgetError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  status: number; // no parameter property: node's type stripping rejects it
+  constructor(status: number, message: string) { super(message); this.status = status; }
 }
+
+export const codeOf = (e: unknown) => String((e as { code?: unknown } | null)?.code ?? 'error');
 
 export async function withBudget(fn: (userId: number) => Promise<Response>, opts: { allowOff?: boolean } = {}): Promise<Response> {
   try {
@@ -14,7 +17,7 @@ export async function withBudget(fn: (userId: number) => Promise<Response>, opts
     return await fn(userId);
   } catch (e) {
     if (e instanceof BudgetError) return Response.json({ error: e.message }, { status: e.status });
-    console.error('[budget] request failed', (e as { code?: unknown } | null)?.code ?? 'error');
+    console.error('[budget] request failed', codeOf(e));
     return Response.json({ error: 'something went wrong' }, { status: 500 });
   }
 }
