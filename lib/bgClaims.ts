@@ -65,7 +65,8 @@ function leaves(v: unknown, key = '', out: { key: string; value: string }[] = []
 
 /** A claim payment is one BG marks as a claim, or one no receipt credit explains. A normal payout is never a candidate. */
 export function isClaimCandidate(p: ClaimPayment): boolean {
-  return isClaimNamed(p) || p.unassigned === true;
+  const purchase = leaves(p.raw).some(l => lastKey(l.key) === 'reason' && /purchase/i.test(l.value));
+  return isClaimNamed(p) || (p.unassigned === true && !purchase);
 }
 
 const lastKey = (key: string) => (key.split('.').pop() ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');

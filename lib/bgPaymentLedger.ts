@@ -206,6 +206,31 @@ export function ledgerFromFeed(activities: BGActivity[], payments: FeedPayment[]
 }
 
 /**
+ * A receipt as one payment paid it. BG can pay a receipt in parts, in separate payments, and its total_paid then holds one part or a
+ * figure that is simply off, so the payment's own credit says what it paid. A credit over the total stays unexplained (total kept).
+ */
+function asPaidHere(receipt: unknown, rowCents: number): Record<string, unknown> {
+  const r = receipt as Record<string, unknown>;
+  const part = rowCents > 10 && rowCents < (toCents(r.total) ?? 0);
+  return { ...r, total_paid: part ? rowCents / 100 : r.total };
+}
+
+/**
+ * The receipts with total_paid raised to what the payments already sent credited them (at most the total). total_paid alone made two orders
+ * paid in full look short. Never lowered: a payment the ledger could not solve is not in the sum.
+ */
+export function withLedgerPaid(receipts: unknown[], ledger: PaymentLedger, openIds: ReadonlySet<string>): unknown[] {
+  const paid = new Map<string, number>();
+  for (const [pid, own] of ledger.creditsByPayment) if (!openIds.has(pid)) for (const [rid, c] of own) paid.set(rid, (paid.get(rid) ?? 0) + c);
+  return receipts.map(raw => {
+    const r = raw as Record<string, unknown>;
+    const total = toCents(r.total), listed = toCents(r.total_paid);
+    const cents = Math.min(paid.get(bgRefKey(r.receipt_id)) ?? 0, total ?? 0);
+    return listed != null && cents > listed + 10 ? { ...r, total_paid: cents / 100 } : raw; // 10 cents: the tracking bonus is no payout
+  });
+}
+
+/**
  * Cents per tracker order for the receipts one payment covers: each receipt is attributed to its order(s) exactly as the sync does
  * (order number, then tracking), the order's share being the receipt's total; whatever the receipt's activity amount holds above
  * its total (the 5 cent tracking reward) goes to the order with the largest share. The cents add up to the payment. null when a
@@ -233,14 +258,15 @@ export function orderCentsOfReceipts(
   for (const rid of new Set(receiptIds)) { // once per receipt: a repeated id would add its share again
     const receipt = receiptByKey.get(rid), rowCents = creditCents.get(rid);
     if (rowCents == null) return null;
-    const shares = receipt == null ? [] : sharesOf(attributeReceipts(orders, [receipt], opts));
+    const paidHere = receipt == null ? null : asPaidHere(receipt, rowCents);
+    const shares = paidHere == null ? [] : sharesOf(attributeReceipts(orders, [paidHere], opts));
     const residual = rowCents - shares.reduce((a, x) => a + x.cents, 0);
     // A few cents its receipt does not explain is the tracking bonus alone (the receipt's own money came in another payment): it rides
     // on the payment's largest order, so the orders still add up to the payment.
     if ((shares.length === 0 || residual < 0) && rowCents >= 1 && rowCents <= 10) { loose += rowCents; continue; }
     if (shares.length === 0 || residual < 0 || residual > 10) return null;
     mapped.push({ orderIds: shares.map(x => x.id), residual });
-    mappedReceipts.push(receipt);
+    mappedReceipts.push(paidHere);
   }
   // Second pass: the split over all the payment's receipts at once, so a shared box sees what the others already gave each order.
   const joint = new Map(sharesOf(attributeReceipts(orders, mappedReceipts, opts)).map(x => [x.id, x.cents]));

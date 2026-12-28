@@ -105,3 +105,14 @@ test('payout day: the paid receipt\'s modified_dt day, earliest wins, unpaid rec
   const unpaid = { ...paid, paid: false, status: 'pending' };
   assert.equal((await m.attributeReceipts([o], [unpaid], opts())).payoutDayByOrder.has(1), false);
 });
+
+test('paid is the sum of every receipt of an order', async () => {
+  const { attributeReceipts } = await mod();
+  const order = { id: 1, orderNumber: '111222333', salePrice: null, bgExpectedPayout: 100, trackingNumbers: null, buyer: null };
+  const other = { id: 2, orderNumber: '444555666', salePrice: null, bgExpectedPayout: 50, trackingNumbers: null, buyer: null };
+  const rec = (id: string, orderNo: string, total: number) => ({ receipt_id: id, order_number: orderNo, total, paid: true, status: 'paid', created_dt: '2026-09-01T00:00:00Z' });
+  const opts = { creditedOnly: new Set<string>(), syncStartDate: null, cutoff: CUTOFF };
+  const both = attributeReceipts([order, other], [rec('R-1', '111222333', 98), rec('R-2', '111222333', 2), rec('R-3', '444555666', 50)], opts);
+  assert.equal(both.paidAmountByOrder.get(1), 100);
+  assert.equal(both.paidAmountByOrder.get(2), 50);
+});

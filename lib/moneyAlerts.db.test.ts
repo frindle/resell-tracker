@@ -346,7 +346,7 @@ test('a filed dispute shows on the short payment, and its new status is told onc
   const item = async () => (await loadMoneyMissing(owner, NOW)).items.find(i => i.orderId === o.id)!;
   assert.ok((await item()).deadline);
   await syncBgDisputes(owner, reply('Requested'), () => o.id);
-  assert.match((await item()).detail, /Dispute on BuyingGroup: requested\.$/);
+  assert.match((await item()).detail, /\nDispute: requested, first seen \d{4}-\d\d-\d\d\.$/);
   assert.equal((await item()).deadline, null);
   assert.equal(pushes.length, 0);
   mode = 'fail';
@@ -355,6 +355,30 @@ test('a filed dispute shows on the short payment, and its new status is told onc
   await syncBgDisputes(owner, reply('Accepted'), () => o.id);
   await syncBgDisputes(owner, reply('Accepted'), () => o.id);
   assert.deepEqual(pushes.map(p => p.message), [`Order ${o.id}: your price dispute is now accepted.`]);
-  assert.match((await item()).detail, /accepted\.$/);
+  assert.match((await item()).detail, /\nDispute: accepted, first seen [\d-]+\.$/);
   assert.deepEqual(await loadDisputes(other), {});
+});
+
+test('a card reward linked to an order on another card is named in that card month, and nothing is moved', async () => {
+  const mkCard = async (name: string, pid: string) => {
+    const id = (await prisma.creditCard.create({ data: { userId: owner, name } })).id;
+    const acct = (await prisma.bankAccount.create({ data: { userId: owner, provider: 'ofx', providerAccountId: pid, name, kind: 'credit', creditCardId: id } })).id;
+    return { id, acct };
+  };
+  const x = await mkCard('Stray X', 'sx'), y = await mkCard('Stray Y', 'sy');
+  const base = { salePriceSynced: true, bgPaidAmount: 100, bgPaidAt: ago(150), orderDate: ago(200) };
+  const a1 = await sale(owner, { ...base, cardId: x.id, cashbackAmount: 10 }), a2 = await sale(owner, { ...base, cardId: x.id, cashbackAmount: 10 });
+  const y1 = await sale(owner, { ...base, cardId: y.id, cashbackAmount: 10 });
+  const txn = async (acct: number, d: number, amountCents: number, refId: number) => {
+    const t = await prisma.bankTransaction.create({ data: { userId: owner, bankAccountId: acct, providerTxnId: `s${++seq}`, postedDate: ago(d).toISOString().slice(0, 10), amountCents, description: 'TEST', source: 'ofx', matchStatus: 'matched' } });
+    await prisma.bankMatch.create({ data: { userId: owner, txnId: t.id, kind: 'cashback', refId, amountCents } });
+  };
+  await prisma.bankTransaction.create({ data: { userId: owner, bankAccountId: x.acct, providerTxnId: `s${++seq}`, postedDate: ago(240).toISOString().slice(0, 10), amountCents: -100, description: 'TEST', source: 'ofx', matchStatus: 'ignored' } });
+  await txn(x.acct, 170, 1000, a1.id);
+  await txn(x.acct, 169, 476, y1.id);
+  const month = a1.orderDate.toISOString().slice(0, 7);
+  const item = (await loadMoneyMissing(owner, NOW)).items.find(i => i.key === `reward:${x.id}:${month}`)!;
+  assert.match(item.detail, new RegExp(`\\$4\\.76 of this card's reward is linked to order ${y1.id}, which is on another card\\.$`));
+  assert.ok(a2.id);
+  assert.equal((await prisma.bankMatch.count({ where: { userId: owner, refId: y1.id, kind: 'cashback' } })), 1);
 });

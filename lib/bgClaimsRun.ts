@@ -73,6 +73,12 @@ export async function syncBgClaims(
   const results = matchAll(cands.filter(c => existing.get(c.paymentId)?.status !== 'matched'), orders, receiptOrderIds);
   const count = { matched: 0, suggested: 0, unmatched: 0 };
   for (const p of cands) {
+    const old = existing.get(p.paymentId);
+    // A stored row that is not matched, not unlinked by the user, and no longer a claim candidate (a normal payout) goes away.
+    if (old && old.status !== 'matched' && old.via !== UNLINKED && !old.unlinkedOrders && !isClaimCandidate(p)) {
+      await prisma.groupClaim.deleteMany({ where: { id: old.id, status: { not: 'matched' } } });
+      continue;
+    }
     const r = results.get(p.paymentId);
     if (!r || existing.get(p.paymentId)?.status === 'matched') continue;
     // A payment that is not a claim candidate and has no row stays out of the table.

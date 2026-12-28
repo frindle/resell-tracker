@@ -4,7 +4,7 @@ import { isBgSessionExpired } from '@/lib/bgAuthTokens';
 import { storeBgPaymentRaw, syncBgClaims } from '@/lib/bgClaimsRun';
 import { syncBgDisputes } from '@/lib/bgDisputesRun';
 import { getAllReceipts, getAllOrders, getPayments, getActivities, getClaims, getDisputes } from '@/lib/buyinggroup';
-import { ledgerFromFeed, heldReceiptKeys, openPaymentIds, bgRefKey, orderCentsOfReceipts, paymentBonusCents, type PaymentLedger } from '@/lib/bgPaymentLedger';
+import { ledgerFromFeed, heldReceiptKeys, openPaymentIds, bgRefKey, orderCentsOfReceipts, paymentBonusCents, withLedgerPaid, type PaymentLedger } from '@/lib/bgPaymentLedger';
 import { syncBgReturns } from '@/lib/bgReturnsRun';
 import { submitBgTicketLabels } from '@/lib/bgTicketLabelRun';
 import { logApiError } from '@/lib/apiErrorLog';
@@ -53,7 +53,7 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
         const syncStartSetting = await getSetting(user.id, 'bg_sync_start_date');
         const syncStartDate = syncStartSetting?.value ? new Date(syncStartSetting.value) : null;
 
-        const [payments, allReceipts] = await Promise.all([
+        const [payments, fetchedReceipts] = await Promise.all([
           getPayments(token),
           getAllReceipts(token) as Promise<unknown[]>,
         ]);
@@ -71,6 +71,7 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
         } catch (e) {
           console.warn(`[bg/payment-ledger] user ${user.id}: activities failed, using the heuristic:`, String(e).slice(0, 160));
         }
+        const allReceipts = ledger ? withLedgerPaid(fetchedReceipts, ledger, openPaymentIds(payments)) : fetchedReceipts;
 
         // Use payments API to determine which receipts are truly paid out.
         // REQUESTED payments haven't been sent yet — sum their amounts to get

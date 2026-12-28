@@ -291,3 +291,19 @@ test('one payment split across two orders: even split, idempotent, 409 for anoth
   assert.deepEqual(await confirmClaim(u, 'P-M1', [a.id, c.id], [50000, 25813]), { ok: true, already: false });
   assert.deepEqual([(await get(a.id)).bgClaimPaidAmount, (await get(c.id)).bgClaimPaidAmount], [500, 258.13]);
 });
+
+test('a stored unlinked row for a PURCHASE payout goes away; a matched row stays; a real CLAIM still auto-links by tracking', async () => {
+  const { u, mk } = await setup();
+  const o = await mk('E1', { trackingNumbers: 'TBA000333444' });
+  const stale = row('P-E1', { type: 'ACH' });
+  const kept = row('P-E2', { type: 'ACH', amount: '12.00' });
+  const unassigned = new Set(['P-E1', 'P-E2']);
+  await run.syncBgClaims(u, [stale, kept], unassigned, new Map());
+  assert.equal(await prisma.groupClaim.count({ where: { userId: u, paymentId: 'P-E1' } }), 1);
+  assert.deepEqual(await confirmClaim(u, 'P-E2', o.id), { ok: true, already: false });
+  await run.syncBgClaims(u, [{ ...stale, reason: 'PURCHASE' }, { ...kept, reason: 'PURCHASE' }], unassigned, new Map());
+  assert.equal(await prisma.groupClaim.count({ where: { userId: u, paymentId: 'P-E1' } }), 0);
+  assert.equal((await prisma.groupClaim.findFirstOrThrow({ where: { userId: u, paymentId: 'P-E2' } })).status, 'matched');
+  const real = row('P-E3', { memo: 'TBA000333444', reason: 'CLAIM' });
+  assert.equal((await run.syncBgClaims(u, [real], new Set(['P-E3']), new Map())).matched, 1);
+});

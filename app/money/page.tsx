@@ -116,7 +116,7 @@ export default function MoneyMissingPage() {
                       <span className="text-sm text-gray-300">{REASON_LABEL[i.reason]}</span>
                       {i.deadline && <Deadline ymd={i.deadline} />}
                     </p>
-                    <p className="mt-0.5 text-sm text-gray-400 break-words">{i.detail}</p>
+                    <p className="mt-0.5 text-sm text-gray-400 break-words whitespace-pre-line">{i.detail}</p>
                     <p className="mt-0.5 text-xs text-gray-500">
                       {i.orderId != null && <><Link href={`/orders/${i.orderId}`} className="text-blue-400 hover:underline">Order {i.orderNumber || `#${i.orderId}`}</Link>, </>}
                       {ageText(i.ageDays)} old

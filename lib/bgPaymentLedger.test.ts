@@ -1,7 +1,7 @@
 // Unit tests for the BG payment -> receipts ledger. Made-up ids and amounts only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bonusRowsApart, ledgerFromFeed, buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, uniqueSubset, receiptCreditsOf, orderCentsOfReceipts, paymentBonusCents, bgTime, type ReceiptCredit } from './bgPaymentLedger.ts';
+import { bonusRowsApart, ledgerFromFeed, buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, uniqueSubset, receiptCreditsOf, orderCentsOfReceipts, paymentBonusCents, withLedgerPaid, bgTime, type ReceiptCredit } from './bgPaymentLedger.ts';
 
 const t = (s: string) => bgTime(s)!;
 const cr = (receiptId: string, cents: number, at: string): ReceiptCredit => ({ receiptId, cents, at: t(at) });
@@ -125,6 +125,27 @@ test('a receipt credited in two payments (its total, then a late 5 cent bonus): 
   assert.equal(paymentBonusCents(rids, byKey, own), 15);
   assert.deepEqual([...orderCentsOfReceipts(rids, byKey, own, orders)!].sort(), [[1, 60010], [2, 5405]]); // adds up to 65415
   assert.deepEqual([...orderCentsOfReceipts(l.byPayment.get('PA')!, byKey, l.creditsByPayment.get('PA')!, orders)!], [[7, 6007]]);
+});
+
+test('a receipt paid in parts: each payment ties to the order at its own credit, and the paid amount is what the payments add up to', () => {
+  const orders = [{ id: 1, orderNumber: '111-0000001', salePrice: 100, bgExpectedPayout: 100, trackingNumbers: null, buyer: null }];
+  const rcpt = (totalPaid: number) => ({ receipt_id: 'R-1', order_number: '1110000001', total: 100, total_paid: totalPaid, paid: true, status: 'Verified' });
+  const l = buildPaymentLedger(
+    [cr('1', 205, '2027-03-01T08:00:00'), cr('1', 9800, '2027-03-05T08:00:00')],
+    [pay('PA', 205, '2027-03-01T12:00:00'), pay('PB', 9800, '2027-03-06T12:00:00')],
+  );
+  const cents = (pid: string, r: unknown) => orderCentsOfReceipts(l.byPayment.get(pid)!, new Map([['1', r]]), l.creditsByPayment.get(pid)!, orders);
+  for (const listed of [2, 100]) { // BG's total_paid holding one part only, or the whole
+    assert.deepEqual([...cents('PA', rcpt(listed))!], [[1, 205]]);
+    assert.deepEqual([...cents('PB', rcpt(listed))!], [[1, 9800]]);
+  }
+  // paid in full in one payment although total_paid is a few dollars low
+  assert.deepEqual([...orderCentsOfReceipts(['1'], new Map([['1', rcpt(94)]]), new Map([['1', 10005]]), orders)!], [[1, 10005]]);
+
+  const paid = (listed: number, open: string[] = []) => (withLedgerPaid([rcpt(listed)], l, new Set(open))[0] as { total_paid: number }).total_paid;
+  assert.equal(paid(2), 100);        // both parts, never over the total
+  assert.equal(paid(2, ['PB']), 2);  // the second part is requested, not sent: only a cent-size bonus above the listed part
+  assert.equal(paid(100, ['PB']), 100); // never lowered
 });
 
 test('a voided payment before its PAID re-request: the PAID one takes the receipts and nothing is held; SENT is not open', () => {
