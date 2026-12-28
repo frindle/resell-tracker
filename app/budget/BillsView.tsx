@@ -5,18 +5,21 @@ import { api, money, nice } from '@/app/books/ui';
 import { addDays, monthOf, nextMonth } from '@/lib/books/dates';
 import { daysInMonth, monthsBetween } from '@/lib/budget/dates';
 import { billsByDay } from '@/lib/budget/recurring';
-import type { Bill, BillsPayload, Cadence, ViewProps } from '@/lib/budget/types';
+import type { Bill, BillsPayload, Cadence, CategoryRow, ViewProps } from '@/lib/budget/types';
+import { CategoryOptions, usable } from './CategoryPicker';
 import { CatIcon, dollars, FOCUS, LINK, MonthPick, monthOnly, PANEL, plural, PRIMARY, QUIET, shortDay, toCents, type Tools } from './look';
 
 const CAD: Record<Cadence, string> = { weekly: 'Weekly', biweekly: 'Every two weeks', semimonthly: 'Twice a month', monthly: 'Monthly', quarterly: 'Every three months', yearly: 'Yearly' };
+/** Months between charges, for the cadences where a monthly share helps. */
+const EVERY: Partial<Record<Cadence, number>> = { quarterly: 3, yearly: 12 };
 const CADENCES = Object.keys(CAD) as Cadence[];
 const API = '/api/budget/bills';
 const amountText = (b: Bill) => `${b.variable ? 'about ' : ''}${b.amountCents < 0 ? '' : '+'}${money(Math.abs(b.amountCents))}`;
 
-type Draft = { key: string | null; label: string; amount: string; out: boolean; cadence: Cadence; nextDate: string };
+type Draft = { key: string | null; label: string; amount: string; out: boolean; cadence: Cadence; nextDate: string; cat: string };
 type Act = (text: string, method: string, body: unknown, undo?: { method: string; body?: unknown; key?: string }) => Promise<string | null>;
 
-function BillForm({ start, was, act, onClose }: { start: Draft; was?: Bill; act: Act; onClose: () => void }) {
+function BillForm({ start, was, cats, act, onClose }: { start: Draft; was?: Bill; cats: CategoryRow[]; act: Act; onClose: () => void }) {
   const [d, setD] = useState(start);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -24,11 +27,12 @@ function BillForm({ start, was, act, onClose }: { start: Draft; was?: Bill; act:
     const cents = toCents(d.amount);
     if (!cents) return setErr('Enter an amount above zero, like 12.50.');
     const amountCents = d.out ? -cents : cents;
+    const categoryId = Number(d.cat) || null;
     setBusy(true);
     // A date sent for a detected bill pins it (rolled forward, shown active), so send only what changed.
     const e = was
-      ? await act(`Saved ${d.label}.`, 'PATCH', { key: was.key, action: 'confirm', amountCents, ...(d.label !== was.label && { label: d.label }), ...(d.cadence !== was.cadence && { cadence: d.cadence }), ...(d.nextDate !== was.nextDate && { nextDate: d.nextDate }) }, was.status === 'suggested' ? { method: 'PATCH', body: { key: was.key, action: 'restore' } } : undefined)
-      : await act(`Added ${d.label}.`, 'POST', { label: d.label, amountCents, cadence: d.cadence, nextDate: d.nextDate });
+      ? await act(`Saved ${d.label}.`, 'PATCH', { key: was.key, action: 'confirm', amountCents, ...(d.label !== was.label && { label: d.label }), ...(d.cadence !== was.cadence && { cadence: d.cadence }), ...(d.nextDate !== was.nextDate && { nextDate: d.nextDate }), ...(d.cat !== start.cat && { categoryId }) }, was.status === 'suggested' ? { method: 'PATCH', body: { key: was.key, action: 'restore' } } : undefined)
+      : await act(`Added ${d.label}.`, 'POST', { label: d.label, amountCents, cadence: d.cadence, nextDate: d.nextDate, categoryId });
     setBusy(false);
     if (e) setErr(e); else onClose();
   }
@@ -39,9 +43,10 @@ function BillForm({ start, was, act, onClose }: { start: Draft; was?: Bill; act:
       <div className="grid gap-3 sm:grid-cols-2">
         <label className={field}>Name<input autoFocus required maxLength={60} value={d.label} onChange={e => setD({ ...d, label: e.target.value })} className={input} /></label>
         <label className={field}>Amount in dollars<input required inputMode="decimal" value={d.amount} onChange={e => setD({ ...d, amount: e.target.value })} className={input} /></label>
-        <label className={field}>Money<select value={d.out ? 'out' : 'in'} onChange={e => setD({ ...d, out: e.target.value === 'out' })} className={input}><option value="out">Goes out</option><option value="in">Comes in</option></select></label>
+        <label className={field}>Money<select value={d.out ? 'out' : 'in'} onChange={e => setD({ ...d, out: e.target.value === 'out', cat: '' })} className={input}><option value="out">Goes out</option><option value="in">Comes in</option></select></label>
         <label className={field}>How often<select value={d.cadence} onChange={e => setD({ ...d, cadence: e.target.value as Cadence })} className={input}>{CADENCES.map(c => <option key={c} value={c}>{CAD[c]}</option>)}</select></label>
         <label className={field}>Next date<input type="date" required value={d.nextDate} onChange={e => setD({ ...d, nextDate: e.target.value })} className={input} /></label>
+        <label className={field}>Category<select value={d.cat} onChange={e => setD({ ...d, cat: e.target.value })} className={input}><option value="">{was?.count ? 'Same as its charges' : 'No category'}</option><CategoryOptions cats={usable(cats, d.out)} /></select></label>
       </div>
       {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
       <div className="flex gap-3"><button disabled={busy} className={PRIMARY}>Save</button><button type="button" onClick={onClose} className={QUIET}>Cancel</button></div>
@@ -135,7 +140,7 @@ export default function BillsView({ today, tick, bump, tools }: ViewProps & { to
     const r = await api(`${API}?key=${encodeURIComponent(b.key)}`, 'DELETE');
     if (!r.ok) return setErr({ at: b.key, text: r.data.error ?? 'Could not delete. Try again.' });
     setForm('');
-    tools.done(`Deleted ${nice(b.label)}.`, async () => { const u = await api(API, 'POST', { label: b.label, amountCents: b.amountCents, cadence: b.cadence, nextDate: b.nextDate }); return u.ok ? null : u.data.error ?? 'Could not undo. Try again.'; });
+    tools.done(`Deleted ${nice(b.label)}.`, async () => { const u = await api(API, 'POST', { label: b.label, amountCents: b.amountCents, cadence: b.cadence, nextDate: b.nextDate, categoryId: b.categoryId }); return u.ok ? null : u.data.error ?? 'Could not undo. Try again.'; });
   }
   async function showDismissed() {
     const r = await api<BillsPayload>(`${API}?dismissed=1`);
@@ -156,17 +161,17 @@ export default function BillsView({ today, tick, bump, tools }: ViewProps & { to
     ['Next 30 days', bills.filter(b => !b.priceChange && b.state === 'active' && b.nextDate <= soon)],
     ['Later', bills.filter(b => !b.priceChange && b.state === 'active' && b.nextDate > soon)],
   ];
-  const draft = (b: Bill): Draft => ({ key: b.key, label: b.label, amount: (Math.abs(b.amountCents) / 100).toFixed(2), out: b.amountCents < 0, cadence: b.cadence, nextDate: b.nextDate });
+  const draft = (b: Bill): Draft => ({ key: b.key, label: b.label, amount: (Math.abs(b.amountCents) / 100).toFixed(2), out: b.amountCents < 0, cadence: b.cadence, nextDate: b.nextDate, cat: String(b.categoryId ?? '') });
   const cat = (b: Bill) => tools.cats.find(c => c.id === b.categoryId) ?? null;
   const price = (b: Bill) => b.priceChange && <p className="text-sm text-amber-300">Was {money(Math.abs(b.priceChange.fromCents))}, now {money(Math.abs(b.priceChange.toCents))}</p>;
 
-  const line = (b: Bill) => form === b.key ? <li key={b.key} className="py-2"><BillForm start={draft(b)} was={b} act={act} onClose={() => setForm('')} /></li> : (
+  const line = (b: Bill) => form === b.key ? <li key={b.key} className="py-2"><BillForm start={draft(b)} was={b} cats={tools.cats} act={act} onClose={() => setForm('')} /></li> : (
     <li key={b.key} className="py-2">
       <div className="flex items-center gap-3">
         {cat(b) && <CatIcon cat={cat(b)} />}
         <div className="min-w-0 flex-1">
           <p className="truncate text-base text-white">{nice(b.label)}</p>
-          <p className="text-sm text-gray-400">{b.state === 'missed' ? `Was due ${shortDay(b.nextDate, today)}` : shortDay(b.nextDate, today)}, {CAD[b.cadence].toLowerCase()}</p>
+          <p className="text-sm text-gray-400">{b.state === 'missed' ? `Was due ${shortDay(b.nextDate, today)}` : shortDay(b.nextDate, today)}, {CAD[b.cadence].toLowerCase()}{EVERY[b.cadence] ? `, about ${dollars(Math.abs(b.amountCents) / EVERY[b.cadence]!)} a month` : ''}</p>
           {price(b)}
         </div>
         <span className={`text-base tabular-nums ${b.amountCents > 0 ? 'text-emerald-300' : 'text-white'}`}>{amountText(b)}</span>
@@ -187,7 +192,7 @@ export default function BillsView({ today, tick, bump, tools }: ViewProps & { to
           <h2 className="text-lg font-medium text-white">{asks.length === 1 ? 'Is this recurring?' : 'Are these recurring?'}</h2>
           <p className="text-sm text-gray-400">Found in your charges. Pay counts in the outlook only after you say yes.</p>
           <ul className="mt-2 divide-y divide-gray-800 border-y border-gray-800">
-            {(every ? asks : asks.slice(0, 5)).map(b => form === b.key ? <li key={b.key} className="py-3"><BillForm start={draft(b)} was={b} act={act} onClose={() => setForm('')} /></li> : (
+            {(every ? asks : asks.slice(0, 5)).map(b => form === b.key ? <li key={b.key} className="py-3"><BillForm start={draft(b)} was={b} cats={tools.cats} act={act} onClose={() => setForm('')} /></li> : (
               <li key={b.key} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
                 <div className="min-w-44 flex-1">
                   <p className="truncate text-base text-white">{nice(b.label)} <span className={`tabular-nums ${b.amountCents > 0 ? 'text-emerald-300' : ''}`}>{amountText(b)}</span></p>
@@ -213,7 +218,7 @@ export default function BillsView({ today, tick, bump, tools }: ViewProps & { to
             <h2 className="text-lg font-medium text-white">Your bills</h2>
             {form !== 'new' && <button onClick={() => setForm('new')} className={QUIET}>Add a bill</button>}
           </div>
-          {form === 'new' && <BillForm start={{ key: null, label: '', amount: '', out: true, cadence: 'monthly', nextDate: addDays(today, 7) }} act={act} onClose={() => setForm('')} />}
+          {form === 'new' && <BillForm start={{ key: null, label: '', amount: '', out: true, cadence: 'monthly', nextDate: addDays(today, 7), cat: '' }} cats={tools.cats} act={act} onClose={() => setForm('')} />}
           {!data.bills.length && <p className="text-sm text-gray-300">No repeating bills found yet. They show up after three matching charges, or you can add one yourself.</p>}
           {data.bills.length > 0 && !bills.length && <p className="text-sm text-gray-300">None yet. Answer yes above, or add one yourself.</p>}
           {groups.filter(([, l]) => l.length).map(([title, l]) => (

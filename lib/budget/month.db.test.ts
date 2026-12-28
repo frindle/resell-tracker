@@ -22,6 +22,7 @@ const txnsRoute = await import('../../app/api/budget/txns/route.ts');
 const limitsRoute = await import('../../app/api/budget/limits/route.ts');
 const suggestRoute = await import('../../app/api/budget/limits/suggest/route.ts');
 const trendsRoute = await import('../../app/api/budget/trends/route.ts');
+const yearRoute = await import('../../app/api/budget/year/route.ts');
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -97,6 +98,39 @@ test('limits: standing, one-month override, delete, audit rows, bad input', asyn
   assert.equal((await limitsRoute.GET(req('/api/budget/limits?month=2026-12'))).status, 200);
 });
 
+test('several limits are saved together or not at all', async () => {
+  const u = await user();
+  const [from, to] = [await category(u, 'Zz From'), await category(u, 'Zz To')];
+  const theirs = await category(await user(), 'Zz Other');
+  await putLimit(u, from.id, '', 20000);
+  as(u);
+  const put = async (changes: unknown) => (await limitsRoute.PUT(req('/api/budget/limits', 'PUT', { changes }))).status;
+  assert.equal(await put([{ categoryId: from.id, month: '2026-12', limitCents: 15000 }, { categoryId: to.id, month: '2026-12', limitCents: 5000 }]), 200);
+  const saved = [{ categoryId: from.id, standingCents: 20000, overrideCents: 15000 }, { categoryId: to.id, standingCents: null, overrideCents: 5000 }];
+  const now = async () => (await getLimits(u, '2026-12')).sort((a, b) => a.categoryId - b.categoryId);
+  assert.deepEqual(await now(), saved);
+  assert.equal(await prisma.auditLog.count({ where: { userId: u, action: 'budget_limit' } }), 3);
+
+  const one = { categoryId: from.id, month: '2026-12', limitCents: 1 };
+  assert.equal(await put([one, { categoryId: theirs.id, month: '2026-12', limitCents: 1 }]), 404);
+  for (const bad of [[], 'x', [null], [one, one], [one, { categoryId: to.id, month: 'x', limitCents: 1 }], Array.from({ length: 51 }, (_, k) => ({ ...one, categoryId: k + 1 }))]) assert.equal(await put(bad), 400);
+  assert.deepEqual(await now(), saved);
+  assert.equal(await prisma.budgetLimit.count({ where: { categoryId: theirs.id } }), 0);
+  assert.equal(await prisma.auditLog.count({ where: { userId: u, action: 'budget_limit' } }), 3);
+});
+
+test('year route: limits show up, bad years are refused', async () => {
+  const u = await user();
+  const c = await category(u, 'Zz Year');
+  await putLimit(u, c.id, '', 20000);
+  as(u);
+  const year = Number(laDay(new Date()).slice(0, 4));
+  const next = await (await yearRoute.GET(req(`/api/budget/year?year=${year + 1}`))).json();
+  assert.deepEqual([next.year, next.months.length], [year + 1, 12]);
+  assert.equal(next.rows.find((r: { categoryId: number }) => r.categoryId === c.id).totalCents, 240000);
+  for (const bad of ['', '26', 'x', '1999', '20266']) assert.equal((await yearRoute.GET(req(`/api/budget/year?year=${bad}`))).status, 400);
+});
+
 test('suggest limits: dry list, then apply fills only categories with no limit', async () => {
   const u = await user();
   const a = await account(u);
@@ -147,6 +181,7 @@ test('signed out gets 401, no access gets 404, and another user\'s category or r
     () => limitsRoute.PUT(req('/api/budget/limits', 'PUT', { categoryId: 1, month: '', limitCents: 1 })),
     () => suggestRoute.POST(req('/api/budget/limits/suggest', 'POST', {})),
     () => trendsRoute.GET(req('/api/budget/trends')),
+    () => yearRoute.GET(req('/api/budget/year?year=2026')),
   ];
   as(null);
   for (const c of calls) assert.equal((await c()).status, 401);
@@ -156,6 +191,7 @@ test('signed out gets 401, no access gets 404, and another user\'s category or r
   as(mine);
   assert.equal((await limitsRoute.PUT(req('/api/budget/limits', 'PUT', { categoryId: secret.id, month: '', limitCents: 1 }))).status, 404);
   assert.equal(await prisma.budgetLimit.count({ where: { categoryId: secret.id } }), 0);
+  assert.equal((await (await yearRoute.GET(req('/api/budget/year?year=2026'))).json()).rows.some((r: { categoryId: number }) => r.categoryId === secret.id), false);
   assert.deepEqual((await (await txnsRoute.GET(req('/api/budget/txns?month=2026-11'))).json()).rows, []);
   assert.equal((await txnsRoute.GET(req(`/api/budget/txns?month=2026-11&categoryId=${secret.id}`))).status, 404);
   assert.deepEqual(await getLimits(mine, '2026-11'), []);

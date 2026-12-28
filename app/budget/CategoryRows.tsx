@@ -3,20 +3,22 @@
 import { useEffect, useState } from 'react';
 import { api, money } from '@/app/books/ui';
 import { Meter } from '@/components/charts';
-import type { MonthCat, TxnListRow } from '@/lib/budget/types';
+import type { LimitPutIn, MonthCat, TxnListRow } from '@/lib/budget/types';
 import { CategoryChip } from './CategoryPicker';
 import { CatIcon, Chevron, dollars, FOCUS, LINK, look, monthOnly, plural, QUIET, shortDay, toCents, type Tools } from './look';
 
-export type RowCtx = { month: string; today: string; tick: number; tools: Tools };
+export type RowCtx = { month: string; today: string; tick: number; tools: Tools; cats: MonthCat[] };
 type Slim = { id: number; name: string; groupName: string };
 
-export async function saveLimit(categoryId: number, month: string, limitCents: number | null): Promise<string | null> {
-  const r = await api('/api/budget/limits', 'PUT', { categoryId, month, limitCents });
+/** Saves every change or none of them. */
+export async function saveLimits(changes: LimitPutIn[]): Promise<string | null> {
+  const r = await api('/api/budget/limits', 'PUT', { changes });
   return r.ok ? null : r.data.error ?? 'Could not save the limit. Try again.';
 }
+export const saveLimit = (categoryId: number, month: string, limitCents: number | null) => saveLimits([{ categoryId, month, limitCents }]);
 
 /** The charges behind a row. Every one carries its category button, so a wrong one is fixed right here. */
-export function Charges({ query, categoryId, ctx }: { query: string; categoryId: number | null; ctx: Omit<RowCtx, 'month'> }) {
+export function Charges({ query, categoryId, ctx }: { query: string; categoryId: number | null; ctx: Omit<RowCtx, 'month' | 'cats'> }) {
   const [rows, setRows] = useState<TxnListRow[] | null>(null);
   const [err, setErr] = useState('');
   const [again, setAgain] = useState(0);
@@ -65,15 +67,9 @@ function LimitForm({ cat, ctx }: { cat: MonthCat; ctx: RowCtx }) {
     const todo = changes.filter(c => c.typed !== c.was);
     if (!todo.length) return;
     setBusy(true);
-    for (const c of todo) {
-      const e = await saveLimit(cat.id, c.month, c.typed!);
-      if (e) { setBusy(false); return setErr(e); }
-    }
-    setBusy(false); setErr('');
-    ctx.tools.done(`Limit saved for ${cat.name}.`, async () => {
-      for (const c of todo) { const e = await saveLimit(cat.id, c.month, c.was); if (e) return e; }
-      return null;
-    });
+    const e = await saveLimits(todo.map(c => ({ categoryId: cat.id, month: c.month, limitCents: c.typed! })));
+    setBusy(false); setErr(e ?? '');
+    if (!e) ctx.tools.done(`Limit saved for ${cat.name}.`, () => saveLimits(todo.map(c => ({ categoryId: cat.id, month: c.month, limitCents: c.was }))));
   }
   async function rollover(on: boolean) {
     const patch = async (v: boolean) => { const r = await api(`/api/budget/categories/${cat.id}`, 'PATCH', { rolloverOn: v }); return r.ok ? null : r.data.error ?? 'Could not save. Try again.'; };
@@ -99,6 +95,39 @@ function LimitForm({ cat, ctx }: { cat: MonthCat; ctx: RowCtx }) {
         Carry unspent money into the next month
       </label>
       {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
+    </form>
+  );
+}
+
+/** What a category can give away this month: what is left of this month's limit. Carried-over savings stay where they are. */
+const spare = (c: MonthCat) => Math.min(c.leftCents ?? 0, c.limitCents ?? 0);
+
+/** Over the limit: move money from another category, for this month only, so the whole budget stays the same size. */
+function Cover({ cat, over, limit, ctx }: { cat: MonthCat; over: number; limit: number; ctx: RowCtx }) {
+  const from = ctx.cats.filter(c => c.id !== cat.id && !c.archived && spare(c) > 0).sort((a, b) => spare(b) - spare(a));
+  const [pick, setPick] = useState(0);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const src = from.find(c => c.id === pick) ?? from[0];
+  if (!src) return null;
+  const cents = Math.min(over, spare(src));
+
+  async function move() {
+    setBusy(true);
+    const e = await saveLimits([{ categoryId: cat.id, month: ctx.month, limitCents: limit + cents }, { categoryId: src.id, month: ctx.month, limitCents: src.limitCents! - cents }]);
+    setBusy(false); setErr(e ?? '');
+    if (!e) ctx.tools.done(`Moved ${money(cents)} from ${src.name} to ${cat.name} for ${monthOnly(ctx.month)}.`,
+      () => saveLimits([cat, src].map(c => ({ categoryId: c.id, month: ctx.month, limitCents: c.overrideCents }))));
+  }
+  return (
+    <form className="flex flex-wrap items-end gap-3" onSubmit={e => { e.preventDefault(); move(); }}>
+      <label className="block min-w-0 text-sm text-gray-300">Cover it with money from
+        <select value={src.id} onChange={e => setPick(Number(e.target.value))} className="input mt-1 min-h-11">
+          {from.map(c => <option key={c.id} value={c.id}>{c.name}, {dollars(spare(c))} left</option>)}
+        </select>
+      </label>
+      <button disabled={busy} className={QUIET}>Move {money(cents)}</button>
+      {err && <p role="alert" className="w-full text-sm text-red-400">{err}</p>}
     </form>
   );
 }
@@ -139,6 +168,7 @@ export function CategoryRow({ cat, open, onToggle, todayPct, scale, total, ctx }
       </button>
       {open && (
         <div className="space-y-4 px-3 pb-4 pt-1 sm:pl-15">
+          {cat.status === 'over' && cat.limitCents != null && ctx.month >= ctx.today.slice(0, 7) && <Cover cat={cat} over={-cat.leftCents!} limit={cat.limitCents} ctx={ctx} />}
           <LimitForm key={`${cat.standingCents}|${cat.overrideCents}`} cat={cat} ctx={ctx} />
           <Charges query={`month=${ctx.month}&categoryId=${cat.id}`} categoryId={cat.id} ctx={ctx} />
         </div>

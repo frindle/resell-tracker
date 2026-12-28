@@ -3,12 +3,14 @@ import { prisma } from '../db';
 import { PrismaStore } from '../books/prismaStore.ts';
 import { firstDayOf, lastDayOfMonth, laDay, monthOf, MONTH_RE } from '../books/dates.ts';
 import { BudgetError } from './api.ts';
+import { getBills } from './billsService.ts';
 import { ensureSeed } from './categories.ts';
 import { loadSlices } from './load.ts';
 import { monthSummary, suggestLimits } from './month.ts';
 import { resellMemo } from './resell.ts';
 import { trends, type TrendsPayload } from './trends.ts';
-import type { MonthPayload, Slice, TxnListRow } from './types.ts';
+import { yearPlan, type YearPayload } from './year.ts';
+import type { LimitPutIn, MonthPayload, Slice, TxnListRow } from './types.ts';
 
 export async function getMonthPayload(userId: number, month: string, today: string = laDay(new Date())): Promise<MonthPayload> {
   await ensureSeed(userId);
@@ -54,19 +56,24 @@ export async function getLimits(userId: number, month: string): Promise<{ catego
   return [...out.values()];
 }
 
-export async function putLimit(userId: number, categoryId: number, month: string, limitCents: number | null): Promise<void> {
-  if (month !== '' && !MONTH_RE.test(month)) throw new BudgetError(400, 'month must be empty or YYYY-MM');
-  if (limitCents != null && (!Number.isInteger(limitCents) || limitCents < 0 || limitCents > 100_000_000)) throw new BudgetError(400, 'limit must be a whole number of cents, from 0 to 100000000');
-  if (!(await prisma.budgetCategory.findFirst({ where: { id: categoryId, userId }, select: { id: true } }))) throw new BudgetError(404, 'not found');
-  const before = await prisma.budgetLimit.findUnique({ where: { categoryId_month: { categoryId, month } } });
-  const write = limitCents == null
-    ? prisma.budgetLimit.deleteMany({ where: { userId, categoryId, month } })
-    : prisma.budgetLimit.upsert({ where: { categoryId_month: { categoryId, month } }, create: { userId, categoryId, month, limitCents }, update: { limitCents } });
-  await prisma.$transaction([
-    write,
-    prisma.auditLog.create({ data: { userId, actor: `user:${userId}`, action: 'budget_limit', entity: 'BudgetLimit', entityId: String(categoryId), before: JSON.stringify({ month, limitCents: before?.limitCents ?? null }), after: JSON.stringify({ month, limitCents }) } }),
-  ]);
+/** All or nothing, so moving money between two categories can never save only one half. */
+export async function putLimits(userId: number, changes: LimitPutIn[]): Promise<void> {
+  for (const { month, limitCents } of changes) {
+    if (month !== '' && !MONTH_RE.test(month)) throw new BudgetError(400, 'month must be empty or YYYY-MM');
+    if (limitCents != null && (!Number.isInteger(limitCents) || limitCents < 0 || limitCents > 100_000_000)) throw new BudgetError(400, 'limit must be a whole number of cents, from 0 to 100000000');
+  }
+  const ids = [...new Set(changes.map(c => c.categoryId))];
+  if (await prisma.budgetCategory.count({ where: { id: { in: ids }, userId } }) !== ids.length) throw new BudgetError(404, 'not found');
+  const before = new Map((await prisma.budgetLimit.findMany({ where: { userId, categoryId: { in: ids } } })).map(l => [`${l.categoryId}|${l.month}`, l.limitCents]));
+  await prisma.$transaction(changes.flatMap(({ categoryId, month, limitCents }) => [
+    limitCents == null
+      ? prisma.budgetLimit.deleteMany({ where: { userId, categoryId, month } })
+      : prisma.budgetLimit.upsert({ where: { categoryId_month: { categoryId, month } }, create: { userId, categoryId, month, limitCents }, update: { limitCents } }),
+    prisma.auditLog.create({ data: { userId, actor: `user:${userId}`, action: 'budget_limit', entity: 'BudgetLimit', entityId: String(categoryId), before: JSON.stringify({ month, limitCents: before.get(`${categoryId}|${month}`) ?? null }), after: JSON.stringify({ month, limitCents }) } }),
+  ]));
 }
+
+export const putLimit = (userId: number, categoryId: number, month: string, limitCents: number | null) => putLimits(userId, [{ categoryId, month, limitCents }]);
 
 export async function suggestAndApply(userId: number, apply: boolean): Promise<{ suggestions: { categoryId: number; name: string; currentCents: number | null; suggestedCents: number; medianCents: number; monthsUsed: number }[]; applied: number }> {
   const { slices, categories } = await loadSlices(userId);
@@ -83,4 +90,11 @@ export async function suggestAndApply(userId: number, apply: boolean): Promise<{
 export async function getTrends(userId: number, months: number): Promise<TrendsPayload> {
   const { slices, categories } = await loadSlices(userId);
   return trends({ slices, categories, today: laDay(new Date()), months });
+}
+
+export async function getYear(userId: number, year: number, today: string = laDay(new Date())): Promise<YearPayload> {
+  await ensureSeed(userId);
+  const { slices, categories, limits } = await loadSlices(userId);
+  const { bills } = await getBills(userId, today);
+  return yearPlan({ slices, categories, limits, bills, year, today });
 }

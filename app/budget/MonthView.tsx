@@ -62,7 +62,7 @@ export default function MonthView({ today, tick, bump, data, tools, go }: ViewPr
     );
   }
 
-  const ctx: RowCtx = { month: m, today, tick, tools };
+  const ctx: RowCtx = { month: m, today, tick, tools, cats: data.categories };
   const toggle = (k: string) => setOpen(o => (o === k ? '' : k));
   const limited = data.categories.filter(c => c.limitCents != null);
   const spentLimited = Math.max(0, limited.reduce((s, c) => s + c.spentCents, 0));
