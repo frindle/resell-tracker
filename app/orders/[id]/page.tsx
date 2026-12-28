@@ -24,6 +24,7 @@ import { loadPendingLookups } from '@/lib/pendingLookupsDb';
 import { loadDeliveryVsReceived } from '@/lib/deliveryVsReceivedDb';
 import { deliveryDisplay, expectedOf } from '@/lib/deliveryVsReceived';
 import BgClaimNote from '@/components/BgClaimNote';
+import BgDisputeNote from '@/components/BgDisputeNote';
 import { orderTrackingDue } from '@/lib/bgTrackingDue';
 
 export const dynamic = 'force-dynamic';
@@ -132,6 +133,7 @@ export default async function EditOrderPage({ params, searchParams }: { params: 
       <GroupActivity orderId={order.id} />
       <PaymentInfo orderId={order.id} />
       {isBuyingGroup && <BgClaimNote orderId={order.id} />}
+      {isBuyingGroup && <BgDisputeNote orderId={order.id} />}
       {order.userId != null && <OrderBankHistory orderId={order.id} userId={order.userId} orderTotalCents={Math.round((order.cost + order.shippingCost + order.insuranceCost) * 100)} />}
     </div>
   );

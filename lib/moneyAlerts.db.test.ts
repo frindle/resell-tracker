@@ -346,7 +346,7 @@ test('a filed dispute shows on the short payment, and its new status is told onc
   const item = async () => (await loadMoneyMissing(owner, NOW)).items.find(i => i.orderId === o.id)!;
   assert.ok((await item()).deadline);
   await syncBgDisputes(owner, reply('Requested'), () => o.id);
-  assert.match((await item()).detail, /Dispute on BuyingGroup: requested\.$/);
+  assert.match((await item()).detail, /\nDispute: requested, first seen \d{4}-\d\d-\d\d\.$/);
   assert.equal((await item()).deadline, null);
   assert.equal(pushes.length, 0);
   mode = 'fail';
@@ -355,6 +355,6 @@ test('a filed dispute shows on the short payment, and its new status is told onc
   await syncBgDisputes(owner, reply('Accepted'), () => o.id);
   await syncBgDisputes(owner, reply('Accepted'), () => o.id);
   assert.deepEqual(pushes.map(p => p.message), [`Order ${o.id}: your price dispute is now accepted.`]);
-  assert.match((await item()).detail, /accepted\.$/);
+  assert.match((await item()).detail, /\nDispute: accepted, first seen [\d-]+\.$/);
   assert.deepEqual(await loadDisputes(other), {});
 });

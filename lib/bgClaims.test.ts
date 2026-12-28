@@ -237,3 +237,11 @@ test('isIdShaped rejects phone numbers, ZIP+4, years, times and dates', () => {
     assert.equal(isIdShaped(v), false, v);
   for (const v of ['CL-0000000001', '0000000001', '1Z999AA10123456784', 'CLM48213', '48213', '123456789012']) assert.equal(isIdShaped(v), true, v);
 });
+
+test('a PURCHASE reason is not a claim candidate through unassigned alone', async () => {
+  const { isClaimCandidate } = await import('./bgClaims.ts');
+  const p = { paymentId: 'P1', type: null, amountCents: 100, paidDate: '2027-01-01', unassigned: true };
+  assert.equal(isClaimCandidate({ ...p, raw: { reason: 'PURCHASE' } }), false);
+  assert.equal(isClaimCandidate({ ...p, raw: {} }), true);
+  assert.equal(isClaimCandidate({ ...p, raw: { reason: 'CLAIM' } }), true);
+});
