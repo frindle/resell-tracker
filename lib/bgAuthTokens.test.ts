@@ -2,14 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseBgTokens, bgAuthReason, redactTokens, BgAuthError, BgSessionExpiredError, isBgSessionExpired,
-  refreshIsDead, needsBrowserLogin, shouldTryPasswordLogin, BG_LOGIN_RETRY_MS, pastedRefreshToken, deadSessionNext,
+  refreshIsDead, needsBrowserLogin, shouldTryPasswordLogin, BG_LOGIN_RETRY_MS, pastedRefreshToken, deadSessionNext, bgMaintenance, bgTokenAccount,
 } from './bgAuthTokens.ts';
 
 test('deadSessionNext names a password login only when one will be tried', () => {
   // 12-01: the log said "trying the password login" while the CAPTCHA pause skipped it, which hid the real fix.
   assert.match(deadSessionNext(true, true), /trying the password login/);
   assert.doesNotMatch(deadSessionNext(true, false), /trying/);
-  assert.match(deadSessionNext(true, false), /paused after a CAPTCHA: paste a fresh session in Settings > BuyingGroup/);
+  assert.match(deadSessionNext(true, false), /paused after a CAPTCHA: waiting for a sign-in at buyinggroup\.com/);
   assert.doesNotMatch(deadSessionNext(false, true), /trying/);
   assert.match(deadSessionNext(false, true), /no BuyingGroup password is saved/);
 });
@@ -79,6 +79,21 @@ test('isBgSessionExpired matches by class and by name', () => {
 test('a refused refresh is dead; an outage is not', () => {
   for (const s of [400, 401, 403]) assert.ok(refreshIsDead(s), String(s));
   for (const s of [429, 500, 502, 503, null]) assert.ok(!refreshIsDead(s), String(s));
+});
+
+test('bgMaintenance reads the notice BuyingGroup sends as a 200, and nothing else', () => {
+  // 12-29: this reply was logged as a refusal, and would have counted as "tracking sent".
+  assert.equal(bgMaintenance({ status: 'MAINTENANCE', message: 'm', payload: { maintenance_until: '2026-12-29T13:47:33+00:00' } }),
+    'BuyingGroup is down for maintenance until 2026-12-29T13:47:33+00:00');
+  assert.equal(bgMaintenance({ status: 'MAINTENANCE', payload: null }), 'BuyingGroup is down for maintenance');
+  for (const real of [null, [], {}, { status: 'OK' }, { access: 'A' }]) assert.equal(bgMaintenance(real), null);
+});
+
+test('bgTokenAccount reads whose token it is, or null', () => {
+  const jwt = (claims: object) => `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
+  assert.equal(bgTokenAccount(jwt({ user_id: 7 })), '7');
+  assert.equal(bgTokenAccount(jwt({ token_type: 'refresh' })), null);
+  for (const bad of [null, undefined, '', 'x', 'a.b.c']) assert.equal(bgTokenAccount(bad), null);
 });
 
 test('needsBrowserLogin only for a 400 about the CAPTCHA', () => {

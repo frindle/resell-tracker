@@ -932,12 +932,12 @@ export default function SettingsPage() {
           {bgSession && (
             <p className={`text-sm ${bgSession.state === 'expired' ? 'text-red-400' : bgSession.state === 'ok' ? 'text-green-400' : 'text-gray-400'}`}>
               {bgSession.state === 'ok' && (bgSession.refreshExpiresAt ? `Logged in, renews itself (current session good until ${new Date(bgSession.refreshExpiresAt).toLocaleString()})` : 'Logged in, renews itself')}
-              {bgSession.state === 'expired' && `Expired${bgSession.expiredAt ? ` (${new Date(bgSession.expiredAt).toLocaleString()})` : ''}. BuyingGroup now needs a browser login, so paste a fresh session below.`}
-              {bgSession.state === 'none' && 'No session yet. Test the connection, or paste a session below.'}
+              {bgSession.state === 'expired' && `Expired${bgSession.expiredAt ? ` (${new Date(bgSession.expiredAt).toLocaleString()})` : ''}. Sign in at buyinggroup.com in the browser with the extension (2.3.10 or newer) and it picks the session up.`}
+              {bgSession.state === 'none' && 'No session yet. Test the connection, or sign in at buyinggroup.com in the browser with the extension (2.3.10 or newer).'}
             </p>
           )}
           <p className="text-xs text-gray-500">
-            To paste a session: log in at buyinggroup.com in this browser, open the browser console (F12, Console), run{' '}
+            Without the extension, paste a session: log in at buyinggroup.com in this browser, open the browser console (F12, Console), run{' '}
             <code className="text-gray-300">copy(localStorage.refresh_token)</code>, then paste it here.
           </p>
           <div className="flex gap-2">
