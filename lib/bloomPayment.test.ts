@@ -128,12 +128,12 @@ test('a request older than 7 days with no deposit is flagged; refunded and sent 
   assert.equal(requestStatus(r(), '2030-02-11'), 'flagged');
   assert.equal(requestStatus(r({ sentDate: '2030-02-08' }), '2030-03-30'), 'sent');
   assert.equal(requestStatus(r({ refundedAt: '2030-02-04T00:00:00Z' }), '2030-03-30'), 'refunded');
-  const back = { requestedAt: '2030-02-09T00:00:00Z', refundedAt: '2030-02-10T00:00:00Z' };
-  const v = paymentView([], [], [], [r(), r({ id: 2, ...back, requestedCents: 500 })], '2030-02-20');
+  const v = paymentView([], [], [], [r(), r({ id: 2, requestedAt: '2030-02-09T00:00:00Z', refundedAt: '2030-02-09T01:00:00Z' })], '2030-02-20');
   assert.deepEqual(v.requests.map(x => x.status), ['refunded', 'flagged']);
-  // Under $5, found by the ledger and back again: a balance reading that lagged, not a request. A typed-in one stays.
-  const small = paymentView([], [], [], [r({ id: 3, ...back, requestedCents: 499 }), r({ id: 4, ...back, source: 'manual' })], '2030-02-20');
-  assert.deepEqual(small.requests.map(x => [x.source, x.status]), [['manual', 'refunded']]);
+  // Found by the ledger and back within the hour, whatever the amount: a balance reading that lagged, not a request. A typed-in one stays.
+  const quick = { requestedAt: '2030-02-09T00:00:00Z', refundedAt: '2030-02-09T00:05:00Z' };
+  const noise = paymentView([], [], [], [r({ id: 3, ...quick }), r({ id: 4, ...quick, source: 'manual' })], '2030-02-20');
+  assert.deepEqual(noise.requests.map(x => [x.source, x.status]), [['manual', 'refunded']]);
 });
 
 test('deposit matching: window, tolerance, closest amount, each deposit used once', () => {
