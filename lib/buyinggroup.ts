@@ -17,11 +17,11 @@ async function bgJson(res: Response) {
   return raw;
 }
 
-/** The tokens in a 200 auth reply; one without an access token is a refusal, never a session. */
+/** The tokens in a 200 auth reply (a login may send only the refresh one); without them it is a refusal, never a session. */
 async function bgAuthTokens(kind: 'login' | 'refresh', res: Response): Promise<BgTokenSet> {
   const raw = await res.json();
   const tokens = parseBgTokens(raw);
-  if (!tokens.access) throw new BgAuthError(kind, res.status, bgMaintenance(raw) ?? bgAuthReason(JSON.stringify(raw)));
+  if (!tokens.access && !(kind === 'login' && tokens.refresh)) throw new BgAuthError(kind, res.status, bgMaintenance(raw) ?? bgAuthReason(JSON.stringify(raw)));
   return tokens;
 }
 
