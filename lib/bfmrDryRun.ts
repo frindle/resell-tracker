@@ -23,12 +23,12 @@ function parseItems(json: string): PackageItem[] {
   try { const v = JSON.parse(json); return Array.isArray(v) ? v as PackageItem[] : []; } catch { return []; }
 }
 
-/** Store packages (from a captured page or lib/packageJoin.ts) under the matching local Amazon orders. Returns the order ids touched. */
+/** Store packages (from a captured page or lib/packageJoin.ts) under the matching local orders. Returns the order ids touched. */
 export async function savePackages(userId: number, orders: readonly { orderNumber: string; packages?: ParsedPackage[] }[]): Promise<number[]> {
   const withPkgs = orders.filter(o => o.packages && o.packages.length);
   if (!withPkgs.length) return [];
   const local = await prisma.order.findMany({
-    where: { userId, platform: 'Amazon', orderNumber: { in: withPkgs.map(o => o.orderNumber) } },
+    where: { userId, platform: { in: ['Amazon', 'Walmart'] }, orderNumber: { in: withPkgs.map(o => o.orderNumber) } },
     select: { id: true, orderNumber: true },
   });
   const idByDigits = new Map(local.filter(o => o.orderNumber).map(o => [digits(o.orderNumber as string), o.id]));
@@ -186,5 +186,32 @@ export async function recordPackagesAndDryRun(userId: number, parsed: ParsedPage
     await runAutoSubmit(userId, ev.decisions);
   } catch (e) {
     console.error('[bfmr-dry-run] package capture failed:', e);
+  }
+}
+
+/**
+ * Import hook for Walmart: `boxes` maps an order to the units in its one box (the page showed one shipment, one item
+ * line and one tracking number). Same matcher, log and guarded auto-submit as an Amazon package; never throws.
+ * shortcut: single-box Walmart orders only; split orders and other shops go by hand until their pages say what is in each box.
+ */
+export async function submitSingleBoxOrders(userId: number, boxes: ReadonlyMap<number, number>): Promise<void> {
+  if (!boxes.size) return;
+  try {
+    const orders = await prisma.order.findMany({
+      where: { userId, id: { in: [...boxes.keys()] }, platform: 'Walmart', buyer: { name: { contains: 'bfmr' } } },
+      select: { id: true, orderNumber: true, itemDescription: true, trackingNumbers: true },
+    });
+    const touched = await savePackages(userId, orders.flatMap(o => {
+      const tracking = (o.trackingNumbers ?? '').split(',').map(t => t.trim()).filter(Boolean);
+      // The order may hold a second number from an earlier email or page: then it is not one box.
+      if (!o.orderNumber || !o.itemDescription || tracking.length !== 1) return [];
+      return [{ orderNumber: o.orderNumber, packages: [{ trackingNumber: tracking[0], items: [{ title: o.itemDescription, quantity: boxes.get(o.id)! }], source: 'detail' as const }] }];
+    }));
+    const ev = touched.length ? await evaluatePackages(userId, touched) : null;
+    if (!ev) return;
+    await logDecisions(userId, ev.decisions);
+    await runAutoSubmit(userId, ev.decisions);
+  } catch (e) {
+    console.error('[bfmr-dry-run] single-box order failed:', e);
   }
 }

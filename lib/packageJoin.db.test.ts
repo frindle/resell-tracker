@@ -17,7 +17,7 @@ const { prisma } = await import('./db.ts');
 const { archiveCapturedPage } = await import('./amazonPageArchive.ts');
 const { parseAmazonPage } = await import('./amazonPageParse.ts');
 const { joinArchivedPackages } = await import('./packageJoin.ts');
-const { recordPackagesAndDryRun, fillUnknownPackages } = await import('./bfmrDryRun.ts');
+const { recordPackagesAndDryRun, fillUnknownPackages, submitSingleBoxOrders } = await import('./bfmrDryRun.ts');
 
 const ORDER = '111-0000000-0000001';
 const DETAIL_URL = `https://www.amazon.com/your-orders/order-details?orderID=${ORDER}`;
@@ -72,4 +72,21 @@ test('a tracking page seen before its shipment was on a detail page stays unknow
   const [p] = await stored();
   assert.equal(p.itemsKnown, true);
   assert.deepEqual(JSON.parse(p.itemsJson), [{ title: 'Gadget Beta Long Name', asin: 'B000000002', quantity: 1, qtyAssumed: true }]);
+});
+
+test('a one-box Walmart order becomes an exact package; two numbers or another buyer do not', async () => {
+  const bfmr = await prisma.buyer.create({ data: { name: 'BFMR' } });
+  const other = await prisma.buyer.create({ data: { name: 'BuyingGroup' } });
+  const walmart = (n: number, buyerId: number, trackingNumbers: string) => prisma.order.create({ data: {
+    userId, buyerId, platform: 'Walmart', orderNumber: `10000000000000${n}`, itemDescription: 'Widget Gamma Long Name', trackingNumbers, orderDate: new Date('2026-12-01'), cost: 100, cancelled: false,
+  } });
+  const one = await walmart(1, bfmr.id, '1Z0000000000000001');
+  const two = await walmart(2, bfmr.id, '1Z0000000000000002,1Z0000000000000003');
+  const bg = await walmart(3, other.id, '1Z0000000000000004');
+  const line = await prisma.bfmrReservation.create({ data: { userId, reserveId: 'R1', itemName: 'Widget Gamma Long Name', qty: 2, status: 'purchased', bfmrOrderId: one.orderNumber } });
+  await submitSingleBoxOrders(userId, new Map([[one.id, 2], [two.id, 2], [bg.id, 2]]));
+  const pkgs = await prisma.orderPackage.findMany({ where: { orderId: { in: [one.id, two.id, bg.id] } } });
+  assert.deepEqual(pkgs.map(p => p.orderId), [one.id]);
+  const logged = await prisma.bfmrDryRunLog.findMany({ where: { orderId: one.id } });
+  assert.deepEqual(logged.map(l => [l.decision, JSON.parse(l.wouldSubmit)]), [['exact', [{ reservationId: line.id, qty: 2, trackingNumber: '1Z0000000000000001' }]]]);
 });
