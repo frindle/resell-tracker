@@ -4,7 +4,7 @@ import { mineUserWhere } from '@/lib/digestScope';
 import { loadDeliveryVsReceived } from '@/lib/deliveryVsReceivedDb';
 import { loadShortCounts } from '@/lib/timeSensitiveDb';
 import { loadDeliveredAt, commitmentCarrierDelivery } from '@/lib/bgCommitmentDelivery';
-import { withDisputes } from '@/lib/bgDisputes';
+import { acceptedOrderIds, withDisputes } from '@/lib/bgDisputes';
 import { loadDisputes } from '@/lib/bgDisputesRun';
 import { bgPayoutTiers } from '@/lib/bgPayoutTiers';
 import { paymentCheck } from '@/lib/bgPriorityWatch';
@@ -15,6 +15,8 @@ import { clearedByOrder } from '@/lib/books/payoutReview';
 import { parseCashbackNote } from '@/lib/books/bankPostings';
 import { CASHBACK_GRACE_DAY, dayDiff } from '@/lib/books/match';
 import { orderDay } from '@/lib/formatOrderDate';
+import { committedValue } from '@/lib/commitmentUnits';
+import { loadCommitmentUnits } from '@/lib/commitmentUnitsDb';
 import { unitLinks } from '@/lib/groupChecks';
 import { la } from '@/lib/laDay';
 import { keptCashback } from '@/lib/orderPnl';
@@ -59,12 +61,18 @@ type Row = Awaited<ReturnType<typeof loadOrders>>[number];
 async function loadTierShorts(userId: number, now: Date): Promise<GroupShort[]> {
   const rows = await prisma.buyingGroupCommitment.findMany({
     where: { userId, orderLinks: { some: {} } },
-    select: { id: true, commission: true, count: true, fulfilledAt: true, raw: true, orderLinks: { select: { quantity: true, orderId: true, order: { select: { id: true, trackingNumbers: true, bgPaidAt: true } } } } },
+    select: { id: true, commission: true, count: true, fulfilledAt: true, raw: true, orderLinks: { select: { quantity: true, orderId: true, order: { select: { id: true, trackingNumbers: true, bgPaidAt: true, salePrice: true } } } } },
   });
   const tiered = rows.filter(r => bgPayoutTiers(r.raw).length > 0);
   const deliveredAt = new Map<string, Date>();
   for (let i = 0; i < tiered.length; i += CHUNK) for (const [k, v] of await loadDeliveredAt(userId, tiered.slice(i, i + CHUNK))) deliveredAt.set(k, v);
+  // BG accepted a price dispute and the order carries the corrected price: what is left of it is on the order, not the commitment.
+  const accepted = acceptedOrderIds(await loadDisputes(userId));
+  const units = await loadCommitmentUnits([...accepted]);
+  const corrected = (o: { id: number; salePrice: number | null }) =>
+    accepted.has(o.id) && (o.salePrice ?? 0) > committedValue(o.id, units.links, units.counts, units.unitPrice) + 0.01;
   return tiered.flatMap(r => {
+    if (r.orderLinks.every(l => corrected(l.order))) return [];
     const c = paymentCheck({
       tiers: bgPayoutTiers(r.raw), commission: r.commission, units: Math.min(r.orderLinks.reduce((n, l) => n + l.quantity, 0), r.count),
       carrierDeliveredAt: commitmentCarrierDelivery(r, deliveredAt), fulfilledAt: r.fulfilledAt, links: r.orderLinks.map(l => ({ quantity: l.quantity, paidAt: l.order.bgPaidAt })), now,

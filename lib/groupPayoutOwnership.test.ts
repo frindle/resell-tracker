@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bfmrOwnsPayout, bgReceiptExpectedPayout } from './groupPayoutOwnership.ts';
+import { acceptedDisputePayout, bfmrOwnsPayout, bgReceiptExpectedPayout } from './groupPayoutOwnership.ts';
 
 test('BFMR sync owns payout only for BFMR-assigned or unassigned orders', () => {
   assert.equal(bfmrOwnsPayout('BFMR'), true);
@@ -27,4 +27,13 @@ test('commitment-linked, hand-edited, or locked orders keep their expectation', 
   assert.equal(bgReceiptExpectedPayout({ ...base, hasCommitmentLinks: true }), undefined);
   assert.equal(bgReceiptExpectedPayout({ ...base, userEditedExpected: true }), undefined);
   assert.equal(bgReceiptExpectedPayout({ ...base, locked: true }), undefined);
+});
+
+test('an accepted dispute raises the order to what BuyingGroup now lists, never lowers it and never over a hand edit', () => {
+  assert.equal(acceptedDisputePayout({ expected: 1000, listed: 1080, handEdited: false }), 1080);
+  assert.equal(acceptedDisputePayout({ expected: null, listed: 1080, handEdited: false }), 1080);
+  assert.equal(acceptedDisputePayout({ expected: 1080, listed: 1080, handEdited: false }), null);
+  assert.equal(acceptedDisputePayout({ expected: 1080, listed: 1000, handEdited: false }), null);
+  assert.equal(acceptedDisputePayout({ expected: 1000, listed: null, handEdited: false }), null);
+  assert.equal(acceptedDisputePayout({ expected: 1000, listed: 1080, handEdited: true }), null);
 });

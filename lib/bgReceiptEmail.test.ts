@@ -118,3 +118,12 @@ test('planReceiptFailure: backs off, names fresh receipts, then names every rece
   assert.match(last.notices[0].text, /removed/);
   assert.deepEqual(last.newKeys, [alertKey('fail', 'R-0000000003')]);
 });
+
+test('a dispute decision starts the sync; other dispute mail is left alone', async () => {
+  const body = (s: string) => `The Dispute: DS-0000000001 has been ${s}.<br> Please login and click on "ORDERS" AND THEN "ORDERS DISPUTES"`;
+  assert.deepEqual(parseBgReceipt('Dispute: DS-0000000001', body('ACCEPTED')), { receiptId: 'DS-0000000001', trackingNumbers: [] });
+  assert.deepEqual(parseBgReceipt('Fwd: Dispute: DS-0000000001', body('DENIED')), { receiptId: 'DS-0000000001', trackingNumbers: [] });
+  assert.equal(parseBgReceipt('Dispute: DS-0000000001', 'A new comment was added to DS-0000000001.'), null);
+  const raw = ['From: BuyingGroup <x@buyinggroup.com>', 'Subject: Dispute: DS-0000000001', 'Content-Type: text/html; charset=utf-8', '', `<p>${body('ACCEPTED')}</p>`].join('\r\n');
+  assert.equal((await parseRawOrderEmail(raw, 'k', { shared: true, bgReceipts: true }))?.bgReceipt?.receiptId, 'DS-0000000001');
+});

@@ -2,7 +2,8 @@ import { prisma, getSetting } from '@/lib/db';
 import { getBgAccessToken, isBgConfigured } from '@/lib/bgAuth';
 import { isBgSessionExpired } from '@/lib/bgAuthTokens';
 import { storeBgPaymentRaw, syncBgClaims } from '@/lib/bgClaimsRun';
-import { syncBgDisputes } from '@/lib/bgDisputesRun';
+import { acceptedOrderIds } from '@/lib/bgDisputes';
+import { loadDisputes, syncBgDisputes } from '@/lib/bgDisputesRun';
 import { getAllReceipts, getAllOrders, getPayments, getActivities, getClaims, getDisputes } from '@/lib/buyinggroup';
 import { ledgerFromFeed, heldReceiptKeys, openPaymentIds, bgRefKey, orderCentsOfReceipts, paymentBonusCents, withLedgerPaid, type PaymentLedger } from '@/lib/bgPaymentLedger';
 import { syncBgReturns } from '@/lib/bgReturnsRun';
@@ -13,7 +14,7 @@ import { finalShortPay } from '@/lib/bgShortPaid';
 import { orderOverLink, committedValue, overLinkPaidPayout } from '@/lib/commitmentUnits';
 import { loadCommitmentUnits } from '@/lib/commitmentUnitsDb';
 import { attributeReceipts, isCardCenterBuyer } from '@/lib/bgReceiptAttribution';
-import { bgReceiptExpectedPayout } from '@/lib/groupPayoutOwnership';
+import { acceptedDisputePayout, bgReceiptExpectedPayout } from '@/lib/groupPayoutOwnership';
 import { parseUserEditedFields } from '@/lib/orderFieldSync';
 import { recordGroupPayment, recordGroupPaymentTotal, commonBuyerId, dayOf } from '@/lib/groupPayments';
 import { allTrackingsKnown } from '@/lib/bigskyTrackingFlag';
@@ -233,6 +234,12 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
           console.warn('[BG sync] user %s: reading disputes failed: %s', user.id, String(e).slice(0, 900));
         }
 
+        // What BG lists for the orders it accepted a price dispute on: the receipt total, not what was paid out so far.
+        const disputedIds = acceptedOrderIds(await loadDisputes(user.id));
+        const listedByOrder = disputedIds.size
+          ? attributeReceipts(orders, allReceipts.map(r => ({ ...(r as Record<string, unknown>), total_paid: undefined })), { creditedOnly, syncStartDate, cutoff }).inBalanceAmountByOrder
+          : new Map<number, number>();
+
         // Now update orders based on accumulated paid amounts
         for (const order of orders) {
           if (order.lost) continue;
@@ -281,6 +288,17 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
             if (order.salePrice == null || Math.abs(order.salePrice - overLinkPaid) > 0.01) updateData.salePrice = overLinkPaid;
             order.bgExpectedPayout = overLinkPaid;
             order.salePrice = overLinkPaid;
+          }
+          // shortcut: an unlocked order linked to a commitment goes back to the commitment's price in recalcSalePrice until the next sync; teach it about disputes if that shows.
+          const corrected = isBfmrBuyer || !disputedIds.has(order.id) ? null : acceptedDisputePayout({
+            expected: order.bgExpectedPayout ?? order.salePrice, listed: listedByOrder.get(order.id) ?? null,
+            handEdited: edited.includes('bgExpectedPayout') || edited.includes('salePrice'),
+          });
+          if (corrected != null) {
+            updateData.bgExpectedPayout = corrected;
+            updateData.salePrice = corrected;
+            order.bgExpectedPayout = corrected;
+            order.salePrice = corrected;
           }
           const expectedPayout = order.bgExpectedPayout ?? order.salePrice;
           const isFullyPaid = trulyPaidAmount != null && expectedPayout != null && trulyPaidAmount >= expectedPayout - 0.01;
@@ -339,11 +357,12 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
           // so the atomic transition to locked still goes through).
           const { count } = await prisma.order.updateMany({ where: { id: order.id, locked: false }, data: updateData });
           if (count > 0) { totalUpdated++; updated++; }
-          else if ('bgShortPaid' in updateData || 'bgPaidAmount' in updateData) {
+          else if (corrected != null || 'bgShortPaid' in updateData || 'bgPaidAmount' in updateData) {
             // A paid order is auto-locked, so a short pay found afterwards (BG's total_paid under the receipt total) would never
             // be written. What BG paid is derived from receipts, not a hand edit: these two fields go through on a locked order.
             const { bgShortPaid, bgPaidAmount } = updateData as { bgShortPaid?: number | null; bgPaidAmount?: number };
-            await prisma.order.update({ where: { id: order.id }, data: { ...(bgShortPaid !== undefined ? { bgShortPaid } : {}), ...(bgPaidAmount !== undefined ? { bgPaidAmount } : {}) } });
+            const price = corrected != null ? { bgExpectedPayout: corrected, salePrice: corrected } : {}; // BG's own correction, made after the order was paid and locked
+            await prisma.order.update({ where: { id: order.id }, data: { ...price, ...(bgShortPaid !== undefined ? { bgShortPaid } : {}), ...(bgPaidAmount !== undefined ? { bgPaidAmount } : {}) } });
           }
         }
 
