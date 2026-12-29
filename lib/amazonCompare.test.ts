@@ -70,6 +70,19 @@ test('compare-only writes nothing but the log', async () => {
   assert.equal(calls.imported.length, 0);
   assert.equal(calls.logs, 1);
 });
+test('a page that says cancelled cancels the open order it belongs to, and nothing else', async () => {
+  const run = async (apply: boolean, tracking: boolean, existing: ExistingOrder | null) => {
+    const { deps, calls } = makeDeps(apply, existing);
+    await ingestPage(parsed([page({ cancelled: true })]), { ...deps, fillTracking: tracking });
+    return calls.imported.flat().filter(r => r.cancelled).length;
+  };
+  assert.equal(await run(true, false, stored()), 1);
+  assert.equal(await run(false, true, stored()), 1);
+  assert.equal(await run(false, false, stored()), 0); // compare only
+  assert.equal(await run(true, true, stored({ cancelled: true })), 0);
+  assert.equal(await run(true, true, stored({ locked: true })), 0);
+  assert.equal(await run(true, true, null), 0);
+});
 test('apply mode sends one import row through the import path', async () => {
   const { deps, calls } = makeDeps(true, null);
   await ingestPage(parsed([page()]), deps);

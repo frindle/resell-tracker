@@ -23,6 +23,8 @@ export interface ParsedOrder {
   deliveryPhotoUrl?: string;
   /** Tracking page of a delivered shipment: the status text, for the delivered date (lib/merchantDelivery.ts). */
   deliveredText?: string;
+  /** Every shipment on the order page says Cancelled. */
+  cancelled?: boolean;
   /** The page's own delivery status text for a shipment not delivered yet ("Arriving tomorrow", "Now expected Dec 2"); read by lib/expectedDelivery.ts. */
   expectedText?: string;
   detailUrl?: string;
@@ -461,6 +463,7 @@ function parseOrderDetail(doc: Document, url: string): ParsedPage {
   // Line-split: textContent glues "Delivered December 10" to the next span, and the date stops parsing.
   const shipments = statusEls.filter(b => !statusEls.some(o => o !== b && o.contains(b))).map(el => addressLines(el).join('\n')).filter(Boolean);
   const deliveredText = shipments.length && shipments.every(t => /^delivered\b/i.test(t)) ? shipments.join('\n').slice(0, 400) : undefined;
+  const cancelled = (shipments.length > 0 && shipments.every(t => /^cancell?ed\b/i.test(t))) || undefined;
 
   return {
     kind: 'detail', blocked: false,
@@ -473,7 +476,7 @@ function parseOrderDetail(doc: Document, url: string): ParsedPage {
       shippingAddress: address || undefined,
       trackingNumbers: tracking,
       paymentLast4, paymentRatePercent, noRushBonusPercent,
-      trackUrls, packages, fromDetail: true, expectedText, deliveredText,
+      trackUrls, packages, fromDetail: true, expectedText, deliveredText, cancelled,
       detailUrl: url,
     }],
   };

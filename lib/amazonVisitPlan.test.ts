@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   planAmazonVisit, addVisits, pickAuto, pickClick, completeStage, parseState, pauseAuto, resumeAuto,
-  markRead, settleAutoRun, reopenOverdue, reopenOrders, OVERDUE_REVISIT_MS, OVERDUE_WINDOW_MS, overdueSince, failBackoffMs,
+  markRead, settleAutoRun, dropWaitingTrack, autoWillLook, reopenOverdue, reopenOrders, OVERDUE_REVISIT_MS, OVERDUE_WINDOW_MS, overdueSince, failBackoffMs,
   pickPayments, pickPaymentOrder, tiedOrderIds, openChargeOrders, PAYMENT_ORDER_GAP_MS, PAYMENT_ORDER_RETRY_MS, paymentsPlanPayload, PAYMENTS_EVERY_MS, PAYMENTS_PLAN, PAYMENTS_URL, PAYMENTS_PAYLOAD_MARK,
   AUTO_MAX_ORDERS_PER_RUN, EMAIL_DELAY_MIN_MS, EMAIL_DELAY_MAX_MS, RECENT_VISIT_MS, CLICK_MAX_ORDERS, emptyState,
   AUTO_FAST_RUNS, AUTO_SLOW_AFTER_MS, AUTO_SLOW_RETRY_MS, FAIL_BACKOFF_MS, FAIL_QUICK_RETRIES, FAIL_SLOW_RETRY_MS, CLICK_RECENT_READ_MS,
@@ -284,12 +284,37 @@ test('amazonOrderLink: only the email\'s own order, only a safe link', () => {
 test('overdue: an order past its expected date gets its detail page again, at most once per 12h', () => {
   const o = N(1);
   const once = reopenOverdue(emptyState(), [o], T0, mid);
-  assert.deepEqual(once.entries[0].stages, ['detail']);
+  assert.deepEqual(once.entries[0].stages, ['detail', 'track']);
+  // A tracking number already known: only the order page is left to read.
+  assert.deepEqual(closeNoJobEntries(once, new Map([[o.replace(/\D/g, ''), { ...full, trackingNumbers: '1Z999' }]])).entries[0].stages, ['detail']);
   // Read and finished, then 13h later it is reopened; 1h later it is not.
-  const read = markRead(completeStage(once, o, ['detail']), o, T0);
+  const read = markRead(completeStage(once, o, ['detail', 'track']), o, T0);
   assert.equal(reopenOverdue(read, [o], new Date(T0.getTime() + 3_600_000), mid), read);
   const later = reopenOverdue(read, [o], new Date(T0.getTime() + OVERDUE_REVISIT_MS + 3_600_000), mid);
-  assert.deepEqual(later.entries[0].stages, ['detail']);
+  assert.deepEqual(later.entries[0].stages, ['detail', 'track']);
+});
+
+test('waiting for the shipping email: an order read once is left alone until the email comes', () => {
+  const o = N(1);
+  const day = 86_400_000;
+  const row = (shippedAt: Date | null, end: Date | null) => new Map([[o.replace(/\D/g, ''), { shippedAt, expectedDeliveryEnd: end }]]);
+  const ahead = new Date(T0.getTime() + 5 * day);
+  const queued = addVisits(emptyState(), [{ order: o, stages: ['detail', 'track'] }], T0, mid);
+  // Never read yet: the first look still happens.
+  assert.equal(dropWaitingTrack(queued, row(null, ahead), T0), queued);
+
+  const read = markRead(completeStage(queued, o, ['detail']), o, T0);
+  assert.equal(autoWillLook(read.entries[0]), true);
+  const waiting = dropWaitingTrack(read, row(null, ahead), T0);
+  assert.equal(autoWillLook(waiting.entries[0]), false);
+  // The shipping email opens the tracking page again.
+  assert.deepEqual(addVisits(waiting, [{ order: o, stages: ['track'] }], new Date(T0.getTime() + day), mid).entries[0].stages, ['track']);
+
+  // Shipped with the number still missing, or no date to fall back on: keeps looking.
+  assert.equal(dropWaitingTrack(read, row(T0, ahead), T0), read);
+  assert.equal(dropWaitingTrack(read, row(null, null), T0), read);
+  // Past its date the twice-a-day look takes over, shipped or not.
+  assert.deepEqual(dropWaitingTrack(read, row(T0, ahead), new Date(T0.getTime() + 6 * day)).entries[0].stages, []);
 });
 
 test('overdue: an order whose expected date is older than the window is outside the query bound', () => {

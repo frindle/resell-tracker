@@ -113,6 +113,10 @@ test('detail: Delivered only when every shipment box says so, and the text dates
   assert.equal(mixed.deliveredText, undefined);
   assert.match(mixed.expectedText ?? '', /Arriving December 16/);
   assert.equal(page([]).deliveredText, undefined);
+  // Cancelled follows the same rule: one box still coming keeps the order open.
+  assert.equal(page(['Cancelled']).cancelled, true);
+  assert.equal(page(['Cancelled', 'Arriving December 16']).cancelled, undefined);
+  assert.equal(page([]).cancelled, undefined);
 });
 
 const TRACK_URL = 'https://www.amazon.com/progress-tracker/package?orderId=111-2222222-3333331&shipmentId=s1&packageIndex=0';
