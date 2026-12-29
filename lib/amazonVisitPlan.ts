@@ -97,6 +97,22 @@ export function closeNoJobEntries(state: VisitState, rows: ReadonlyMap<string, V
   return s;
 }
 
+/**
+ * An order whose page was read and that still has no tracking number is not read again on a timer: its shipping email
+ * reopens it (addVisits), and past its expected date reopenOverdue does. It keeps the timer when neither would come:
+ * no expected date, or shipped already with the number still missing.
+ */
+export function dropWaitingTrack(state: VisitState, rows: ReadonlyMap<string, { shippedAt: Date | null; expectedDeliveryEnd: Date | null }>, now: Date): VisitState {
+  const waits = (e: VisitEntry) => {
+    const row = rows.get(digits(e.order));
+    return !!e.lastReadAt && e.stages.includes('track') && !!row?.expectedDeliveryEnd && (!row.shippedAt || row.expectedDeliveryEnd < now);
+  };
+  // Not `done`: a finished stage is never reopened by an email.
+  return state.entries.some(waits)
+    ? { ...state, entries: state.entries.map(e => (waits(e) ? { ...e, stages: e.stages.filter(s => s !== 'track') } : e)) }
+    : state;
+}
+
 export type VisitDecision = { stages: Stage[]; reasons: string[] };
 
 /**
@@ -218,10 +234,11 @@ export function addVisits(
 
 /**
  * Orders past their expected delivery that nothing has marked delivered: reopen their detail page (Amazon's own status
- * line is read there) unless the entry was queued, sent to or read within OVERDUE_REVISIT_MS.
+ * line is read there), and the tracking page while no number is known (closeNoJobEntries drops that part once one is),
+ * unless the entry was queued, sent to or read within OVERDUE_REVISIT_MS.
  */
 export function reopenOverdue(state: VisitState, orders: readonly string[], now: Date, rnd: () => number = Math.random): VisitState {
-  return reopenOrders(state, orders, ['detail'], OVERDUE_REVISIT_MS, now, rnd);
+  return reopenOrders(state, orders, ['detail', 'track'], OVERDUE_REVISIT_MS, now, rnd);
 }
 
 /**

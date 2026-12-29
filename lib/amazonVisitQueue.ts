@@ -2,11 +2,12 @@ import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { trackingUserId } from '@/lib/amazonTracking';
 import { AMAZON_EXTENSION_TARGET } from '@/lib/amazonSync';
 import { withKeyedLock } from '@/lib/keyedLock';
+import { orderEvidenceKey } from '@/lib/merchantDelivery';
 import { paymentStatus } from '@/lib/paymentStatus';
 import { displayPaymentStatus, allGiftCardsSubmitted } from '@/lib/orderDisplayStatus';
 import {
   parseState, addVisits, pickAuto, pickClick, completeStage, markListRead, pauseAuto, resumeAuto,
-  markRead, settleAutoRun, reopenOverdue, reopenOrders, overdueSince, CLICK_RECENT_READ_MS,
+  markRead, settleAutoRun, dropWaitingTrack, reopenOverdue, reopenOrders, overdueSince, CLICK_RECENT_READ_MS,
   planAmazonVisit, closeNoJobEntries, pickPayments, pickPaymentOrder, tiedOrderIds, openChargeOrders, OPEN_CHARGE_ORDER_DAYS, OPEN_CHARGE_DAYS, paymentsPlanPayload, PAYMENTS_PAYLOAD_MARK, type VisitState, type Visit, type Stage,
 } from '@/lib/amazonVisitPlan';
 
@@ -74,15 +75,20 @@ export async function queueDetailVisit(uid: number, order: string, link?: string
   return { queued: 1 };
 }
 
-/** Finishes stages the tracker no longer needs (order cancelled, gone, finished or digital with nothing to fill, tracking arrived since). */
-async function refresh(uid: number, state: VisitState): Promise<VisitState> {
+/**
+ * Finishes stages the tracker no longer needs (order cancelled, gone, finished or digital with nothing to fill, tracking arrived since).
+ * With `timerAt` (an automatic run), an order already read that waits for its shipping email is let go too.
+ */
+async function refresh(uid: number, state: VisitState, timerAt?: Date): Promise<VisitState> {
   const open = state.entries.filter(e => e.stages.length);
   if (!open.length) return state;
   const rows = await prisma.order.findMany({
     where: { userId: uid, platform: 'Amazon', orderNumber: { in: open.map(e => e.order) } },
-    select: { orderNumber: true, cancelled: true, trackingNumbers: true, cardId: true, shippingAddress: true, cost: true, itemDescription: true, giftCards: { select: { ccSubmittedAt: true, ccGiftCardId: true } } },
+    select: { orderNumber: true, cancelled: true, trackingNumbers: true, cardId: true, shippingAddress: true, cost: true, itemDescription: true, shippedAt: true, expectedDeliveryEnd: true, giftCards: { select: { ccSubmittedAt: true, ccGiftCardId: true } } },
   });
-  return closeNoJobEntries(state, new Map(rows.map(r => [digits(r.orderNumber), { ...r, finished: allGiftCardsSubmitted(r.giftCards) }])));
+  const byOrder = new Map(rows.map(r => [digits(r.orderNumber), { ...r, finished: allGiftCardsSubmitted(r.giftCards) }]));
+  const kept = closeNoJobEntries(state, byOrder);
+  return timerAt ? dropWaitingTrack(kept, byOrder, timerAt) : kept;
 }
 
 async function visitCommandInFlight(now: Date): Promise<boolean> {
@@ -99,16 +105,18 @@ async function visitCommandInFlight(now: Date): Promise<boolean> {
 async function overdueOrders(uid: number, now: Date): Promise<string[]> {
   const rows = await prisma.order.findMany({
     where: { userId: uid, platform: 'Amazon', cancelled: false, expectedDeliveryEnd: { lt: now, gte: overdueSince(now) }, orderNumber: { not: null } },
-    select: { orderNumber: true, trackingNumbers: true },
+    select: { id: true, orderNumber: true, trackingNumbers: true },
     orderBy: { expectedDeliveryEnd: 'desc' },
     take: 50,
   });
-  const nums = [...new Set(rows.flatMap(r => String(r.trackingNumbers ?? '').split(',').map(t => t.trim().replace(/\s+/g, '').toUpperCase()).filter(Boolean)))];
+  // An order's own page or a delivered email is saved under its ORDER: key, so an order without a tracking number can be finished too.
+  const keysOf = (r: (typeof rows)[number]) => [orderEvidenceKey(r.id)!, ...String(r.trackingNumbers ?? '').split(',').map(t => t.trim().replace(/\s+/g, '').toUpperCase()).filter(Boolean)];
+  const nums = [...new Set(rows.flatMap(keysOf))];
   const done = nums.length
     ? new Set((await prisma.carrierDelivery.findMany({ where: { userId: uid, trackingNumber: { in: nums }, deliveredAt: { not: null } }, select: { trackingNumber: true } })).map(d => d.trackingNumber))
     : new Set<string>();
   return rows
-    .filter(r => !String(r.trackingNumbers ?? '').split(',').some(t => done.has(t.trim().replace(/\s+/g, '').toUpperCase())))
+    .filter(r => !keysOf(r).some(k => done.has(k)))
     .map(r => r.orderNumber!);
 }
 
@@ -184,7 +192,7 @@ export async function materializeAutoVisits(now = new Date()): Promise<number> {
     if (await visitCommandInFlight(now)) return 0;
     // Orders past their expected date get their order page read again (at most every 12h each).
     const state = reopenOverdue(loaded, await overdueOrders(uid, now), now);
-    const refreshed = await refresh(uid, state);
+    const refreshed = await refresh(uid, state, now);
     const { visits, state: picked } = pickAuto(refreshed, now);
     // With no order run to send, the daily Your Payments plan run goes (same budget, same one-at-a-time rule).
     const pay = visits.length ? { due: false, state: picked } : pickPayments(picked, now);

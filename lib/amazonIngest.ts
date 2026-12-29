@@ -30,6 +30,8 @@ export interface ImportRowLike {
   subtotalAmount?: number | null;
   noRushBonusPercent?: number;
   deliveryPhotoUrl?: string;
+  /** The order page says every shipment is cancelled: the import cancels the stored order (never creates one). */
+  cancelled?: true;
 }
 
 export interface LogEntry {
@@ -133,9 +135,13 @@ export async function ingestPage(parsed: ParsedPage, deps: IngestDeps): Promise<
       needs.push({ orderNumber: page.orderNumber, detailUrl: page.detailUrl ?? null, trackUrls: !existing || !existing.trackingNumbers ? page.trackUrls : [] });
     }
 
+    // A cancelled order whose email never came would stay open for good, and its page be read again twice a day.
+    const cancel = !!page.cancelled && !!existing && !existing.cancelled && !existing.locked && (deps.applyMode || !!deps.fillTracking);
     const trackingFill = !deps.applyMode && deps.fillTracking && existing && action.action === 'fill'
       ? action.changes.filter(c => c.field === 'trackingNumbers') : [];
-    if (deps.applyMode && (action.action === 'create' || action.action === 'fill')) {
+    if (cancel) {
+      rows.push({ ...buildImportRow(page, existing, { ...action, changes: [] }), cancelled: true });
+    } else if (deps.applyMode && (action.action === 'create' || action.action === 'fill')) {
       rows.push(buildImportRow(page, existing, action));
     } else if (trackingFill.length) {
       rows.push(buildImportRow(page, existing, { ...action, changes: trackingFill }));
