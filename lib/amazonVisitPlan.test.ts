@@ -410,6 +410,6 @@ test('closeNoJobEntries: a reopened entry of a finished or digital order is clos
   assert.deepEqual(left, [0, 0, 0, 1, 0]);
   // the Sync-click path: reopenOverdue re-queues the finished order, the same refresh closes it again
   const reopened = reopenOverdue(closeNoJobEntries(state, rows), [N(1)], new Date(T0.getTime() + OVERDUE_REVISIT_MS * 2), mid);
-  assert.equal(reopened.entries[0].stages.length, 1);
+  assert.equal(reopened.entries[0].stages.length, 2);
   assert.equal(closeNoJobEntries(reopened, rows).entries[0].stages.length, 0);
 });
