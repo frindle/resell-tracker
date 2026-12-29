@@ -239,6 +239,11 @@ export type MonthRow = {
 };
 export type RequestRow = { requestedAt: string; cents: number; source: string; status: RequestStatus; sentDate: string | null; refundedAt: string | null };
 
+/** The ledger guesses requests from balance readings. Earnings listed a reading before the balance has them look like money that left and
+ *  came back minutes later; a payout Darkbloom really refused takes hours or days to return. */
+const isReadingNoise = (r: PaymentRequest) =>
+  r.source === 'detected' && r.refundedAt !== null && Date.parse(r.refundedAt) - Date.parse(r.requestedAt) < 3_600_000;
+
 /** Per invoice month (newest first): payout, allocated, due, status and the copies; plus every request, newest first. */
 export function paymentView(
   invoices: InvoiceRecord[], deposits: Deposit[], copies: { month: string; copy: number; payload: string }[], requests: PaymentRequest[], today: string,
@@ -255,7 +260,7 @@ export function paymentView(
       copies: mine.map(c => ({ copy: c.copy, final: c.copy === 2 || a.status === 'nothing_due' })),
     };
   });
-  const reqs = [...requests].sort((a, b) => b.requestedAt.localeCompare(a.requestedAt) || b.id - a.id).map(r => ({
+  const reqs = requests.filter(r => !isReadingNoise(r)).sort((a, b) => b.requestedAt.localeCompare(a.requestedAt) || b.id - a.id).map(r => ({
     requestedAt: r.requestedAt, cents: r.requestedCents, source: r.source, status: requestStatus(r, today), sentDate: r.sentDate, refundedAt: r.refundedAt,
   }));
   return { months, requests: reqs };
