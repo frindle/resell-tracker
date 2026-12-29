@@ -8,14 +8,19 @@ export type BgReceipt = { receiptId: string; trackingNumbers: string[] };
 
 const SUBJECT_RE = /enclosed is your receipt\s*-?\s*id\s*:?\s*(R-[A-Z0-9]+)/i;
 const BODY_ID_RE = /^\s*receipt id\s*:\s*(R-[A-Z0-9]+)\s*$/im;
+// "Dispute: DS-…" with "The Dispute: DS-… has been ACCEPTED.": no order and no amount, so it only starts the sync, which reads both.
+const DISPUTE_SUBJECT_RE = /\bdispute\s*:\s*(DS-[A-Z0-9]+)/i;
+const DISPUTE_BODY_RE = /\bDS-[A-Z0-9]+\s+has been\s+[a-z]+/i;
 const TRACKING_RE = /^[ \t>]*tracking\s*#\s*:\s*([A-Z0-9]{8,40})\s*$/gim;
 
 /** Upper-case letters and digits only, so the same number compares equal however it was typed. */
 export const normTracking = (s: string | null | undefined): string => String(s ?? '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 
-/** The receipt id and tracking number(s) in a receipt email, or null when it is not one. */
+/** The receipt id and tracking number(s) in a receipt email, or the dispute id (DS-…) in a dispute decision; null for anything else. */
 export function parseBgReceipt(subject: string, body: string): BgReceipt | null {
   const text = String(body ?? '');
+  const dispute = String(subject ?? '').match(DISPUTE_SUBJECT_RE)?.[1];
+  if (dispute) return DISPUTE_BODY_RE.test(text) ? { receiptId: dispute.toUpperCase(), trackingNumbers: [] } : null;
   const id = String(subject ?? '').match(SUBJECT_RE)?.[1] ?? (/receipt/i.test(subject ?? '') ? text.match(BODY_ID_RE)?.[1] : undefined);
   if (!id) return null;
   const trackingNumbers = [...new Set([...text.matchAll(TRACKING_RE)].map(m => normTracking(m[1])))];

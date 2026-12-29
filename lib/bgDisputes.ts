@@ -45,6 +45,10 @@ export function fieldNames(raw: unknown): string {
 const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 const pick = <T,>(o: Record<string, T> | undefined, re: RegExp) => Object.entries(o ?? {}).find(([k]) => re.test(k))?.[1];
 
+/** The orders BuyingGroup accepted a price dispute on. */
+export const acceptedOrderIds = (stored: Record<string, StoredDispute>): Set<number> =>
+  new Set(Object.values(stored).flatMap(d => (d.status === 'accepted' && d.orderId != null ? [d.orderId] : [])));
+
 /** One honest line from what is known: "requested, opened 2027-01-05, asked $4.00" / "accepted, changed 2027-01-09, corrected to $2.00". */
 export function disputeLine(d: StoredDispute): string {
   const parts = [d.status];

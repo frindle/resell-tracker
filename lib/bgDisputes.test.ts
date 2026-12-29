@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { disputeFacts, disputeLine, fieldNames, mergeDisputes, parseBgDisputes, replyShape } from './bgDisputes.ts';
+import { acceptedOrderIds, disputeFacts, disputeLine, fieldNames, mergeDisputes, parseBgDisputes, replyShape } from './bgDisputes.ts';
 
 test('ids are found by shape, the row\'s own status wins over a nested one, and an unreadable row is counted, not guessed', () => {
   const raw = { count: 3, results: [
@@ -40,4 +40,9 @@ test('the line says only what is known', () => {
   assert.equal(disputeLine({ orderId: 1, status: 'requested', told: 'requested', firstSeen: '2027-03-01', statusAt: '2027-03-01' }), 'Dispute: requested, first seen 2027-03-01.');
   assert.equal(disputeLine({ orderId: 1, status: 'requested', told: 'requested', dates: { created_at: '2027-01-05' }, amounts: { requested_amount: 400 } }), 'Dispute: requested, opened 2027-01-05, asked $4.00.');
   assert.equal(disputeLine({ orderId: 1, status: 'accepted', told: 'accepted', firstSeen: '2027-03-01', statusAt: '2027-03-05', amounts: { approved_total: 200 } }), 'Dispute: accepted, first seen 2027-03-01, changed 2027-03-05, corrected to $2.00.');
+});
+
+test('only accepted disputes with a known order count as accepted orders', () => {
+  const d = (orderId: number | null, status: string) => ({ orderId, status, told: status });
+  assert.deepEqual([...acceptedOrderIds({ 'DS-1': d(5, 'accepted'), 'DS-2': d(null, 'accepted'), 'DS-3': d(6, 'denied') })], [5]);
 });

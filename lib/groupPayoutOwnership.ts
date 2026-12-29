@@ -35,3 +35,9 @@ export function bgReceiptExpectedPayout(o: {
   if (sp != null && typeof sp === "number" && sp > 0 && o.inBalanceAmount < sp - Math.max(1, sp * 0.01)) return undefined;
   return o.inBalanceAmount;
 }
+
+// BuyingGroup accepted a price dispute on the order, so the receipt total it now lists is the corrected price. Raises the
+// order's amount only, never over a hand edit. The amount asked for is not used: only what BG itself lists counts.
+export function acceptedDisputePayout(o: { expected: number | null; listed: number | null; handEdited: boolean }): number | null {
+  return !o.handEdited && o.listed != null && o.listed > (o.expected ?? 0) + 0.01 ? o.listed : null;
+}

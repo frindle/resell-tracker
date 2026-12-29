@@ -862,7 +862,7 @@ async function handleBgReceipts(receipts: BgReceiptEmail[], allUserIds: number[]
   } else {
     receiptFail = NO_RECEIPT_FAILURES;
     const rows = await prisma.order.findMany({ where: { trackingNumbers: { not: null } }, select: { trackingNumbers: true } });
-    const none = unmatchedReceipts(receipts, rows.map(r => r.trackingNumbers ?? ''));
+    const none = unmatchedReceipts(receipts.filter(r => !r.receiptId.startsWith('DS-')), rows.map(r => r.trackingNumbers ?? ''));
     const fresh = freshAlerts(none, alerted, 'nomatch');
     console.log(`[bg-receipt-email] synced receipts=${receipts.length} noMatch=${none.length} alerts=${fresh.length}`);
     if (fresh.length) await notify(allUserIds, receiptAlertText('nomatch', fresh.map(r => r.receiptId)));
