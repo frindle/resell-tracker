@@ -6,6 +6,7 @@ import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { autoSubmitTrackingForOrders } from '@/lib/autoSubmitTracking';
 import { isFedExNumber } from '@/lib/carrier';
 import { autoLinkBfmrReservations } from '@/lib/bfmrAutoLink';
+import { submitSingleBoxOrders } from '@/lib/bfmrDryRun';
 import { matchOrdersToCommitments } from '@/lib/commitmentMatchRun';
 import { linkBigSkyByTracking } from '@/lib/bigskyTrackingLinkRun';
 import { resyncCommitmentSources } from '@/lib/importResyncRun';
@@ -66,6 +67,7 @@ type ImportRow = {
   deliveredEmailAt?: string;    // date of a "delivered" email: the delivered date when the page gave none
   deliveredEmailNumbers?: string[]; // tracking numbers the delivered email(s) carried
   trackingShippedAt?: Record<string, string>; // tracking number -> date of the shipping email that carried it
+  singleBoxQty?: number;        // Walmart page: units in the order's one box (one shipment, one item line, one tracking number)
 };
 
 function normalize(n: string | null | undefined): string {
@@ -608,13 +610,20 @@ async function importOrders(req: NextRequest) {
         await fillGroups(userId ?? null, { orderIds: touchedIds }, true).catch(e => console.warn('[import] group fill failed:', String(e).slice(0, 160)));
       }
 
-      // BFMR tracking is NOT submitted from this import path (matching by
-      // order_id alone can put a tracking on the wrong row when shipments
-      // split). It is handled after Amazon page capture instead, by
-      // lib/bfmrAutoSubmit.ts: only packages the package matcher decides are
+      // BFMR tracking is never submitted by order_id alone (that can put a
+      // tracking on the wrong row when shipments split). It goes through
+      // lib/bfmrAutoSubmit.ts, after an Amazon page capture or, for a Walmart
+      // order that shipped in one box, from here: only packages the package matcher decides are
       // an exact, quantity-aware fit are sent, and only when the
       // `bfmr_auto_submit` setting is `on` (default `plan` just logs).
       // Manual submission is still /api/bfmr/submit-reservation-tracking.
+      if (userId != null) {
+        const boxes = new Map<number, number>();
+        const add = (id: number | undefined, qty: number | undefined) => { if (id != null && Number.isInteger(qty) && qty! > 0) boxes.set(id, qty!); };
+        toCreate.forEach((row, i) => add(created[i]?.id, row.singleBoxQty));
+        toUpdate.forEach((u, i) => add(updated[i]?.id, u.row.singleBoxQty));
+        await submitSingleBoxOrders(userId, boxes);
+      }
     } catch { /* don't let tracking submission failure affect import */ }
   })();
 

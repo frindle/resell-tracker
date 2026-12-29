@@ -433,6 +433,7 @@ async function extractDetailInBrowser() {
 
   // Each fulfillment group's status type as the page's own order data gives it (CANCELLED, RETURN, DELIVERED ...).
   let groupStatuses = [];
+  let singleBoxQty = 0;
   let expectedText = '';
   if (ndOrder) {
     const groupsKey0 = Object.keys(ndOrder).find(k => k.startsWith('groups_'));
@@ -442,11 +443,13 @@ async function extractDetailInBrowser() {
       .filter(g => String(g?.status?.statusType ?? '').toUpperCase() !== 'DELIVERED' && !/CANCEL|RETURN|REFUND/i.test(String(g?.status?.statusType ?? '')))
       .flatMap(g => (Array.isArray(g?.status?.message?.parts) ? g.status.message.parts : []).map(x => String(x?.text ?? '')))
       .join(' ').trim().slice(0, 200);
-    const allItems = (groupsKey0 && Array.isArray(ndOrder[groupsKey0]) ? ndOrder[groupsKey0] : [])
-      .filter(g => !/CANCEL|RETURN|REFUND/i.test(String(g?.status?.statusType ?? '')))
-      .flatMap(g => (Array.isArray(g?.items) ? g.items : []));
+    const liveGroups = (groupsKey0 && Array.isArray(ndOrder[groupsKey0]) ? ndOrder[groupsKey0] : [])
+      .filter(g => !/CANCEL|RETURN|REFUND/i.test(String(g?.status?.statusType ?? '')));
+    const allItems = liveGroups.flatMap(g => (Array.isArray(g?.items) ? g.items : []));
     const units = allItems.reduce((n, i) => n + (Number.isInteger(Number(i?.quantity)) && Number(i.quantity) > 0 ? Number(i.quantity) : 0), 0);
     if (units > 0) quantity = units;
+    // One shipment holding one kind of item: with one tracking number, that box holds the whole order.
+    if (liveGroups.length === 1 && allItems.length === 1) singleBoxQty = units;
     if (cost == null) {
       const gt = ndOrder.priceDetails?.grandTotal;
       if (gt?.value != null) cost = Number(gt.value);
@@ -615,7 +618,7 @@ async function extractDetailInBrowser() {
 
   return {
     address, tracking: [...numbers], isStoreDelivery, isDelivered, deliveredText, orderDate, cost, taxAmount, itemDescription, hasInternalTracking,
-    paymentLast4, quantity, pageOrderIds, groupStatuses, expectedText, deliveryPhotoUrl, deliveryPhotoBase64, deliveryPhotoMime, photoHints,
+    paymentLast4, quantity, singleBoxQty, pageOrderIds, groupStatuses, expectedText, deliveryPhotoUrl, deliveryPhotoBase64, deliveryPhotoMime, photoHints,
   };
 }
 
@@ -867,13 +870,14 @@ function pageStatusOf(detail) {
 
 function walmartRowFromDetail(orderNumber, detail) {
   const d = detail || {};
-  const tracking = resolveWalmartTracking({
+  const resolved = resolveWalmartTracking({
     orderNumber,
     scrapedTracking: (d.tracking || []).filter(t => t !== orderNumber),
     isStoreDelivery: d.isStoreDelivery,
     isDelivered: d.isDelivered,
     hasInternalTracking: d.hasInternalTracking,
-  }).trackingNumbers ?? [];
+  });
+  const tracking = resolved.trackingNumbers ?? [];
   const row = {
     platform: 'Walmart',
     orderNumber,
@@ -888,6 +892,7 @@ function walmartRowFromDetail(orderNumber, detail) {
   if (allGroupsCancelled(d.groupStatuses)) row.cancelled = true;
   if (d.paymentLast4) row.paymentLast4 = d.paymentLast4;
   if (d.quantity) row.quantity = d.quantity;
+  if (d.singleBoxQty && tracking.length === 1 && !resolved.fabricated) row.singleBoxQty = d.singleBoxQty;
   if (d.isDelivered && d.deliveredText) row.deliveredText = d.deliveredText;
   if (d.expectedText) row.expectedText = d.expectedText;
   applyTax(row, d.taxAmount);

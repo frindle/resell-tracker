@@ -17,7 +17,7 @@ try { require.resolve('playwright-core'); } catch (_) {
 
 let lockedNow = new Set();
 require('./src/lib').fetchLockedOrderNumbers = async () => lockedNow;
-const { syncWalmartOrders, extractDetailInBrowser } = require('./src/walmart');
+const { syncWalmartOrders, extractDetailInBrowser, walmartRowFromDetail } = require('./src/walmart');
 
 // A page whose goto lands on `pages[n]` = { url, detail } (or throws when the entry is null,
 // leaving the previously loaded page in place).
@@ -119,5 +119,28 @@ test('quantity counts only items in groups that are not cancelled', async () => 
     const d = await extractDetailInBrowser();
     assert.equal(d.quantity, 2);
     assert.deepEqual(d.pageOrderIds, ['100000000000001']);
+  } finally { global.document = prev; }
+});
+
+test('an order counts as one box only with one shipment, one item line and one real tracking number', async () => {
+  const prev = global.document;
+  const box = (...items) => ({ status: { statusType: 'SHIPPED' }, items: items.map(quantity => ({ quantity, productInfo: { name: 'Thing' } })) });
+  const boxQty = async (groups, tracking) => {
+    const nd = { props: { pageProps: { initialData: { data: { order: { id: '100000000000001', groups_1: groups } } } } } };
+    global.document = {
+      documentElement: { outerHTML: '<html></html>' },
+      querySelector: sel => (sel === '#__NEXT_DATA__' ? { textContent: JSON.stringify(nd) } : null),
+      querySelectorAll: () => [],
+    };
+    return walmartRowFromDetail('100000000000001', { ...await extractDetailInBrowser(), tracking }).singleBoxQty;
+  };
+  const T = '1Z0000000000000001';
+  try {
+    assert.equal(await boxQty([box(2)], [T]), 2);
+    assert.equal(await boxQty([box(2), { status: { statusType: 'CANCELED' }, items: [{ quantity: 1 }] }], [T]), 2);
+    assert.equal(await boxQty([box(1), box(1)], [T]), undefined, 'two shipments');
+    assert.equal(await boxQty([box(1, 1)], [T]), undefined, 'two item lines');
+    assert.equal(await boxQty([box(2)], [T, '1Z0000000000000002']), undefined, 'two tracking numbers');
+    assert.equal(await boxQty([box(2)], []), undefined, 'no tracking number');
   } finally { global.document = prev; }
 });
