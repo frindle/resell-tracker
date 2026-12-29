@@ -4,10 +4,26 @@ import { bgPageAll, bgListForm } from '@/lib/bgPaging';
 import type { BGActivity } from '@/lib/bgPaymentLedger';
 import { parseCommitmentsResponse } from '@/lib/bgCommitmentsResponse';
 import { fetchAllCommitments } from '@/lib/bgCommitmentPaging';
-import { BgAuthError, bgAuthReason, parseBgTokens, type BgTokenSet } from '@/lib/bgAuthTokens';
+import { BgAuthError, bgAuthReason, bgMaintenance, parseBgTokens, type BgTokenSet } from '@/lib/bgAuthTokens';
 import { editCommitmentForm, bgEditError, pickCommitmentToEdit, countProblem } from '@/lib/bgCommitmentEdit';
 
 const BASE = 'https://api.prod.buyinggroup.com/v1';
+
+/** A 200's JSON, unless it is the maintenance notice: read as data, that is an empty list or a tracking "sent". */
+async function bgJson(res: Response) {
+  const raw = await res.json();
+  const down = bgMaintenance(raw);
+  if (down) throw new Error(down);
+  return raw;
+}
+
+/** The tokens in a 200 auth reply; one without an access token is a refusal, never a session. */
+async function bgAuthTokens(kind: 'login' | 'refresh', res: Response): Promise<BgTokenSet> {
+  const raw = await res.json();
+  const tokens = parseBgTokens(raw);
+  if (!tokens.access) throw new BgAuthError(kind, res.status, bgMaintenance(raw) ?? bgAuthReason(JSON.stringify(raw)));
+  return tokens;
+}
 
 export type BuyingGroupCredentials = {
   email: string;
@@ -144,7 +160,7 @@ export async function bgFetch(path: string, token: string, options?: RequestInit
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await loggedFetch({ group: 'BuyingGroup', userId: null }, `${BASE}${path}`, { ...options, headers });
-      if (res.ok) return res.json();
+      if (res.ok) return await bgJson(res);
       if (attempt === 0 && (res.status === 502 || res.status === 503 || res.status === 504)) {
         await new Promise(r => setTimeout(r, 750));
         continue;
@@ -179,7 +195,7 @@ export async function login(creds: BuyingGroupCredentials, userId: number | null
     body: JSON.stringify({ username: creds.email, password: creds.password }),
   });
   if (!res.ok) throw new BgAuthError('login', res.status, bgAuthReason(await res.text().catch(() => '')));
-  return parseBgTokens(await res.json());
+  return bgAuthTokens('login', res);
 }
 
 /** The new access token and, when BuyingGroup rotates it, the new refresh token and its expiry. */
@@ -190,9 +206,7 @@ export async function refreshAccessToken(refresh: string, userId: number | null 
     body: JSON.stringify({ refresh }),
   });
   if (!res.ok) throw new BgAuthError('refresh', res.status, bgAuthReason(await res.text().catch(() => '')));
-  const tokens = parseBgTokens(await res.json());
-  if (!tokens.access) throw new BgAuthError('refresh', res.status, 'no access token in the reply');
-  return tokens;
+  return bgAuthTokens('refresh', res);
 }
 
 // ---------------------------------------------------------------------------
@@ -345,7 +359,7 @@ export async function submitTracking(token: string, trackingNumbers: string[]): 
       headers: { Authorization: `Bearer ${token}` },
       body: form,
     });
-    if (res.ok) return res.json();
+    if (res.ok) return await bgJson(res);
     if (attempt === 0 && (res.status === 502 || res.status === 503 || res.status === 504)) {
       console.warn(`[bg/submit-tracking] transient ${res.status}, retrying once`);
       await new Promise(r => setTimeout(r, 750));

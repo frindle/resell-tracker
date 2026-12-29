@@ -52,6 +52,27 @@ export function redactTokens(s: string): string {
     .replace(/[A-Za-z0-9_\-+/=]{40,}/g, '<redacted>');
 }
 
+/**
+ * While BuyingGroup is down for maintenance it answers EVERY call, logins and tracking submits included, with a
+ * 200 {status: "MAINTENANCE", message, payload: {maintenance_until}}. The text to report, or null for a real reply.
+ */
+export function bgMaintenance(raw: unknown): string | null {
+  const r = raw as { status?: unknown; payload?: { maintenance_until?: unknown } | null } | null;
+  if (r?.status !== 'MAINTENANCE') return null;
+  const until = r.payload?.maintenance_until;
+  return `BuyingGroup is down for maintenance${typeof until === 'string' ? ` until ${until}` : ''}`;
+}
+
+/** The account a token belongs to (its user_id claim), or null when it can't be read. */
+export function bgTokenAccount(token: string | null | undefined): string | null {
+  try {
+    const claims = JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8')) as Record<string, unknown>;
+    return claims.user_id == null ? null : String(claims.user_id);
+  } catch {
+    return null;
+  }
+}
+
 /** A short reason for a failed auth call, safe to log: BuyingGroup's own message or code, never a token. */
 export function bgAuthReason(bodyText: string): string {
   const text = String(bodyText ?? '').trim();
@@ -82,7 +103,7 @@ export class BgAuthError extends Error {
 }
 
 export const BG_SESSION_EXPIRED_MESSAGE =
-  'BuyingGroup session expired. BuyingGroup now needs a browser login (CAPTCHA), so the tracker cannot log in by itself: paste a fresh session in Settings > BuyingGroup.';
+  'BuyingGroup session expired. BuyingGroup now needs a browser login (CAPTCHA), so the tracker cannot log in by itself: sign in at buyinggroup.com in the browser with the extension (2.3.10 or newer), and it picks the session up.';
 
 export class BgSessionExpiredError extends Error {
   constructor() {
@@ -115,7 +136,7 @@ export function shouldTryPasswordLogin(expiredAt: string | null | undefined, now
 export function deadSessionNext(configured: boolean, loginAllowed: boolean): string {
   if (!configured) return 'the saved session is dead and no BuyingGroup password is saved';
   if (!loginAllowed) {
-    return 'the saved session is dead and the password login is paused after a CAPTCHA: paste a fresh session in Settings > BuyingGroup';
+    return 'the saved session is dead and the password login is paused after a CAPTCHA: waiting for a sign-in at buyinggroup.com';
   }
   return 'the saved session is dead, trying the password login';
 }

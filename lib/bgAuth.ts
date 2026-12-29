@@ -3,7 +3,7 @@ import { getSetting, upsertSetting } from '@/lib/db';
 import { login, refreshAccessToken } from '@/lib/buyinggroup';
 import { logApiError } from '@/lib/apiErrorLog';
 import {
-  BgAuthError, BgSessionExpiredError, deadSessionNext, needsBrowserLogin, refreshIsDead, shouldTryPasswordLogin,
+  BgAuthError, BgSessionExpiredError, bgTokenAccount, deadSessionNext, needsBrowserLogin, refreshIsDead, shouldTryPasswordLogin,
   type BgTokenSet,
 } from '@/lib/bgAuthTokens';
 
@@ -86,7 +86,7 @@ async function getBgAccessTokenOnce(userId: number | null): Promise<string> {
         endpoint: '/v2/token/get',
         method: 'POST',
         status: e.status ?? undefined,
-        context: 'BuyingGroup session expired; it needs a browser login. Paste a fresh session in Settings > BuyingGroup.',
+        context: 'BuyingGroup session expired; it needs a browser login. Sign in at buyinggroup.com in the browser with the extension (2.3.10 or newer), or paste a session in Settings > BuyingGroup.',
         body: e.reason,
       });
     }
@@ -103,14 +103,17 @@ async function getBgAccessTokenOnce(userId: number | null): Promise<string> {
 }
 
 /**
- * Stores a refresh token a person copied from a logged-in buyinggroup.com tab, after checking it works
- * (the check itself rotates it, and the rotated one is what is kept). Throws BgAuthError when BuyingGroup refuses it.
+ * Stores the refresh token of a logged-in buyinggroup.com tab (handed over by the extension, or pasted), after
+ * checking it works (the check itself rotates it, and the rotated one is what is kept). Throws BgAuthError when
+ * BuyingGroup refuses it, or when it belongs to another BuyingGroup account than the saved one.
  */
 export async function seedBgSession(userId: number | null, refresh: string): Promise<{ refreshExpiresAt: string | null }> {
+  const [mine, theirs] = [bgTokenAccount((await getSetting(userId, 'bg_refresh_token'))?.value), bgTokenAccount(refresh)];
+  if (mine && theirs && mine !== theirs) throw new BgAuthError('refresh', null, 'that is a different BuyingGroup account');
   const t = await refreshAccessToken(refresh, userId);
   await saveTokens(userId, { ...t, refresh: t.refresh || refresh });
   await upsertSetting(userId, EXPIRED_KEY, '');
-  console.log(`[BG] ${who(userId)}: session seeded by hand, ${until(t)}`);
+  console.log(`[BG] ${who(userId)}: session taken from a browser sign-in, ${until(t)}`);
   return { refreshExpiresAt: t.refreshExpiresAt };
 }
 
