@@ -6,6 +6,8 @@
 // credits do not add up to the cent, and have no single exact subset either, is left unassigned and reported.
 
 import { attributeReceipts, type AttributionOrder } from './bgReceiptAttribution.ts';
+import { dayOf } from './groupPaymentDay.ts';
+import type { MoneyItem } from './moneyMissing.ts';
 
 export type BGActivity = {
   type?: string;
@@ -283,3 +285,24 @@ export function orderCentsOfReceipts(
   if (loose > 0) { const [top] = [...out].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]; out.set(top, out.get(top)! + loose); }
   return out;
 }
+
+/** Order id -> what BG has requested for it but not sent yet, and the day it was requested. */
+export type RequestedByOrder = Record<string, { cents: number; day: string | null }>;
+
+export function requestedByOrder(payments: FeedPayment[], ledger: PaymentLedger, receiptByKey: Map<string, unknown>, orders: AttributionOrder[]): RequestedByOrder {
+  const out: RequestedByOrder = {}, open = openPaymentIds(payments);
+  for (const p of payments) {
+    const id = String(p.payment_id ?? p.key ?? ''), receipts = ledger.byPayment.get(id);
+    if (!open.has(id) || !receipts) continue;
+    for (const [orderId, cents] of orderCentsOfReceipts(receipts, receiptByKey, ledger.creditsByPayment.get(id)!, orders) ?? []) {
+      out[orderId] = { cents: (out[orderId]?.cents ?? 0) + cents, day: dayOf(String(p.created_dt ?? '')) };
+    }
+  }
+  return out;
+}
+
+/** Adds the requested payment to what the group still owes for the order. It stays listed until the money is sent. */
+export const withRequested = (items: MoneyItem[], requested: RequestedByOrder): MoneyItem[] => items.map(i => {
+  const r = i.reason === 'short_paid' ? requested[String(i.orderId)] : undefined;
+  return r ? { ...i, detail: `${i.detail}\nPayment requested${r.day ? ` ${r.day}` : ''}: $${(r.cents / 100).toFixed(2)}, not sent yet.` } : i;
+});

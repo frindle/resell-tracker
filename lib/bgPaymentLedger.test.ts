@@ -1,7 +1,8 @@
 // Unit tests for the BG payment -> receipts ledger. Made-up ids and amounts only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bonusRowsApart, ledgerFromFeed, buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, uniqueSubset, receiptCreditsOf, orderCentsOfReceipts, paymentBonusCents, withLedgerPaid, bgTime, type ReceiptCredit } from './bgPaymentLedger.ts';
+import { bonusRowsApart, ledgerFromFeed, buildPaymentLedger, heldReceiptKeys, notVoided, openPaymentIds, uniqueSubset, receiptCreditsOf, orderCentsOfReceipts, paymentBonusCents, requestedByOrder, withLedgerPaid, withRequested, bgTime, type ReceiptCredit } from './bgPaymentLedger.ts';
+import type { MoneyItem } from './moneyMissing.ts';
 
 const t = (s: string) => bgTime(s)!;
 const cr = (receiptId: string, cents: number, at: string): ReceiptCredit => ({ receiptId, cents, at: t(at) });
@@ -248,16 +249,33 @@ test('bonusRowsApart: 10 cents is a bonus, 11 is not; a row with no reference st
 test('the renamed amount field: the rest of a disputed receipt ties to its own requested payment and order', () => {
   const now = (type: string, balance_delta: string | null, at: string) => ({ type, reference_id: 'R-1', balance_delta, bg_points_delta: null, created_dt: at });
   const rows = [
-    now('RECEIPT', '119.98', '2027-03-01 08:00:00'),
-    now('RECEIPT', '10.02', '2027-03-03 08:00:00'), // the dispute was accepted: BG raised the receipt to 130.00
+    now('RECEIPT', '80.00', '2027-03-01 08:00:00'),
+    now('RECEIPT', '15.50', '2027-03-03 08:00:00'), // the dispute was accepted: BG raised the receipt to 95.50
   ];
-  const noMoney = [now('RECEIPT', '0.00', '2027-03-03 08:30:00'), now('BG_POINTS', '7.00', '2027-03-03 08:40:00'), now('PAYMENT', '-119.98', '2027-03-01 12:00:00')];
+  const noMoney = [now('RECEIPT', '0.00', '2027-03-03 08:30:00'), now('BG_POINTS', '7.00', '2027-03-03 08:40:00'), now('PAYMENT', '-80.00', '2027-03-01 12:00:00')];
   assert.deepEqual(receiptCreditsOf(noMoney), []);
-  const pays = [bgPay('P1', '119.98', 'PAID', '2027-03-01 12:00:00'), bgPay('P2', '10.02', 'REQUESTED', '2027-03-03 12:00:00')];
+  const pays = [bgPay('P1', '80.00', 'PAID', '2027-03-01 12:00:00'), bgPay('P2', '15.50', 'REQUESTED', '2027-03-03 12:00:00')];
   const ledger = ledgerFromFeed([...rows, ...noMoney], pays).ledger!;
   assert.deepEqual([...ledger.byPayment], [['P1', ['1']], ['P2', ['1']]]);
-  const orders = [{ id: 1, orderNumber: '111-0000001', salePrice: 130, bgExpectedPayout: 130, trackingNumbers: null, buyer: null }];
-  const receipt = { receipt_id: 'R-1', order_number: '1110000001', total: 130, total_paid: 119.98, paid: true, status: 'Verified' };
-  assert.deepEqual([...orderCentsOfReceipts(['1'], new Map([['1', receipt]]), ledger.creditsByPayment.get('P2')!, orders)!], [[1, 1002]]);
+  const orders = [{ id: 1, orderNumber: '111-0000001', salePrice: 95.5, bgExpectedPayout: 95.5, trackingNumbers: null, buyer: null }];
+  const receipt = { receipt_id: 'R-1', order_number: '1110000001', total: 95.5, total_paid: 80, paid: true, status: 'Verified' };
+  assert.deepEqual([...orderCentsOfReceipts(['1'], new Map([['1', receipt]]), ledger.creditsByPayment.get('P2')!, orders)!], [[1, 1550]]);
   assert.deepEqual(bonusRowsApart([now('RECEIPT', '0.05', '2027-03-02 08:00:00'), rows[1]]).map(r => r.reference_id), ['R-1-bonus', 'R-1']);
+});
+
+test('requested payments show on the order they are for, until they are sent', () => {
+  const rows = [row('1', '80.00', '2027-03-01 08:00:00'), row('1', '15.50', '2027-03-03 08:00:00'), row('2', '5.00', '2027-03-05 08:00:00')];
+  const pays = (status: string) => [
+    bgPay('P1', '80.00', 'PAID', '2027-03-01 12:00:00'), bgPay('P2', '15.50', status, '2027-03-03 12:00:00'), bgPay('P3', '5.00', status, '2027-03-05 12:00:00'),
+  ];
+  const orders = [{ id: 1, orderNumber: '111-0000001', salePrice: 100.5, bgExpectedPayout: 100.5, trackingNumbers: null, buyer: null }];
+  const receipt = (id: string, total: number) => ({ receipt_id: `R-${id}`, order_number: '1110000001', total, total_paid: total, paid: true, status: 'Verified' });
+  const byKey = new Map([['1', receipt('1', 95.5)], ['2', receipt('2', 5)]]);
+  const of = (status: string) => requestedByOrder(pays(status), ledgerFromFeed(rows, pays(status)).ledger!, byKey, orders);
+  assert.deepEqual(of('REQUESTED'), { 1: { cents: 2050, day: '2027-03-05' } });
+  assert.deepEqual(of('PAID'), {});
+
+  const item = (orderId: number, reason: MoneyItem['reason']) => ({ orderId, reason, detail: 'x' }) as MoneyItem;
+  assert.deepEqual(withRequested([item(1, 'short_paid'), item(2, 'short_paid'), item(1, 'refund')], of('REQUESTED')).map(i => i.detail),
+    ['x\nPayment requested 2027-03-05: $20.50, not sent yet.', 'x', 'x']);
 });

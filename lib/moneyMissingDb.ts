@@ -1,4 +1,4 @@
-import { prisma } from '@/lib/db';
+import { getSetting, prisma } from '@/lib/db';
 import { getOwnerUserId } from '@/lib/owner';
 import { mineUserWhere } from '@/lib/digestScope';
 import { loadDeliveryVsReceived } from '@/lib/deliveryVsReceivedDb';
@@ -6,6 +6,7 @@ import { loadShortCounts } from '@/lib/timeSensitiveDb';
 import { loadDeliveredAt, commitmentCarrierDelivery } from '@/lib/bgCommitmentDelivery';
 import { acceptedOrderIds, openAfterDispute, withDisputes } from '@/lib/bgDisputes';
 import { loadDisputes } from '@/lib/bgDisputesRun';
+import { withRequested, type RequestedByOrder } from '@/lib/bgPaymentLedger';
 import { bgPayoutTiers } from '@/lib/bgPayoutTiers';
 import { paymentCheck } from '@/lib/bgPriorityWatch';
 import { loadOpenOrderShortfalls } from '@/lib/books/bank/payouts';
@@ -188,6 +189,7 @@ export async function loadMoneyMissing(userId: number, now = new Date()): Promis
 
   const suggested = new Set(claims.map(c => c.orderId));
   const disputes = await part('disputes', () => loadDisputes(userId), {});
+  const requested = await part('requested payments', async () => JSON.parse((await getSetting(userId, 'bg_requested'))?.value ?? '{}') as RequestedByOrder, {});
   const accepted = acceptedOrderIds(disputes);
   const orders: MoneyOrder[] = rows.map(o => {
     const v = delivery.get(o.id);
@@ -209,5 +211,5 @@ export async function loadMoneyMissing(userId: number, now = new Date()): Promis
   const acctCard = new Map(accts.map(a => [a.id, a.creditCardId!]));
   const txnCard = new Map((audit?.input.txns ?? []).flatMap(t => (acctCard.has(t.accountId) ? [[t.id, acctCard.get(t.accountId)!] as const] : [])));
   const rewards = audit ? rewardShorts(rows, cashback, txnCard, new Map(cards.map(c => [c.id, c.name])), audit.input.feedStart, today) : [];
-  return { items: withDisputes(moneyMissing({ orders, shortfalls, cancelled, groupShorts, rewards, now }), disputes), failed };
+  return { items: withRequested(withDisputes(moneyMissing({ orders, shortfalls, cancelled, groupShorts, rewards, now }), disputes), requested), failed };
 }
