@@ -244,3 +244,20 @@ test('bonusRowsApart: 10 cents is a bonus, 11 is not; a row with no reference st
   const rows = [row('1', '0.10', at), row('2', '0.11', at), { type: 'Receipt', amount: '0.05', created_dt: at }];
   assert.deepEqual(bonusRowsApart(rows).map(r => r.reference_id), ['R-1-bonus', 'R-2', undefined]);
 });
+
+test('the renamed amount field: the rest of a disputed receipt ties to its own requested payment and order', () => {
+  const now = (type: string, balance_delta: string | null, at: string) => ({ type, reference_id: 'R-1', balance_delta, bg_points_delta: null, created_dt: at });
+  const rows = [
+    now('RECEIPT', '119.98', '2027-03-01 08:00:00'),
+    now('RECEIPT', '10.02', '2027-03-03 08:00:00'), // the dispute was accepted: BG raised the receipt to 130.00
+  ];
+  const noMoney = [now('RECEIPT', '0.00', '2027-03-03 08:30:00'), now('BG_POINTS', '7.00', '2027-03-03 08:40:00'), now('PAYMENT', '-119.98', '2027-03-01 12:00:00')];
+  assert.deepEqual(receiptCreditsOf(noMoney), []);
+  const pays = [bgPay('P1', '119.98', 'PAID', '2027-03-01 12:00:00'), bgPay('P2', '10.02', 'REQUESTED', '2027-03-03 12:00:00')];
+  const ledger = ledgerFromFeed([...rows, ...noMoney], pays).ledger!;
+  assert.deepEqual([...ledger.byPayment], [['P1', ['1']], ['P2', ['1']]]);
+  const orders = [{ id: 1, orderNumber: '111-0000001', salePrice: 130, bgExpectedPayout: 130, trackingNumbers: null, buyer: null }];
+  const receipt = { receipt_id: 'R-1', order_number: '1110000001', total: 130, total_paid: 119.98, paid: true, status: 'Verified' };
+  assert.deepEqual([...orderCentsOfReceipts(['1'], new Map([['1', receipt]]), ledger.creditsByPayment.get('P2')!, orders)!], [[1, 1002]]);
+  assert.deepEqual(bonusRowsApart([now('RECEIPT', '0.05', '2027-03-02 08:00:00'), rows[1]]).map(r => r.reference_id), ['R-1-bonus', 'R-1']);
+});

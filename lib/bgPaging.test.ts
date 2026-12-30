@@ -49,6 +49,11 @@ test('empty first page and legacy shapes', async () => {
   assert.equal((await bgPageAll(async (p) => ({ results: p === 1 ? rows(2) : [] }), 'receipts', id)).length, 2);
 });
 
+test('a list BG renamed to `items` is still read; the name asked for comes first', async () => {
+  assert.deepEqual(await bgPageAll(async (p) => ({ payload: { items: p === 1 ? rows(2) : [] } }), 'activities', id), rows(2));
+  assert.deepEqual(await bgPageAll(async (p) => ({ payload: { receipts: p === 1 ? rows(1) : [], items: rows(3) } }), 'receipts', id), rows(1));
+});
+
 test('bgListForm sends paging as multipart form fields, not JSON', async () => {
   const { bgListForm } = await import('./bgPaging.ts');
   const f = bgListForm(2, 25);
