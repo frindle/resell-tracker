@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { acceptedOrderIds, disputeFacts, disputeLine, fieldNames, mergeDisputes, parseBgDisputes, replyShape } from './bgDisputes.ts';
+import { acceptedOrderIds, disputeFacts, disputeLine, fieldNames, mergeDisputes, openAfterDispute, parseBgDisputes, replyShape } from './bgDisputes.ts';
 
 test('ids are found by shape, the row\'s own status wins over a nested one, and an unreadable row is counted, not guessed', () => {
   const raw = { count: 3, results: [
@@ -45,4 +45,15 @@ test('the line says only what is known', () => {
 test('only accepted disputes with a known order count as accepted orders', () => {
   const d = (orderId: number | null, status: string) => ({ orderId, status, told: status });
   assert.deepEqual([...acceptedOrderIds({ 'DS-1': d(5, 'accepted'), 'DS-2': d(null, 'accepted'), 'DS-3': d(6, 'denied') })], [5]);
+});
+
+test('an order whose dispute was accepted is open again only while less than the corrected price is paid', () => {
+  const accepted = new Set([5]);
+  const open = (id: number, bgExpectedPayout: number | null, bgPaidAmount: number | null) => openAfterDispute({ id, bgExpectedPayout, bgPaidAmount }, accepted);
+  assert.equal(open(5, 120, 100), true);
+  assert.equal(open(5, 120, null), true);
+  assert.equal(open(5, 120, 120), false);
+  assert.equal(open(5, 120, 119.995), false); // a cent of rounding is not a debt
+  assert.equal(open(5, null, 100), false);
+  assert.equal(open(6, 120, 100), false);     // no accepted dispute: a paid mark set by hand stands
 });

@@ -99,6 +99,10 @@ export function mergeDisputes(stored: Record<string, StoredDispute>, seen: BgDis
   return { next, changed: Object.keys(next).filter(id => next[id].told !== next[id].status) };
 }
 
+/** The group accepted a price dispute after it had paid the order, so the paid mark is from the old price: the rest is still owed. */
+export const openAfterDispute = (o: { id: number; bgExpectedPayout: number | null; bgPaidAmount: number | null }, accepted: ReadonlySet<number>): boolean =>
+  accepted.has(o.id) && (o.bgPaidAmount ?? 0) < (o.bgExpectedPayout ?? 0) - 0.01;
+
 /** Adds the dispute to what the group still owes for the order. With one filed, the day to file by no longer matters. */
 // shortcut: a shortfall over several orders is listed under its first one, so a dispute on another is not shown; add the ids to MoneyItem if it comes up.
 export function withDisputes(items: MoneyItem[], stored: Record<string, StoredDispute>): MoneyItem[] {
