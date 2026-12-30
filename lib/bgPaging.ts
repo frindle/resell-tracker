@@ -19,7 +19,7 @@ export async function bgPageAll<T>(
     const data = (await fetchPage(page)) as Record<string, unknown> | unknown[] | null;
     const d = (data && !Array.isArray(data) ? data : {}) as Record<string, unknown>;
     const payload = (d.payload ?? {}) as Record<string, unknown>;
-    const raw = Array.isArray(data) ? data : (payload[listKey] ?? d.results ?? d.data ?? []);
+    const raw = Array.isArray(data) ? data : (payload[listKey] ?? payload.items ?? d.results ?? d.data ?? []); // BG renamed `activities` to `items` (seen 2026-12-30)
     const items = (Array.isArray(raw) ? raw : []) as T[];
     const before = byId.size;
     for (const row of items) byId.set(idOf(row), row);

@@ -11,6 +11,8 @@ export type BGActivity = {
   type?: string;
   reference_id?: string;
   amount?: string | number;
+  /** BG's new name for `amount` (seen 2026-12-30). */
+  balance_delta?: string | number | null;
   balance?: string | number;
   credit?: string | number;
   details?: string;
@@ -58,15 +60,17 @@ export function toCents(v: unknown): number | null {
   return Number.isFinite(n) ? Math.round(n * 100) : null;
 }
 
-/** The receipt credits among activity rows: type Receipt (or a "R-" reference) with a readable amount and time. */
+const centsOfRow = (r: BGActivity) => toCents(r.amount ?? r.balance_delta);
+
+/** The receipt credits among activity rows: type Receipt (or a "R-" reference) with a readable time and an amount that is not 0. BG points are no money. */
 export function receiptCreditsOf(rows: BGActivity[]): ReceiptCredit[] {
   const out: ReceiptCredit[] = [];
   for (const r of rows) {
     const ref = String(r.reference_id ?? '');
-    const isReceipt = /^receipt$/i.test(String(r.type ?? '').trim()) || (/^R-/i.test(ref) && !/^payment$/i.test(String(r.type ?? '')));
+    const isReceipt = /^receipt$/i.test(String(r.type ?? '').trim()) || (/^R-/i.test(ref) && !/^(payment|bg_points)$/i.test(String(r.type ?? '')));
     if (!isReceipt || !ref) continue;
-    const cents = toCents(r.amount), at = bgTime(r.created_dt);
-    if (cents == null || at == null) continue;
+    const cents = centsOfRow(r), at = bgTime(r.created_dt);
+    if (!cents || at == null) continue;
     out.push({ receiptId: bgRefKey(ref), cents, at });
   }
   return out;
@@ -187,7 +191,7 @@ export function heldReceiptKeys(ledger: PaymentLedger, openPaymentIds: ReadonlyS
  * late bonus no longer makes its paid-out receipt held. For display only; the sync holds such receipts.
  */
 export const bonusRowsApart = (rows: BGActivity[]): BGActivity[] =>
-  rows.map(r => r.reference_id && (toCents(r.amount) ?? 0) <= 10 ? { ...r, reference_id: `${r.reference_id}-bonus` } : r);
+  rows.map(r => r.reference_id && (centsOfRow(r) ?? 0) <= 10 ? { ...r, reference_id: `${r.reference_id}-bonus` } : r);
 
 type FeedPayment = BgPay & { amount?: unknown; created_dt?: unknown };
 /**

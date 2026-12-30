@@ -1,6 +1,7 @@
 import { loggedFetch } from '@/lib/apiCallLog';
 import { bgDealsForm, parseBgDeals, type BgDealsQuery } from '@/lib/bgDealsParse';
 import { bgPageAll, bgListForm } from '@/lib/bgPaging';
+import { replyShape } from '@/lib/bgDisputes';
 import type { BGActivity } from '@/lib/bgPaymentLedger';
 import { parseCommitmentsResponse } from '@/lib/bgCommitmentsResponse';
 import { fetchAllCommitments } from '@/lib/bgCommitmentPaging';
@@ -243,11 +244,17 @@ export async function getPayments(token: string): Promise<BGPayment[]> {
 let activityKeysLogged = false;
 // `signal` is one deadline for all the pages.
 export async function getActivities(token: string, signal?: AbortSignal): Promise<BGActivity[]> {
+  let reply: unknown;
   const rows = await bgPageAll<BGActivity>(
-    (page) => bgFetch('/activity/get_activities', token, { method: 'POST', body: bgListForm(page, 100), signal }),
+    async (page) => {
+      const body = bgListForm(page, 100);
+      body.set('mode', 'page'); // as BG's own page asks for it
+      return (reply = await bgFetch('/activity/get_activities', token, { method: 'POST', body, signal }));
+    },
     'activities',
-    (a) => `${a.type ?? ''}|${a.reference_id ?? ''}|${a.created_dt ?? ''}|${a.amount ?? ''}`,
+    (a) => `${a.type ?? ''}|${a.reference_id ?? ''}|${a.created_dt ?? ''}|${a.amount ?? a.balance_delta ?? ''}`,
   );
+  if (rows.length === 0) console.warn(`[bg/activities] no rows read; reply: ${replyShape(reply)}`); // a renamed list reads as an empty one
   if (!activityKeysLogged && rows.length > 0) {
     activityKeysLogged = true;
     console.log(`[bg/activities] first row keys: ${Object.keys(rows[0]).join(',')}`);
