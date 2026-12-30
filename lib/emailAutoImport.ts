@@ -2,8 +2,9 @@ import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { sendPushover, type PushoverOptions } from '@/lib/pushover';
 import { scheduleBooksReconcile } from '@/lib/books/service';
 import { cloudflareCreds, INBOX_MODE_KEY } from '@/lib/emailCreds';
+import { onEmailPing } from '@/lib/emailPing';
 import { extractLabelPdf } from '@/lib/walmartLabelPdf';
-import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessages, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
+import { fetchCloudflareOrderEmails, fetchCloudflareRaw, deleteCloudflareMessages, forgetListings, type ParsedCache, type CloudflareCreds } from '@/lib/emailCloudflare';
 import { mergeEmailImportRows, routeEmail } from '@/lib/emailParse';
 import { planAutoImport, combinedBoxProblem, type CombinedBox, cancelledOnlyNumbers, splitActed, ACTED_HOLD_REASONS, sendActionNeededAlerts, parseMissLine, needsAttention, digitsOf, trackingNudgeText, cancelAction, cancelFillsItem, cancelWritesTotal, delayAction, cancelNoteText, refundLine, refundNoteText, planReturnRefund, refundKey, type RefundEmail, type RefundAction, type HeldEmail, type ShippedNoTracking, type UserBatch, type ActionNeededEmail, type CancelEmail, type CancelNote, type DelayEmail, type AddressUpdateEmail, addressUpdateBuyer, type BgExpiryEmail, type BgPriceChangeEmail, type OrderEvidence } from '@/lib/emailAutoImportPlan';
 import type { ParsedEmailOrder } from '@/lib/emailMessage';
@@ -1245,4 +1246,6 @@ export function startEmailAutoImport(): void {
   const run = gated('email-auto-import', runEmailAutoImport);
   setTimeout(() => { void run(); }, BOOT_DELAY_MS);
   setInterval(() => { void run(); }, POLL_MS);
+  // shortcut: a ping during a run waits for the next poll, add a re-run if 5 minutes is ever too long.
+  onEmailPing(() => { forgetListings(); void run(); });
 }

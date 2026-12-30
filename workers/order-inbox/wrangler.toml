@@ -6,4 +6,9 @@ compatibility_date = "2025-01-01"
 binding = "ORDER_MAIL"
 id = "REPLACE_WITH_KV_NAMESPACE_ID"
 
+# Optional: tell the tracker about new mail at once (README, "Push instead of waiting for the poll").
+# [[vpc_services]]
+# binding = "APP"
+# service_id = "REPLACE_WITH_VPC_SERVICE_ID"
+
 # PULL_TOKEN is a secret: `wrangler secret put PULL_TOKEN`

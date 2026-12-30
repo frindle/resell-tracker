@@ -20,6 +20,17 @@ const MAX_PAGES = 50; // 5000 messages at 100 per page
 // marker. A worker without the marker never sends `rev`, so nothing is cached and every call lists.
 const REV_MAX_AGE_MS = 60 * 60 * 1000;
 const listCache = new Map<string, { rev: string; at: number; messages: ListedMessage[] }>();
+// Right after new mail both the marker and the list can still be the old ones for a minute (KV is
+// eventually consistent). A new marker kept with an old list would hide the mail for an hour, so
+// after a ping nothing is kept for two minutes and the next calls list in full.
+const PING_SETTLE_MS = 2 * 60 * 1000;
+let settleUntil = 0;
+
+/** New mail was announced: the next listing is a full one. */
+export function forgetListings(): void {
+  listCache.clear();
+  settleUntil = Date.now() + PING_SETTLE_MS;
+}
 
 function endpoint(creds: CloudflareCreds, path: string): string {
   return creds.url.replace(/\/+$/, '') + path;
@@ -69,7 +80,7 @@ export async function listCloudflareMessages(creds: CloudflareCreds, fetchFn: Fe
     if (page.complete || !page.cursor) break;
     cursor = page.cursor;
   }
-  if (rev) listCache.set(cacheKey, { rev, at: Date.now(), messages: all });
+  if (rev && Date.now() >= settleUntil) listCache.set(cacheKey, { rev, at: Date.now(), messages: all });
   else listCache.delete(cacheKey);
   return [...all];
 }

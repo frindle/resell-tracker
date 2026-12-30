@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleEmail, handleFetch, MAX_RAW_BYTES, TTL_SECONDS, REV_KEY } from './handlers.js';
+import { announce, handleEmail, handleFetch, MAX_RAW_BYTES, TTL_SECONDS, REV_KEY } from './handlers.js';
 
 function fakeKV() {
   const store = new Map();
@@ -312,4 +312,16 @@ test('addy: payload trace and authentication headers are not carried into the st
   const raw = addyMime(addyPayload({ headers }), 'sam@orders.example.test', 'b');
   for (const n of names) assert.doesNotMatch(raw, new RegExp(`^${n}:`, 'im'), n);
   assert.match(raw, /^x-keep-me: kept/m);
+});
+
+test('announce sends only the token hash, and a dead tracker or missing link never throws', async () => {
+  const calls = [];
+  const env = { PULL_TOKEN: 'abc', APP: { fetch: async (url, init) => { calls.push([url, init]); return new Response(null, { status: 204 }); } } };
+  await announce(env);
+  assert.deepEqual(calls, [['http://tracker/api/email/ping', {
+    method: 'POST',
+    headers: { authorization: 'Bearer ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' },
+  }]]);
+  await announce({ PULL_TOKEN: 'abc' });
+  await announce({ PULL_TOKEN: 'abc', APP: { fetch: async () => { throw new Error('down'); } } });
 });
