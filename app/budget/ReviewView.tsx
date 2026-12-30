@@ -14,14 +14,17 @@ function Store({ g, hints, today, tick, tools }: { g: ReviewGroup; hints: number
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [always, setAlways] = useState(false);
   const [err, setErr] = useState('');
   const find = (id?: number) => tools.cats.find(c => c.id === id && !c.archived);
-  const transfers = tools.cats.find(c => c.name === 'Transfers' && c.kind === 'excluded' && !c.archived);
+  // A renamed category keeps its old name as an alias.
+  const named = (n: string) => tools.cats.find(c => !c.archived && (c.name.toLowerCase() === n || c.aliases.includes(n)));
+  const transfers = [named('transfers')].find(c => c?.kind === 'excluded');
   const marks = transfers ? g.txnIds.filter(id => hints.includes(id)) : [];
   // Nothing sorted yet means no ranking, so offer the everyday ones.
-  const usual = (g.inCents > g.outCents ? ['Pay', 'Other income'] : ['Groceries', 'Dining out', 'Shopping', 'Fuel']).map(n => tools.cats.find(c => c.name === n)?.id);
+  const usual = (g.inCents > g.outCents ? ['pay', 'other income'] : ['groceries', 'dining out', 'shopping', 'fuel']).map(n => named(n)?.id);
   const chips = [...new Set([g.suggest?.categoryId, ...g.chips, ...usual])].map(find).filter(c => c != null).slice(0, 4);
-  const choose = (categoryId: number | null) => tools.assign({ key: g.key, categoryId, always: true });
+  const choose = (categoryId: number | null) => tools.assign({ key: g.key, categoryId, always: always && categoryId != null });
   async function run(work: Promise<string | null>) {
     setBusy(true);
     setErr((await work) ?? '');
@@ -39,6 +42,8 @@ function Store({ g, hints, today, tick, tools }: { g: ReviewGroup; hints: number
             <span>{plural(g.count, 'charge')}, {days}</span>
             <button aria-expanded={open} onClick={() => setOpen(!open)} className={`min-h-11 shrink-0 sm:min-h-8 ${LINK}`}>{open ? 'Hide the charges' : g.count === 1 ? 'See or split it' : 'Sort one by one'}</button>
           </div>
+          <p className="truncate text-sm text-gray-400" title={g.accounts.join(', ')}>{g.accounts.join(', ')}</p>
+          {g.paidCents > g.outCents && <p className="text-sm text-gray-400">Already split: this is your part of {money(g.paidCents)}. The rest is matched to orders in Books.</p>}
         </div>
         <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap gap-2">
@@ -50,6 +55,7 @@ function Store({ g, hints, today, tick, tools }: { g: ReviewGroup; hints: number
             {g.looksLikeTransfer && transfers && !chips.includes(transfers) && <button disabled={busy} onClick={() => run(choose(transfers.id))} className={`${CHIP} border-gray-700 text-gray-100`}><CatIcon cat={transfers} small />Not counted</button>}
             <button disabled={busy} aria-haspopup="dialog" onClick={e => setAnchor(e.currentTarget)} className={`${CHIP} border-dashed border-gray-600 text-gray-100`}>{chips.length ? 'Other category' : 'Choose a category'}</button>
           </div>
+          <label className="flex min-h-11 items-center gap-3 text-sm text-gray-300 sm:min-h-8"><input type="checkbox" checked={always} onChange={e => setAlways(e.target.checked)} className="size-5 accent-blue-500" />Also sort new charges from this store this way</label>
           {best && <p className="text-sm text-gray-400">{Math.round(g.suggest!.share * 100)}% of the charges you sorted from this store are in {best.name}.</p>}
           {g.broad && <p className="text-sm text-amber-300">This store sells many kinds of things. A choice here covers every charge from it, so you may want to sort them one by one.</p>}
           {marks.length > 0 && marks.length < g.count && <button disabled={busy} onClick={() => run(tools.assign({ txnIds: marks, categoryId: transfers!.id }))} className={`min-h-11 sm:min-h-8 ${LINK}`}>{marks.length === 1 ? 'Mark 1 as a transfer' : `Mark ${marks.length} as transfers`}</button>}
@@ -103,7 +109,7 @@ export default function ReviewView({ month, today, tick, bump, tools }: ViewProp
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-lg font-medium text-white">{plural(data.totalGroups, 'store')} to sort</h2>
-          <p className="text-sm text-gray-400">{waiting ? `${waiting} have no category yet. ` : ''}Pick once and the store is remembered.</p>
+          <p className="text-sm text-gray-400">{waiting ? `${waiting} have no category yet. ` : ''}A pick sorts the charges listed here. New ones follow only if you tick the box.</p>
         </div>
         {data.groups.length > 8 && <input type="search" aria-label="Find a store" placeholder="Find a store" value={q} onChange={e => setQ(e.target.value)} className="input min-h-11 sm:w-64!" />}
       </div>

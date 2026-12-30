@@ -54,6 +54,8 @@ export type ReviewGroup = {
   chips: number[];                                // at most 5 category ids
   looksLikeTransfer: boolean;                     // key matches /transfer|xfer|payment|autopay|zelle|venmo|cash app/
   broad: boolean;                                 // isBroadKey(key): a rule would apply to every row of a big retailer
+  accounts: string[];                             // names of the accounts these charges are on
+  paidCents: number;                              // the whole of the money-out charges: more than outCents when Books matched part of them to orders
 };
 export type ReviewPayload = { groups: ReviewGroup[]; totalGroups: number; uncategorisedOutCents: number; uncategorisedInCents: number; hintTxnIds: number[] };
 export type UndoToken = { entries: { txnId: number; parts: { categoryId: number; amountCents: number | null; source: Source }[] }[]; rule: { key: string; before: { categoryId: number; source: 'user' | 'origin' } | null } | null };

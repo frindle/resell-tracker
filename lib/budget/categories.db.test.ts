@@ -27,6 +27,8 @@ const svc = await import('../books/bank/service.ts');
 const categoriesRoute = await import('../../app/api/budget/categories/route.ts');
 const assignRoute = await import('../../app/api/budget/assign/route.ts');
 const reviewRoute = await import('../../app/api/budget/review/route.ts');
+const rulesRoute = await import('../../app/api/budget/rules/route.ts');
+const ruleRoute = await import('../../app/api/budget/rules/[id]/route.ts');
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -260,6 +262,53 @@ test('auto-sort never touches a row someone already categorised, and skips a mis
   assert.deepEqual((await sliceOf(u, inn.id))[0], [await cat(u, 'Transfers'), 7000, 'auto']);
 });
 
+test('store rules: a plain pick makes none, a ticked one is listed, removing it keeps what it sorted', async () => {
+  const u = await user(), other = await user();
+  await cats.ensureSeed(u);
+  const a = await account(u), dining = await cat(u, 'Dining out'), key = storeKey('ACME CAFE 1');
+  const first = await txn(u, a.id, -500, 'ACME CAFE 1');
+  await assignTxns(u, { key, categoryId: dining });
+  assert.equal(await prisma.budgetStoreRule.count({ where: { userId: u } }), 0);
+  await txn(u, a.id, -700, 'ACME CAFE 2');
+  await assignTxns(u, { key, categoryId: dining, always: true });
+
+  as(u);
+  const { rules } = (await (await rulesRoute.GET()).json()) as { rules: { id: number; key: string; category: string }[] };
+  assert.deepEqual(rules.map(r => [r.key, r.category]), [[key, 'Dining out']]);
+  const del = (id: string) => ruleRoute.DELETE(new NextRequest('http://internal.invalid/api/budget/rules/x', { method: 'DELETE' }), { params: Promise.resolve({ id }) });
+  assert.equal((await del('x')).status, 400);
+  as(other);
+  assert.equal((await del(String(rules[0].id))).status, 404); // someone else's rule
+  assert.equal(await prisma.budgetStoreRule.count({ where: { userId: u } }), 1);
+  as(u);
+  assert.equal((await del(String(rules[0].id))).status, 200);
+  assert.equal(await prisma.budgetStoreRule.count({ where: { userId: u } }), 0);
+  assert.deepEqual(await sliceOf(u, first.id), [[dining, -500, 'user']]);
+  as(null);
+  assert.equal((await rulesRoute.GET()).status, 401);
+});
+
+test('review: a store names its accounts and what was paid in full; Transfers is only offered to stores that look like one', async () => {
+  const u = await user(true);
+  await cats.ensureSeed(u);
+  const a = await account(u), b = await account(u);
+  const own = (txnId: number, amountCents: number) => prisma.bankMatch.create({ data: { userId: u, txnId, kind: 'personal', amountCents, refId: 0 } });
+  await own((await txn(u, a.id, -10000, 'ACME WAREHOUSE 1')).id, 3000); // the other 7000 went to an order
+  await own((await txn(u, b.id, -500, 'ACME WAREHOUSE 2')).id, 500);
+  await own((await txn(u, a.id, -800, 'ZELLE TO ACME')).id, 800);
+  const moved = await txn(u, a.id, -900, 'OTHER BANK');
+  await own(moved.id, 900);
+  const transfers = await cat(u, 'Transfers');
+  await assignTxns(u, { txnIds: [moved.id], categoryId: transfers }); // chips only offer categories already in use
+
+  const rv = await loadReview(u);
+  const group = (desc: string) => rv.groups.find(g => g.key === storeKey(desc))!;
+  const shop = group('ACME WAREHOUSE 1');
+  assert.deepEqual([shop.count, shop.outCents, shop.paidCents, [...shop.accounts].sort()], [2, 3500, 10500, [a.name, b.name].sort()]);
+  assert.equal(shop.chips.includes(transfers), false);
+  assert.equal(group('ZELLE TO ACME').chips.includes(transfers), true);
+});
+
 test('review: stores biggest first, a suggestion from earlier choices, chips fit the direction, split rows are left out', async () => {
   const u = await user();
   await cats.ensureSeed(u);
@@ -278,6 +327,7 @@ test('review: stores biggest first, a suggestion from earlier choices, chips fit
   assert.deepEqual(rv.groups.map(g => g.key), [storeKey('ACME GROCER 2'), storeKey('ACME PAYROLL'), storeKey('ACME CAFE 7')]);
   const cafe = rv.groups[2];
   assert.deepEqual([cafe.count, cafe.outCents, cafe.inCents, cafe.txnIds], [2, 2000, 0, [small.id, small2.id]]);
+  assert.deepEqual([cafe.accounts, cafe.paidCents], [[a.name], 2000]);
   assert.deepEqual(cafe.suggest, { categoryId: dining, share: 1 });
   assert.equal(cafe.chips[0], dining);
   assert.equal(cafe.chips.includes(pay), false); // money out cannot go to an income category

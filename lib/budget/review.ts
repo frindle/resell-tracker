@@ -14,7 +14,8 @@ function tally(ids: (number | null)[]): [number, number][] {
 }
 
 export async function loadReview(userId: number, limit = 100): Promise<ReviewPayload> {
-  const { slices, categories } = await loadSlices(userId);
+  const { rows, slices, categories, meta } = await loadSlices(userId);
+  const paid = new Map(rows.map(r => [r.txnId, -r.amountCents]));
   const cat = new Map(categories.map(c => [c.id, c]));
   const usable = (id: number) => { const c = cat.get(id); return c != null && !c.archived; };
   const all = slices.filter(s => s.categoryId == null);
@@ -33,12 +34,14 @@ export async function loadReview(userId: number, limit = 100): Promise<ReviewPay
     const total = (assignedByKey.get(key) ?? []).length;
     const suggest = mine.length ? { categoryId: mine[0][0], share: mine[0][1] / total } : null;
     const rank = (k: CatKind) => (outCents === 0 ? (k === 'spending' ? 1 : 0) : 0);
-    const fitting = overall.filter(id => outCents === 0 || cat.get(id)!.kind !== 'income').sort((a, b) => rank(cat.get(a)!.kind) - rank(cat.get(b)!.kind));
+    const fitting = overall.filter(id => (outCents === 0 || cat.get(id)!.kind !== 'income') && (cat.get(id)!.kind !== 'excluded' || TRANSFER_WORDS.test(key))).sort((a, b) => rank(cat.get(a)!.kind) - rank(cat.get(b)!.kind));
     const chips = [...new Set([...(suggest ? [suggest.categoryId] : []), ...fitting])].slice(0, 5);
     return {
       key, sample: list.reduce((a, b) => (Math.abs(b.cents) > Math.abs(a.cents) ? b : a)).desc, count: list.length, outCents, inCents,
       firstDate: dates[0], lastDate: dates[dates.length - 1], txnIds: list.slice(0, 200).map(s => s.txnId), suggest, chips,
       looksLikeTransfer: TRANSFER_WORDS.test(key), broad: isBroadKey(key),
+      accounts: [...new Set(list.map(s => meta.accountNames[s.accountId]).filter(Boolean))],
+      paidCents: list.reduce((t, s) => t + (s.cents < 0 ? paid.get(s.txnId) ?? 0 : 0), 0),
     };
   }).sort((a, b) => b.outCents + b.inCents - (a.outCents + a.inCents) || (a.key < b.key ? -1 : 1));
 
