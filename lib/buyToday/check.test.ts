@@ -73,7 +73,10 @@ test('the productCheck plan validates, opens one product page, clicks nothing, a
   const all = walk(plan.steps);
   assert.equal(all.filter(s => s.do === 'open').length, 1);
   assert.equal(all.some(s => ['click', 'fill', 'select', 'key'].includes(s.do)), false);
-  assert.deepEqual(all.filter(s => s.do === 'fail').map(s => s.code).sort(), ['checkpoint', 'signed-out']);
+  assert.deepEqual(all.filter(s => s.do === 'fail').map(s => s.code).sort(), ['checkpoint', 'page-timeout', 'signed-out']);
+  // Some product pages have no stock line at all: that is "not confirmed", not a failure. Only a page that never loaded fails.
+  assert.equal((all.find(s => s.id === 'ready') as { optional?: boolean }).optional, true);
+  assert.match(JSON.stringify(all.find(s => s.id === 'neverLoaded')!.when), /^\{"not":\{"any":\[\{"exists":"#productTitle, /);
   assert.deepEqual(Object.keys(all.find(s => s.do === 'post')!.data!).sort(), ['availability', 'cents', 'oneCents', 'oneWhole', 'pageUrl', 'state', 'whole']);
   // A review saying "not a robot" must not count as a robot check, which would also pause the Amazon sync.
   assert.match(JSON.stringify(all.find(s => s.id === 'checkpoint')!.when), /"not":\{"exists":"#productTitle"\}/);

@@ -17,6 +17,7 @@ export type ExtCommand = {
   id: number;
   type: string;
   targetBrowser?: string | null;
+  payload?: string | null;
   status: string;              // pending | running | done | failed
   result: string | null;
   claimedBy: string | null;
@@ -40,8 +41,17 @@ const TYPE_LABELS: Record<string, string> = {
   TRACK_AMAZON: 'Track Amazon',
 };
 
-export function commandLabel(type: string): string {
-  return TYPE_LABELS[type] ?? type.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+/** RUN_PLAN is one type for several jobs: the payload says which. */
+const PLAN_LABELS: Record<string, string> = {
+  trackCarrier: 'Package tracking',
+  amazonPayments: 'Amazon payments',
+  costcoReceipts: 'Costco receipts',
+  productCheck: 'Amazon stock check',
+};
+
+export function commandLabel(type: string, payload?: string | null): string {
+  const plan = type === 'RUN_PLAN' ? payload?.match(/"plan":"(\w+)"/)?.[1] : undefined;
+  return PLAN_LABELS[plan ?? ''] ?? TYPE_LABELS[type] ?? type.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 }
 
 export const isActiveCommand = (c: Pick<ExtCommand, 'status'>) => c.status === 'pending' || c.status === 'running';

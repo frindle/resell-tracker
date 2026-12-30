@@ -1,5 +1,5 @@
 {
-  "version": 25,
+  "version": 26,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -2322,7 +2322,7 @@
           },
           "timeoutMs": 40000,
           "pollMs": 2000,
-          "else": "page-timeout"
+          "optional": true
         },
         {
           "id": "signedOut",
@@ -2358,6 +2358,29 @@
               "id": "checkpointFail",
               "do": "fail",
               "code": "checkpoint"
+            }
+          ]
+        },
+        {
+          "id": "neverLoaded",
+          "do": "if",
+          "when": {
+            "not": {
+              "any": [
+                {
+                  "exists": "#productTitle, #availability, #add-to-cart-button, #buy-now-button"
+                },
+                {
+                  "text": "couldn.?t find that page|looking for something\\?"
+                }
+              ]
+            }
+          },
+          "then": [
+            {
+              "id": "neverLoadedFail",
+              "do": "fail",
+              "code": "page-timeout"
             }
           ]
         },

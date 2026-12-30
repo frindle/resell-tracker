@@ -302,7 +302,7 @@ export default function SyncStatusIndicator() {
                   className={`inline-block w-2 h-2 rounded-full shrink-0 ${DOT[c.status] ?? 'bg-gray-500'} ${isActiveCommand(c) ? 'animate-pulse' : ''}`}
                   aria-hidden="true"
                 />
-                <span className="text-sm text-gray-200 truncate">{commandLabel(c.type)}</span>
+                <span className="text-sm text-gray-200 truncate">{commandLabel(c.type, c.payload)}</span>
                 <span className={`text-xs ml-auto shrink-0 ${TEXT[c.status] ?? 'text-gray-400'}`}>
                   {STATUS_WORD[c.status] ?? c.status}
                 </span>

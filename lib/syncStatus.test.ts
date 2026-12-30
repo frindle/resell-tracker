@@ -193,6 +193,8 @@ test('command types read as English, including ones with no explicit label', () 
   assert.equal(commandLabel('SCRAPE_CBM'), 'Cashback rates');
   assert.equal(commandLabel('SCRAPE_MGCP'), 'MGCP cards');
   assert.equal(commandLabel('SOME_NEW_COMMAND'), 'Some New Command');
+  assert.equal(commandLabel('RUN_PLAN', '{"plan":"productCheck","inputs":{}}'), 'Amazon stock check');
+  assert.equal(commandLabel('RUN_PLAN', '{"plan":"somethingNew"}'), 'Run Plan');
 });
 
 test('relative time is relative to the moment asked about, not the wall clock', () => {
