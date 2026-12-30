@@ -31,6 +31,7 @@ export default function ImportPanel() {
   const [res, setRes] = useState<ImportResponse | null>(null);
   const [cats, setCats] = useState<string[] | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
+  const [saveRules, setSaveRules] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
@@ -40,7 +41,7 @@ export default function ImportPanel() {
 
   async function load(file: File | undefined) {
     if (!file) return;
-    setRes(null); setMsg(''); setErr(''); setPick(null); setFlip(null); setKinds({}); setEditing(null);
+    setRes(null); setMsg(''); setErr(''); setPick(null); setFlip(null); setKinds({}); setEditing(null); setSaveRules(false);
     const t = parseCsvText(await file.text());
     if (t.length < 2) { setTable(null); setMap(null); setErr('That file has no rows.'); return; }
     setTable(t); setMap(guessColumns(t[0]));
@@ -49,7 +50,7 @@ export default function ImportPanel() {
   async function run(dryRun: boolean, over: { flip?: boolean | null; kinds?: Record<string, CatKind> } = {}) {
     if (!norm) return;
     setBusy(true); setErr(''); setMsg('');
-    const r = await api<ImportResponse>('/api/budget/import', 'POST', { rows: norm.rows, flip: over.flip === undefined ? flip : over.flip, kindOverrides: over.kinds ?? kinds, dryRun });
+    const r = await api<ImportResponse>('/api/budget/import', 'POST', { rows: norm.rows, flip: over.flip === undefined ? flip : over.flip, kindOverrides: over.kinds ?? kinds, dryRun, saveRules });
     setBusy(false);
     if (!r.ok) { setErr(r.data.error ?? 'The import failed.'); return; }
     if (dryRun) { setRes(r.data); return; }
@@ -80,7 +81,7 @@ export default function ImportPanel() {
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-gray-300">The file stays on this device and is not kept. Account names stay on this device too. Only the date, store, category and amount of each row are sent to your tracker, and it keeps only category names and store names. If your file has Tags or Notes columns, delete them first.</p>
+      <p className="text-sm text-gray-300">The file stays on this device and is not kept. Account names stay on this device too. Only the date, store, category and amount of each row are sent to your tracker, and it keeps the category names. It keeps store names only if you ask it to sort new charges. If your file has Tags or Notes columns, delete them first.</p>
       {err && <div role="alert" className="flex items-start justify-between gap-2 rounded-md border border-red-900 bg-red-950 p-3 text-sm text-red-300"><span>{err}</span><button onClick={() => setErr('')} aria-label="Dismiss" className="min-h-11 px-2">x</button></div>}
       {msg && <p role="status" className="text-sm text-green-400">{msg}</p>}
 
@@ -134,7 +135,7 @@ export default function ImportPanel() {
             <li><span className="tabular-nums text-white">{plan.counts.matched}</span> rows match a bank charge and will get a category.</li>
             {plan.counts.splits > 0 && <li><span className="tabular-nums text-white">{plan.counts.splits}</span> bank {plan.counts.splits === 1 ? 'charge' : 'charges'} will be split into parts.</li>}
             {plan.counts.ambiguous > 0 && <li><span className="tabular-nums text-white">{plan.counts.ambiguous}</span> rows could be more than one bank charge, so they are left alone.</li>}
-            {plan.counts.unmatched > 0 && <li><span className="tabular-nums text-white">{plan.counts.unmatched}</span> rows have no bank charge yet and only teach store rules.</li>}
+            {plan.counts.unmatched > 0 && <li><span className="tabular-nums text-white">{plan.counts.unmatched}</span> rows have no bank charge yet, so there is nothing to sort for them.</li>}
             {plan.counts.beforeFeed > 0 && <li><span className="tabular-nums text-white">{plan.counts.beforeFeed}</span> rows are older than your bank history.</li>}
             {plan.counts.skippedUser > 0 && <li><span className="tabular-nums text-white">{plan.counts.skippedUser}</span> rows are charges you already sorted by hand, so they stay as they are.</li>}
             <li>{plan.matchedBy.statement} matched on the bank statement text, {plan.matchedBy.description} on the store name.</li>
@@ -154,10 +155,11 @@ export default function ImportPanel() {
             </div>
           )}
 
-          {(plan.newRules.length > 0 || plan.changedRules.length > 0 || plan.keptUserRules > 0) && (
-            <p className="text-sm text-gray-300">
-              Store rules: {plan.newRules.length} new, {plan.changedRules.length} changed{plan.keptUserRules > 0 && `, ${plural(plan.keptUserRules, 'rule you made')} kept`}. New rules sort future charges from the same store.
-            </p>
+          {plan.newRules.length + plan.changedRules.length > 0 && (
+            <label className="flex min-h-11 items-center gap-3 text-sm text-gray-300">
+              <input type="checkbox" checked={saveRules} disabled={busy} onChange={e => setSaveRules(e.target.checked)} className="size-5 accent-blue-500" />
+              Also sort new charges from {plural(plan.newRules.length + plan.changedRules.length, 'store')} the way this file does{plan.keptUserRules > 0 && '. Rules you made stay as they are'}
+            </label>
           )}
 
           {(res.plan.sample.length > 0 || res.plan.ambiguousSample.length > 0) && (

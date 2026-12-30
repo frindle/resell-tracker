@@ -65,18 +65,26 @@ test('dry run writes nothing; apply assigns, then a repeat changes nothing; no f
     assert.deepEqual(dry.plan.newCategories.map(c => c.name), ['Test Gifts']);
     assert.equal(dry.plan.sample.length, 3);
 
-    const done = await runImport(u, { rows, dryRun: false });
+    const done = await runImport(u, { rows, dryRun: false, saveRules: true });
     assert.deepEqual(done.applied, { assigned: 3, created: 1, rules: 2 });
     const got = await prisma.budgetTxn.findMany({ where: { userId: u }, orderBy: { txnId: 'asc' }, include: { category: true } });
     assert.deepEqual(got.map(g => [g.txnId, g.category.name, g.amountCents, g.source]), [[t1.id, 'Test Dining', null, 'origin'], [t2.id, 'Test Dining', null, 'origin'], [t3.id, 'Test Gifts', null, 'origin']]);
     assert.deepEqual((await prisma.budgetStoreRule.findMany({ where: { userId: u } })).map(r => `${r.key}/${r.source}`).sort(), [`${storeKey('ACME CAFE 1234')}/origin`, `${storeKey('QUILL BOOKS 88')}/origin`].sort());
     assert.equal(Object.values(await dumpDb(prisma)).some(t => t.toLowerCase().includes(MARK.toLowerCase())), false);
 
-    const again = await runImport(u, { rows, dryRun: false });
+    const again = await runImport(u, { rows, dryRun: false, saveRules: true });
     assert.deepEqual(again.applied, { assigned: 0, created: 0, rules: 0 });
     assert.deepEqual([again.plan.newRules, again.plan.changedRules, again.plan.newCategories], [[], [], []]);
   } finally { Object.assign(console, saved); }
   assert.equal(logged.some(l => l.includes(MARK) || /acme|quill/i.test(l)), false);
+});
+
+test('import without the box ticked sorts the charges but saves no store rule', async () => {
+  const { u, rows } = await setup();
+  const done = await runImport(u, { rows, dryRun: false });
+  assert.deepEqual(done.applied, { assigned: 3, created: 1, rules: 0 });
+  assert.equal(await prisma.budgetStoreRule.count({ where: { userId: u } }), 0);
+  assert.equal(done.plan.newRules.length, 2); // still named, so the page can offer them
 });
 
 test('a row the user decided is never touched', async () => {

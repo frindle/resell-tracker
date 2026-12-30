@@ -47,7 +47,7 @@ function validKinds(raw: unknown): Record<string, CatKind> {
   return out;
 }
 
-export async function runImport(userId: number, i: { rows: CsvRowIn[]; flip?: boolean | null; kindOverrides?: Record<string, CatKind>; dryRun: boolean }): Promise<ImportResponse> {
+export async function runImport(userId: number, i: { rows: CsvRowIn[]; flip?: boolean | null; kindOverrides?: Record<string, CatKind>; dryRun: boolean; saveRules?: boolean }): Promise<ImportResponse> {
   const csv = validRows(i.rows);
   const kindOverrides = validKinds(i.kindOverrides);
   const flip = typeof i.flip === 'boolean' ? i.flip : null;
@@ -93,7 +93,7 @@ export async function runImport(userId: number, i: { rows: CsvRowIn[]; flip?: bo
   };
 
   const { matches, ambiguous, unmatched: _u, beforeFeed: _b, skippedUser: _s, splits: _p, checkThese, ...summary } = plan;
-  const applied = dryRun ? null : await apply(userId, plan);
+  const applied = dryRun ? null : await apply(userId, i.saveRules ? plan : { ...plan, newRules: [], changedRules: [] });
   return {
     dryRun,
     plan: {

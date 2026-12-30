@@ -5,6 +5,7 @@ import { api } from '@/app/books/ui';
 import type { StatusPayload, ViewProps } from '@/lib/budget/types';
 import FeedPanel, { syncWhen } from './FeedPanel';
 import CategoriesPanel from './CategoriesPanel';
+import RulesPanel from './RulesPanel';
 import ImportPanel from './ImportPanel';
 import AccountsPanel from './AccountsPanel';
 import AlertsPanel from './AlertsPanel';
@@ -40,6 +41,7 @@ export default function SetupView({ status, bump, onChange }: ViewProps & { stat
       {section('Accounts that count', sum.accounts, status.connected && status.accountCount === 0, <AccountsPanel onSummary={onSummary} />)}
       {section('Import', 'Optional, from a file', false, <ImportPanel />)}
       {section('Categories', sum.categories, !status.seeded, <CategoriesPanel onSummary={onSummary} />)}
+      {section('Store rules', sum.rules, false, <RulesPanel onSummary={onSummary} />)}
       {section('Alerts', sum.alerts, false, <AlertsPanel onSummary={onSummary} />)}
       {section('Delete all budget data', undefined, false, (
         <div className="space-y-2">

@@ -42,7 +42,7 @@ export function Charges({ query, categoryId, ctx }: { query: string; categoryId:
             <span className="hidden text-sm tabular-nums text-gray-400 sm:block">{shortDay(r.date, ctx.today)}</span>
             <span className="min-w-0 text-sm text-gray-100">
               <span className="block truncate" title={r.desc}>{r.desc}</span>
-              <span className="block truncate text-xs text-gray-400"><span className="sm:hidden">{shortDay(r.date, ctx.today)}, </span>{r.accountName}</span>
+              <span className="block truncate text-xs text-gray-400"><span className="sm:hidden">{shortDay(r.date, ctx.today)}, </span>{r.accountName}{Math.abs(r.amountCents) > Math.abs(r.countedCents) && `, your part of ${money(Math.abs(r.amountCents))}`}</span>
             </span>
             <span className={`text-right text-sm tabular-nums sm:order-last ${cents > 0 ? 'text-emerald-300' : 'text-gray-100'}`}>{cents > 0 ? '+' : ''}{money(Math.abs(cents))}</span>
             <span className="col-span-2 min-w-0 sm:col-span-1"><CategoryChip row={r} tools={ctx.tools} /></span>
