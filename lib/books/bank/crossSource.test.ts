@@ -64,6 +64,20 @@ test('description mismatch or different amount keeps both', () => {
   assert.equal(pairCrossSource([stored({ id: 1 })], [row({ amountCents: -2501 })], 'ofx').pairs.length, 0);
 });
 
+test('a late feed row under another store name pairs with the file row that stood in for it', () => {
+  const existing = [1, 2].map(id => stored({ id, source: 'ofx', description: 'Corner Shop' }));
+  const late = (id: string, o: Partial<BankTxnIn> = {}) => row({ providerTxnId: id, description: 'Other Store', ...o });
+  // Two stand-ins for two equal charges take two late rows; a third late row is a new charge.
+  const r = pairCrossSource(existing, [late('sf-7'), late('sf-8'), late('sf-9')], 'simplefin');
+  assert.deepEqual(r.pairs.map(p => p.twinId), [1, 2]);
+  assert.deepEqual(r.rows.map(x => x.providerTxnId), ['sf-9']);
+  // The right name wins, even on a later day.
+  const named = pairCrossSource([existing[0]], [late('sf-7'), late('sf-8', { description: 'CORNER SHOP', postedDate: '2026-12-03' })], 'simplefin');
+  assert.deepEqual(named.pairs.map(p => p.row.providerTxnId), ['sf-8']);
+  assert.equal(pairCrossSource(existing, [late('sf-7', { postedDate: '2026-12-05' })], 'simplefin').pairs.length, 0);
+  assert.equal(pairCrossSource(existing, [late('sf-7', { amountCents: -2501 })], 'simplefin').pairs.length, 0);
+});
+
 test('pending rows and rows whose id is already stored are never paired', () => {
   assert.equal(pairCrossSource([stored({ id: 1, pending: true })], [row()], 'ofx').pairs.length, 0);
   assert.equal(pairCrossSource([stored({ id: 1, providerTxnId: 'fit:ABC1' })], [row()], 'ofx').pairs.length, 0);

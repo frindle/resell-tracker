@@ -171,23 +171,28 @@ const dayGapAbs = (a: string, b: string) => Math.abs(dayGap(a, b));
  * the other). Pairing is one-to-one and closest date first: each stored row absorbs at most one incoming row, so OFX
  * having two identical rows against one SimpleFIN row pairs one and leaves the other to be inserted.
  *
+ * One exception to the names: an unpaired stored row from a file (or added by hand) stands in for a charge the feed had not
+ * sent. Feeds send some charges weeks late and under another store's name, so when the feed is what arrives, amount and date
+ * are enough. A pair whose names agree still wins.
+ *
  * `taken` lists stored rows that cannot be paired again (already the twin of an absorbed row, or themselves an absorbed
  * duplicate). Rows whose id is already stored are updates and never paired. Nothing is dropped: the caller stores each
  * paired row as an ignored 'duplicate of' its twin so it stays visible and can be undone.
  */
 export function pairCrossSource(existing: ExistingTxn[], incoming: BankTxnIn[], source: string, taken: Set<number> = new Set()): { rows: BankTxnIn[]; pairs: { row: BankTxnIn; twinId: number }[] } {
   const ids = new Set(existing.map(e => e.providerTxnId));
-  const cands: { i: number; e: ExistingTxn; gap: number }[] = [];
+  const cands: { i: number; e: ExistingTxn; gap: number; named: boolean }[] = [];
   incoming.forEach((r, i) => {
     if (r.pending || ids.has(r.providerTxnId)) return;
     for (const e of existing) {
       if (e.pending || !e.source || e.source === source || taken.has(e.id)) continue;
-      if (e.amountCents !== r.amountCents || !descAgree(e.description, r.description)) continue;
+      const named = descAgree(e.description, r.description);
+      if (e.amountCents !== r.amountCents || (!named && source !== 'simplefin')) continue;
       const gap = Math.min(...[e.postedDate, e.transactedDate].filter((d): d is string => !!d).flatMap(d => [r.postedDate, r.transactedDate].filter((x): x is string => !!x).map(x => dayGapAbs(d, x))));
-      if (gap <= CROSS_SOURCE_DAYS) cands.push({ i, e, gap });
+      if (gap <= CROSS_SOURCE_DAYS) cands.push({ i, e, gap, named });
     }
   });
-  cands.sort((a, b) => a.gap - b.gap || a.i - b.i || a.e.id - b.e.id);
+  cands.sort((a, b) => Number(b.named) - Number(a.named) || a.gap - b.gap || a.i - b.i || a.e.id - b.e.id);
   const usedIn = new Set<number>(), usedEx = new Set<number>();
   const pairs: { row: BankTxnIn; twinId: number }[] = [];
   for (const c of cands) {
