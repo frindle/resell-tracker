@@ -15,7 +15,8 @@ import { verifySessionCookie } from './lib/sessionCookie.ts';
 const PUBLIC = ['/login', '/api/auth', '/api/sidecar', '/api/upload'];
 // /api/users itself (list for the login page and extension, first-run create) is open here and checks its own
 // auth; /api/users/<id> (rename, delete) is not public and its handler requires a signed-in user.
-const PUBLIC_EXACT = ['/api/users'];
+// /api/email/ping (the mailbox worker's "new mail" call) checks its own bearer; see lib/emailPing.ts.
+const PUBLIC_EXACT = ['/api/users', '/api/email/ping'];
 const EXTENSION_ALLOWED = [
   '/api/import',
   '/api/users',

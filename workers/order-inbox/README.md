@@ -39,6 +39,18 @@ In the tracker: Settings > Order Email Inbox > Cloudflare, enter the worker URL
 and the pull token, Test Connection, Save. Each user then lists their orders
 address under Import > Email Routing.
 
+## Push instead of waiting for the poll
+
+Optional. With a [Workers VPC](https://developers.cloudflare.com/workers-vpc/)
+service bound as `APP`, the worker calls `POST /api/email/ping` on the tracker
+as soon as a routed email is stored, and the tracker pulls it right away. The
+call goes through a Cloudflare Tunnel you already run, so the tracker needs no
+public address. It carries no mail content, only the SHA-256 of the pull token.
+The 5-minute poll stays as the backup for when the tracker is down.
+
+Create a VPC service (type HTTP, the tracker's private address and port, your
+tunnel), then put its id in the `vpc_services` block in `wrangler.toml`.
+
 ## addy.io rule webhooks
 
 addy.io aliases can't forward to an orders address without a verified reply

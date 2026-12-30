@@ -76,6 +76,23 @@ export async function handleEmail(message, env, now = new Date(), uuid = () => c
   return key;
 }
 
+/**
+ * Tell the tracker that mail arrived, so it looks now instead of at its next poll. APP is an optional
+ * Workers VPC binding: a private link through a Cloudflare Tunnel, so the tracker needs no public
+ * address. Sends no mail content, only the hash of the pull token. Best effort: polling still finds
+ * the mail when the tracker is down.
+ */
+export async function announce(env) {
+  if (!env.APP || !env.PULL_TOKEN) return;
+  const hash = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(env.PULL_TOKEN)));
+  try {
+    const res = await env.APP.fetch('http://tracker/api/email/ping', { method: 'POST', headers: { authorization: `Bearer ${hash}` } });
+    if (!res.ok) console.log(`ping: HTTP ${res.status}`);
+  } catch (e) {
+    console.log(`ping failed: ${String(e).slice(0, 120)}`);
+  }
+}
+
 /** Constant-time string compare (digests both sides so length does not leak). */
 export async function safeEqual(a, b) {
   const enc = new TextEncoder();

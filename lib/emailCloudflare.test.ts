@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchCloudflareOrderEmails, deleteCloudflareMessages, testCloudflare } from './emailCloudflare.ts';
+import { fetchCloudflareOrderEmails, deleteCloudflareMessages, forgetListings, listCloudflareMessages, testCloudflare } from './emailCloudflare.ts';
 
 const creds = { url: 'https://inbox.example.test/', token: 'tok-123' };
 const ORDER = '111-2223334-4445556';
@@ -149,4 +149,24 @@ test('cloudflare source with a cache downloads each message once and forgets ids
   const after = await fetchCloudflareOrderEmails(creds, undefined, { fetchFn: fakeFetch(msgs, calls), cache });
   assert.equal(after.length, 0);
   assert.deepEqual([...cache.keys()], ['m:2026-11-14T09:00:00.000Z:b']);
+});
+
+test('a listing is reused while the marker is the same, but not in the two minutes after a ping', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  let lists = 0;
+  const f = (async (u: string | URL | Request) => {
+    if (new URL(String(u)).searchParams.get('rev') === 'r1') return Response.json({ unchanged: true, rev: 'r1' });
+    lists++;
+    return Response.json({ messages: [], complete: true, rev: 'r1' });
+  }) as typeof fetch;
+  const own = { ...creds, url: 'https://ping.example.test' };
+  const list = () => listCloudflareMessages(own, f);
+  await list(); await list();
+  assert.equal(lists, 1);
+  forgetListings();
+  await list(); await list();
+  assert.equal(lists, 3);
+  t.mock.timers.tick(2 * 60 * 1000);
+  await list(); await list();
+  assert.equal(lists, 4);
 });
