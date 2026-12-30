@@ -4,7 +4,7 @@ import { mineUserWhere } from '@/lib/digestScope';
 import { loadDeliveryVsReceived } from '@/lib/deliveryVsReceivedDb';
 import { loadShortCounts } from '@/lib/timeSensitiveDb';
 import { loadDeliveredAt, commitmentCarrierDelivery } from '@/lib/bgCommitmentDelivery';
-import { acceptedOrderIds, withDisputes } from '@/lib/bgDisputes';
+import { acceptedOrderIds, openAfterDispute, withDisputes } from '@/lib/bgDisputes';
 import { loadDisputes } from '@/lib/bgDisputesRun';
 import { bgPayoutTiers } from '@/lib/bgPayoutTiers';
 import { paymentCheck } from '@/lib/bgPriorityWatch';
@@ -187,11 +187,13 @@ export async function loadMoneyMissing(userId: number, now = new Date()): Promis
   groupShorts.push(...tiers);
 
   const suggested = new Set(claims.map(c => c.orderId));
+  const disputes = await part('disputes', () => loadDisputes(userId), {});
+  const accepted = acceptedOrderIds(disputes);
   const orders: MoneyOrder[] = rows.map(o => {
     const v = delivery.get(o.id);
     return {
       id: o.id, orderNumber: o.orderNumber, platform: o.platform, buyerId: o.buyerId, buyerName: o.buyer?.name ?? null, orderDate: o.orderDate, shippedAt: o.shippedAt, cost: o.cost, salePrice: o.salePrice,
-      salePriceSynced: o.salePriceSynced, bgExpectedPayout: o.bgExpectedPayout, bgPaidAmount: o.bgPaidAmount, bgClaimPaidAmount: o.bgClaimPaidAmount, bgClaimId: o.bgClaimId, bgShortPaid: o.bgShortPaid,
+      salePriceSynced: o.salePriceSynced && !openAfterDispute(o, accepted), bgExpectedPayout: o.bgExpectedPayout, bgPaidAmount: o.bgPaidAmount, bgClaimPaidAmount: o.bgClaimPaidAmount, bgClaimId: o.bgClaimId, bgShortPaid: o.bgShortPaid,
       bgPaidAt: o.bgPaidAt, bgCredited: o.bgCredited, bfmrStatus: o.bfmrStatus, buyerMismatch: o.buyerMismatch, overdueAt: o.overdueAt, lost: o.lost, locked: o.locked, cancelled: o.cancelled,
       trackingNumbers: o.trackingNumbers, trackingSubmittedToBg: o.trackingSubmittedToBg, blockedAddressPattern: o.blockedAddressPattern, belowCostAlert: null, bfmrRejectedItems: null, staleOpenReturn: false,
       delivery: v ? { state: v.delivered.state, daysSinceDelivered: v.daysSinceDelivered, lateReceipt: v.lateReceipt } : null,
@@ -207,6 +209,5 @@ export async function loadMoneyMissing(userId: number, now = new Date()): Promis
   const acctCard = new Map(accts.map(a => [a.id, a.creditCardId!]));
   const txnCard = new Map((audit?.input.txns ?? []).flatMap(t => (acctCard.has(t.accountId) ? [[t.id, acctCard.get(t.accountId)!] as const] : [])));
   const rewards = audit ? rewardShorts(rows, cashback, txnCard, new Map(cards.map(c => [c.id, c.name])), audit.input.feedStart, today) : [];
-  const disputes = await part('disputes', () => loadDisputes(userId), {});
   return { items: withDisputes(moneyMissing({ orders, shortfalls, cancelled, groupShorts, rewards, now }), disputes), failed };
 }
