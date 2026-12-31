@@ -10,11 +10,12 @@ import { withRequested, type RequestedByOrder } from '@/lib/bgPaymentLedger';
 import { bgPayoutTiers } from '@/lib/bgPayoutTiers';
 import { paymentCheck } from '@/lib/bgPriorityWatch';
 import { loadOpenOrderShortfalls } from '@/lib/books/bank/payouts';
+import type { AuditInput } from '@/lib/books/bank/audit';
 import { openFindings } from '@/lib/books/bank/auditLoad';
 import { CANCEL_REFUND_WAIT_DAYS } from '@/lib/books/bank/cancelRefund';
 import { clearedByOrder } from '@/lib/books/payoutReview';
 import { parseCashbackNote } from '@/lib/books/bankPostings';
-import { CASHBACK_GRACE_DAY, dayDiff } from '@/lib/books/match';
+import { dayDiff, REWARD_LAG_DAYS, REWARD_SETTLE_DAYS, REWARDS_REDEMPTION } from '@/lib/books/match';
 import { orderDay } from '@/lib/formatOrderDate';
 import { committedValue } from '@/lib/commitmentUnits';
 import { loadCommitmentUnits } from '@/lib/commitmentUnitsDb';
@@ -26,12 +27,13 @@ import { moneyMissing, type CancelledCharge, type GroupShort, type MoneyItem, ty
 // Loads one user's orders and the results of the existing checks, and hands them to lib/moneyMissing.ts. Reads only: the page, the
 // report and the alert run all start here, and only the alert run writes (lib/moneyAlerts.ts).
 
-/** A card month is judged this long after its credits could last post. */
-const REWARD_WAIT_DAYS = 30;
+/** A reward posts within REWARD_LAG_DAYS of its charge and a partial one links REWARD_SETTLE_DAYS later: past both, it is not coming. */
+const REWARD_WAIT_DAYS = REWARD_LAG_DAYS + REWARD_SETTLE_DAYS + 1;
 /** Amex offers post on Amex's own schedule; two months is past it. */
 const OFFER_WAIT_DAYS = 60;
 const CHUNK = 500; // SQLite takes a limited number of ids per query
 const cents = (n: number) => Math.round(n * 100);
+const usd = (c: number) => `$${(c / 100).toFixed(2)}`;
 const noon = (day: string) => new Date(`${day}T12:00:00Z`);
 
 export type MoneyLoad = { items: MoneyItem[]; /** Checks that errored: their items are missing from the list, not resolved. */ failed: string[] };
@@ -85,46 +87,44 @@ async function loadTierShorts(userId: number, now: Date): Promise<GroupShort[]> 
 }
 
 /**
- * Card rewards the bank shows as short. Only judged where there is something to judge by: a card on which reward credits were
- * already matched, for a month that got at least one (so a card paid in points, or redeemed elsewhere, is never called short),
- * and an Amex offer on a card whose bank rows reach back past the order.
+ * Card rewards the bank shows as short, per order. Judged only on a card where cash back credits were already matched (so a card
+ * paid in points, or redeemed elsewhere, is never called short), once the order's last bank charge is old enough for its reward
+ * to have posted. A reward credit that stays unlinked means an order has the wrong rate saved. Also an Amex offer on a card
+ * whose bank rows reach back past the order.
  */
-function rewardShorts(rows: readonly Row[], links: readonly { txnId: number; refId: number; cb: number; ax: number }[], txnCard: ReadonlyMap<number, number>, cardNames: ReadonlyMap<number, string>, feedStart: ReadonlyMap<number, string | null>, today: string): RewardShort[] {
+function rewardShorts(rows: readonly Row[], links: readonly { txnId: number; refId: number; cb: number; ax: number }[], input: AuditInput, txnCard: ReadonlyMap<number, number>, cardNames: ReadonlyMap<number, string>, today: string): RewardShort[] {
   const got = new Map<number, { cb: number; ax: number }>();
   for (const l of links) { const g = got.get(l.refId) ?? { cb: 0, ax: 0 }; g.cb += l.cb; g.ax += l.ax; got.set(l.refId, g); }
+  const paysCash = new Set(links.flatMap(l => (l.cb > 0 && txnCard.has(l.txnId) ? [txnCard.get(l.txnId)!] : [])));
   const cardsWithCredits = new Set(rows.filter(o => o.cardId != null && got.has(o.id)).map(o => o.cardId!));
   // Cash back rows of card A linked to an order now on card B (its card was corrected after the link): said, never moved.
   const cardOf = new Map(rows.map(o => [o.id, o.cardId]));
-  const stray = new Map<number, string[]>();
+  const stray = new Map<number, string>();
   for (const l of links) {
     const card = txnCard.get(l.txnId), on = cardOf.get(l.refId);
-    if (card != null && on != null && on !== card && l.cb > 0) stray.set(card, [...(stray.get(card) ?? []), `$${(l.cb / 100).toFixed(2)} of this card's reward is linked to order ${l.refId}, which is on another card.`]);
+    if (card != null && on != null && on !== card && l.cb > 0) stray.set(card, `${stray.get(card) ?? ''} ${usd(l.cb)} of this card's reward is linked to order ${l.refId}, which is on another card.`);
   }
-  const months = new Map<string, { cardId: number; month: string; earned: number; paid: number; short: { id: number; cents: number }[] }>();
+  const posted = new Map(input.txns.map(t => [t.id, t.postedDate]));
+  const chargedOn = new Map<number, string>(); // order -> day of its last charge
+  for (const l of input.links) if (l.kind === 'order_charge') { const d = posted.get(l.txnId) ?? ''; if (d > (chargedOn.get(l.refId) ?? '')) chargedOn.set(l.refId, d); }
   const out: RewardShort[] = [];
   for (const o of rows) {
-    if (o.cancelled || o.cardId == null || !cardsWithCredits.has(o.cardId)) continue;
+    if (o.cancelled || o.cardId == null) continue;
     const day = orderDay(o.orderDate), g = got.get(o.id), card = cardNames.get(o.cardId) ?? 'Card';
-    if (o.cashbackAmount > 0) {
-      const k = `${o.cardId}:${day.slice(0, 7)}`;
-      const m = months.get(k) ?? { cardId: o.cardId, month: day.slice(0, 7), earned: 0, paid: 0, short: [] };
-      const earned = cents(keptCashback(o).card), open = earned - (g?.cb ?? 0);
-      m.earned += earned; m.paid += g?.cb ?? 0;
-      if (open > 0) m.short.push({ id: o.id, cents: open });
-      months.set(k, m);
+    const earned = cents(keptCashback(o).card), paid = g?.cb ?? 0, charge = chargedOn.get(o.id);
+    if (earned > paid && paysCash.has(o.cardId) && charge && dayDiff(charge, today) >= REWARD_WAIT_DAYS) {
+      out.push({ key: `reward:${o.id}`, orderId: o.id, card, missingCents: earned - paid, since: noon(charge), detail: `This order has ${usd(earned)} cash back saved, but the card has paid ${usd(paid)} of it. Either the card paid less than promised or the saved rate is too high.${stray.get(o.cardId) ?? ''}` });
     }
-    const offer = cents(o.amexOfferDollars ?? 0), start = feedStart.get(o.cardId);
-    if (offer > 0 && start && start <= day && dayDiff(day, today) >= OFFER_WAIT_DAYS && offer - (g?.ax ?? 0) > 0) {
+    const offer = cents(o.amexOfferDollars ?? 0), start = input.feedStart.get(o.cardId);
+    if (offer > 0 && cardsWithCredits.has(o.cardId) && start && start <= day && dayDiff(day, today) >= OFFER_WAIT_DAYS && offer - (g?.ax ?? 0) > 0) {
       out.push({ key: `offer:${o.id}`, orderId: o.id, card, missingCents: offer - (g?.ax ?? 0), since: noon(day), detail: 'An Amex offer was expected on this order; its credit is not linked in the bank page.' });
     }
   }
-  for (const [k, m] of months) {
-    const [y, mo] = m.month.split('-').map(Number);
-    const lastPost = new Date(Date.UTC(y, mo, CASHBACK_GRACE_DAY, 12)).toISOString().slice(0, 10); // day 7 of the next month
-    if (m.paid <= 0 || dayDiff(lastPost, today) < REWARD_WAIT_DAYS) continue;
-    const start = feedStart.get(m.cardId);
-    if (!start || start > `${m.month}-01`) continue; // bank rows begin after this month did: earlier credits are not in the data
-    out.push({ key: `reward:${k}`, orderId: null, card: cardNames.get(m.cardId) ?? 'Card', missingCents: m.earned - m.paid, since: noon(lastPost), detail: [`Cash back of ${m.month}: the credits linked cover part of what the orders earned.`, ...(m.short.length ? [`Not covered: ${m.short.sort((a, b) => b.cents - a.cents).slice(0, 5).map(s => `order ${s.id} $${(s.cents / 100).toFixed(2)}`).join(', ')}${m.short.length > 5 ? ` and ${m.short.length - 5} more` : ''}.`] : []), ...(stray.get(m.cardId) ?? [])].join(' ') });
+  for (const t of input.txns) {
+    const card = txnCard.get(t.id);
+    if (card == null || !paysCash.has(card) || t.amountCents <= 0 || t.pending || (t.matchStatus !== 'unmatched' && t.matchStatus !== 'suggested')) continue;
+    if (!REWARDS_REDEMPTION.test(t.description) || dayDiff(t.postedDate, today) <= REWARD_SETTLE_DAYS) continue;
+    out.push({ key: `reward-row:${t.id}`, orderId: null, card: cardNames.get(card) ?? 'Card', missingCents: null, since: noon(t.postedDate), detail: `A ${usd(t.amountCents)} card reward on ${t.postedDate} does not match the cash back saved on the orders charged before it. One of them probably has the wrong rate.` });
   }
   return out;
 }
@@ -212,6 +212,6 @@ export async function loadMoneyMissing(userId: number, now = new Date()): Promis
   const accts = audit ? await part('bank accounts', () => prisma.bankAccount.findMany({ where: { userId, creditCardId: { not: null } }, select: { id: true, creditCardId: true } }), []) : [];
   const acctCard = new Map(accts.map(a => [a.id, a.creditCardId!]));
   const txnCard = new Map((audit?.input.txns ?? []).flatMap(t => (acctCard.has(t.accountId) ? [[t.id, acctCard.get(t.accountId)!] as const] : [])));
-  const rewards = audit ? rewardShorts(rows, cashback, txnCard, new Map(cards.map(c => [c.id, c.name])), audit.input.feedStart, today) : [];
+  const rewards = audit ? rewardShorts(rows, cashback, audit.input, txnCard, new Map(cards.map(c => [c.id, c.name])), today) : [];
   return { items: withRequested(withDisputes(moneyMissing({ orders, shortfalls, cancelled, groupShorts, rewards, now }), disputes), requested), failed };
 }

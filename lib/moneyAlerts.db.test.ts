@@ -318,10 +318,16 @@ test('refunds, cancelled orders still charged, portal cash back and card rewards
   await txn(199, -9000, 'order_charge', cancelled.id);
   const portal = await sale(owner, { ...paid, portalCashback: 12 });
   const a = await sale(owner, { ...paid, cashbackAmount: 10 }), b = await sale(owner, { ...paid, cashbackAmount: 10 });
+  const fresh = await sale(owner, { ...paid, cashbackAmount: 10 });
+  await txn(180, -9000, 'order_charge', a.id);
   await txn(170, 1000, 'cashback', a.id);
-  // Bank rows older than that month, so its reward can be judged.
-  await prisma.bankTransaction.create({ data: { userId: owner, bankAccountId: acct, providerTxnId: 'old', postedDate: ago(240).toISOString().slice(0, 10), amountCents: -100, description: 'TEST', source: 'ofx', matchStatus: 'ignored' } });
-  // A second card whose bank rows begin mid-month: a credit before them is unknown, not missing.
+  await txn(16, -9000, 'order_charge', b.id);
+  await txn(15, -9000, 'order_charge', fresh.id); // its reward can still post
+  // A reward credit no order's saved cash back explains, and one that is only just in.
+  const loose = (d: number) => prisma.bankTransaction.create({ data: { userId: owner, bankAccountId: acct, providerTxnId: `loose${d}`, postedDate: ago(d).toISOString().slice(0, 10), amountCents: 777, description: 'MANUAL REWARDS REDEMPTION', source: 'ofx', matchStatus: 'unmatched' } });
+  const odd = await loose(6);
+  await loose(5);
+  // A second card whose second order has no bank charge: nothing says a reward is due, so it is not called missing.
   const late = (await prisma.creditCard.create({ data: { userId: owner, name: 'Late Card' } })).id;
   const lateAcct = (await prisma.bankAccount.create({ data: { userId: owner, provider: 'ofx', providerAccountId: 'a2', name: 'Late Card', kind: 'credit', creditCardId: late } })).id;
   const c = await sale(owner, { ...paid, cardId: late, cashbackAmount: 10 });
@@ -332,9 +338,10 @@ test('refunds, cancelled orders still charged, portal cash back and card rewards
   const r = await prisma.orderReturn.create({ data: { orderId: back.id, itemName: 'Kettle', quantity: 1, status: 'requested', requestedAt: ago(100) } });
   const { items, failed } = await loadMoneyMissing(owner, NOW);
   assert.deepEqual(failed, []);
-  const month = a.orderDate.toISOString().slice(0, 7);
-  assert.deepEqual(items.map(i => [i.key, i.amountCents]).sort(), [[`cancel:${cancelled.id}`, 9000], [`portal:${portal.id}`, 1200], [`refund:${r.id}`, 9000], [`reward:${card}:${month}`, 1000]].sort());
-  assert.ok(b.id && !(await getSetting(owner, 'x')));
+  assert.deepEqual(items.map(i => [i.key, i.amountCents]).sort(), [[`cancel:${cancelled.id}`, 9000], [`portal:${portal.id}`, 1200], [`refund:${r.id}`, 9000], [`reward:${b.id}`, 1000], [`reward-row:${odd.id}`, null]].sort());
+  assert.match(items.find(i => i.orderId === b.id)!.detail, /\$10\.00 cash back saved, but the card has paid \$0\.00 of it/);
+  assert.match(items.find(i => i.key === `reward-row:${odd.id}`)!.detail, /^A \$7\.77 card reward on /);
+  assert.ok(!(await getSetting(owner, 'x')));
   assert.deepEqual((await loadMoneyMissing(other, NOW)).items, []);
 });
 
@@ -359,7 +366,7 @@ test('a filed dispute shows on the short payment, and its new status is told onc
   assert.deepEqual(await loadDisputes(other), {});
 });
 
-test('a card reward linked to an order on another card is named in that card month, and nothing is moved', async () => {
+test('a card reward linked to an order on another card is named on the short order, and nothing is moved', async () => {
   const mkCard = async (name: string, pid: string) => {
     const id = (await prisma.creditCard.create({ data: { userId: owner, name } })).id;
     const acct = (await prisma.bankAccount.create({ data: { userId: owner, provider: 'ofx', providerAccountId: pid, name, kind: 'credit', creditCardId: id } })).id;
@@ -369,16 +376,15 @@ test('a card reward linked to an order on another card is named in that card mon
   const base = { salePriceSynced: true, bgPaidAmount: 100, bgPaidAt: ago(150), orderDate: ago(200) };
   const a1 = await sale(owner, { ...base, cardId: x.id, cashbackAmount: 10 }), a2 = await sale(owner, { ...base, cardId: x.id, cashbackAmount: 10 });
   const y1 = await sale(owner, { ...base, cardId: y.id, cashbackAmount: 10 });
-  const txn = async (acct: number, d: number, amountCents: number, refId: number) => {
+  const txn = async (acct: number, d: number, amountCents: number, refId: number, kind = 'cashback') => {
     const t = await prisma.bankTransaction.create({ data: { userId: owner, bankAccountId: acct, providerTxnId: `s${++seq}`, postedDate: ago(d).toISOString().slice(0, 10), amountCents, description: 'TEST', source: 'ofx', matchStatus: 'matched' } });
-    await prisma.bankMatch.create({ data: { userId: owner, txnId: t.id, kind: 'cashback', refId, amountCents } });
+    await prisma.bankMatch.create({ data: { userId: owner, txnId: t.id, kind, refId, amountCents: Math.abs(amountCents) } });
   };
-  await prisma.bankTransaction.create({ data: { userId: owner, bankAccountId: x.acct, providerTxnId: `s${++seq}`, postedDate: ago(240).toISOString().slice(0, 10), amountCents: -100, description: 'TEST', source: 'ofx', matchStatus: 'ignored' } });
+  await txn(x.acct, 180, -9000, a2.id, 'order_charge');
   await txn(x.acct, 170, 1000, a1.id);
   await txn(x.acct, 169, 476, y1.id);
-  const month = a1.orderDate.toISOString().slice(0, 7);
-  const item = (await loadMoneyMissing(owner, NOW)).items.find(i => i.key === `reward:${x.id}:${month}`)!;
-  assert.match(item.detail, new RegExp(`Not covered: order ${a2.id} \\$10\\.00\\. `));
+  const item = (await loadMoneyMissing(owner, NOW)).items.find(i => i.key === `reward:${a2.id}`)!;
+  assert.equal(item.amountCents, 1000);
   assert.match(item.detail, new RegExp(`\\$4\\.76 of this card's reward is linked to order ${y1.id}, which is on another card\\.$`));
   assert.equal((await prisma.bankMatch.count({ where: { userId: owner, refId: y1.id, kind: 'cashback' } })), 1);
 });
