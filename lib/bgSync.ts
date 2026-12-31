@@ -72,6 +72,7 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
         } catch (e) {
           console.warn(`[bg/payment-ledger] user ${user.id}: activities failed, using the heuristic:`, String(e).slice(0, 160));
         }
+        const bgMarksPaid = fetchedReceipts.some(r => (r as Record<string, unknown>).paid !== undefined);
         const allReceipts = ledger ? withLedgerPaid(fetchedReceipts, ledger, openPaymentIds(payments)) : fetchedReceipts;
 
         // Use payments API to determine which receipts are truly paid out.
@@ -246,7 +247,9 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
           if (order.lost) continue;
           // inBalance covers paid + verified (ACH pending) — used for bgPaidAmount/mismatch
           const inBalanceAmount = inBalanceAmountByOrder.get(order.id) ?? null;
-          const trulyPaidAmount = paidAmountByOrder.get(order.id) ?? null;
+          // Without BG's own paid mark the amount comes from the payments the ledger could solve: never below what is already stored.
+          const paidNow = paidAmountByOrder.get(order.id) ?? null;
+          const trulyPaidAmount = paidNow != null && !bgMarksPaid ? Math.max(paidNow, order.bgPaidAmount ?? 0) : paidNow;
           const updateData: Record<string, unknown> = {};
           const buyerName = (order.buyer as { name?: string } | null)?.name ?? '';
           const isBfmrBuyer = /bfmr/i.test(buyerName);

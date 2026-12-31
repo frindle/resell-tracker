@@ -269,7 +269,7 @@ test('requested payments show on the order they are for, until they are sent', (
     bgPay('P1', '80.00', 'PAID', '2027-03-01 12:00:00'), bgPay('P2', '15.50', status, '2027-03-03 12:00:00'), bgPay('P3', '5.00', status, '2027-03-05 12:00:00'),
   ];
   const orders = [{ id: 1, orderNumber: '111-0000001', salePrice: 100.5, bgExpectedPayout: 100.5, trackingNumbers: null, buyer: null }];
-  const receipt = (id: string, total: number) => ({ receipt_id: `R-${id}`, order_number: '1110000001', total, total_paid: total, paid: true, status: 'Verified' });
+  const receipt = (id: string, total: number) => ({ receipt_id: `R-${id}`, order_number: '1110000001', total, status: 'Verified' }); // no paid mark, as BG lists them now
   const byKey = new Map([['1', receipt('1', 95.5)], ['2', receipt('2', 5)]]);
   const of = (status: string) => requestedByOrder(pays(status), ledgerFromFeed(rows, pays(status)).ledger!, byKey, orders);
   assert.deepEqual(of('REQUESTED'), { 1: { cents: 2050, day: '2027-03-05' } });
@@ -278,4 +278,23 @@ test('requested payments show on the order they are for, until they are sent', (
   const item = (orderId: number, reason: MoneyItem['reason']) => ({ orderId, reason, detail: 'x' }) as MoneyItem;
   assert.deepEqual(withRequested([item(1, 'short_paid'), item(2, 'short_paid'), item(1, 'refund')], of('REQUESTED')).map(i => i.detail),
     ['x\nPayment requested 2027-03-05: $20.50, not sent yet.', 'x', 'x']);
+});
+
+test('a payment BG is still processing is not paid yet', () => {
+  const ids = ['REQUESTED', 'PROCESSING', 'PROCESSED', 'PAID', 'SENT', 'VOIDED'].map(status => ({ payment_id: status, status }));
+  assert.deepEqual([...openPaymentIds(ids)], ['REQUESTED', 'PROCESSING', 'PROCESSED']);
+});
+
+test('withLedgerPaid: with no paid mark from BG, a receipt is paid at what the sent payments credited', () => {
+  const l = buildPaymentLedger(
+    [cr('1', 8005, '2027-03-01T08:00:00'), cr('2', 10, '2027-03-01T09:00:00'), cr('3', 4000, '2027-03-05T08:00:00')],
+    [pay('PA', 8015, '2027-03-01T12:00:00'), pay('PB', 4000, '2027-03-06T12:00:00')],
+  );
+  const listed = (id: string, more = {}) => ({ receipt_id: `R-${id}`, total: '80.00', status: 'Verified', ...more });
+  const [one, bonusOnly, requested, saysNo] = withLedgerPaid([listed('1'), listed('2'), listed('3'), listed('1', { paid: false })], l, new Set(['PB']));
+  assert.deepEqual(one, listed('1', { paid: true, total_paid: 80 })); // never over the total
+  assert.deepEqual(bonusOnly, listed('2'));
+  assert.deepEqual(requested, listed('3'));
+  assert.deepEqual(saysNo, listed('1', { paid: false })); // BG's own word stands
+  assert.deepEqual(withLedgerPaid([listed('3')], l, new Set())[0], listed('3', { paid: true, total_paid: 40 })); // sent: paid in part
 });

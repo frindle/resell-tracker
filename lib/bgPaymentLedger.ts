@@ -168,8 +168,8 @@ type BgPay = { status?: string; payment_id?: unknown; key?: unknown };
 const statusOf = (p: BgPay) => String(p.status ?? '').toUpperCase();
 /** Payments that can still pay: VOIDED ones are dropped. */
 export const notVoided = <T extends BgPay>(payments: T[]): T[] => payments.filter(p => statusOf(p) !== 'VOIDED');
-/** Ids of the payments not paid yet: REQUESTED only (SENT is paid, VOIDED never pays). */
-export const openPaymentIds = (payments: BgPay[]): Set<string> => new Set(payments.filter(p => statusOf(p) === 'REQUESTED').map(p => String(p.payment_id ?? p.key ?? '')));
+/** Ids of the payments not paid yet. BG goes REQUESTED, PROCESSING, PROCESSED, then PAID a day or two later (SENT is paid, VOIDED never pays). */
+export const openPaymentIds = (payments: BgPay[]): Set<string> => new Set(payments.filter(p => /^(REQUESTED|PROCESSING|PROCESSED)$/.test(statusOf(p))).map(p => String(p.payment_id ?? p.key ?? '')));
 
 /**
  * Receipts that are credited but not paid out yet (attributeReceipts must not count them as paid). `openPaymentIds` are the
@@ -218,12 +218,13 @@ export function ledgerFromFeed(activities: BGActivity[], payments: FeedPayment[]
 function asPaidHere(receipt: unknown, rowCents: number): Record<string, unknown> {
   const r = receipt as Record<string, unknown>;
   const part = rowCents > 10 && rowCents < (toCents(r.total) ?? 0);
-  return { ...r, total_paid: part ? rowCents / 100 : r.total };
+  return { ...r, paid: true, total_paid: part ? rowCents / 100 : r.total }; // BG unmarks a receipt it raised after paying it
 }
 
 /**
  * The receipts with total_paid raised to what the payments already sent credited them (at most the total). total_paid alone made two orders
- * paid in full look short. Never lowered: a payment the ledger could not solve is not in the sum.
+ * paid in full look short. Never lowered: a payment the ledger could not solve is not in the sum. BG's list stopped saying which receipts
+ * are paid (seen 2026-12-30): then what the sent payments credited is the only answer.
  */
 export function withLedgerPaid(receipts: unknown[], ledger: PaymentLedger, openIds: ReadonlySet<string>): unknown[] {
   const paid = new Map<string, number>();
@@ -232,6 +233,7 @@ export function withLedgerPaid(receipts: unknown[], ledger: PaymentLedger, openI
     const r = raw as Record<string, unknown>;
     const total = toCents(r.total), listed = toCents(r.total_paid);
     const cents = Math.min(paid.get(bgRefKey(r.receipt_id)) ?? 0, total ?? 0);
+    if (r.paid === undefined && cents > 10) return { ...r, paid: true, total_paid: cents / 100 };
     return listed != null && cents > listed + 10 ? { ...r, total_paid: cents / 100 } : raw; // 10 cents: the tracking bonus is no payout
   });
 }
