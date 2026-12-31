@@ -1,7 +1,7 @@
 // Paid orders and what their deposits have cleared (Books P3 step 3c). Reads only.
 import { prisma } from '../../db';
 import { loadOrders, getGoLive, readOpeningInput, todayLA } from '../service.ts';
-import { orderState, orderDay, depositPaidDay, isGiftCardOrder } from '../orderPostings.ts';
+import { type OrderForBooks, orderState, orderDay, depositPaidDay, giftPaymentReceived, isGiftCardOrder, paidByHand } from '../orderPostings.ts';
 import { laDay } from '../dates.ts';
 import { PrismaStore } from '../prismaStore.ts';
 import { cents } from '../money.ts';
@@ -70,7 +70,9 @@ export async function loadPayoutOrders(userId: number, now = new Date()): Promis
   const live = orders.filter(o => !o.cancelled && !o.ignoredByRule && o.salePrice != null);
   // The stamped events decide it too (a gift card order stays paid once stamped), as the books do.
   const events = await new PrismaStore().eventDates(live.map(o => o.id));
-  const paid = live.filter(o => orderState(o, now, events.get(o.id)).paid);
+  // Paid by hand and nothing else says so: the group never named an amount, so no deposit is looked for.
+  const handOnly = (o: OrderForBooks) => paidByHand(o) && !giftPaymentReceived(o, now) && (o.bfmrStatus ?? '').toLowerCase() !== 'paid';
+  const paid = live.filter(o => orderState(o, now, events.get(o.id)).paid && !handOnly(o));
   const ids = paid.map(o => o.id);
   // A gift card order paid in parts (CardCenter spreads one order's cards over several payments, weeks apart) is not paid until
   // its last part is, so the books do not count it yet. A part already paid is money the group has sent, and its stored payment

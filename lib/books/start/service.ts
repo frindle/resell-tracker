@@ -21,6 +21,7 @@ import { postEntry, reverseEntry } from '../ledger.ts';
 import { type StampKind, classifyStamp, trusted } from '../stamps.ts';
 import { loadGoLives, loadStamps } from '../eventEvidence.ts';
 import { HttpError } from '../bank/service.ts';
+import { bankPostingEnabled } from '../bank/posting.ts';
 import { labeller } from '../bank/accountLabel.ts';
 import type { LedgerLineRow } from '../types.ts';
 import { loadMarks, type Mark, type MarkKind } from './marks.ts';
@@ -103,6 +104,7 @@ export async function startCheck(userId: number, now = new Date()) {
     if (later) notes.push(`${say(later, 'entry', 'entries')} dated on or after go-live. They come from your orders, costs and bank rows and post again after a clean start.`);
     if (tally.length) notes.push(`${say(tally.length, 'Darkbloom month')} posted. Months from go-live on post again by themselves.`);
   }
+  if (!(await bankPostingEnabled(userId))) notes.push('Bank posting is off, so bank rows do not reach the books. Turn it on under Books, Reconcile once the opening is saved.');
   const unmarked = sources.filter(s => s.mark == null).length;
   return {
     realGoLive: DEFAULT_GO_LIVE, goLive, enabled, confirmed, confirmText: CONFIRM_TEXT,

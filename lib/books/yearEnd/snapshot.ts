@@ -4,8 +4,7 @@
 // figures and go-live = the day after `asOf`. So the snapshot and the opening agree by construction. The rest (account balances,
 // refunds and cashback to come, commissions, payouts not seen in the bank) the opening flow leaves to be typed or does not carry.
 import { buildOpening, EMPTY_OPENING } from '../opening.ts';
-import { type OrderForBooks, cbTriple, desiredOrderEntries, isGiftCardOrder, orderDay, orderState, returnShares, taxFillCents } from '../orderPostings.ts';
-import { submittedShare } from '../../giftCardShare.ts';
+import { type OrderForBooks, cbTriple, orderDay, orderState, returnShares, taxFillCents } from '../orderPostings.ts';
 import { cents, decimalCents } from '../money.ts';
 import { addDays } from '../dates.ts';
 import { toCsv, type CsvCell } from '../csv.ts';
@@ -81,6 +80,8 @@ export function buildSnapshot(i: SnapshotInput): YearEndPayload {
     if (l.orderId == null) continue;
     const o = byId.get(l.orderId)!, n = i.info.get(o.id);
     if (l.account === 'inventory_goods') goods.push({ ...head(o.id), cents: l.amountCents, chargedMoreCents: more(o), note: o.buyerId != null && o.salePrice == null ? 'Has a group but no sale price, so it counts as goods on hand' : '' });
+    // Stock left on an order that already sold: its unsent cards.
+    else if (l.account === 'inventory_giftcards' && (ev.get(o.id)?.get('sold') ?? goLive) < goLive) giftCards.push({ ...head(o.id), cents: l.amountCents, chargedMoreCents: 0, note: UNSENT_NOTE });
     else if (l.account === 'inventory_giftcards') giftCards.push({ ...head(o.id), cents: l.amountCents, chargedMoreCents: more(o), note: cardNote(o.id) });
     else owed.push({
       ...head(o.id), group: n?.paidBy ?? n?.buyer ?? 'No group', cents: l.amountCents, costCents: carriedCost(o),
@@ -99,11 +100,6 @@ export function buildSnapshot(i: SnapshotInput): YearEndPayload {
       const rest = cents(o.salePrice) - cents(o.bgPaidAmount);
       const n = i.info.get(o.id);
       if (rest > 0) owed.push({ ...head(o.id), group: n?.paidBy ?? n?.buyer ?? 'No group', cents: rest, costCents: 0, groupHas: 'yes', note: `${PART_PAID_NOTE}; this is the rest. The opening balance does not carry it` });
-    }
-    // Some cards of a sold gift card order are not sent yet: still stock. The opening drops the whole order once it is sold.
-    if (isGiftCardOrder(o)) {
-      const left = unsentCents(o, i.asOf);
-      if (left > 0) giftCards.push({ ...head(o.id), cents: left, chargedMoreCents: 0, note: `${UNSENT_NOTE}. The opening balance does not carry them` });
     }
   }
 
@@ -157,14 +153,6 @@ const carriedCost = (o: OrderForBooks) => {
   const shares = returnShares(o);
   return Math.max(0, costOf(o) - rewards(o) - sum(o.returns.filter(r => r.status === 'refunded'), r => shares.get(r.id) ?? 0));
 };
-
-/** Cost of the cards of a part-sold gift card order that were not sent yet: the inventory desiredOrderEntries leaves after the sale. */
-function unsentCents(o: OrderForBooks, asOf: string): number {
-  if (submittedShare(o.giftCards) >= 1) return 0;
-  const d = orderDay(o), c = cbTriple(o);
-  const entries = desiredOrderEntries({ ...o, chargeCents: null }, { goLive: d, now: new Date(`${asOf}T20:00:00Z`), events: new Map([['sold', asOf], [`cb:0:${c.cb}:${c.pc}:${c.ax}`, d]]) });
-  return sum(entries.flatMap(e => e.lines).filter(l => l.account === 'inventory_giftcards'), l => l.amountCents);
-}
 
 function cashbackOpen(i: SnapshotInput): CashbackRow[] {
   const got = new Map<number, { cb: number; ax: number; portal: number }>();

@@ -118,6 +118,20 @@ export async function reconcileOrders(
   return applyDesired(store, userId, desired, { prefix: 'order:' }, now);
 }
 
+/**
+ * An order from before go-live that first comes in after the opening was saved is missing from it, so its cost would never reach
+ * the books. Save the opening again with the same figures when that happens. Runs after reconcileOrders, which has stamped the
+ * new events on or after go-live; null when nothing was missing.
+ */
+export async function refreshOpening(store: BooksStore, userId: number, orders: OrderForBooks[], input: OpeningInput, opts: { goLive: string; now: Date }): Promise<ReconcileResult | null> {
+  const live = await store.livePosted(userId, 'opening');
+  if (live.length === 0) return null;
+  const has = new Set(live.flatMap(e => e.lines.map(l => l.orderId)));
+  const built = buildOpening(orders, input, { ...opts, events: await store.eventDates(orders.map(o => o.id)) });
+  if (built.desired.every(e => e.lines.every(l => l.orderId == null || has.has(l.orderId)))) return null;
+  return reconcileOpening(store, userId, orders, input, opts);
+}
+
 /** (Re)build the opening entry. Re-running replaces it through a reversal. Stamps pre-go-live events first. */
 export async function reconcileOpening(
   store: BooksStore,
