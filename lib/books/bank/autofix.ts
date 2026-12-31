@@ -95,10 +95,10 @@ export function nearNumberPick(i: { t: MatchTxn; sg: Named; orders: MatchOrder[]
 
 // ---- rewards redemption ----
 
-/** A rewards-redemption credit whose cashback suggestion has exactly one option (exact, a set, or the oldest-first partial). */
+/** A rewards-redemption credit whose cashback suggestion has exactly one option, and it fits exactly. A partial is not what the orders earned: left for review. */
 export function rewardsAutoPick(sg: Suggestion | undefined, description: string): Extract<Suggestion, { kind: 'cashback' }>['options'][number] | null {
   if (sg?.kind !== 'cashback' || sg.portal || sg.options.length !== 1 || !REWARDS_REDEMPTION.test(description)) return null;
-  return sg.options[0];
+  return sg.options[0].partial ? null : sg.options[0];
 }
 
 // ---- transfers ----

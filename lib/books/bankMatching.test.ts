@@ -445,6 +445,32 @@ test('cashback window: a rewards redemption takes only window orders, oldest fir
   assert.deepEqual(at(1000), []); // more than the window holds; January's cashback does not count
 });
 
+test('rewards by charge: each redemption goes to the shipments charged just before it, across orders and months', () => {
+  const at = (id: number, amountCents: number, postedDate: string) => tx({ id, amountCents, postedDate, description: 'MANUAL REWARDS REDEMPTION' });
+  const c = (day: string, cents: number, accountId = 1) => ({ accountId, day, cents });
+  const read = (t: MatchTxn, rs: MatchRecv[]) => suggestCashbackCredits([t], acct, rs, fours).flatMap(s => s.options.map(o => [o.partial ?? false, ...o.units.map(u => `${u.orderId}:${u.cents}`)]));
+  const rs = [
+    recv({ orderId: 1, orderDate: '2027-01-30', cbCents: 3000, charges: [c('2027-02-07', 3000)] }),
+    recv({ orderId: 2, orderDate: '2027-01-31', cbCents: 12000, charges: [c('2027-02-05', 12000)] }),
+    recv({ orderId: 3, orderDate: '2027-02-01', cbCents: 10500, charges: [c('2027-02-07', 3500), c('2027-02-09', 7000)] }),
+    recv({ orderId: 4, orderDate: '2027-02-01', cbCents: 9600, charges: [c('2027-02-05', 6400), c('2027-02-08', 3200)] }),
+  ];
+  assert.deepEqual(read(at(1, 12900, '2027-02-10'), rs), [[false, '4:6400', '1:3000', '3:3500']]);
+  assert.deepEqual(read(at(1, 3200, '2027-02-10'), rs), [[false, '4:3200']]);
+  assert.deepEqual(read(at(1, 19000, '2027-02-11'), rs), [[false, '2:12000', '3:7000']]);
+  // Short pay: nothing fits exactly, so the oldest charges are offered first, never a charge on another card's account.
+  const short = [
+    recv({ orderId: 5, orderDate: '2027-02-06', cbCents: 5000, charges: [c('2027-02-11', 5000)] }),
+    recv({ orderId: 6, orderDate: '2027-02-06', cbCents: 8000, charges: [c('2027-02-09', 8000)] }),
+    recv({ orderId: 7, orderDate: '2027-02-06', cbCents: 4100, charges: [c('2027-02-09', 4100, 2)] }),
+  ];
+  assert.deepEqual(read(at(1, 10000, '2027-02-13'), short), [[true, '6:8000', '5:2000']]);
+  // A charge after the credit or more than ten days before it earns nothing in it.
+  const late = [recv({ orderId: 8, orderDate: '2027-01-02', cbCents: 500, charges: [c('2027-01-31', 200), c('2027-02-12', 300)] })];
+  assert.deepEqual(read(at(1, 200, '2027-02-11'), late), []);
+  assert.deepEqual(read(at(1, 200, '2027-02-10'), late), [[false, '8:200']]);
+});
+
 test('exact sets: every set that fits up to the cap, oldest orders first, any order may be skipped', () => {
   const u = (orderId: number, cents: number, date: string) => ({ orderId, cb: cents, ax: 0, portal: 0, cents, date });
   const units = [u(4, 300, '2027-02-04'), u(1, 100, '2027-02-01'), u(2, 200, '2027-02-02'), u(3, 300, '2027-02-03')];

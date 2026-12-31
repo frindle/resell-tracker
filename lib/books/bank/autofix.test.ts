@@ -73,6 +73,9 @@ test('rewards: one option on a redemption auto-picks; two options or another des
   assert.ok(rewardsAutoPick(cb(1), 'MANUAL REWARDS REDEMPTION'));
   assert.equal(rewardsAutoPick(cb(2), 'MANUAL REWARDS REDEMPTION'), null);
   assert.equal(rewardsAutoPick(cb(1), 'ACME CREDIT'), null);
+  const part = cb(1) as Extract<Suggestion, { kind: 'cashback' }>;
+  part.options[0].partial = true;
+  assert.equal(rewardsAutoPick(part, 'MANUAL REWARDS REDEMPTION'), null); // does not match what was earned: left for review
 });
 
 // ---- user rules ----
