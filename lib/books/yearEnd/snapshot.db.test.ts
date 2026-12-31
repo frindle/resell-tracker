@@ -81,11 +81,11 @@ test('the snapshot freezes stock, owed money, refunds, balances and commissions,
   assert.match(unread, /Unfed Card/); assert.match(unread, /Credit line/); assert.match(unread, /Test Card/); assert.match(unread, /count of the goods/);
 });
 
-test('stock and receivables equal what the opening balance flow computes, plus the two parts it leaves out', async () => {
+test('stock and receivables equal what the opening balance flow computes, plus the part payments it leaves out', async () => {
   const p = (await readSnapshot(me, await take(me))).payload;
   const orders = await loadOrders(me);
   const o = buildOpening(orders, EMPTY_OPENING, { goLive: '2027-01-01', now: NOW, events: await new PrismaStore().eventDates(orders.map(x => x.id)) });
-  assert.equal(p.totals.goods + p.totals.giftCards - 10000, o.inventoryCents);
+  assert.equal(p.totals.goods + p.totals.giftCards, o.inventoryCents);
   assert.equal(p.totals.owed - 9000, o.receivableCents);
 });
 
