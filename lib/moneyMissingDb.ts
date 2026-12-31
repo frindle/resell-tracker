@@ -105,15 +105,20 @@ function rewardShorts(rows: readonly Row[], links: readonly { txnId: number; ref
     if (card != null && on != null && on !== card && l.cb > 0) stray.set(card, `${stray.get(card) ?? ''} ${usd(l.cb)} of this card's reward is linked to order ${l.refId}, which is on another card.`);
   }
   const posted = new Map(input.txns.map(t => [t.id, t.postedDate]));
-  const chargedOn = new Map<number, string>(); // order -> day of its last charge
-  for (const l of input.links) if (l.kind === 'order_charge') { const d = posted.get(l.txnId) ?? ''; if (d > (chargedOn.get(l.refId) ?? '')) chargedOn.set(l.refId, d); }
+  const charged = new Map<number, { on: string; cents: number; n: number }>(); // order -> its charges so far
+  for (const l of input.links) if (l.kind === 'order_charge') {
+    const c = charged.get(l.refId) ?? { on: '', cents: 0, n: 0 }, d = posted.get(l.txnId) ?? '';
+    charged.set(l.refId, { on: d > c.on ? d : c.on, cents: c.cents + l.amountCents, n: c.n + 1 });
+  }
   const out: RewardShort[] = [];
   for (const o of rows) {
     if (o.cancelled || o.cardId == null) continue;
     const day = orderDay(o.orderDate), g = got.get(o.id), card = cardNames.get(o.cardId) ?? 'Card';
-    const earned = cents(keptCashback(o).card), paid = g?.cb ?? 0, charge = chargedOn.get(o.id);
-    if (earned > paid && paysCash.has(o.cardId) && charge && dayDiff(charge, today) >= REWARD_WAIT_DAYS) {
-      out.push({ key: `reward:${o.id}`, orderId: o.id, card, missingCents: earned - paid, since: noon(charge), detail: `This order has ${usd(earned)} cash back saved, but the card has paid ${usd(paid)} of it. Either the card paid less than promised or the saved rate is too high.${stray.get(o.cardId) ?? ''}` });
+    const saved = cents(keptCashback(o).card), paid = g?.cb ?? 0, c = charged.get(o.id);
+    // Only what was charged so far can have paid a reward; each shipment's reward is rounded to a cent.
+    const earned = c ? Math.round(saved * c.cents / Math.max(cents(o.cost), c.cents, 1)) : 0;
+    if (c?.on && earned > paid + c.n && paysCash.has(o.cardId) && dayDiff(c.on, today) >= REWARD_WAIT_DAYS) {
+      out.push({ key: `reward:${o.id}`, orderId: o.id, card, missingCents: earned - paid, since: noon(c.on), detail: `This order has ${usd(earned)} cash back saved${earned < saved ? ' for what was charged so far' : ''}, but the card has paid ${usd(paid)} of it. Either the card paid less than promised or the saved rate is too high.${stray.get(o.cardId) ?? ''}` });
     }
     const offer = cents(o.amexOfferDollars ?? 0), start = input.feedStart.get(o.cardId);
     if (offer > 0 && cardsWithCredits.has(o.cardId) && start && start <= day && dayDiff(day, today) >= OFFER_WAIT_DAYS && offer - (g?.ax ?? 0) > 0) {
@@ -124,7 +129,7 @@ function rewardShorts(rows: readonly Row[], links: readonly { txnId: number; ref
     const card = txnCard.get(t.id);
     if (card == null || !paysCash.has(card) || t.amountCents <= 0 || t.pending || (t.matchStatus !== 'unmatched' && t.matchStatus !== 'suggested')) continue;
     if (!REWARDS_REDEMPTION.test(t.description) || dayDiff(t.postedDate, today) <= REWARD_SETTLE_DAYS) continue;
-    out.push({ key: `reward-row:${t.id}`, orderId: null, card: cardNames.get(card) ?? 'Card', missingCents: null, since: noon(t.postedDate), detail: `A ${usd(t.amountCents)} card reward on ${t.postedDate} does not match the cash back saved on the orders charged before it. One of them probably has the wrong rate.` });
+    out.push({ key: `reward-row:${t.id}`, orderId: null, card: cardNames.get(card) ?? 'Card', missingCents: null, since: noon(t.postedDate), detail: `A ${usd(t.amountCents)} card reward on ${t.postedDate} is not matched to an order. Either an order charged before it has the wrong rate saved, or several fit: pick one on the bank page.` });
   }
   return out;
 }

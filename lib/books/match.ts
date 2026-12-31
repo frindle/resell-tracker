@@ -823,7 +823,7 @@ export type CashbackUnit = { orderId: number; cb: number; ax: number; portal: nu
 /**
  * One way to read a credit. `aggregate`: several orders, oldest first (only ever suggested). `partial`: a rewards
  * redemption taken from the card's open cashback oldest first, the last order only in part: it does not match
- * what the orders earned. `byCharge`: a partial over the card's own charges just before the credit, not a guess by order date.
+ * what the orders earned. `byCharge`: a partial over one order's own charges just before the credit, not a guess by order date.
  */
 export type CashbackOption = { units: CashbackUnit[]; aggregate: boolean; partial?: boolean; byCharge?: boolean };
 export type CashbackSuggestion = { txnId: number; portal: boolean; options: CashbackOption[] };
@@ -937,18 +937,19 @@ export const REWARD_SETTLE_DAYS = 5;
 /**
  * Read a rewards redemption by the card's charges: each shipment is charged on its own and its reward follows days later,
  * whatever month the order is from. `exact`: the sets of charges that add up to the credit. `fifo`: when none does, the
- * oldest charges first, the last in part. An order never gets more than its open cashback.
+ * oldest charges first, the last in part; only one that stays on a single order may link by itself, since a split over several can
+ * hide a wrong rate. An order never gets more than its open cashback, give or take the cent each shipment is rounded by.
  */
 function rewardByCharge(t: MatchTxn, mine: MatchRecv[]): { exact: CashbackOption[]; fifo: CashbackOption | null } {
   const room = new Map(mine.map(r => [r.orderId, r.cbCents]));
   const shipped = mine.flatMap(r => (r.charges ?? [])
-    .filter(c => c.accountId === t.accountId && c.cents <= r.cbCents && dayDiff(c.day, t.postedDate) >= 0 && dayDiff(c.day, t.postedDate) <= REWARD_LAG_DAYS)
+    .filter(c => c.accountId === t.accountId && c.cents <= r.cbCents + 1 && dayDiff(c.day, t.postedDate) >= 1 && dayDiff(c.day, t.postedDate) <= REWARD_LAG_DAYS)
     .map(c => ({ ...unit(r.orderId, c.cents, 0, 0), date: c.day })));
   const option = (us: CashbackUnit[], partial?: true): CashbackOption | null => {
     const sum = new Map<number, number>();
     for (const u of us) sum.set(u.orderId, (sum.get(u.orderId) ?? 0) + u.cb);
-    if ([...sum].some(([id, cents]) => cents > room.get(id)!)) return null;
-    return { units: [...sum].map(([id, cents]) => unit(id, cents, 0, 0)), aggregate: sum.size > 1, ...(partial ? { partial, byCharge: true } : {}) };
+    if ([...sum].some(([id, cents]) => cents > room.get(id)! + us.filter(u => u.orderId === id).length)) return null;
+    return { units: [...sum].map(([id, cents]) => unit(id, cents, 0, 0)), aggregate: sum.size > 1, ...(partial ? { partial, byCharge: sum.size === 1 } : {}) };
   };
   const sets = [...shipped.filter(u => u.cents === t.amountCents).map(u => [u]), ...exactSubsets(shipped, t.amountCents)];
   // At the cap another reading may be hidden, so none of them is certain.

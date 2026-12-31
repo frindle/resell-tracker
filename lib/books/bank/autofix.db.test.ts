@@ -157,6 +157,7 @@ test('rewards: one that pays less than its charge earned links to it only once i
     const t = await w.row(-10000, day(charged), 'ACME');
     await w.link(t.id, o.id, 10000, 'user');
     const c = await w.row(300, day(credited), 'MANUAL REWARDS REDEMPTION');
+    await upsertSetting(w.userId, 'accounting.autoMatch', 'true'); // must not link a guess any sooner
     await svc.runMatching(w.userId);
     return { o, links: await prisma.bankMatch.findMany({ where: { txnId: c.id } }), status: (await prisma.bankTransaction.findUniqueOrThrow({ where: { id: c.id } })).matchStatus };
   };
@@ -164,6 +165,38 @@ test('rewards: one that pays less than its charge earned links to it only once i
   assert.deepEqual(old.links.map(l => [l.kind, l.refId, l.amountCents, l.matchedBy]), [['cashback', old.o.id, 300, 'auto:rewards']]);
   const recent = await short('rewards5', '2000555566660002', 4, 1);
   assert.deepEqual([recent.links.length, recent.status], [0, 'suggested']);
+});
+
+test('rewards: one bigger than its order earned never spills onto the next order', async () => {
+  const w = await world('rewards6'), day = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  await upsertSetting(w.userId, 'accounting.autoMatch', 'true');
+  for (const [num, d] of [['2000555566660003', 12], ['2000555566660004', 11]] as const) {
+    const o = await w.order(num, { cashbackAmount: 5, orderDate: new Date(`${day(14)}T12:00:00Z`) });
+    await w.link((await w.row(-10000, day(d), 'ACME')).id, o.id, 10000, 'user');
+  }
+  const c = await w.row(700, day(8), 'MANUAL REWARDS REDEMPTION'); // the first order was paid 7%, saved at 5%
+  await svc.runMatching(w.userId);
+  assert.equal(await prisma.bankMatch.count({ where: { txnId: c.id } }), 0);
+});
+
+test('rewards: a guess never holds back the exact credit of the same order', async () => {
+  const w = await world('rewards7');
+  const o = await w.order('2000555566660005', { cashbackAmount: 5 }); // cost 100
+  await w.link((await w.row(-6000, '2027-02-10', 'ACME')).id, o.id, 6000, 'user');
+  await w.link((await w.row(-4000, '2027-02-11', 'ACME')).id, o.id, 4000, 'user');
+  const guess = await w.row(250, '2027-02-14', 'MANUAL REWARDS REDEMPTION');
+  const exact = await w.row(300, '2027-02-14', 'MANUAL REWARDS REDEMPTION');
+  await svc.runMatching(w.userId);
+  assert.deepEqual((await prisma.bankMatch.findMany({ where: { txnId: { in: [guess.id, exact.id] } } })).map(l => [l.txnId, l.refId, l.amountCents]), [[exact.id, o.id, 300]]);
+});
+
+test('rewards: three equal shipments, each reward rounded up a cent, all link', async () => {
+  const w = await world('rewards8');
+  const o = await w.order('2000555566660006', { cost: 809.91, subtotalAmount: 809.91, cashbackAmount: 64.79 });
+  for (const d of ['2027-02-09', '2027-02-10', '2027-02-11']) await w.link((await w.row(-26997, d, 'ACME')).id, o.id, 26997, 'user');
+  for (const d of ['2027-02-13', '2027-02-14', '2027-02-15']) await w.row(2160, d, 'MANUAL REWARDS REDEMPTION');
+  for (let i = 0; i < 3; i++) await svc.runMatching(w.userId);
+  assert.deepEqual((await prisma.bankMatch.findMany({ where: { userId: w.userId, kind: 'cashback' } })).map(l => [l.refId, l.amountCents]), [[o.id, 2160], [o.id, 2160], [o.id, 2160]]);
 });
 
 test('precedent: same text but a far amount stays open; a near amount links Personal', async () => {

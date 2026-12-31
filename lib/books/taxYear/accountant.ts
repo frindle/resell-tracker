@@ -30,7 +30,7 @@ export function accountantList(i: AccountantInput): AccountantItem[] {
   }
   if (i.cashbackCents || i.costcoRewardCents) out.push({
     topic: 'Card and portal rewards',
-    fact: `Card cashback, portal cashback and Amex credits of ${$(i.cashbackCents)} on this year's orders are taken off the cost of the goods, before returns. ${i.costcoRewardCents ? `Costco rewards of ${$(i.costcoRewardCents)} are not in the figures.` : 'Costco rewards are not in the figures.'} Card points are not in them either.`,
+    fact: `Card cashback, portal cashback and Amex credits of ${$(i.cashbackCents)} on this year's orders are taken off the cost of the goods, less what returns took back. ${i.costcoRewardCents ? `Costco rewards of ${$(i.costcoRewardCents)} are not in the figures.` : 'Costco rewards are not in the figures.'} Card points are not in them either.`,
     ask: 'Is taking rewards off the cost of goods right for these, and should the rewards left out be counted?',
   });
   const t = i.salesTax;
