@@ -838,7 +838,7 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
             <option value="">— no card —</option>
             {cards.map(c => (
               <option key={c.id} value={c.id}>
-                {c.name}{c.retiredAt ? ' (retired)' : ''}{c.rewardsRate != null ? ` (${c.rewardsRate}%${String(c.id) === form.cardId && noRushBonus(c.id) > 0 ? ` + ${noRushBonus(c.id)}% No-Rush` : ''})` : c.basePointsPerDollar != null ? ` (${c.basePointsPerDollar}×)` : ''}
+                {c.name}{c.retiredAt ? ' (retired)' : ''}{c.rewardsRate != null ? ` (${c.rewardsRate}%${String(c.id) === form.cardId && noRushBonus(c.id) > 0 ? ` + ${noRushBonus(c.id)}% delivery bonus` : ''})` : c.basePointsPerDollar != null ? ` (${c.basePointsPerDollar}×)` : ''}
               </option>
             ))}
           </select>
