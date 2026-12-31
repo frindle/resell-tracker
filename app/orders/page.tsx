@@ -969,7 +969,7 @@ function OrdersPageInner() {
       const s = v == null ? '' : String(v);
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
-    const header = ['Date', 'Platform', 'Order #', 'Item', 'Group', 'Status', 'Cost', 'Shipping', 'Insurance', 'Cashback', 'Portal Cashback', 'Costco Reward', 'Retailer Reward', 'Sale', 'P&L', 'Tracking', 'Notes'];
+    const header = ['Date', 'Platform', 'Order #', 'Item', 'Group', 'Status', 'Cost', 'Shipping', 'Insurance', 'Returned', 'Cashback', 'Portal Cashback', 'Costco Reward', 'Retailer Reward', 'Sale', 'P&L', 'Tracking', 'Notes'];
     const lines = [header.join(',')];
     for (const o of sorted) {
       lines.push([
@@ -983,8 +983,9 @@ function OrdersPageInner() {
         o.cost.toFixed(2),
         o.shippingCost.toFixed(2),
         o.insuranceCost.toFixed(2),
-        o.cashbackAmount.toFixed(2),
-        (o.portalCashback ?? 0).toFixed(2),
+        (o.returnedCost ?? 0).toFixed(2),
+        keptCashback(o).card.toFixed(2),   // less what a return took back, like the P&L column
+        keptCashback(o).portal.toFixed(2),
         (o.memberReward ?? 0).toFixed(2),
         (o.retailerReward ?? 0).toFixed(2),
         o.salePrice != null ? o.salePrice.toFixed(2) : '',

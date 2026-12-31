@@ -16,7 +16,7 @@ import { labeller } from '../bank/accountLabel.ts';
 import { HttpError } from '../bank/service.ts';
 import { type TallyIndex, type TallyMonth, syncTally } from '../tally.ts';
 import { EMPTY_OPENING } from '../opening.ts';
-import { chargeDifference, orderDay, taxFillCents } from '../orderPostings.ts';
+import { cbTriple, chargeDifference, orderDay, taxFillCents } from '../orderPostings.ts';
 import { postEntry } from '../ledger.ts';
 import { type ScheduleC, scheduleC } from '../scheduleC.ts';
 import { type InventoryReport, inventoryOnHand } from '../inventory.ts';
@@ -247,7 +247,7 @@ export async function buildYearView(userId: number, opts: ViewOpts = {}): Promis
   const accountant = accountantList({
     lines, tally: months, owner, yearCosts: yearCosts.map(c => ({ category: c.category, amountCents: c.amountCents, businessPct: c.businessPct })),
     darkbloomHardwareCents: meta.filter(m => m.darkbloomCategory === 'hardware' && !m.cancelled && dayOf(m.orderDate).startsWith(`${TAX_YEAR}-`)).reduce((t, m) => t + cents(m.cost), 0),
-    cashbackCents: mine.reduce((t, o) => t + cents(o.cashbackAmount) + cents(o.portalCashback) + cents(o.amexOfferDollars), 0),
+    cashbackCents: mine.reduce((t, o) => t + Object.values(cbTriple(o)).reduce((a, c) => a + c, 0), 0),
     costcoRewardCents: mine.reduce((t, o) => t + cents(o.memberReward), 0),
     salesTax, taxFilledCents: mine.reduce((t, o) => { const f = taxFillCents(o); return t + (f == null ? 0 : f - cents((o.cost ?? 0) + (o.shippingCost ?? 0) + (o.insuranceCost ?? 0))); }, 0),
     loanCostCents: sumLoanCostCents(loans.filter(l => !fake.loan.has(l.id)), new Date(`${YEAR_START}T00:00:00`), new Date(`${YEAR_END}T23:59:59`), now).totalCents,
