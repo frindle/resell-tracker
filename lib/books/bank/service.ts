@@ -43,7 +43,7 @@ import { budgetAfterSync } from '../../budget/afterSync.ts';
 import { sendBudgetAlert } from '../../budget/alertsRun.ts';
 import type { AlertMessage } from '../../budget/types.ts';
 import {
-  suggestAll, costcoReceiptNumber, bonusCap, cancelRefundAutoPicks, refundAutoPicks, closedSpreadPairs, uniqueTransferPairs, dayDiff, TRANSFER_DAYS, WAREHOUSE_CHARGE_MAX_DAYS, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName,
+  suggestAll, costcoReceiptNumber, bonusCap, cancelRefundAutoPicks, refundAutoPicks, closedSpreadPairs, uniqueTransferPairs, dayDiff, REWARD_SETTLE_DAYS, TRANSFER_DAYS, WAREHOUSE_CHARGE_MAX_DAYS, closedTwinPairs, orderNumberAutoPicks, expectedChargeCents, costIsChargeTotal, notesShowPayPal, orderCovered, matchRules, suggestPortalCashback, allocateDeposit, depositAutoOption, certainDepositOption, isBuyingGroupName,
   type MatchPayout, type MatchGroupPayment, type DepositPart, type DepositOption, type MatchTxn, type MatchAccount, type MatchOrder, type MatchReturn, type MatchRecv, type CardLastFours, type CashbackOption, type MatchReceipt, type StrayReceipt, type Suggestion,
 } from '../match.ts';
 import { closedOnRefusal, isPostClose, leftoverCents, leftoverMessage } from './closed.ts';
@@ -537,7 +537,7 @@ async function runMatchingInner(userId: number) {
       try { await writeCashbackLinks(t.id, userId, sg.options[0], Math.abs(t.amountCents), 'auto:cashback'); sg.options[0].units.forEach(u => cbClaimed.add(u.orderId)); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
     }
   }
-  // A rewards redemption with one exact answer links whether or not autoMatch is on; other cashback stays gated.
+  // A rewards redemption with one exact answer links whether or not autoMatch is on, a short one once it is settled; other cashback stays gated.
   // Credits that together ask an order for more than it has open are left for the user; the rewards of two shipments of one order fit.
   // An order already cleared above or by an earlier credit here waits for the next run, which counts what is left of it.
   const cbOpen = new Map(recvs.map(r => [r.orderId, r.cbCents + r.axCents + r.pcCents]));
@@ -548,7 +548,7 @@ async function runMatchingInner(userId: number) {
     for (const [oid, c] of most) cbAsked.set(oid, (cbAsked.get(oid) ?? 0) + c);
   }
   for (const [id, sg] of [...sug]) {
-    const t = hitTxn.get(id), opt = t ? rewardsAutoPick(sg, t.description) : null;
+    const t = hitTxn.get(id), opt = t ? rewardsAutoPick(sg, t.description, dayDiff(t.postedDate, laDay(new Date())) >= REWARD_SETTLE_DAYS) : null;
     if (!t || !opt || ruled.has(id) || noRule.has(id) || opt.units.some(u => cbClaimed.has(u.orderId) || (cbAsked.get(u.orderId) ?? 0) > (cbOpen.get(u.orderId) ?? 0))) continue;
     try { await writeCashbackLinks(t.id, userId, opt, Math.abs(t.amountCents), 'auto:rewards'); opt.units.forEach(u => cbClaimed.add(u.orderId)); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
   }

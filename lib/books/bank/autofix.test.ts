@@ -70,12 +70,15 @@ test('near number: refuses a 12-digit prefix share, another card, a rival row, o
 // ---- rewards ----
 const cb = (n: number): Suggestion => ({ kind: 'cashback', portal: false, options: Array.from({ length: n }, (_, i) => ({ units: [{ orderId: i + 1, cb: 1, ax: 0, portal: 0, cents: 1 }], aggregate: false })) });
 test('rewards: one option on a redemption auto-picks; two options or another description do not', () => {
-  assert.ok(rewardsAutoPick(cb(1), 'MANUAL REWARDS REDEMPTION'));
-  assert.equal(rewardsAutoPick(cb(2), 'MANUAL REWARDS REDEMPTION'), null);
-  assert.equal(rewardsAutoPick(cb(1), 'ACME CREDIT'), null);
+  assert.ok(rewardsAutoPick(cb(1), 'MANUAL REWARDS REDEMPTION', false));
+  assert.equal(rewardsAutoPick(cb(2), 'MANUAL REWARDS REDEMPTION', true), null);
+  assert.equal(rewardsAutoPick(cb(1), 'ACME CREDIT', true), null);
   const part = cb(1) as Extract<Suggestion, { kind: 'cashback' }>;
   part.options[0].partial = true;
-  assert.equal(rewardsAutoPick(part, 'MANUAL REWARDS REDEMPTION'), null); // does not match what was earned: left for review
+  assert.equal(rewardsAutoPick(part, 'MANUAL REWARDS REDEMPTION', true), null); // a guess by order date: left for review
+  part.options[0].byCharge = true;
+  assert.equal(rewardsAutoPick(part, 'MANUAL REWARDS REDEMPTION', false), null); // a late charge may still explain it
+  assert.ok(rewardsAutoPick(part, 'MANUAL REWARDS REDEMPTION', true));
 });
 
 // ---- user rules ----

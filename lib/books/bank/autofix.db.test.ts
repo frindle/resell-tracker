@@ -149,6 +149,23 @@ test('rewards: two shipments of one order, each paid by its own redemption, both
   assert.deepEqual(links.map(l => [l.txnId, l.refId, l.amountCents, l.matchedBy]), [[c1.id, o.id, 300, 'auto:rewards'], [c2.id, o.id, 200, 'auto:rewards']]);
 });
 
+test('rewards: one that pays less than its charge earned links to it only once it has settled', async () => {
+  const day = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  const short = async (name: string, num: string, charged: number, credited: number) => {
+    const w = await world(name);
+    const o = await w.order(num, { cashbackAmount: 5, orderDate: new Date(`${day(charged + 2)}T12:00:00Z`) });
+    const t = await w.row(-10000, day(charged), 'ACME');
+    await w.link(t.id, o.id, 10000, 'user');
+    const c = await w.row(300, day(credited), 'MANUAL REWARDS REDEMPTION');
+    await svc.runMatching(w.userId);
+    return { o, links: await prisma.bankMatch.findMany({ where: { txnId: c.id } }), status: (await prisma.bankTransaction.findUniqueOrThrow({ where: { id: c.id } })).matchStatus };
+  };
+  const old = await short('rewards4', '2000555566660001', 12, 8);
+  assert.deepEqual(old.links.map(l => [l.kind, l.refId, l.amountCents, l.matchedBy]), [['cashback', old.o.id, 300, 'auto:rewards']]);
+  const recent = await short('rewards5', '2000555566660002', 4, 1);
+  assert.deepEqual([recent.links.length, recent.status], [0, 'suggested']);
+});
+
 test('precedent: same text but a far amount stays open; a near amount links Personal', async () => {
   const w = await world('prec');
   const past = async (id: string, desc: string) => {

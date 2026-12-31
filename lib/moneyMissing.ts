@@ -84,7 +84,7 @@ export type CancelledCharge = { orderId: number; platform: string; missingCents:
 /** Units the group did not count, or a commitment paid below its tier. `unitsShort` is priced from the order; `amountCents` is given. */
 export type GroupShort = { orderIds: number[]; key?: string; unitsShort?: number; amountCents?: number; detail: string; since: Date | null };
 /** A card month (or an Amex offer) whose credits came in under what the orders earned. */
-export type RewardShort = { key: string; orderId: number | null; card: string; missingCents: number; since: Date; detail: string };
+export type RewardShort = { key: string; orderId: number | null; card: string; /** null: a reward that fits no order's saved cash back. */ missingCents: number | null; since: Date; detail: string };
 
 export type MoneyInput = {
   orders: MoneyOrder[];
@@ -254,7 +254,7 @@ export function moneyMissing(input: MoneyInput): MoneyItem[] {
     if (p) out.push(p);
   }
   for (const r of input.rewards) {
-    if (r.missingCents <= 100) continue; // rounding across a month of orders
+    if (r.missingCents != null && r.missingCents <= 100) continue; // rounding across an order's shipments
     out.push({ key: r.key, reason: 'card_reward', orderId: r.orderId, group: r.card, amountCents: r.missingCents, since: r.since.toISOString(), ageDays: age(r.since, now), deadline: null, detail: r.detail });
   }
   const seen = new Set<string>();

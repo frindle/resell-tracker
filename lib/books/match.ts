@@ -823,9 +823,9 @@ export type CashbackUnit = { orderId: number; cb: number; ax: number; portal: nu
 /**
  * One way to read a credit. `aggregate`: several orders, oldest first (only ever suggested). `partial`: a rewards
  * redemption taken from the card's open cashback oldest first, the last order only in part: it does not match
- * what the orders earned, so it is only ever suggested.
+ * what the orders earned. `byCharge`: a partial over the card's own charges just before the credit, not a guess by order date.
  */
-export type CashbackOption = { units: CashbackUnit[]; aggregate: boolean; partial?: boolean };
+export type CashbackOption = { units: CashbackUnit[]; aggregate: boolean; partial?: boolean; byCharge?: boolean };
 export type CashbackSuggestion = { txnId: number; portal: boolean; options: CashbackOption[] };
 /** Portal payments are late: look back this far from the credit. */
 export const PORTAL_LOOKBACK_DAYS = 120;
@@ -931,6 +931,8 @@ export function exactSubsets(units: (CashbackUnit & { date: string })[], amount:
 
 /** A shipment's reward is redeemed at most this many days after its charge posts (2 to 9 seen). */
 export const REWARD_LAG_DAYS = 10;
+/** A reward that matches no charges exactly waits this long for late charges and rewards; then it links to the oldest charges and the gap is flagged. */
+export const REWARD_SETTLE_DAYS = 5;
 
 /**
  * Read a rewards redemption by the card's charges: each shipment is charged on its own and its reward follows days later,
@@ -946,7 +948,7 @@ function rewardByCharge(t: MatchTxn, mine: MatchRecv[]): { exact: CashbackOption
     const sum = new Map<number, number>();
     for (const u of us) sum.set(u.orderId, (sum.get(u.orderId) ?? 0) + u.cb);
     if ([...sum].some(([id, cents]) => cents > room.get(id)!)) return null;
-    return { units: [...sum].map(([id, cents]) => unit(id, cents, 0, 0)), aggregate: sum.size > 1, ...(partial ? { partial } : {}) };
+    return { units: [...sum].map(([id, cents]) => unit(id, cents, 0, 0)), aggregate: sum.size > 1, ...(partial ? { partial, byCharge: true } : {}) };
   };
   const sets = [...shipped.filter(u => u.cents === t.amountCents).map(u => [u]), ...exactSubsets(shipped, t.amountCents)];
   // At the cap another reading may be hidden, so none of them is certain.
@@ -962,7 +964,7 @@ function rewardByCharge(t: MatchTxn, mine: MatchRecv[]): { exact: CashbackOption
  * all reported and the user picks), else every exact set of window orders (`exactSubsets`, only ever suggested). A
  * rewards redemption is first read by the card's charges (`rewardByCharge`); one that fits nothing exactly is offered oldest
  * charge first, or oldest order first when the charges do not cover it. A rewards redemption with exactly one exact option
- * is linked at once (rewardsAutoPick in bank/autofix.ts), autoMatch or not.
+ * is linked at once, and one oldest charge first after REWARD_SETTLE_DAYS (rewardsAutoPick in bank/autofix.ts), autoMatch or not.
  */
 export function suggestCashbackCredits(txns: MatchTxn[], accounts: MatchAccount[], recvs: MatchRecv[], cardLastFours: CardLastFours): CashbackSuggestion[] {
   const acct = new Map(accounts.map(a => [a.id, a]));
