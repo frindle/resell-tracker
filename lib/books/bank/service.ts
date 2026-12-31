@@ -531,7 +531,7 @@ async function runMatchingInner(userId: number) {
   // Auto-accept (accounting.autoMatch, default off): only an exact cashback credit that fits one order.
   if ((await getSetting(userId, 'accounting.autoMatch'))?.value === 'true') {
     for (const [id, sg] of [...sug]) {
-      if (sg.kind !== 'cashback' || sg.options.length !== 1 || sg.options[0].aggregate || ruled.has(id) || noRule.has(id)) continue;
+      if (sg.kind !== 'cashback' || sg.options.length !== 1 || sg.options[0].aggregate || sg.options[0].partial || ruled.has(id) || noRule.has(id)) continue;
       const t = hitTxn.get(id);
       if (!t || sg.options[0].units.some(u => cbClaimed.has(u.orderId))) continue;
       try { await writeCashbackLinks(t.id, userId, sg.options[0], Math.abs(t.amountCents), 'auto:cashback'); sg.options[0].units.forEach(u => cbClaimed.add(u.orderId)); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
@@ -540,16 +540,17 @@ async function runMatchingInner(userId: number) {
   // A rewards redemption with one exact answer links whether or not autoMatch is on, a short one once it is settled; other cashback stays gated.
   // Credits that together ask an order for more than it has open are left for the user; the rewards of two shipments of one order fit.
   // An order already cleared above or by an earlier credit here waits for the next run, which counts what is left of it.
-  const cbOpen = new Map(recvs.map(r => [r.orderId, r.cbCents + r.axCents + r.pcCents]));
+  // A guess (a partial) asks for nothing here, so it never holds back an exact credit. One cent per charge covers rounding.
+  const cbOpen = new Map(recvs.map(r => [r.orderId, r.cbCents + r.axCents + r.pcCents + (r.charges?.length ?? 0)]));
   const cbAsked = new Map<number, number>();
   for (const sg of sug.values()) if (sg.kind === 'cashback') {
     const most = new Map<number, number>();
-    for (const u of sg.options.flatMap(o => o.units)) most.set(u.orderId, Math.max(most.get(u.orderId) ?? 0, u.cents));
+    for (const u of sg.options.flatMap(o => (o.partial ? [] : o.units))) most.set(u.orderId, Math.max(most.get(u.orderId) ?? 0, u.cents));
     for (const [oid, c] of most) cbAsked.set(oid, (cbAsked.get(oid) ?? 0) + c);
   }
   for (const [id, sg] of [...sug]) {
     const t = hitTxn.get(id), opt = t ? rewardsAutoPick(sg, t.description, dayDiff(t.postedDate, laDay(new Date())) >= REWARD_SETTLE_DAYS) : null;
-    if (!t || !opt || ruled.has(id) || noRule.has(id) || opt.units.some(u => cbClaimed.has(u.orderId) || (cbAsked.get(u.orderId) ?? 0) > (cbOpen.get(u.orderId) ?? 0))) continue;
+    if (!t || !opt || ruled.has(id) || noRule.has(id) || opt.units.some(u => cbClaimed.has(u.orderId) || (cbAsked.get(u.orderId) ?? 0) + (opt.partial ? u.cents : 0) > (cbOpen.get(u.orderId) ?? 0))) continue;
     try { await writeCashbackLinks(t.id, userId, opt, Math.abs(t.amountCents), 'auto:rewards'); opt.units.forEach(u => cbClaimed.add(u.orderId)); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
   }
   // A Darkbloom purchase's charge auto-links (as a Darkbloom cost) only with autoMatch on, one order, and an exact amount.

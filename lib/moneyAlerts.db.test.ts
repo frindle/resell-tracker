@@ -323,6 +323,10 @@ test('refunds, cancelled orders still charged, portal cash back and card rewards
   await txn(170, 1000, 'cashback', a.id);
   await txn(16, -9000, 'order_charge', b.id);
   await txn(15, -9000, 'order_charge', fresh.id); // its reward can still post
+  // Half of it is charged, and that half's reward is in: nothing is short yet.
+  const half = await sale(owner, { ...paid, cost: 200, cashbackAmount: 10 });
+  await txn(16, -10000, 'order_charge', half.id);
+  await txn(10, 500, 'cashback', half.id);
   // A reward credit no order's saved cash back explains, and one that is only just in.
   const loose = (d: number) => prisma.bankTransaction.create({ data: { userId: owner, bankAccountId: acct, providerTxnId: `loose${d}`, postedDate: ago(d).toISOString().slice(0, 10), amountCents: 777, description: 'MANUAL REWARDS REDEMPTION', source: 'ofx', matchStatus: 'unmatched' } });
   const odd = await loose(6);
