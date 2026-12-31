@@ -17,6 +17,7 @@ import { loadImportCards } from '@/lib/importCardLoad';
 import { resolveOrderSyncFields, parseUserEditedFields } from '@/lib/orderFieldSync';
 import { isPlaceholderDescription, isReplaceableDescription } from '@/lib/gapFill';
 import { isSkippedDigitalOrder } from '@/lib/digitalOrder';
+import { blockedPatternFor } from '@/lib/blockedApply';
 import { cancelledOrderMoney } from '@/lib/orderNotes';
 import { cancelOrder, UNCANCELLED_FIELD, type ReleasedLink } from '@/lib/orderCancel';
 import { planBfmrCancel } from '@/lib/bfmrCancelPlan';
@@ -148,13 +149,6 @@ async function importOrders(req: NextRequest) {
     return matchShippingRule(addr, shippingRules)?.buyerId ?? null;
   }
 
-  function matchedBlockedPattern(addr: string | undefined): string | null {
-    if (!addr || blockedPatterns.length === 0) return null;
-    const lower = addr.toLowerCase();
-    const m = blockedPatterns.find(b => lower.includes(b.pattern.toLowerCase()));
-    return m?.pattern ?? null;
-  }
-
   // In-store pickup detection: opt-in per platform (Settings > "Ignore
   // in-store pickups"). Requires BOTH no shipping address and no resolved
   // buyer — a real resale order always ends up with a shipping address
@@ -282,7 +276,7 @@ async function importOrders(req: NextRequest) {
     Promise.all(
       toCreate.map(r => {
         const resolvedBuyerId = r.buyerId ? parseInt(r.buyerId) : matchBuyerId(r.shippingAddress);
-        const blockedPattern = matchedBlockedPattern(r.shippingAddress) ?? matchedPickupIgnore(r.platform, r.shippingAddress, resolvedBuyerId);
+        const blockedPattern = blockedPatternFor(r, blockedPatterns.map(b => b.pattern)) ?? matchedPickupIgnore(r.platform, r.shippingAddress, resolvedBuyerId);
         const resolvedCardId = resolveCardId(r);
         return prisma.order.create({
           data: {

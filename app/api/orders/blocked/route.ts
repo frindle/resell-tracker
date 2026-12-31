@@ -2,6 +2,7 @@ import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { deleteOrdersGuarded } from '@/lib/books/commissionService';
 import { HttpError } from '@/lib/books/bank/service';
+import { scheduleBooksReconcile } from '@/lib/books/service';
 import { NextRequest } from 'next/server';
 
 export const dynamic = 'force-dynamic';
@@ -35,20 +36,30 @@ export async function GET() {
   return Response.json(orders.map(o => ({ ...o, charges: byOrder.get(o.id) ?? [] })));
 }
 
-// POST { ids: number[], action: 'allow' | 'delete' }
+// POST { ids: number[], action: 'allow' | 'block' | 'delete' }
 // allow:  clears blockedAddressPattern + ignoredByRule so the order joins
 //         the regular /orders list
+// block:  the reverse, for an order imported before a pattern covered it
 // delete: removes the orders entirely
 export async function POST(req: NextRequest) {
   const uid = await getSessionUserId();
   if (uid == null) return Response.json({ error: 'not authenticated' }, { status: 401 });
 
-  const { ids, action } = await req.json() as { ids?: number[]; action?: 'allow' | 'delete' };
+  const { ids, action } = await req.json() as { ids?: number[]; action?: 'allow' | 'block' | 'delete' };
   if (!Array.isArray(ids) || ids.length === 0) {
     return Response.json({ error: 'ids required' }, { status: 400 });
   }
-  if (action !== 'allow' && action !== 'delete') {
-    return Response.json({ error: 'action must be allow or delete' }, { status: 400 });
+  if (action !== 'allow' && action !== 'block' && action !== 'delete') {
+    return Response.json({ error: 'action must be allow, block or delete' }, { status: 400 });
+  }
+  scheduleBooksReconcile(uid);
+
+  if (action === 'block') {
+    const { count } = await prisma.order.updateMany({
+      where: { id: { in: ids }, userId: uid, blockedAddressPattern: null },
+      data: { blockedAddressPattern: 'Marked personal', ignoredByRule: true },
+    });
+    return Response.json({ blocked: count });
   }
 
   if (action === 'allow') {

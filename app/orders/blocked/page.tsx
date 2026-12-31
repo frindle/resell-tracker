@@ -110,7 +110,7 @@ export default function BlockedOrdersPage() {
         <div>
           <h1 className="text-xl font-semibold">Blocked imports</h1>
           <p className="text-sm text-gray-400 mt-1">
-            Orders that matched a blocked-address pattern at import time. Approve to join the main orders list, or delete.{' '}
+            Orders whose address or item matched a blocked pattern at import time. Approve to join the main orders list, or delete.{' '}
             <Link href="/buyers" className="text-blue-400 hover:underline">Manage patterns →</Link>
           </p>
         </div>

@@ -24,7 +24,7 @@ export async function POST() {
         // version hid without a pattern, so they get one and show there.
         blockedAddressPattern: null,
       },
-      select: { id: true, platform: true, shippingAddress: true, buyerId: true },
+      select: { id: true, platform: true, shippingAddress: true, itemDescription: true, buyerId: true },
     }),
   ]);
 

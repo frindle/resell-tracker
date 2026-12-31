@@ -343,8 +343,8 @@ export default function BuyersPage() {
       <div className="space-y-3">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold">Blocked Addresses</h2>
-            <p className="text-gray-400 text-sm mt-0.5">Orders shipped to these addresses are skipped on import (e.g. your home address). Manually imported orders are always exempt.</p>
+            <h2 className="text-lg font-semibold">Blocked Addresses and Items</h2>
+            <p className="text-gray-400 text-sm mt-0.5">Orders shipped to these addresses (e.g. your home), or for these items, are kept out of your orders on import. Manually imported orders are always exempt.</p>
           </div>
           <div className="flex flex-col items-end gap-1 shrink-0">
             <button
@@ -401,7 +401,7 @@ export default function BuyersPage() {
             value={newBlockedPattern}
             onChange={e => setNewBlockedPattern(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && addBlocked()}
-            placeholder="Address pattern to block"
+            placeholder="Address or item name to block"
             className="input flex-1 text-sm py-1.5 min-w-48"
           />
           <button
@@ -414,7 +414,7 @@ export default function BuyersPage() {
         </div>
 
         {blocked.length === 0 ? (
-          <p className="text-gray-600 text-sm">No blocked addresses.</p>
+          <p className="text-gray-600 text-sm">Nothing blocked.</p>
         ) : (
           <div className="flex flex-wrap gap-2">
             {blocked.map(b => (
