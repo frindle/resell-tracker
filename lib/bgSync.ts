@@ -1,11 +1,11 @@
-import { prisma, getSetting } from '@/lib/db';
+import { prisma, getSetting, upsertSetting } from '@/lib/db';
 import { getBgAccessToken, isBgConfigured } from '@/lib/bgAuth';
 import { isBgSessionExpired } from '@/lib/bgAuthTokens';
 import { storeBgPaymentRaw, syncBgClaims } from '@/lib/bgClaimsRun';
 import { acceptedOrderIds } from '@/lib/bgDisputes';
 import { loadDisputes, syncBgDisputes } from '@/lib/bgDisputesRun';
 import { getAllReceipts, getAllOrders, getPayments, getActivities, getClaims, getDisputes } from '@/lib/buyinggroup';
-import { ledgerFromFeed, heldReceiptKeys, openPaymentIds, bgRefKey, orderCentsOfReceipts, paymentBonusCents, withLedgerPaid, type PaymentLedger } from '@/lib/bgPaymentLedger';
+import { ledgerFromFeed, heldReceiptKeys, openPaymentIds, bgRefKey, orderCentsOfReceipts, paymentBonusCents, requestedByOrder, withLedgerPaid, type PaymentLedger } from '@/lib/bgPaymentLedger';
 import { syncBgReturns } from '@/lib/bgReturnsRun';
 import { submitBgTicketLabels } from '@/lib/bgTicketLabelRun';
 import { logApiError } from '@/lib/apiErrorLog';
@@ -181,6 +181,7 @@ async function runBgReceiptSyncBody(force = false): Promise<{ updated: number; r
           const buyerRows = paidIds.length ? await prisma.order.findMany({ where: { id: { in: paidIds }, userId: user.id }, select: { buyerId: true } }) : [];
           const payBuyer = commonBuyerId(buyerRows.map(b => b.buyerId));
           const receiptByKey = new Map<string, unknown>(allReceipts.map(r => [bgRefKey((r as Record<string, unknown>).receipt_id), r]));
+          if (ledger) await upsertSetting(user.id, 'bg_requested', JSON.stringify(requestedByOrder(payments, ledger, receiptByKey, orders)));
           for (const p of payments) {
             if (String(p.status ?? '').toUpperCase() !== 'PAID') continue;
             const ref = String(p.payment_id ?? p.key ?? '');
