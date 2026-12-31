@@ -24,7 +24,7 @@ const deps: IngestDeps = {
   findCostcoOrders: (digits) =>
     prisma.order.findMany({
       where: { platform: 'Costco', orderNumber: { contains: digits } },
-      select: { id: true, userId: true, orderNumber: true },
+      select: { id: true, userId: true, orderNumber: true, blockedAddressPattern: true },
     }),
   hasLink: async (orderId) => !!(await prisma.orderEgiftLink.findUnique({ where: { orderId }, select: { id: true } })),
   resolveTrackedLink: (urls) => resolveTrackedDeliveryLink(urls),
@@ -104,6 +104,7 @@ const sweepDeps: SweepDeps = {
     prisma.order.findMany({
       where: {
         platform: 'Costco',
+        blockedAddressPattern: null,
         egiftLink: { isNot: null },
         createdAt: { gte: new Date(Date.now() - SWEEP_DAYS * 24 * 60 * 60 * 1000) },
         ...(userId !== undefined ? { userId } : {}),

@@ -7,7 +7,7 @@
 import type { EgiftDelivery } from './egiftDelivery.ts';
 import { normalizeEgiftEmail } from './egiftEmail.ts';
 
-export type CandidateOrder = { id: number; userId: number | null; orderNumber: string | null };
+export type CandidateOrder = { id: number; userId: number | null; orderNumber: string | null; blockedAddressPattern?: string | null };
 
 export type IngestDeps = {
   /** Costco orders whose number contains these digits (a superset: exact matching is done here). */
@@ -41,6 +41,7 @@ export type IngestCounts = {
   noOrderNumber: number;
   noMatch: number;
   ambiguous: number;
+  blocked: number; // a personal order (/orders/blocked): its link, address and cards are left alone
   linksStored: number;
   linksKept: number; // an order already had a link (hand-set or earlier): left alone
   linksRejected: number;
@@ -55,7 +56,7 @@ export type IngestCounts = {
 };
 
 export const emptyCounts = (): IngestCounts => ({
-  seen: 0, noOrderNumber: 0, noMatch: 0, ambiguous: 0, linksStored: 0, linksKept: 0, linksRejected: 0, linksUnresolved: 0,
+  seen: 0, noOrderNumber: 0, noMatch: 0, ambiguous: 0, blocked: 0, linksStored: 0, linksKept: 0, linksRejected: 0, linksUnresolved: 0,
   emailsStored: 0, emailsReplaced: 0, queued: 0, alreadyQueued: 0, hasCards: 0, noEmail: 0, failed: 0,
 });
 
@@ -82,6 +83,7 @@ export async function ingestEgiftDeliveries(
       if (d.deliveredAt && deps.saveDeliveredAt) await deps.saveDeliveredAt(order.id, d.deliveredAt);
       if (done.has(order.id)) continue;
       done.add(order.id);
+      if (order.blockedAddressPattern != null) { c.blocked++; continue; }
 
       // The link: never overwrite one that is already there (it may have been pasted by hand).
       let haveLink = true;

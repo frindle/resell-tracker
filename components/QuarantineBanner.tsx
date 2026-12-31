@@ -34,7 +34,7 @@ export default function QuarantineBanner({ orderId, pattern }: { orderId: number
     <div className="bg-yellow-950/40 border border-yellow-800 rounded-lg px-4 py-3 flex items-center justify-between gap-3">
       <div className="min-w-0">
         <p className="text-sm text-yellow-200">
-          This order is quarantined — its shipping address matched a blocked pattern at import time.
+          This order is quarantined — its address or item matched a blocked pattern, or it was marked personal.
         </p>
         <p className="text-xs text-yellow-400/70 mt-0.5">
           Matched pattern: <span className="font-mono">{pattern}</span>. While quarantined the order is hidden from /orders and analytics.

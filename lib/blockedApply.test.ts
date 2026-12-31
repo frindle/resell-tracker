@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planBlockedApply, type ApplyCandidate } from './blockedApply.ts';
+import { blockedPatternFor, planBlockedApply, type ApplyCandidate } from './blockedApply.ts';
 
 const PICK = 'pickup';
 const o = (id: number, shippingAddress: string | null, extra: Partial<ApplyCandidate> = {}): ApplyCandidate =>
@@ -18,6 +18,13 @@ test('matching ignores case and uses the first pattern that fits', () => {
 
 test('no match leaves the order alone', () => {
   assert.equal(planBlockedApply([o(1, '9 Elm St, Dayton, OH')], ['Springfield, IL'], [], PICK).size, 0);
+});
+
+test('an item name is matched too, but not in an order that holds more items', () => {
+  const item = (itemDescription: string) => blockedPatternFor({ shippingAddress: null, itemDescription }, ['Corner Cafe']);
+  assert.equal(item('CORNER CAFE Two $50 E-Gift Cards (x2)'), 'Corner Cafe');
+  assert.equal(item('Corner Cafe Two $50 E-Gift Cards (+1 more)'), null);
+  assert.equal(item('Other Store Two $50 eGift Cards'), null);
 });
 
 test('a blank pattern matches nothing', () => {

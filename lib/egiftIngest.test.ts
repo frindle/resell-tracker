@@ -42,6 +42,14 @@ test('stores link and address, queues one scrape, and a rerun does nothing more'
   assert.deepEqual(st.queued, [7]);
 });
 
+test('a blocked (personal) order keeps its delivery time, but no link, address or scrape', async () => {
+  const { st, deps } = fake([{ ...ORDER, blockedAddressPattern: 'Corner Cafe' }]);
+  const times: string[] = [];
+  const c = await ingestEgiftDeliveries([{ ...D(), deliveredAt: '2026-01-05T10:00:00.000Z' }], { ...deps, saveDeliveredAt: async (_id, at) => { times.push(at); } });
+  assert.deepEqual([c.blocked, c.linksStored, c.emailsStored, c.queued], [1, 0, 0, 0]);
+  assert.deepEqual([times.length, st.queued.length, st.links.size, st.saved.length], [1, 0, 0, 0]);
+});
+
 test('two emails for one order in a batch queue once', async () => {
   const { st, deps } = fake([ORDER]);
   await ingestEgiftDeliveries([D(), D()], deps);
