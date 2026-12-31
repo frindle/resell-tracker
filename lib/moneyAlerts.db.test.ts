@@ -378,7 +378,7 @@ test('a card reward linked to an order on another card is named in that card mon
   await txn(x.acct, 169, 476, y1.id);
   const month = a1.orderDate.toISOString().slice(0, 7);
   const item = (await loadMoneyMissing(owner, NOW)).items.find(i => i.key === `reward:${x.id}:${month}`)!;
+  assert.match(item.detail, new RegExp(`Not covered: order ${a2.id} \\$10\\.00\\. `));
   assert.match(item.detail, new RegExp(`\\$4\\.76 of this card's reward is linked to order ${y1.id}, which is on another card\\.$`));
-  assert.ok(a2.id);
   assert.equal((await prisma.bankMatch.count({ where: { userId: owner, refId: y1.id, kind: 'cashback' } })), 1);
 });

@@ -100,15 +100,17 @@ function rewardShorts(rows: readonly Row[], links: readonly { txnId: number; ref
     const card = txnCard.get(l.txnId), on = cardOf.get(l.refId);
     if (card != null && on != null && on !== card && l.cb > 0) stray.set(card, [...(stray.get(card) ?? []), `$${(l.cb / 100).toFixed(2)} of this card's reward is linked to order ${l.refId}, which is on another card.`]);
   }
-  const months = new Map<string, { cardId: number; month: string; earned: number; paid: number }>();
+  const months = new Map<string, { cardId: number; month: string; earned: number; paid: number; short: { id: number; cents: number }[] }>();
   const out: RewardShort[] = [];
   for (const o of rows) {
     if (o.cancelled || o.cardId == null || !cardsWithCredits.has(o.cardId)) continue;
     const day = orderDay(o.orderDate), g = got.get(o.id), card = cardNames.get(o.cardId) ?? 'Card';
     if (o.cashbackAmount > 0) {
       const k = `${o.cardId}:${day.slice(0, 7)}`;
-      const m = months.get(k) ?? { cardId: o.cardId, month: day.slice(0, 7), earned: 0, paid: 0 };
-      m.earned += cents(keptCashback(o).card); m.paid += g?.cb ?? 0;
+      const m = months.get(k) ?? { cardId: o.cardId, month: day.slice(0, 7), earned: 0, paid: 0, short: [] };
+      const earned = cents(keptCashback(o).card), open = earned - (g?.cb ?? 0);
+      m.earned += earned; m.paid += g?.cb ?? 0;
+      if (open > 0) m.short.push({ id: o.id, cents: open });
       months.set(k, m);
     }
     const offer = cents(o.amexOfferDollars ?? 0), start = feedStart.get(o.cardId);
@@ -122,7 +124,7 @@ function rewardShorts(rows: readonly Row[], links: readonly { txnId: number; ref
     if (m.paid <= 0 || dayDiff(lastPost, today) < REWARD_WAIT_DAYS) continue;
     const start = feedStart.get(m.cardId);
     if (!start || start > `${m.month}-01`) continue; // bank rows begin after this month did: earlier credits are not in the data
-    out.push({ key: `reward:${k}`, orderId: null, card: cardNames.get(m.cardId) ?? 'Card', missingCents: m.earned - m.paid, since: noon(lastPost), detail: [`Cash back of ${m.month}: the credits linked cover part of what the orders earned.`, ...(stray.get(m.cardId) ?? [])].join(' ') });
+    out.push({ key: `reward:${k}`, orderId: null, card: cardNames.get(m.cardId) ?? 'Card', missingCents: m.earned - m.paid, since: noon(lastPost), detail: [`Cash back of ${m.month}: the credits linked cover part of what the orders earned.`, ...(m.short.length ? [`Not covered: ${m.short.sort((a, b) => b.cents - a.cents).slice(0, 5).map(s => `order ${s.id} $${(s.cents / 100).toFixed(2)}`).join(', ')}${m.short.length > 5 ? ` and ${m.short.length - 5} more` : ''}.`] : []), ...(stray.get(m.cardId) ?? [])].join(' ') });
   }
   return out;
 }

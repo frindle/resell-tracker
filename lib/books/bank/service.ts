@@ -433,11 +433,18 @@ async function runMatchingInner(userId: number) {
     const p = parseCashbackNote(l.note, l.amountCents), c = cleared.get(l.refId) ?? { cb: 0, ax: 0, portal: 0 };
     cleared.set(l.refId, { cb: c.cb + p.cb, ax: c.ax + p.ax, portal: c.portal + p.portal });
   }
+  const chargesOf = new Map<number, { accountId: number; day: string; amountCents: number }[]>();
+  for (const l of await prisma.bankMatch.findMany({ where: { userId, kind: 'order_charge' }, select: { refId: true, amountCents: true, txn: { select: { bankAccountId: true, postedDate: true } } } })) {
+    chargesOf.set(l.refId, [...(chargesOf.get(l.refId) ?? []), { accountId: l.txn.bankAccountId, day: l.txn.postedDate, amountCents: l.amountCents }]);
+  }
   const recvs: MatchRecv[] = cbOrders.map(o => {
-    const c = cleared.get(o.id) ?? { cb: 0, ax: 0, portal: 0 }, has = cbTriple(o);
+    const c = cleared.get(o.id) ?? { cb: 0, ax: 0, portal: 0 }, has = cbTriple(o), paid = chargesOf.get(o.id) ?? [];
+    // Not every shipment may be charged yet: share the cashback out over the order's cost, not over the charges so far.
+    const whole = Math.max(Math.round(o.cost * 100), paid.reduce((x, p) => x + p.amountCents, 0));
     return {
       orderId: o.id, cardId: o.cardId, orderDate: formatOrderDateIso(o.orderDate),
       cbCents: Math.max(0, has.cb - c.cb), axCents: Math.max(0, has.ax - c.ax), pcCents: Math.max(0, has.pc - c.portal),
+      charges: paid.map(p => ({ accountId: p.accountId, day: p.day, cents: whole > 0 ? Math.round(has.cb * p.amountCents / whole) : 0 })),
     };
   });
   // Deposits: credits on a mapped non-card account, only once the books are on.
@@ -530,13 +537,19 @@ async function runMatchingInner(userId: number) {
       try { await writeCashbackLinks(t.id, userId, sg.options[0], Math.abs(t.amountCents), 'auto:cashback'); sg.options[0].units.forEach(u => cbClaimed.add(u.orderId)); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
     }
   }
-  // A rewards redemption with one answer (exact, or the oldest-first partial) links whether or not autoMatch is on; other cashback stays gated.
-  // A receivable another credit's suggestion lists, or one already cleared above or by an earlier credit here, is left for the user.
-  const cbOffers = new Map<number, number>();
-  for (const sg of sug.values()) if (sg.kind === 'cashback') for (const o of sg.options) for (const oid of new Set(o.units.map(u => u.orderId))) cbOffers.set(oid, (cbOffers.get(oid) ?? 0) + 1);
+  // A rewards redemption with one exact answer links whether or not autoMatch is on; other cashback stays gated.
+  // Credits that together ask an order for more than it has open are left for the user; the rewards of two shipments of one order fit.
+  // An order already cleared above or by an earlier credit here waits for the next run, which counts what is left of it.
+  const cbOpen = new Map(recvs.map(r => [r.orderId, r.cbCents + r.axCents + r.pcCents]));
+  const cbAsked = new Map<number, number>();
+  for (const sg of sug.values()) if (sg.kind === 'cashback') {
+    const most = new Map<number, number>();
+    for (const u of sg.options.flatMap(o => o.units)) most.set(u.orderId, Math.max(most.get(u.orderId) ?? 0, u.cents));
+    for (const [oid, c] of most) cbAsked.set(oid, (cbAsked.get(oid) ?? 0) + c);
+  }
   for (const [id, sg] of [...sug]) {
     const t = hitTxn.get(id), opt = t ? rewardsAutoPick(sg, t.description) : null;
-    if (!t || !opt || ruled.has(id) || noRule.has(id) || opt.units.some(u => cbClaimed.has(u.orderId) || (cbOffers.get(u.orderId) ?? 0) > 1)) continue;
+    if (!t || !opt || ruled.has(id) || noRule.has(id) || opt.units.some(u => cbClaimed.has(u.orderId) || (cbAsked.get(u.orderId) ?? 0) > (cbOpen.get(u.orderId) ?? 0))) continue;
     try { await writeCashbackLinks(t.id, userId, opt, Math.abs(t.amountCents), 'auto:rewards'); opt.units.forEach(u => cbClaimed.add(u.orderId)); sug.delete(id); ruled.add(id); } catch { /* stays suggested */ }
   }
   // A Darkbloom purchase's charge auto-links (as a Darkbloom cost) only with autoMatch on, one order, and an exact amount.

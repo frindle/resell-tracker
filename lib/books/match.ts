@@ -814,11 +814,16 @@ export function refundAutoPicks(sug: Map<number, Suggestion>): Map<number, numbe
 // ---- Rule 5: cashback credits ----
 
 /** Open cashback receivables of one order (cents): what its books carry less what bank links already cleared. */
-export type MatchRecv = { orderId: number; cardId: number | null; orderDate: string; cbCents: number; axCents: number; pcCents: number };
+export type MatchRecv = {
+  orderId: number; cardId: number | null; orderDate: string; cbCents: number; axCents: number; pcCents: number;
+  /** The order's linked charges, each with the card cashback it earned. */
+  charges?: { accountId: number; day: string; cents: number }[];
+};
 export type CashbackUnit = { orderId: number; cb: number; ax: number; portal: number; cents: number };
 /**
  * One way to read a credit. `aggregate`: several orders, oldest first (only ever suggested). `partial`: a rewards
- * redemption taken from the card's open cashback oldest first, the last order only in part (only ever suggested).
+ * redemption taken from the card's open cashback oldest first, the last order only in part: it does not match
+ * what the orders earned, so it is only ever suggested.
  */
 export type CashbackOption = { units: CashbackUnit[]; aggregate: boolean; partial?: boolean };
 export type CashbackSuggestion = { txnId: number; portal: boolean; options: CashbackOption[] };
@@ -924,13 +929,40 @@ export function exactSubsets(units: (CashbackUnit & { date: string })[], amount:
   return out;
 }
 
+/** A shipment's reward is redeemed at most this many days after its charge posts (2 to 9 seen). */
+export const REWARD_LAG_DAYS = 10;
+
+/**
+ * Read a rewards redemption by the card's charges: each shipment is charged on its own and its reward follows days later,
+ * whatever month the order is from. `exact`: the sets of charges that add up to the credit. `fifo`: when none does, the
+ * oldest charges first, the last in part. An order never gets more than its open cashback.
+ */
+function rewardByCharge(t: MatchTxn, mine: MatchRecv[]): { exact: CashbackOption[]; fifo: CashbackOption | null } {
+  const room = new Map(mine.map(r => [r.orderId, r.cbCents]));
+  const shipped = mine.flatMap(r => (r.charges ?? [])
+    .filter(c => c.accountId === t.accountId && c.cents <= r.cbCents && dayDiff(c.day, t.postedDate) >= 0 && dayDiff(c.day, t.postedDate) <= REWARD_LAG_DAYS)
+    .map(c => ({ ...unit(r.orderId, c.cents, 0, 0), date: c.day })));
+  const option = (us: CashbackUnit[], partial?: true): CashbackOption | null => {
+    const sum = new Map<number, number>();
+    for (const u of us) sum.set(u.orderId, (sum.get(u.orderId) ?? 0) + u.cb);
+    if ([...sum].some(([id, cents]) => cents > room.get(id)!)) return null;
+    return { units: [...sum].map(([id, cents]) => unit(id, cents, 0, 0)), aggregate: sum.size > 1, ...(partial ? { partial } : {}) };
+  };
+  const sets = [...shipped.filter(u => u.cents === t.amountCents).map(u => [u]), ...exactSubsets(shipped, t.amountCents)];
+  // At the cap another reading may be hidden, so none of them is certain.
+  const exact = new Map(sets.length >= MAX_CASHBACK_SETS ? [] : sets.flatMap(us => { const o = option(us); return o ? [[o.units.map(u => `${u.orderId}:${u.cb}`).sort().join(), o] as const] : []; }));
+  const fifo = oldestFirstPartial(shipped, t.amountCents);
+  return { exact: [...exact.values()], fifo: fifo && option(fifo, true) };
+}
+
 /**
  * A credit on a card matches open `cashback_card_recv` / `amex_offer_recv` on that card. Card cashback only counts
  * from orders in the cashback window (`inCashbackWindow`); an Amex offer on its own posts on Amex's schedule, so it
  * matches any earlier order. One order exact first (its card cashback, its Amex offer, or both; several that fit are
  * all reported and the user picks), else every exact set of window orders (`exactSubsets`, only ever suggested). A
- * rewards redemption that fits neither is offered as `oldestFirstPartial` over the window orders. A rewards redemption with
- * exactly one option, exact or partial, is linked at once (rewardsAutoPick in bank/autofix.ts), autoMatch or not.
+ * rewards redemption is first read by the card's charges (`rewardByCharge`); one that fits nothing exactly is offered oldest
+ * charge first, or oldest order first when the charges do not cover it. A rewards redemption with exactly one exact option
+ * is linked at once (rewardsAutoPick in bank/autofix.ts), autoMatch or not.
  */
 export function suggestCashbackCredits(txns: MatchTxn[], accounts: MatchAccount[], recvs: MatchRecv[], cardLastFours: CardLastFours): CashbackSuggestion[] {
   const acct = new Map(accounts.map(a => [a.id, a]));
@@ -941,6 +973,8 @@ export function suggestCashbackCredits(txns: MatchTxn[], accounts: MatchAccount[
     if (!a || (a.creditCardId == null && !a.last4)) continue;
     const mine = recvs.filter(r => r.cardId != null && sameCard(a, r.cardId, cardLastFours) && r.orderDate <= t.postedDate && r.cbCents + r.axCents > 0)
       .sort((x, y) => x.orderId - y.orderId);
+    const byCharge = REWARDS_REDEMPTION.test(t.description ?? '') ? rewardByCharge(t, mine) : null;
+    if (byCharge?.exact.length) { out.push({ txnId: t.id, portal: false, options: byCharge.exact }); continue; }
     const inWindow = mine.filter(r => inCashbackWindow(r.orderDate, t.postedDate));
     const win = new Set(inWindow.map(r => r.orderId));
     const singles: CashbackOption[] = [];
@@ -954,8 +988,9 @@ export function suggestCashbackCredits(txns: MatchTxn[], accounts: MatchAccount[
     if (singles.length > 0) { out.push({ txnId: t.id, portal: false, options: singles }); continue; }
     const sets = exactSubsets(inWindow.map(r => ({ ...unit(r.orderId, r.cbCents, r.axCents, 0), date: r.orderDate })), t.amountCents);
     if (sets.length) { out.push({ txnId: t.id, portal: false, options: sets.map(units => ({ units, aggregate: true })) }); continue; }
-    // A rewards redemption in any amount: the window's open cashback, oldest first, the last order in part.
-    if (!REWARDS_REDEMPTION.test(t.description ?? '')) continue;
+    // A rewards redemption in any amount: oldest charge first, else the window's open cashback oldest first, the last in part.
+    if (!byCharge) continue;
+    if (byCharge.fifo) { out.push({ txnId: t.id, portal: false, options: [byCharge.fifo] }); continue; }
     const fifo = oldestFirstPartial(inWindow.map(r => ({ orderId: r.orderId, cb: r.cbCents, date: r.orderDate })), t.amountCents);
     if (fifo) out.push({ txnId: t.id, portal: false, options: [{ units: fifo, aggregate: true, partial: true }] });
   }
