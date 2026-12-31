@@ -1,6 +1,6 @@
 'use client';
 
-import { editedCashback } from '@/lib/storeCard';
+import { editedCashback, stackedBonus } from '@/lib/storeCard';
 import { savePendingCards } from '@/lib/pendingCardSave';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
@@ -231,6 +231,9 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
       });
     }
   }, [form.cardId, form.cost, form.shippingCost, form.insuranceCost, form.orderDate, cards, set]);
+
+  // The extra percent this order's cashback already includes, so the card list does not read as the lower rate.
+  const noRushBonus = (cardId: number) => initialData?.delayedShipping ? stackedBonus(cardId, initialData.noRushBonusPercent) : 0;
 
   async function addCard() {
     if (!newCard.trim()) return;
@@ -835,7 +838,7 @@ const OrderForm = forwardRef<OrderFormHandle, OrderFormProps>(function OrderForm
             <option value="">— no card —</option>
             {cards.map(c => (
               <option key={c.id} value={c.id}>
-                {c.name}{c.retiredAt ? ' (retired)' : ''}{c.rewardsRate != null ? ` (${c.rewardsRate}%)` : c.basePointsPerDollar != null ? ` (${c.basePointsPerDollar}×)` : ''}
+                {c.name}{c.retiredAt ? ' (retired)' : ''}{c.rewardsRate != null ? ` (${c.rewardsRate}%${String(c.id) === form.cardId && noRushBonus(c.id) > 0 ? ` + ${noRushBonus(c.id)}% No-Rush` : ''})` : c.basePointsPerDollar != null ? ` (${c.basePointsPerDollar}×)` : ''}
               </option>
             ))}
           </select>
