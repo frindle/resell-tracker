@@ -429,7 +429,7 @@ function parseOrderDetail(doc: Document, url: string): ParsedPage {
   for (const c of candidates) { const d = parseDateText(c); if (d) { orderDate = d; break; } }
 
   let noRushBonusPercent: number | undefined;
-  const noRush = html.match(/(?:extra|additional)\s+(\d+(?:\.\d+)?)\s*%[^<]{0,80}No[- ]?Rush/i);
+  const noRush = html.match(/(?:extra|additional)\s+(\d+(?:\.\d+)?)\s*%[^<]{0,80}(?:No[- ]?Rush|Amazon Day)/i); // both delivery choices earn it
   if (noRush) noRushBonusPercent = parseFloat(noRush[1]);
 
   const allBoxes = Array.from(doc.querySelectorAll('[data-component="aapiPaymentMethods"], [class*="paystationpaymentmethod"], [aria-label="payment method"]'));

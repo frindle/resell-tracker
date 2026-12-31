@@ -92,6 +92,13 @@ test('detail: Prime Store Card 5% + extra 1% = 6, tax, total, address, date', ()
   assert.equal(o.trackUrls.length, 1);
 });
 
+test('detail: the extra for Amazon Day delivery is a bonus like No-Rush, and a flat rate has none', () => {
+  const bonus = (rate: string) => parseAmazonPage(doc(detail({ rate })), 'detail', DETAIL_URL).orders[0].noRushBonusPercent;
+  assert.equal(bonus('Earns 5% back and extra 1% on items using Amazon Day delivery.'), 1);
+  assert.equal(bonus('Earns 5% back and extra 3% on items using No-Rush delivery'), 3);
+  assert.equal(bonus('Earns 5% back on all items'), undefined);
+});
+
 test('detail: "Get X% back" phrasing', () => {
   const p = parseAmazonPage(doc(detail({ rate: 'Get 5% back' })), 'detail', DETAIL_URL);
   assert.equal(p.orders[0].paymentRatePercent, 5);
