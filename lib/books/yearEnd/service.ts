@@ -9,11 +9,11 @@ import { exclusive } from '../exclusive.ts';
 import { loadOrders } from '../service.ts';
 import { loadPayoutOrders } from '../bank/payoutOrders.ts';
 import { labeller } from '../bank/accountLabel.ts';
-import { parseCashbackNote } from '../bankPostings.ts';
+import { accountRef, parseCashbackNote } from '../bankPostings.ts';
 import { listCommissions } from '../commissionService.ts';
 import { isRealDay } from '../commission.ts';
 import { cents } from '../money.ts';
-import { addDays, laDay } from '../dates.ts';
+import { addDays, dayBefore, laDay } from '../dates.ts';
 import { datedEvents } from '../stamps.ts';
 import { loadEvidence, loadGoLives, loadStamps } from '../eventEvidence.ts';
 import { HttpError } from '../bank/service.ts';
@@ -21,7 +21,7 @@ import type { TallyMonth } from '../tally.ts';
 import { type Marks, loadMarks } from '../start/marks.ts';
 import {
   type BalanceRow, type HandItem, type OrderInfo, type SnapshotInput, type UnreadItem, type YearEndPayload,
-  buildSnapshot, dueAsOf, latestItems, snapshotCsv,
+  buildSnapshot, dueAsOf, latestItems, openingFigures, snapshotCsv,
 } from './snapshot.ts';
 
 /** A balance older than this many days before the snapshot day is flagged. */
@@ -180,6 +180,14 @@ export async function readSnapshot(userId: number, id: number): Promise<{ id: nu
 export async function newestSnapshot(userId: number, asOf: string) {
   const s = await prisma.yearEndSnapshot.findFirst({ where: { userId, asOf }, orderBy: [{ takenAt: 'desc' }, { id: 'desc' }], select: { id: true } });
   return s ? readSnapshot(userId, s.id) : null;
+}
+
+/** First figures for the opening form, from the newest snapshot of the day before go-live. null without one. */
+export async function openingFromSnapshot(userId: number, goLive: string) {
+  const s = await newestSnapshot(userId, dayBefore(goLive));
+  if (!s) return null;
+  const refs = new Map((await prisma.bankAccount.findMany({ where: { userId }, select: { id: true, creditCardId: true, ledgerAccountId: true } })).map(a => [`bank:${a.id}`, accountRef(a)]));
+  return { asOf: s.asOf, ...openingFigures(s.payload, s.items, k => refs.get(k) ?? null) };
 }
 
 export async function addItem(userId: number, snapshotId: number, b: { key?: unknown; label?: unknown; amountCents?: unknown; date?: unknown; note?: unknown }): Promise<HandItem> {
