@@ -6,7 +6,7 @@ import { PrismaStore } from './prismaStore.ts';
 import { CHART } from './chart.ts';
 import { reconcileCommissions } from './commissionPosting.ts';
 import { laDay } from './dates.ts';
-import { type ReconcileResult, applyDesired, reconcileOpening, reconcileOrders } from './reconcile.ts';
+import { type ReconcileResult, applyDesired, reconcileOpening, reconcileOrders, refreshOpening } from './reconcile.ts';
 import { type CostForBooks, reconcileCosts } from './costs.ts';
 import { type OrderForBooks, giftCardsForBooks } from './orderPostings.ts';
 import { type OpeningInput, EMPTY_OPENING } from './opening.ts';
@@ -84,7 +84,15 @@ export async function reconcileInner(userId: number, now: Date): Promise<Reconci
   const store = new PrismaStore();
   await seedChart(store, userId);
   const goLive = await getGoLive(userId);
-  const orders = await reconcileOrders(store, userId, await loadOrders(userId), { goLive, now });
+  const rows = await loadOrders(userId);
+  let orders = await reconcileOrders(store, userId, rows, { goLive, now });
+  const input = await readOpeningInput(userId);
+  // No readable saved figures: never replace the opening with an empty one.
+  const opened = input === EMPTY_OPENING ? null : await refreshOpening(store, userId, rows, input, { goLive, now });
+  if (opened) {
+    const again = await reconcileOrders(store, userId, rows, { goLive, now });
+    orders = { ...again, posted: orders.posted + again.posted, reversed: orders.reversed + again.reversed, errors: [...opened.errors, ...again.errors], postedKeys: [...(orders.postedKeys ?? []), ...(again.postedKeys ?? [])] };
+  }
   const costs = await reconcileCosts(store, userId, await loadCosts(userId), now, goLive);
   const commissions = await reconcileCommissions(store, userId, goLive, now);
   // Off means nothing from bank rows stays posted: turning it off reverses what an earlier 'on' posted.

@@ -2,11 +2,12 @@
 // replaces it (reversal + new entry, via the reconciler). Orders placed before
 // go-live are carried here instead of by purchase postings.
 import { cents } from './money.ts';
+import { submittedShare } from '../giftCardShare.ts';
 import { dayBefore } from './dates.ts';
 import type { DesiredEntry } from './desired.ts';
 import type { LineInput } from './types.ts';
 import {
-  type OrderForBooks, bestEventDate, cashbackBaselineIdx, cashbackObs, cbTriple, eventsReached, nextCashbackStamp, isGiftCardOrder, orderDay, orderState, returnShares,
+  type OrderForBooks, bestEventDate, cashbackBaselineIdx, cashbackObs, cbTriple, eventsReached, nextCashbackStamp, isGiftCardOrder, orderDay, orderState, returnShares, sentBefore,
 } from './orderPostings.ts';
 
 export type OpeningInput = {
@@ -78,17 +79,20 @@ export function buildOpening(
     const c0 = b0 ?? cbTriple(o);
     const C = c0.cb + c0.pc + c0.ax;
     const buyer = o.buyerId != null ? `buyer:${o.buyerId}` : 'ar_unassigned';
+    const sent = sentBefore(o.giftCards, goLive);
+    const keep = !soldNow ? 1 : 1 - sent; // unsent cards of a partly sent order are still stock
     if (soldNow) {
-      if (!paidNow && o.salePrice != null) {
-        const s = cents(o.salePrice);
+      const claimed = (o.bgClaimPaidAmount ?? 0) > 0 && (o.bgClaimPaidAt ?? '').slice(0, 10) < goLive; // the group's final word: nothing more is owed
+      if (!paidNow && !claimed && o.salePrice != null) {
+        const s = Math.round(cents(o.salePrice) * sent / (submittedShare(o.giftCards) || 1)); // cards sent after go-live sell there
         if (s) { lines.push({ account: buyer, amountCents: s, orderId: o.id, business: 'resell' }); receivableCents += s; }
       }
-      continue;
+      if (keep === 0) continue;
     }
     if (lostNow) continue;
     const shares = returnShares(o);
     const refunded = o.returns.filter(r => r.status === 'refunded' && before(`refunded:${r.id}`)).reduce((s, r) => s + (shares.get(r.id) ?? 0), 0);
-    const inv = Math.max(B - C - refunded, 0);
+    const inv = Math.round(Math.max(B - C - refunded, 0) * keep);
     if (inv) {
       lines.push({ account: isGiftCardOrder(o) ? 'inventory_giftcards' : 'inventory_goods', amountCents: inv, orderId: o.id, business: 'resell' });
       inventoryCents += inv;

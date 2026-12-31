@@ -132,6 +132,11 @@ export function giftPaymentReceived(o: Pick<OrderForBooks, 'giftCards'>, now: Da
   });
 }
 
+/** Share of a gift card order's cards sent before `day`, by face value. */
+export function sentBefore(cards: readonly GiftCardForBooks[], day: string): number {
+  return submittedShare(cards.map(c => ((dayOfDate(c.ccSubmittedAt) ?? '') < day ? c : { ...c, ccSubmittedAt: null })));
+}
+
 // Resell orders post on their Los Angeles day (a date-only order keeps its stored day).
 // Darkbloom purchases are not orders and keep their UTC days (lib/books/bank/service.ts).
 export function orderDay(o: Pick<OrderForBooks, 'orderDate'>): string {
@@ -143,6 +148,9 @@ export function orderDay(o: Pick<OrderForBooks, 'orderDate'>): string {
 export function giftCardsForBooks(rows: readonly GiftCardForBooks[]): GiftCardForBooks[] {
   return rows.map(g => ({ value: g.value, ccSubmittedAt: g.ccSubmittedAt, ccPaymentStatus: g.ccPaymentStatus, ccPaymentDueAt: g.ccPaymentDueAt }));
 }
+
+/** Marked paid by hand with no amount: sold and paid at the sale price, as every other screen counts it (lib/orderPnl.ts). A paid claim settles it by itself. */
+export const paidByHand = (o: OrderForBooks) => !!o.salePriceSynced && o.bgPaidAmount == null && !((o.bgClaimPaidAmount ?? 0) > 0);
 
 export type OrderState = { sold: boolean; paid: boolean; finalPay: boolean; lost: boolean };
 
@@ -161,9 +169,11 @@ export function orderState(o: OrderForBooks, now: Date, events?: ReadonlyMap<str
   const keeps = gift && o.salePrice != null;
   const heldSold = keeps && !!events?.has('sold');
   const heldPaid = keeps && !!events?.has('paid');
-  const sold = o.salePrice != null && (!gift || giftDone || heldSold);
+  const byHand = paidByHand(o);
+  const amount = o.bgPaidAmount != null && (o.bgPaidAmount > 0 || !!o.salePriceSynced); // $0 on an open order: nothing came in yet
+  const sold = o.salePrice != null && (!gift || giftDone || heldSold || byHand);
   const status = (o.bfmrStatus ?? '').toLowerCase();
-  const paid = sold && (giftDone || heldPaid || o.bgPaidAmount != null || status === 'paid');
+  const paid = sold && (giftDone || heldPaid || byHand || amount || status === 'paid');
   const finalPay = paid && (giftDone || heldPaid || !!o.salePriceSynced || status === 'paid' || status === 'complete' || status === 'completed');
   return { sold, paid, finalPay, lost: o.lost && !sold };
 }
@@ -416,6 +426,22 @@ export function desiredOrderEntries(o: OrderForBooks, ctx: OrderCtx): DesiredEnt
     const lines = [line(buyerAcct, S, id), line('sales_resell', -S, id)];
     if (X !== 0) { lines.push(line(cogs, X, id), line(inv, -X, id)); }
     out.push({ sourceKey: `order:${id}:sale`, date: saleDate, memo: `Sale, ${label}`, source: 'order', lines });
+  }
+
+  // 3b. Cards sent after go-live on an order whose first cards sold before it: the opening carried the rest as stock.
+  // shortcut: the payout is dated the day the cards were sent, stamp its own day if the gap ever matters.
+  if (gift && pre && st.sold && S != null && saleDate && saleDate < ctx.goLive && ctx.openingInv != null) {
+    const isLate = (c: GiftCardForBooks) => (dayOfDate(c.ccSubmittedAt) ?? '') >= ctx.goLive;
+    const lateCards = o.giftCards.filter(isLate), all = submittedShare(o.giftCards), early = sentBefore(o.giftCards, ctx.goLive);
+    if (lateCards.length > 0 && early < 1) {
+      const date = lateCards.map(c => dayOfDate(c.ccSubmittedAt)!).sort()[0];
+      const price = Math.round(S * (all - early) / all), X = Math.round(carried * (all - early) / (1 - early));
+      out.push({ sourceKey: `order:${id}:sale:late`, date, memo: `Sale of the remaining cards, ${label}`, source: 'order',
+        lines: [line(buyerAcct, price, id), line('sales_resell', -price, id), line(cogs, X, id), line(inv, -X, id)] });
+      // First cards still unpaid at go-live: the payout below covers every card.
+      if ((ctx.events.get('paid') ?? ctx.goLive) < ctx.goLive && giftPaymentReceived({ giftCards: lateCards }, ctx.now)) out.push({ sourceKey: `order:${id}:paid:late`, date, memo: `Payout of the remaining cards, ${label}`, source: 'order',
+        lines: [line('undeposited_payouts', price, id), line(buyerAcct, -price, id)] });
+    }
   }
 
   // 4. Paid

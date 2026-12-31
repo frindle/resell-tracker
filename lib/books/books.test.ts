@@ -8,7 +8,7 @@ import { nextBankCode } from './chart.ts';
 import { exclusive } from './exclusive.ts';
 import { MemoryStore } from './memoryStore.ts';
 import { hashEntry } from './desired.ts';
-import { reconcileOrders, reconcileOpening } from './reconcile.ts';
+import { reconcileOrders, reconcileOpening, refreshOpening } from './reconcile.ts';
 import { type OrderForBooks, desiredOrderEntries, returnShares, cashbackObs, nextCashbackStamp, giftCardsForBooks, orderDay } from './orderPostings.ts';
 import { submittedShare } from '../giftCardShare.ts';
 import { EMPTY_OPENING } from './opening.ts';
@@ -699,6 +699,79 @@ test('gift card order partly submitted: only the sold share moves to cost of goo
   assert.equal(s.balance(U, 'cogs_giftcards'), 32000);
   assert.equal(s.balance(U, 'inventory_giftcards'), 0);
   assert.equal(parityCheck([all], await s.ledgerLines(U), GO, noon('2027-03-01'))[0].status, 'match');
+});
+
+const DEC = new Date('2026-12-31T20:00:00Z');
+const old = (o: Partial<OrderForBooks> & { id: number }) => mk({ orderDate: d('2026-12-10'), buyerId: 5, ...o });
+
+test('opening: an order marked paid by hand owes nothing, a $0 payout still owes, a paid claim settles', async () => {
+  const s = new MemoryStore();
+  const o = await reconcileOpening(s, U, [
+    old({ id: 1, salePrice: 150, salePriceSynced: true }),
+    old({ id: 2, salePrice: 160, bgPaidAmount: 0 }),
+    old({ id: 3, salePrice: 170, bgClaimPaidAmount: 170, bgClaimPaidAt: '2026-12-17' }),
+    old({ id: 4, platform: 'MGCP', cost: 500, salePrice: 450, salePriceSynced: true }),
+  ], EMPTY_OPENING, { goLive: GO, now: DEC });
+  assert.deepEqual([o.receivableCents, o.inventoryCents], [16000, 0]);
+});
+
+test('an order after go-live marked paid by hand posts its payout at the sale price', async () => {
+  const s = new MemoryStore();
+  await rec(s, [mk({ id: 5, salePrice: 150, salePriceSynced: true, buyerId: 5 })], T1);
+  assert.equal(s.balance(U, 'undeposited_payouts'), 15000);
+  assert.equal(s.balance(U, 'buyer:5'), 0);
+});
+
+test('opening: the unsent cards of a part-sold gift card order are stock, and sell when they are sent', async () => {
+  const card = (sent: string, due: string) => ({ value: 50, ccSubmittedAt: noon(sent), ccPaymentStatus: 'Completed', ccPaymentDueAt: noon(due) });
+  const early = card('2026-12-05', '2026-12-20'), late = card('2027-02-12', '2027-02-18');
+  const unsent = { value: 50, ccSubmittedAt: null, ccPaymentStatus: null, ccPaymentDueAt: null };
+  const s = new MemoryStore();
+  const o = old({ id: 6, orderDate: d('2026-12-01'), platform: 'Costco', cost: 320, salePrice: 160, cardId: 7, giftCards: [early, early, early, early, unsent, unsent, unsent, unsent] });
+  const open = await reconcileOpening(s, U, [o], EMPTY_OPENING, { goLive: GO, now: DEC });
+  assert.deepEqual([open.receivableCents, open.inventoryCents], [0, 16000]);
+  await rec(s, [o], T1);
+  assert.equal(live(s).length, 1, 'nothing to post until the rest is sent');
+  const part = { ...o, salePrice: 240, giftCards: [early, early, early, early, late, late, unsent, unsent] };
+  await rec(s, [part], T2);
+  assert.deepEqual(['inventory_giftcards', 'cogs_giftcards', 'sales_resell', 'undeposited_payouts', 'buyer:5'].map(a => s.balance(U, a)), [8000, 8000, -8000, 8000, 0]);
+  const all = { ...o, salePrice: 320, giftCards: [early, early, early, early, late, late, late, late] };
+  await rec(s, [all], T2);
+  assert.deepEqual(['inventory_giftcards', 'cogs_giftcards', 'sales_resell', 'undeposited_payouts', 'buyer:5'].map(a => s.balance(U, a)), [0, 16000, -16000, 16000, 0]);
+  // Saving the opening again later carries the same stock and does not owe the late cards.
+  const again = await reconcileOpening(s, U, [all], EMPTY_OPENING, { goLive: GO, now: T2 });
+  assert.deepEqual([again.receivableCents, again.inventoryCents], [0, 16000]);
+});
+
+test('opening: a part-sold order still unpaid at go-live is owed for the sent cards only, and the payout is not counted twice', async () => {
+  const card = (sent: string, status: string) => ({ value: 50, ccSubmittedAt: noon(sent), ccPaymentStatus: status, ccPaymentDueAt: noon('2027-02-18') });
+  const unsent = { value: 50, ccSubmittedAt: null, ccPaymentStatus: null, ccPaymentDueAt: null };
+  const s = new MemoryStore();
+  const o = old({ id: 7, orderDate: d('2026-12-01'), platform: 'Costco', cost: 160, salePrice: 80, cardId: 7, giftCards: [card('2026-12-05', 'Waiting'), card('2026-12-05', 'Waiting'), unsent, unsent] });
+  s.events.set('7|sold', '2026-12-05');
+  const open = await reconcileOpening(s, U, [o], EMPTY_OPENING, { goLive: GO, now: DEC });
+  assert.deepEqual([open.receivableCents, open.inventoryCents], [8000, 8000]);
+  const all = { ...o, salePrice: 160, giftCards: [card('2026-12-05', 'Completed'), card('2026-12-05', 'Completed'), card('2027-02-12', 'Completed'), card('2027-02-12', 'Completed')] };
+  await rec(s, [all], T2);
+  assert.deepEqual(['inventory_giftcards', 'sales_resell', 'undeposited_payouts', 'buyer:5'].map(a => s.balance(U, a)), [0, -8000, 16000, 0]);
+});
+
+test('refreshOpening: a 2026 order that arrives after the opening is saved is added once; a sale in the new year rewrites nothing', async () => {
+  const s = new MemoryStore();
+  const opts = { goLive: GO, now: T1 };
+  const a = old({ id: 8 }), b = old({ id: 9, cost: 40 });
+  assert.equal(await refreshOpening(s, U, [a], EMPTY_OPENING, opts), null, 'no opening saved: nothing to refresh');
+  await reconcileOpening(s, U, [a], EMPTY_OPENING, { goLive: GO, now: DEC });
+  const sold = { ...a, salePrice: 130 };
+  await rec(s, [sold], T1);
+  assert.equal(await refreshOpening(s, U, [sold], EMPTY_OPENING, opts), null);
+  const lateSold = { ...b, salePrice: 60 };
+  await rec(s, [sold, lateSold], T1);
+  assert.equal(s.balance(U, 'cogs_goods'), 10000, 'the late order has no cost yet');
+  assert.ok(await refreshOpening(s, U, [sold, lateSold], EMPTY_OPENING, opts));
+  await rec(s, [sold, lateSold], T1);
+  assert.deepEqual([s.balance(U, 'cogs_goods'), s.balance(U, 'inventory_goods')], [14000, 0]);
+  assert.equal(await refreshOpening(s, U, [sold, lateSold], EMPTY_OPENING, opts), null);
 });
 
 test('Costco Cash (memberReward) is not posted or netted; a reward-only change stamps nothing', async () => {
