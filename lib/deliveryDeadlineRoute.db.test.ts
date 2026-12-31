@@ -17,7 +17,7 @@ const { prisma, upsertSetting } = await import('./db.ts');
 const { refreshDeadline } = await import('./deliveryDeadlineDb.ts');
 const { runDeadlineCheck } = await import('./deadlineReminders.ts');
 const { parseUserEditedFields } = await import('./orderFieldSync.ts');
-const { PUT } = await import('../app/api/orders/[id]/route.ts');
+const { GET, PUT, PATCH, DELETE } = await import('../app/api/orders/[id]/route.ts');
 
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
 let seq = 0;
@@ -46,6 +46,14 @@ before(() => {
   process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
 });
 after(async () => { await prisma.$disconnect(); });
+
+test('an address that is not an order number is not found, not an error', async () => {
+  (globalThis as { __testCookies?: Record<string, string> }).__testCookies = { resell_uid: String(await mkUser()) };
+  for (const [method, h] of Object.entries({ GET, PUT, PATCH, DELETE })) for (const id of ['undefined', '12abc']) {
+    const req = new Request(`http://internal.invalid/api/orders/${id}`, { method, ...(method === 'PUT' || method === 'PATCH' ? { body: '{}' } : {}) });
+    assert.equal((await h(req as Parameters<typeof GET>[0], { params: Promise.resolve({ id }) })).status, 404, `${method} ${id}`);
+  }
+});
 
 test('the order PUT route records a typed deadline as the user\'s; a later link refresh leaves it alone', async () => {
   const uid = await mkUser();

@@ -27,11 +27,16 @@ function parseAmountNullable(v: unknown): number | null {
   return isNaN(n) ? null : n;
 }
 
+/** A path that is not an order number has no order: 404, before it reaches the database as NaN. */
+const notAnId = (id: string) => (/^\d+$/.test(id) ? null : Response.json({ error: 'Not found' }, { status: 404 }));
+
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
   const sessionUid = await getSessionUserId();
   const userId = resolveExtensionUserId(req, sessionUid);
   const { id } = await params;
+  const bad = notAnId(id);
+  if (bad) return bad;
   const order = await prisma.order.findUnique({
     where: { id: parseInt(id), userId: userId ?? null },
     include: { buyer: true, card: true },
@@ -54,6 +59,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   const userId = await getSessionUserId();
   scheduleBooksReconcile(userId);
   const { id } = await params;
+  const bad = notAnId(id);
+  if (bad) return bad;
   const lockErr = await requireOrderUnlocked(parseInt(id), userId ?? null);
   if (lockErr) return lockErr;
   const body = await req.json();
@@ -252,6 +259,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const userId = resolveExtensionUserId(req, sessionUid);
   scheduleBooksReconcile(userId);
   const { id } = await params;
+  const bad = notAnId(id);
+  if (bad) return bad;
   const body = await req.json() as Record<string, unknown>;
 
   // The lock is the user's "this is settled" switch and rightly blocks routine
@@ -386,6 +395,8 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   const userId = await getSessionUserId();
   scheduleBooksReconcile(userId);
   const { id } = await params;
+  const bad = notAnId(id);
+  if (bad) return bad;
   const lockErr = await requireOrderUnlocked(parseInt(id), userId ?? null);
   if (lockErr) return lockErr;
   const order = await prisma.order.findUnique({ where: { id: parseInt(id), userId: userId ?? null }, select: { orderNumber: true, groupReferenceId: true } });
