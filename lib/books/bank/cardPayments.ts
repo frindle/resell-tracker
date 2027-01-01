@@ -2,7 +2,6 @@
 // payment row is not among the imported rows (its feed starts after the payment, or the row never arrived). Linked as
 // `card_payment` (refId = the card's BankAccount id) and posted like a transfer to that card. Pure, no database.
 import { dayDiff, TRANSFER_DAYS } from '../match.ts';
-import { cardCreditForm, ISSUER_PAYMENT_FORMS } from './autofix.ts';
 
 /** `personalTxnId`: the card's own row for this payment, when it is marked Personal and so cannot pair. */
 export type CardPaymentSuggestion = { kind: 'card_payment'; accountId: number; before: boolean; personalTxnId?: number };
@@ -62,9 +61,8 @@ export const normDesc = (s: string) => s.toLowerCase().replace(/[0-9]/g, '').rep
 const CREDIT_PAY_WORDS = new Set(['payment', 'payments', 'pymt', 'pmt', 'autopay', 'epay', 'epayment', 'ach', 'transfer', 'xfer']);
 /** A card credit's description reads as a payment onto the card (an issuer's payment text, or a payment/transfer/ACH word, or "thank you"), not a merchant refund. */
 export function saysCardCreditPayment(description: string): boolean {
-  const f = cardCreditForm(description);
-  if (f == null) return false;
-  return ISSUER_PAYMENT_FORMS.has(f) || f.includes('thank you') || f.split(' ').some(w => CREDIT_PAY_WORDS.has(w));
+  const f = normDesc(description);
+  return f.includes('thank you') || f.split(' ').some(w => CREDIT_PAY_WORDS.has(w));
 }
 
 /**

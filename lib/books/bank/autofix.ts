@@ -4,15 +4,15 @@
 //  - nearNumberPick: a charge names an order number one or two digits off a tracker order.
 //  - rewardsAutoPick: a rewards redemption with one answer.
 //  - transferAutoPicks: a transfer between two bank accounts that is unique and known.
-//  - cardPaymentPicks: a bank debit paying a card, on positive evidence only (the owner's own hand links, or the card's last four).
+//  - cardPaymentPicks: a bank debit paying a card: same amount, same days, and the debit names the card.
 //  - precedentPlan: Personal, like rows the user already marked Personal.
 
 import { addDays } from '../dates.ts';
 import {
   dayDiff, expectedChargeCents, inChargeWindow, orderCovered, orderNumberHit, remainingChargeCents, retailerHit, REWARDS_REDEMPTION,
-  TRANSFER_DAYS, transferCandidates, type CardLastFours, type MatchAccount, type MatchOrder, type MatchTxn, type Suggestion, type TransferPair,
+  TRANSFER_DAYS, transferCandidates, type MatchAccount, type MatchOrder, type MatchTxn, type Suggestion, type TransferPair,
 } from '../match.ts';
-import { debitKey, hasOddDigits, lastFoursIn, learnedKey, learnedRules, readable } from './cardPayments.ts';
+import { debitKey, hasOddDigits, readable } from './cardPayments.ts';
 import { postedCopies, type CopyRow } from './dedupe.ts';
 
 type Named = Extract<Suggestion, { kind: 'named_order' }>;
@@ -209,245 +209,71 @@ const NOT_PAYMENT = new Set([
 const NOT_PAYMENT_PAIRS = ['cash back', 'balance transfer', 'cash advance', 'cash app', 'statement credit'];
 /**
  * A description says payment: a pay word, or a word ending in "payment" ("EPAYMENT", "ONETIMEPAYMENT"), and none of the words
- * above (NOT_PAYMENT, NOT_PAYMENT_PAIRS). A hint for suggestions only: no auto link rests on it (cardPaymentPicks).
+ * above (NOT_PAYMENT, NOT_PAYMENT_PAIRS).
  */
 export const saysPayment = (description: string) => {
   const n = plain(description), w = n.split(' ');
   return w.some(x => PAY_WORDS.has(x) || x.endsWith('payment')) && !w.some(x => NOT_PAYMENT.has(x)) && !NOT_PAYMENT_PAIRS.some(p => ` ${n} `.includes(` ${p} `));
 };
-/** A bank debit says payment. "DIRECTPAY" counts only on the card's side: on a debit it is a tax payment ("IRS DIRECTPAY"). */
-const debitSaysPayment = (description: string) => plain(description).split(' ').some(w => w !== 'directpay' && (PAY_WORDS.has(w) || w.endsWith('payment')));
-const TRANSFER_WORDS = new Set(['transfer', 'xfer', 'trnsfr', 'tfr']);
-const saysTransfer = (description: string) => plain(description).split(' ').some(w => TRANSFER_WORDS.has(w));
-/** Every run of 4 or more digits in a description, as written: "#9090", "XXXX9090", "CRD9090" and "12349090" included. */
-const digitRuns = (description: string) => (readable(description).match(/\d{4,}/g) ?? []) as string[];
-/** Digit groups split by any run of anything but letters, digits and "/" joined into one number ("55 55", "55-55", "55.55" are 5555). */
-const joinGroups = (text: string) => text.replace(/(\p{Nd})[^\p{L}\p{M}\p{Nd}/]+(?=\p{Nd})/gu, '$1');
-/** The 4-digit runs of a description after joining split groups: the last four of each joined run of 4 or more digits. */
-const joinedRuns = (description: string) => (joinGroups(readable(description)).match(/\d{4,}/g) ?? []).map(r => r.slice(-4));
-/**
- * Words any payment debit can carry whatever it pays: pay and transfer words, the channel, the account, references and
- * connectors. Not "auto", "bank", "check" or savings words: "CAPITAL ONE AUTO PMT" is a car loan, "TO SAV" a transfer.
- */
+/** Words any payment debit or card name can carry, whoever it is: pay and transfer words, the channel, the account, references, connectors, card kinds. */
 const GENERIC_DEBIT = new Set([
-  'payment', 'payments', 'pymt', 'pmt', 'autopay', 'epay', 'pay', 'paymt', 'pmnt', 'bill', 'billpay',
+  'payment', 'payments', 'pymt', 'pymts', 'pmt', 'pmts', 'autopay', 'epay', 'pay', 'paymt', 'pmnt', 'bill', 'billpay',
   'transfer', 'xfer', 'trnsfr', 'tfr',
   'online', 'mobile', 'web', 'internet', 'phone', 'tel', 'telephone', 'electronic', 'elec', 'ach', 'eft', 'debit', 'dr',
   'recurring', 'sched', 'scheduled', 'onetime', 'one', 'time', 'banking',
   'account', 'acct', 'acc', 'chk', 'chkg', 'checking', 'card', 'crd', 'credit', 'cc',
   'to', 'from', 'for', 'in', 'of', 'the', 'via', 'by', 'on', 'your', 'thank', 'you', 'ending', 'end', 'last', 'no', 'nbr', 'num', 'number',
   'conf', 'confirmation', 'confirm', 'ref', 'reference', 'id', 'ppd', 'ccd', 'ctx', 'trace', 'des', 'co', 'coid', 'txn', 'trans', 'trn',
-  'seq', 'sec', 'auth', 'iat',
+  'seq', 'sec', 'auth', 'iat', 'tran', 'check', 'and',
+  'bank', 'visa', 'mastercard', 'rewards', 'business', 'store', 'reserve', 'preferred',
 ]);
 const masked = (w: string) => /^x+$/.test(w);
 /** A generic word, a mask ("XXXX"), or "payment" glued to one ("EPAYMENT", "ONLINEPAYMENT", "AUTOPAYMENT"). */
 const genericWord = (w: string): boolean => GENERIC_DEBIT.has(w) || masked(w)
   || (w.endsWith('payment') && (w === 'epayment' || w === 'autopayment' || GENERIC_DEBIT.has(w.slice(0, -7))));
-/** Words after "to" or "for" that name an account, not a payee: "TO CARD 4444", "FOR ACCT XXXX2222". */
-const ACCOUNT_WORDS = new Set(['account', 'acct', 'acc', 'chk', 'chkg', 'checking', 'card', 'crd', 'credit', 'cc']);
 /**
- * The words of a description that may name a payee, a merchant or another card: every word but the generic words, numbers,
- * masks and `mine` (one card's own name words). Any script counts ("株式会社", "ÉÉÉ"), so does a single letter ("TO J S"),
- * letters glued to a number ("ATT01", "JD99", "ABC123"; not "CRD9090" or "XXXX9090", generic and a mask), and the word after
- * "to" or "for" ("TO NO ONE") unless it is an account word, a mask, a number or `mine`; a "to" or "for" at the end counts too.
- * "no" is generic only before a number ("NO. 4444"), "one" and "time" only together ("ONE TIME").
+ * What a bank row says about who it pays: its words beyond payment talk and reference codes ("BANK OF EXAMPLE PAYMENT ~ Tran:
+ * ACHDW" -> example). With none left ("CHECK PAYMENT"), its whole text on that account, which no word can equal (the colon).
  */
-function leftover(description: string, mine: ReadonlySet<string> = new Set()): string[] {
-  const text = readable(description).toLowerCase().replace(/\be[\s-]+(pay|payment|pmt|pymt)\b/g, 'e$1');
-  const toks: { w: string; num: boolean }[] = [];
-  for (const piece of text.split(/[^\p{L}\p{N}\p{M}]+/u)) for (const w of piece.match(/[0-9]+|[^0-9]+/g) ?? []) toks.push({ w, num: /^[0-9]/.test(w) });
-  const out: string[] = [], forced = new Set<number>();
-  toks.forEach(({ w, num }, i) => {
-    if (num) return;
-    const next = toks[i + 1], prev = toks[i - 1];
-    if (forced.has(i)) { out.push(w); return; }
-    if (w === 'to' || w === 'for') {
-      let j = i + 1;
-      while (j < toks.length && (toks[j].w === 'the' || toks[j].w === 'your')) j++;
-      const n = toks[j];
-      if (!n) out.push(w);
-      else if (!n.num && !masked(n.w) && !ACCOUNT_WORDS.has(n.w) && !mine.has(n.w)) forced.add(j);
-      return;
-    }
-    if (mine.has(w)) return;
-    if (w === 'no') { if (!next || !(next.num || masked(next.w))) out.push(w); return; }
-    if (w === 'one') { if (next?.w !== 'time') out.push(w); return; }
-    if (w === 'time') { if (prev?.w !== 'one') out.push(w); return; }
-    if (!genericWord(w)) out.push(w);
-  });
-  return out;
-}
-/** A last four as a word may carry it: "4444", "(4444)", "XXXX4444", "****4444", "...4444", "CRD4444". Never "#4444". */
-const FOUR = /^(?:\(|[x*]+|\.{2,}|crd|card|acct|acc|chk)?(\d{4})[)\],;:.]?$/i;
-/**
- * The 4-digit numbers that stand alone in a description: not part of a longer number, not "#4444", not in a phone number or
- * a dashed, dotted or spaced group of numbers ("800-555-4444", "800 555 4444", "1234 5678"), and not a reference number
- * ("REF 4444", "CONF: 4444", "PMT ID 4444", "NO. 4444", "# 4444").
- */
-function cleanFours(description: string): string[] {
-  const w = readable(description).split(/\s+/).filter(Boolean);
-  return w.flatMap((x, i) => {
-    const m = FOUR.exec(x);
-    if (!m || (i > 0 && /\d[^a-z\d]*$/i.test(w[i - 1])) || (i + 1 < w.length && /^[^a-z\d]*\d/i.test(w[i + 1]))) return [];
-    if (afterRefWord(w.slice(0, i).join(' '))) return [];
-    return [m[1]];
-  });
-}
-
-/** Optional inputs of cardPaymentPicks. */
-export type CardPaymentMore = {
-  /** Pending rows: never linked, but each is a rival like an open row (the same payment, or another, still to post). */
-  pending?: MatchTxn[];
-  /** Every number of each card by card id (CreditCard.last4 and its other last fours), those with no account here included. */
-  cardLastFours?: CardLastFours;
-};
-
-/**
- * The exact texts card issuers print on the owner's own payment, as cardCreditForm gives them. Short and exact, no word
- * matching: any other text ("BAL TRANSFER PAYMENT", "PAYMENT RTN", "PYPL PAYMENT") is a suggestion until the owner links it by hand.
- */
-export const ISSUER_PAYMENT_FORMS: ReadonlySet<string> = new Set([
-  'payment thank you', 'autopay payment thank you', 'online payment thank you', 'mobile payment thank you', 'payment received thank you',
-]);
-/** "CONF#xn4g34c8j": a confirmation code is random letters and digits, new on every payment. One with no letter stays: it may be an account's number. */
-const noConfCode = (s: string) => readable(s).replace(/\b(conf)\s*#\s*(?=\S*[a-z])[a-z0-9]+/gi, '$1');
-/** A card credit's text as rule 1 compares it: readable(), its confirmation code dropped, lowercase, digits removed, every run of anything but letters one space. Null with no letter. */
-export function cardCreditForm(s: string): string | null {
-  const f = noConfCode(s).toLowerCase().replace(/\p{Nd}+/gu, '').replace(/[^\p{L}\p{M}]+/gu, ' ').trim();
-  return /\p{L}/u.test(f) ? f : null;
-}
-/**
- * Rule 2: a card credit carries no number but the debit account's own last four (or its end). Read after NFKC with format
- * characters (zero-width spaces and the like) removed (readable); a digit outside 0-9 that is left (Arabic-Indic and the like)
- * refuses. Digit groups split by any run of anything but letters, digits and "/" (spaces, dashes, dots, commas...) are joined
- * ("98-76", "98  76", "98..76", "98 - 76" are 9876; a date written with "/" is not). Every run of 3 or more digits, joined and
- * as written, must be `bankLast4` or a suffix of it: "987 6" refuses though joined it is 9876.
- */
-export function creditNumbersOk(description: string, bankLast4: string | null | undefined): boolean {
-  if (hasOddDigits(description)) return false;
-  const text = noConfCode(description);
-  const joined = joinGroups(text);
-  const ok = (r: string) => !!bankLast4 && r.length <= bankLast4.length && bankLast4.endsWith(r);
-  return [...(joined.match(/\p{Nd}{3,}/gu) ?? []), ...(text.match(/\p{Nd}{3,}/gu) ?? [])].every(ok);
+function payeeWords(accountId: number, description: string): string[] {
+  const text = plain(readable(description).replace(/\b(conf|id|tran)\s*[:#]\s*\S+/gi, ' '));
+  const words = text.split(' ').filter(w => w.length > 2 && !genericWord(w));
+  return words.length ? words : [`${accountId}:${text}`];
 }
 
 /**
- * Card payments the unique-and-known step cannot settle: a debit on a bank account paying a credit on a card account. A wrong
- * link silently breaks the books and a missed one costs a click, so a pair links only on positive evidence: what the owner
- * already confirmed, or a fact that names the card. A word list (notCardPayment, leftover) may refuse a pair, never link one.
- * Every rule holds:
- *  1. Card side: the credit's text (cardCreditForm) is one of ISSUER_PAYMENT_FORMS, or a credit text on this same card that the
- *     owner linked by hand to a bank debit before.
- *  2. The credit carries no number but the debit account's own last four (creditNumbersOk), and no other account or card has
- *     that number.
- *  3. Debit side, learned: the owner linked this exact text (debitKey, digits kept) from this same bank account by hand to
- *     cards LEARN_MIN times or more, and no link of it from any account, of any kind, went anywhere but a card (learnedRules).
- *     Which card does not matter ("AMEX EPAYMENT" pays three of them): the credit's card is the one paid, and rule 5 makes the
- *     pair the only one. The debit carries no other card's last four; or
- *  4. Debit side, certain: the debit names the card by its last four, standalone ("CRD 4444", "XXXX4444"; not "#4444", a
- *     reference number such as "REF 4444", a phone number, a date or its own account's), a number only that card has; it says
- *     payment or transfer, is not a person-to-person, wallet, loan, insurance or tax debit, carries no other account's or card's
- *     number (a number some tracked account or card has is never read as a date; the debit account's own is skipped only when
- *     nothing else has it), and has nothing left once pay, transfer, channel, account and reference words, numbers and the
- *     card's own name words are gone (leftover). A card name alone, an issuer word alone or a payee-less text is a suggestion.
- *  Under rule 4 an earlier link (by hand or rule, of any kind) of this exact text (debitKey), from any account, to anything but
- *  this card refuses. Under both so does a digit outside 0-9 left after readable() anywhere in the debit or the credit.
- *  5. One to one: among the open and pending rows of the amount, the credit is the only credit on another account (card or
- *     bank) within TRANSFER_DAYS of the debit, and the debit the only bank debit within TRANSFER_DAYS of the credit. A tie is a
- *     suggestion.
- * `txns` are the open rows; `names` (each card account's names) and `cardNames` (every card's name by card id): words that are
- * not a payee in a debit naming that card. This is the only place a payment to a card links on its own as a transfer:
- * transferAutoPicks leaves them all here.
+ * Card payments: a bank debit and a card credit of the same amount, the debit up to 2 days before the credit or TRANSFER_DAYS after. Linked when the credit says payment and
+ * the debit names that card: each of its payee words we know stands for that card, learned from the card's own names (`names`, by
+ * card account) and from every bank debit the owner linked to a card by hand, whichever bank account it left; or it carries the
+ * card's last four (one of another account is refused by transferCandidates). Payee-less text counts only while no link of it
+ * went anywhere but a card. Two fits for either row, `pending` rows (never linked) included, stay a suggestion.
  */
 export function cardPaymentPicks(
-  txns: MatchTxn[], accounts: MatchAccount[], history: PastTransfer[], noRule: Set<number>, names: Map<number, string[]>,
-  cardNames: Map<number, string> = new Map(), more: CardPaymentMore = {},
+  txns: MatchTxn[], accounts: MatchAccount[], history: PastTransfer[], noRule: Set<number>, names: Map<number, string[]>, pending: MatchTxn[] = [],
 ): TransferPair[] {
-  const byId = new Map(txns.map(t => [t.id, t]));
-  const acct = new Map(accounts.map(a => [a.id, a]));
-  const isCard = (id: number) => acct.get(id)?.creditCardId != null;
-  // Two accounts on one credit card are one card.
-  const cardKey = (id: number) => { const c = acct.get(id)?.creditCardId; return c != null ? `card:${c}` : `acct:${id}`; };
-  // Every word of each card's names (its accounts' and its card's).
-  const nameToks = new Map<string, Set<string>>();
-  const addName = (k: string, n: string) => { const all = nameToks.get(k) ?? nameToks.set(k, new Set()).get(k)!; for (const x of plain(n).split(' ')) if (x) all.add(x); };
-  for (const [id, ns] of names) if (isCard(id)) for (const n of ns) addName(cardKey(id), n);
-  for (const [cid, n] of cardNames) addName(`card:${cid}`, n);
-  // Whose each last four is: an account's (a card's accounts as that card), and every number of every card.
-  const owners = new Map<string, Set<string>>();
-  const addOwner = (n: string, k: string) => (owners.get(n) ?? owners.set(n, new Set()).get(n)!).add(k);
-  for (const a of accounts) if (a.last4) addOwner(a.last4, cardKey(a.id));
-  for (const [cid, fs] of more.cardLastFours ?? []) for (const f of fs) addOwner(f, `card:${cid}`);
-  const only = (n: string) => { const o = owners.get(n); return o?.size === 1 ? [...o][0] : null; };
-
-  // Rule 1: the card credit texts the owner linked by hand (a transfer from a bank debit to the card's credit row), by card.
-  const past = history.filter(h => !isCard(h.debitAccountId));
-  const handForms = new Map<string, Set<string>>();
-  for (const h of past) {
-    const to = h.creditAccountId;
-    const f = h.byHand && (h.kind ?? 'transfer') === 'transfer' && to != null && isCard(to) ? cardCreditForm(h.creditDesc) : null;
-    if (f) { const k = cardKey(to!); (handForms.get(k) ?? handForms.set(k, new Set()).get(k)!).add(f); }
+  const card = (id: number | null) => (id == null ? null : cardOf(accounts, id));
+  const known = new Map<string, Set<number | null>>(); // word -> the cards it stands for; null = something else
+  const learn = (words: string[], to: number | null) => { for (const w of words) (known.get(w) ?? known.set(w, new Set()).get(w)!).add(to); };
+  for (const [id, ns] of names) for (const n of ns) learn(payeeWords(id, n), card(id));
+  for (const h of history) {
+    if (card(h.debitAccountId) != null) continue;
+    const to = card(h.creditAccountId), words = payeeWords(h.debitAccountId, h.debitDesc);
+    if (to == null) learn(words.filter(w => w.includes(':')), null);
+    else if (h.byHand) learn(words, to);
   }
-  const cardSide = (c: MatchTxn) => { const f = cardCreditForm(c.description); return f != null && (ISSUER_PAYMENT_FORMS.has(f) || !!handForms.get(cardKey(c.accountId))?.has(f)); };
-  const dest = (h: PastTransfer) => (h.creditAccountId != null ? cardKey(h.creditAccountId) : `kind:${h.kind ?? 'transfer'}`);
-  const isCardDest = (to: string) => to.startsWith('card:');
-  // Any card counts as one place here.
-  const rules = learnedRules(past.map(h => ({ accountId: h.debitAccountId, description: h.debitDesc, to: isCardDest(dest(h)) ? 'card' : dest(h), byHand: !!h.byHand, id: h.debitId })));
-  // Where every earlier link of each exact text went, from any account.
-  const went = new Map<string, Set<string>>();
-  for (const h of history) { const k = debitKey(h.debitDesc); if (k != null) (went.get(k) ?? went.set(k, new Set()).get(k)!).add(dest(h)); }
-  const namesOtherCard = (d: MatchTxn, key: string) => lastFoursIn(d.description).some(n => [...(owners.get(n) ?? [])].some(k => k !== key && k.startsWith('card:')));
-  // Rule 3.
-  const paysCards = (d: MatchTxn) => {
-    const k = learnedKey(d.accountId, d.description);
-    return k != null && rules.get(k) === 'card' && !hasOddDigits(d.description) && [...went.get(debitKey(d.description)!)!].every(isCardDest);
+  const namesCard = (d: MatchTxn, to: number) => {
+    const sets = payeeWords(d.accountId, d.description).flatMap(w => known.get(w) ?? []);
+    return sets.length > 0 && sets.every(s => s.has(to) && !s.has(null));
   };
-  // An earlier link (hand or rule, any kind) of this exact text, from any account, went somewhere else.
-  const linkedElsewhere = (d: MatchTxn, key: string) => {
-    const k = debitKey(d.description);
-    return k != null && [...(went.get(k) ?? [])].some(to => to !== key);
-  };
-  // Rule 4: the card a debit names by its last four (see above), or null.
-  const targets = new Map<number, string | null>();
-  const findTarget = (d: MatchTxn): string | null => {
-    if (hasOddDigits(d.description) || notCardPayment(d.description) || (!debitSaysPayment(d.description) && !saysTransfer(d.description))) return null;
-    // The debit account's own number is skipped only when no other account or card has it.
-    const mine = acct.get(d.accountId)?.last4, own = mine && only(mine) === cardKey(d.accountId) ? mine : undefined;
-    // A number some tracked account or card has is never read as a date, whatever the day: it may name that account, so refuse.
-    if (cleanFours(d.description).some(n => n !== own && owners.has(n) && dateLike(n, d.postedDate))) return null;
-    const nums = (ns: string[]) => ns.filter(n => n !== own && !dateLike(n, d.postedDate));
-    const byNumber = new Set<string>();
-    for (const n of nums(cleanFours(d.description))) { const k = only(n); if (k == null) return null; byNumber.add(k); }
-    if (byNumber.size !== 1) return null;
-    const key = [...byNumber][0];
-    if (!key.startsWith('card:')) return null; // a bank account's number: a transfer
-    // "#6666", "12346666": not a last four, but one that is another account's may still mean it
-    // The same for digit groups split by spaces, dashes or dots ("TO 55 55", "ACCT 55.55", "TO 5 5 5 5"); a "/" never joins.
-    // A joined run that is a date-like number refuses only when another account owns it (the check is by owner).
-    if ([...digitRuns(d.description).map(r => r.slice(-4)), ...joinedRuns(d.description)].filter(n => n !== own).some(n => owners.has(n) && only(n) !== key)) return null;
-    return leftover(d.description, nameToks.get(key)).length ? null : key;
-  };
-  const target = (d: MatchTxn) => { if (!targets.has(d.id)) targets.set(d.id, findTarget(d)); return targets.get(d.id)!; };
-  // Rule 5.
-  const isOpen = (t: MatchTxn) => t.matchStatus === 'unmatched' || t.matchStatus === 'suggested';
-  const near = (a: MatchTxn, b: MatchTxn) => Math.abs(dayDiff(a.postedDate, b.postedDate)) <= TRANSFER_DAYS;
-  const pool = [...txns.filter(isOpen), ...(more.pending ?? [])];
-  const oneToOne = (d: MatchTxn, c: MatchTxn) => {
-    const credits = pool.filter(r => r.amountCents === -d.amountCents && r.accountId !== d.accountId && near(r, d));
-    const debits = pool.filter(r => r.amountCents === -c.amountCents && !isCard(r.accountId) && r.accountId !== c.accountId && near(r, c));
-    return credits.length === 1 && credits[0].id === c.id && debits.length === 1 && debits[0].id === d.id;
-  };
-  return transferCandidates(txns, accounts).filter(p => {
-    const d = byId.get(p.aId), c = byId.get(p.bId);
-    if (!d || !c || noRule.has(d.id) || noRule.has(c.id) || !isOpen(d) || !isOpen(c)) return false;
-    if (d.amountCents >= 0 || c.amountCents <= 0 || isCard(d.accountId) || !isCard(c.accountId)) return false;
-    // Rule 2: the debit account's own number counts only when no other account or card has it.
-    const mine = acct.get(d.accountId)?.last4;
-    if (!cardSide(c) || !creditNumbersOk(c.description, mine && only(mine) === cardKey(d.accountId) ? mine : null)) return false;
-    const key = cardKey(c.accountId);
-    if (!(paysCards(d) && !namesOtherCard(d, key)) && (target(d) !== key || linkedElsewhere(d, key))) return false;
-    return oneToOne(d, c);
-  }).map(({ aId, bId, days }) => ({ aId, bId, days }));
+  const rows = [...txns, ...pending], byId = new Map(rows.map(t => [t.id, t]));
+  const fits = transferCandidates(rows, accounts).filter(p => {
+    const d = byId.get(p.aId)!, c = byId.get(p.bId)!, to = card(c.accountId);
+    return to != null && card(d.accountId) == null && d.postedDate >= addDays(c.postedDate, -2) && saysPayment(c.description) && !notCardPayment(d.description)
+      && (namesCard(d, to) || namesAccount(d, accounts.find(a => a.id === c.accountId)));
+  });
+  const fixed = new Set([...noRule, ...pending.map(t => t.id)]);
+  return fits.filter(p => !fixed.has(p.aId) && !fixed.has(p.bId) && fits.filter(q => q.aId === p.aId || q.bId === p.bId).length === 1)
+    .map(({ aId, bId, days }) => ({ aId, bId, days }));
 }
 
 /**

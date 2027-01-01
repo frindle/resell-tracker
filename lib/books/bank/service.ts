@@ -686,7 +686,7 @@ async function runMatchingInner(userId: number) {
       const names = new Map(nameRows.map(a => [a.id, [a.name, cardName.get(a.creditCardId!) ?? '']]));
       const asRival = (t: (typeof allTxnRows)[number]) => ({ id: t.id, accountId: t.bankAccountId, postedDate: t.postedDate, amountCents: t.amountCents, description: t.description, matchStatus: t.matchStatus, pending: t.pending });
       const pending = cardStepRivals(allTxnRows.map(asRival), linkedPending.map(asCopy), new Set(txns.map(t => t.id)));
-      for (const p of cardPaymentPicks(openRows, accts as MatchAccount[], history, noRule, names, cardName, { pending, cardLastFours: plainLastFours })) {
+      for (const p of cardPaymentPicks(openRows, accts as MatchAccount[], history, noRule, names, pending)) {
         const a = hitTxn.get(p.aId), b = hitTxn.get(p.bId);
         if (!a || !b || !cardStepOpen(p, ruled, sug, cardSideIds)) continue;
         const abs = Math.abs(a.amountCents);
