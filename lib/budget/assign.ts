@@ -1,7 +1,7 @@
 // Put counted bank rows into categories, with undo. Labels only: toBooks.ts carries the choice into Books.
 import { prisma } from '../db';
 import { BudgetError } from './api.ts';
-import { loadSlices } from './load.ts';
+import { isMove, loadSlices } from './load.ts';
 import { checkParts } from './parts.ts';
 import { getPrefs, setPrefs } from './prefs.ts';
 import { isRealDay } from '../books/commission.ts';
@@ -53,10 +53,12 @@ export async function assignTxns(userId: number, i: { txnIds?: number[]; key?: s
   const cats = await ownCategories(userId, parts ? parts.map(p => p.categoryId) : categoryId == null ? [] : [categoryId]);
   for (const c of cats.values()) if (c.archivedAt) throw new BudgetError(409, 'category is archived');
 
-  const { rows, slices } = await loadSlices(userId, { hidden: true, open: true, business: true });
+  const { rows, slices, categories } = await loadSlices(userId, { hidden: true, open: true, business: true });
   const unplaced = new Set(rows.filter(r => r.open).map(r => r.txnId));
-  const inBooks = new Set(rows.filter(r => r.booksCat != null).map(r => r.txnId));
-  if (single && inBooks.has(txnIds[0])) throw new BudgetError(400, 'Books marks this charge as business. Change it there.');
+  // A transfer Books matched can still be relabelled as a card payment, or back: that changes nothing in Books.
+  const moves = new Set(categories.filter(isMove).map(c => c.id)), relabel = !parts && (categoryId == null || moves.has(categoryId));
+  const inBooks = new Set(rows.filter(r => r.booksCat != null && !(relabel && moves.has(r.booksCat))).map(r => r.txnId));
+  if (single && inBooks.has(txnIds[0])) throw new BudgetError(400, 'Books has more than a category for this charge, like a payout or a receipt. Change it there.');
   const counted = new Map(rows.map(r => [r.txnId, r.countedCents]));
   for (const id of txnIds) if (!counted.has(id)) throw new BudgetError(404, 'not found');
   if (parts) {

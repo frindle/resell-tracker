@@ -189,7 +189,7 @@ test('what Books marks as Darkbloom is listed under the AI categories and never 
   ]);
   const m = await getMonthPayload(u, '2026-12');
   assert.deepEqual([m.spendCents, m.income.totalCents], [700, 0]);
-  await assert.rejects(assignTxns(u, { txnIds: [buy.id], categoryId: food.id }), /Books marks this charge/);
+  await assert.rejects(assignTxns(u, { txnIds: [buy.id], categoryId: food.id }), /Change it there/);
   assert.equal((await assignTxns(u, { txnIds: [buy.id, own.id], categoryId: food.id })).changed, 1);
 });
 
