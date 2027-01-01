@@ -142,14 +142,31 @@ export const addPlaidLogin = (userId: number, publicToken: string, name: string)
   await read(userId, 'plaid', next);
 });
 
-const PENDING = 'budget.mcp.pending';
-/** Starts a sign-in at the brokerage itself, or renews the one there is when no address is given. Answers with the page to open. */
-export const startMcp = (userId: number, url: unknown, redirect: string): Promise<string> => locked(userId, 'mcp', async () => {
+const PENDING = 'budget.mcp.pending', PUBLIC_ORIGIN = 'public_origin', MCP_PATH = '/api/budget/tax/brokers/mcp';
+/**
+ * Starts a sign-in at the brokerage itself, or renews the one there is when no address is given. Answers with the page to open.
+ * `origin` is the address the tracker is open at. Brokerages refuse a plain http way back, other than to this computer, so a
+ * sign-in from a local http address comes back through the tracker's https one, which hands it on (see mcpHome).
+ */
+export const startMcp = (userId: number, url: unknown, origin: string): Promise<string> => locked(userId, 'mcp', async () => {
   if (!hasEncryptionKey()) throw new BudgetError(409, 'EXTENSION_DATA_KEY is not set, so the sign-in cannot be stored safely.');
-  const { pending, go } = await begin(url || (await need(userId, 'mcp')).mcp!.url, redirect);
-  await upsertSetting(userId, PENDING, JSON.stringify(pending));
+  const { protocol, hostname } = new URL(origin), direct = protocol === 'https:' || hostname === 'localhost';
+  const front = direct ? origin : (await getSetting(userId, PUBLIC_ORIGIN))?.value;
+  if (!front) throw new BudgetError(409, 'A brokerage only sends you back to a secure page. Sign in once with the tracker open at its https address. After that this address works too.');
+  const { pending, go } = await begin(url || (await need(userId, 'mcp')).mcp!.url, front + MCP_PATH + (direct ? '' : '/back'));
+  await upsertSetting(userId, PENDING, JSON.stringify(direct ? pending : { ...pending, home: origin }));
+  if (protocol === 'https:') await upsertSetting(userId, PUBLIC_ORIGIN, origin);
   return go;
 });
+/** Where to hand on a sign-in that came back through the https address. Only ever an address a signed-in person started from. */
+export async function mcpHome(state: string | null): Promise<string | null> {
+  if (!state) return null;
+  for (const { userId } of await prisma.setting.findMany({ where: { key: PENDING }, select: { userId: true } })) {
+    const p: McpPending | null = JSON.parse((await getSetting(userId, PENDING))?.value || 'null');
+    if (p?.home && p.state === state) return p.home + MCP_PATH;
+  }
+  return null;
+}
 /** The browser is back from the brokerage. `state` has to be the one this person's own sign-in started with. */
 export const finishMcp = (userId: number, state: string | null, code: string | null): Promise<void> => locked(userId, 'mcp', async () => {
   const p: McpPending | null = JSON.parse((await getSetting(userId, PENDING))?.value || 'null');

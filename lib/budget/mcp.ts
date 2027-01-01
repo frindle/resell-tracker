@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 export class McpError extends Error { constructor(message: string) { super(message); this.name = 'McpError'; } }
 export type McpAuth = { url: string; clientId: string; tokenUrl: string; revokeUrl: string | null; access: string; refresh: string | null; /** ms since 1970 */ expires: number };
 /** A sign-in that has started and not come back yet. */
-export type McpPending = Pick<McpAuth, 'url' | 'clientId' | 'tokenUrl' | 'revokeUrl'> & { state: string; verifier: string; redirect: string };
+export type McpPending = Pick<McpAuth, 'url' | 'clientId' | 'tokenUrl' | 'revokeUrl'> & { state: string; verifier: string; redirect: string; /** The address the person had the tracker open at, when that is not the one in `redirect`. */ home?: string };
 type Json = Record<string, unknown>;
 const VERSION = '2025-06-18';
 
@@ -27,9 +27,6 @@ const described = (url: string, name: string) => { const u = new URL(url); retur
 
 /** Finds the brokerage's sign-in page and registers this app with it. `go` is where to send the browser. */
 export async function begin(typed: unknown, redirect: string): Promise<{ pending: McpPending; go: string }> {
-  // Sign-in servers refuse a plain http way back, other than to this computer.
-  const back = new URL(redirect);
-  if (back.protocol !== 'https:' && back.hostname !== 'localhost') throw new McpError('Open the tracker at its https address first. A brokerage only sends you back to a secure page.');
   const url = web(typed, 'That'), none = new McpError('That address does not offer a sign-in this app can use.');
   const about = parse((await ask(described(url, 'oauth-protected-resource'))).text), server = (about?.authorization_servers as unknown[] | undefined)?.[0];
   if (!server) throw none;
