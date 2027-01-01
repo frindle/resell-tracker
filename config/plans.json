@@ -1,5 +1,5 @@
 {
-  "version": 26,
+  "version": 27,
   "plans": {
     "costcoEgift": {
       "hosts": [
@@ -1300,8 +1300,33 @@
           ]
         },
         {
+          "id": "toCode",
+          "do": "if",
+          "when": {
+            "exists": "#cardNumber2"
+          },
+          "then": [
+            {
+              "id": "toCodeScroll",
+              "do": "scroll",
+              "to": "#cardNumber2"
+            }
+          ]
+        },
+        {
           "id": "page",
           "do": "shoot",
+          "to": [
+            {
+              "selector": "#cardNumber2"
+            },
+            {
+              "selector": "#pinContainer"
+            },
+            {
+              "selector": ".gift-card-number > div"
+            }
+          ],
           "into": "pageImg"
         },
         {
@@ -1696,10 +1721,44 @@
           }
         },
         {
-          "id": "shot",
-          "do": "shoot",
-          "optional": true,
-          "into": "cardShot"
+          "id": "shotPin",
+          "do": "if",
+          "when": {
+            "var": "codes.pin"
+          },
+          "then": [
+            {
+              "id": "shotToPin",
+              "do": "shoot",
+              "to": [
+                {
+                  "label": "PIN"
+                },
+                {
+                  "text": "{codes.pin}"
+                }
+              ],
+              "optional": true,
+              "into": "cardShot"
+            }
+          ]
+        },
+        {
+          "id": "shotWhole",
+          "do": "if",
+          "when": {
+            "not": {
+              "var": "cardShot"
+            }
+          },
+          "then": [
+            {
+              "id": "shot",
+              "do": "shoot",
+              "optional": true,
+              "into": "cardShot"
+            }
+          ]
         },
         {
           "id": "shotFallback",

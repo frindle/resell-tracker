@@ -154,3 +154,13 @@ test('a link is queued once; a link with any earlier command (even a failed one)
   assert.equal(await run(), 0);
   assert.deepEqual(queued, [2]);
 });
+
+test('each gift card photo ends below the code and the PIN, not at the edge of the window', () => {
+  type Shot = { id: string; do: string; to?: unknown; then?: Shot[] };
+  const plans = (JSON.parse(planText) as { plans: Record<string, { steps: Shot[] }> }).plans;
+  const flat = (s: Shot[]): Shot[] => s.flatMap(x => [x, ...flat(x.then ?? [])]);
+  const shots = (plan: string) => flat(plans[plan].steps).filter(s => s.do === 'shoot');
+  // CashStar: down to the PIN when one was read; the plain photo is only the fallback.
+  assert.deepEqual(shots('cashstarEgift').map(s => s.to), [[{ label: 'PIN' }, { text: '{codes.pin}' }], undefined]);
+  assert.deepEqual(shots('amazonEgift').map(s => s.to), [[{ selector: '#cardNumber2' }, { selector: '#pinContainer' }, { selector: '.gift-card-number > div' }]]);
+});
