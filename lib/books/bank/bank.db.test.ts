@@ -833,7 +833,7 @@ test('an account marked Personal sorts itself after a week, and a person\'s paym
   const pay = async (id: string, cents: number, who: string, day = ago(20)) => { const t = await row(mapped.id, id, cents, day); await prisma.bankTransaction.update({ where: { id: t.id }, data: { description: `ZELLE FROM ${who} DOE` } }); return t.id; };
   const one = await order(698, 'Pat'), twinA = await order(55, 'Pat'), twinB = await order(55, 'Pat'), early = await order(77, 'Pat'), marked = await order(45, 'Pat', { bgPaidAmount: 45, bgPaidAt: new Date(`${ago(19)}T20:00:00Z`) });
   const exact = await pay('pp1', 69800, 'PAT'), other = await pay('pp2', 69800, 'PATRICIA'), twin = await pay('pp3', 5500, 'PAT'), before = await pay('pp4', 7700, 'PAT', ago(40)), late = await pay('pp5', 4500, 'PAT');
-  const old = (await row(mapped.id, 'pp6', -1234, ago(20))).id, fresh = (await row(mapped.id, 'pp7', -1235, ago(2))).id, elsewhere = (await row(unmapped.id, 'pp8', -1236, ago(20))).id;
+  const old = (await row(mapped.id, 'pp6', -1234, ago(20))).id, fresh = (await row(mapped.id, 'pp7', -1235, ago(2))).id, nothing = (await row(mapped.id, 'pp9', 0, ago(20))).id, elsewhere = (await row(unmapped.id, 'pp8', -1236, ago(20))).id;
   await svc.runMatching(u3);
   assert.deepEqual(await at(exact), ['matched', `payout:${one.id}:auto:person`]);
   assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: one.id } })).bgPaidAmount, 698);
@@ -841,7 +841,7 @@ test('an account marked Personal sorts itself after a week, and a person\'s paym
   for (const id of [other, twin, before, old]) assert.equal((await prisma.bankMatch.count({ where: { txnId: id } })), 0, `${id} is left alone`);
   for (const o of [twinA, twinB, early]) assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).bgPaidAmount, null);
   await svc.updateAccountAndBusiness(u3, mapped.id, { personal: true });
-  assert.deepEqual(await at(old), ['matched', 'personal:0:auto:account']);
+  for (const id of [old, nothing]) assert.deepEqual(await at(id), ['matched', 'personal:0:auto:account']);
   for (const id of [fresh, elsewhere]) assert.deepEqual(await at(id), ['unmatched']);
   assert.deepEqual(await at(exact), ['matched', `payout:${one.id}:auto:person`]);
 });

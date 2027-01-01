@@ -855,7 +855,7 @@ async function runMatchingInner(userId: number) {
   const privateIds = new Set(mappedAccts.filter(a => a.personal).map(a => a.id)), settled = addDays(laDay(new Date()), -7);
   for (const t of txns) {
     const sg = sug.get(t.id);
-    if (!privateIds.has(t.accountId) || t.postedDate > settled || t.amountCents === 0 || (sg && sg.kind !== 'personal_like') || ruled.has(t.id) || noRule.has(t.id) || cardSideIds.has(t.id) || namesOther(t.accountId, t.description)) continue;
+    if (!privateIds.has(t.accountId) || t.postedDate > settled || (sg && sg.kind !== 'personal_like') || ruled.has(t.id) || noRule.has(t.id) || cardSideIds.has(t.id) || namesOther(t.accountId, t.description)) continue;
     try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'personal', refId: 0, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:account'); sug.delete(t.id); ruled.add(t.id); } catch { /* stays open */ }
   }
   const ops = [];
