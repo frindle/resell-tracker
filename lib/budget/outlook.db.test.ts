@@ -135,3 +135,16 @@ test('accounts: skip and flip are saved in prefs, a stranger gets 404, signed ou
   assert.equal(ok.status, 200);
   assert.equal(((await ok.json()) as { accounts: unknown[] }).accounts.length, 1);
 });
+
+test('forecast: business charges on a card are not yours to pay, newest charges first', async () => {
+  const u = await user();
+  await upsertSetting(u, 'accounting.enabled', 'true');
+  const card = await account(u, 'credit', { balanceCents: -20000, balanceDate: TODAY });
+  // Newest first: 50 personal, 120 for resale, 100 personal (30 of it still owed), 40 for resale (already paid off).
+  for (const [i, [postedDate, cents, kind]] of ([['2026-12-20', 5000, 'personal'], ['2026-12-18', 12000, 'order_charge'], ['2026-12-10', 10000, 'personal'], ['2026-12-01', 4000, 'order_charge']] as const).entries()) {
+    const t = await prisma.bankTransaction.create({ data: { userId: u, bankAccountId: card.id, providerTxnId: `card${i}`, postedDate, amountCents: -cents, description: 'SHOP', source: 'ofx', matchStatus: 'matched' } });
+    await prisma.bankMatch.create({ data: { userId: u, txnId: t.id, kind, refId: 0, amountCents: cents } });
+  }
+  const f = await getForecast(u, 30, TODAY);
+  assert.deepEqual([f.cardsOwedCents, f.cardsBusinessCents], [8000, 12000]);
+});

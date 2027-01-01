@@ -77,7 +77,7 @@ export default function OutlookView({ today, tick, bump }: ViewProps) {
           {toggle('Card balances', fc.cardsIncluded, 'forecastCards')}
         </div>
         <LineChart title={`Cash over the next ${days} days${pay ? '' : ', without pay'}`} color={SERIES.spending} format={money} marks={marks} points={fc.days.map(d => ({ key: d.date, label: shortDay(d.date), cents: d.balanceCents }))} />
-        <p className="text-sm text-gray-300">Starting from {money(fc.startCents)} in bank accounts.{fc.cardsIncluded && fc.cardsOwedCents > 0 && ` Cards owe ${money(fc.cardsOwedCents)}, taken on the first day.`}{fc.variableIncluded && fc.dailyVariableCents > 0 && ` Day-to-day spending is about ${money(fc.dailyVariableCents)} a day.`}</p>
+        <p className="text-sm text-gray-300">Starting from {money(fc.startCents)} in bank accounts.{fc.cardsIncluded && fc.cardsOwedCents > 0 && ` Cards owe ${money(fc.cardsOwedCents)}${fc.cardsBusinessCents > 0 ? ` for your own charges (${money(fc.cardsBusinessCents)} for business is left out)` : ''}, taken on the first day.`}{fc.variableIncluded && fc.dailyVariableCents > 0 && ` Day-to-day spending is about ${money(fc.dailyVariableCents)} a day.`}</p>
         {fc.buyersOwedCents != null && fc.buyersOwedCents > 0 && <p className="text-sm text-gray-300">Also owed to you: {money(fc.buyersOwedCents)}, date unknown.</p>}
         {fc.billsDue.length > 0 && (
           <details>
