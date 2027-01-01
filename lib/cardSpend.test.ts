@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spendDay, spendPeriodStart } from './cardSpend.ts';
+import { overSince, spendDay, spendPeriodStart } from './cardSpend.ts';
 
 const order = { orderDate: new Date('2026-12-20T01:42:00Z'), shippedAt: null, trackingNumbers: null, expectedDeliveryEnd: null };
 const today = '2027-01-01';
@@ -24,4 +24,12 @@ test('the spend year starts on January 1, or on the last cardmember reset', () =
   assert.equal(spendPeriodStart({ spendYearType: 'cardmember', spendYearResetMMDD: '3/5' }, today), '2026-03-05');
   assert.equal(spendPeriodStart({ spendYearType: 'cardmember', spendYearResetMMDD: '3/5' }, '2027-03-05'), '2027-03-05');
   assert.equal(spendPeriodStart({ spendYearType: 'cardmember', spendYearResetMMDD: null }, today), '2027-01-01');
+});
+
+test('a limit is passed on the day the running total goes over it, and a refund can undo that', () => {
+  const e = (day: string, cents: number) => ({ day, cents });
+  assert.equal(overSince([e('2027-03-02', 60), e('2027-02-01', 50)], 100), '2027-03-02');
+  assert.equal(overSince([e('2027-02-01', 50), e('2027-03-02', 50)], 100), null, 'exactly the limit is not over it');
+  assert.equal(overSince([e('2027-02-01', 150), e('2027-03-02', -60)], 100), null);
+  assert.equal(overSince([e('2027-02-01', 150), e('2027-03-02', -60), e('2027-04-01', 20)], 100), '2027-04-01');
 });
