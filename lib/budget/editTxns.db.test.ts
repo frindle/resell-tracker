@@ -17,6 +17,7 @@ const { NextRequest } = await import('next/server.js');
 const { listTxns, getMonthPayload } = await import('./monthService.ts');
 const { recurringRows } = await import('./billsService.ts');
 const { getPrefs } = await import('./prefs.ts');
+const { assignTxns, undoAssign } = await import('./assign.ts');
 const txnsRoute = await import('../../app/api/budget/txns/route.ts');
 const prefsRoute = await import('../../app/api/budget/prefs/route.ts');
 
@@ -120,7 +121,7 @@ test('charges before the first day leave the budget but still show monthly bills
 
 test('a charge Books matched to an order says what was bought', async () => {
   const u = await user(), a = await account(u);
-  await upsertSetting(u, 'books.enabled', 'true');
+  await upsertSetting(u, 'accounting.enabled', 'true');
   const o = await prisma.order.create({ data: { userId: u, platform: 'Amazon', orderNumber: 'T-1', orderDate: new Date('2026-12-09T20:00:00Z'), cost: 12.5, itemDescription: 'Desk lamp' } });
   const x = await txn(u, a.id, '2026-12-10', -1250), y = await txn(u, a.id, '2026-12-11', -900);
   for (const [t, refId] of [[x, o.id], [y, 0]] as const) await prisma.bankMatch.create({ data: { userId: u, txnId: t.id, kind: 'personal', refId, amountCents: -t.amountCents } });
@@ -142,4 +143,59 @@ test('a corrected store name is used everywhere in the budget, and the bank row 
   assert.equal((await one(u, x.id))!.countedCents, -10000);
   assert.equal((await patch({ txnIds: [x.id, y.id], name: 'Both' })).status, 400);
   assert.equal((await patch({ txnIds: [x.id], name: 'x'.repeat(101) })).status, 400);
+});
+
+test('a hidden charge counts nowhere until it is shown again', async () => {
+  const u = await user(), a = await account(u), c = await category(u, 'Food');
+  const x = await txn(u, a.id, '2026-12-09', -3000), y = await txn(u, a.id, '2026-12-10', -500);
+  for (const t of [x, y]) await assign(u, t.id, c.id);
+  as(u);
+  assert.equal((await patch({ txnIds: [x.id], hidden: true })).status, 200);
+  assert.deepEqual((await list(u)).map(r => r.txnId), [y.id]);
+  assert.equal((await getMonthPayload(u, '2026-12')).spendCents, 500);
+  assert.equal((await recurringRows(u)).length, 1, 'bills and alerts do not see it either');
+  assert.deepEqual((await listTxns(u, { month: '2026-12', hidden: true })).map(r => [r.txnId, r.hidden]), [[y.id, false], [x.id, true]]);
+  assert.equal((await patch({ txnIds: [x.id, y.id], hidden: false })).status, 200);
+  assert.equal((await getMonthPayload(u, '2026-12')).spendCents, 3500);
+  assert.equal((await patch({ txnIds: [x.id], hidden: 'yes' })).status, 400);
+});
+
+test('sorting a charge by hand marks it reviewed, and undoing that takes the mark away', async () => {
+  const u = await user(), a = await account(u), c = await category(u, 'Food');
+  const x = await txn(u, a.id, '2026-12-09', -3000), y = await txn(u, a.id, '2026-12-10', -500);
+  as(u);
+  await patch({ txnIds: [y.id], note: 'kept' });
+  const { undo } = await assignTxns(u, { txnIds: [x.id, y.id], categoryId: c.id });
+  assert.deepEqual((await list(u)).map(r => [r.reviewed, r.note]), [[true, 'kept'], [true, null]]);
+  await undoAssign(u, undo);
+  assert.deepEqual((await list(u)).map(r => [r.reviewed, r.note]), [[false, 'kept'], [false, null]]);
+});
+
+test('what Books marks as Darkbloom is listed under the AI categories and never counted', async () => {
+  const u = await user(), a = await account(u);
+  await upsertSetting(u, 'accounting.enabled', 'true');
+  const order = (orderNumber: string, darkbloomCategory: string | null) => prisma.order.create({ data: { userId: u, platform: 'Amazon', orderNumber, orderDate: new Date('2026-12-09T20:00:00Z'), cost: 10, itemDescription: 'Cable', darkbloomCategory } });
+  const later = await order('T-2', 'supplies'), mine = await order('T-3', null);
+  const buy = await txn(u, a.id, '2026-12-09', -1000), paid = await txn(u, a.id, '2026-12-10', 9000), marked = await txn(u, a.id, '2026-12-11', -2000), own = await txn(u, a.id, '2026-12-12', -700);
+  for (const [t, kind, refId] of [[buy, 'darkbloom_cost', 0], [paid, 'darkbloom', 0], [marked, 'personal', later.id], [own, 'personal', mine.id]] as const)
+    await prisma.bankMatch.create({ data: { userId: u, txnId: t.id, kind, refId, amountCents: Math.abs(t.amountCents) } });
+  assert.deepEqual((await list(u)).map(r => r.txnId), [own.id], 'without those categories they stay out');
+
+  const food = await category(u, 'Food');
+  await assign(u, marked.id, food.id); // sorted as personal before the order was marked
+  await category(u, 'AI purchases', 'excluded'); await category(u, 'AI payments', 'excluded');
+  assert.deepEqual((await list(u)).map(r => [r.txnId, r.parts[0].categoryName, r.inBooks, r.reviewed]), [
+    [own.id, null, false, false], [marked.id, 'AI purchases', true, true], [paid.id, 'AI payments', true, true], [buy.id, 'AI purchases', true, true],
+  ]);
+  const m = await getMonthPayload(u, '2026-12');
+  assert.deepEqual([m.spendCents, m.income.totalCents], [700, 0]);
+  await assert.rejects(assignTxns(u, { txnIds: [buy.id], categoryId: food.id }), /Books marks this charge/);
+  assert.equal((await assignTxns(u, { txnIds: [buy.id, own.id], categoryId: food.id })).changed, 1);
+});
+
+test('half on a bill and half on its insurance payment leave half of the rest', async () => {
+  const u = await user(), a = await account(u), c = await category(u, 'Pets');
+  const bill = await txn(u, a.id, '2026-12-09', -30000, 'ANIMAL CLINIC'), paid = await txn(u, a.id, '2026-12-20', 20000, 'PET INSURER');
+  for (const t of [bill, paid]) { await assign(u, t.id, c.id); as(u); await patch({ txnIds: [t.id], half: true }); }
+  assert.equal((await getMonthPayload(u, '2026-12')).spendCents, 5000);
 });

@@ -47,7 +47,9 @@ export async function assignTxns(userId: number, i: { txnIds?: number[]; key?: s
   const cats = await ownCategories(userId, parts ? parts.map(p => p.categoryId) : categoryId == null ? [] : [categoryId]);
   for (const c of cats.values()) if (c.archivedAt) throw new BudgetError(409, 'category is archived');
 
-  const { rows, slices } = await loadSlices(userId);
+  const { rows, slices } = await loadSlices(userId, { hidden: true });
+  const inBooks = new Set(rows.filter(r => r.booksCat != null).map(r => r.txnId));
+  if (single && inBooks.has(txnIds[0])) throw new BudgetError(400, 'Books marks this charge as business. Change it there.');
   const counted = new Map(rows.map(r => [r.txnId, r.countedCents]));
   for (const id of txnIds) if (!counted.has(id)) throw new BudgetError(404, 'not found');
   if (parts) {
@@ -62,7 +64,7 @@ export async function assignTxns(userId: number, i: { txnIds?: number[]; key?: s
     const cents = counted.get(id)!;
     return (parts ? [...cats.values()] : categoryId == null ? [] : [cats.get(categoryId)!]).every(c => fits(c.kind as CatKind, cents));
   };
-  const ok = targets.filter(fit);
+  const ok = targets.filter(id => !inBooks.has(id) && fit(id));
   if (single && ok.length === 0) throw new BudgetError(400, 'income categories need money in');
 
   const before = new Map<number, UndoToken['entries'][number]['parts']>(ok.map(id => [id, []]));
@@ -78,6 +80,10 @@ export async function assignTxns(userId: number, i: { txnIds?: number[]; key?: s
     for (const part of chunks(ok)) {
       await tx.budgetTxn.deleteMany({ where: { userId, txnId: { in: part } } });
       await tx.budgetTxn.createMany({ data: part.flatMap(txnId => next.map(p => ({ userId, txnId, categoryId: p.categoryId, amountCents: p.amountCents, source: 'user' }))) });
+      // Sorting a charge by hand is looking at it; taking its category away asks for another look.
+      const reviewed = next.length > 0, have = new Set((await tx.budgetEdit.findMany({ where: { txnId: { in: part } }, select: { txnId: true } })).map(e => e.txnId));
+      await tx.budgetEdit.updateMany({ where: { txnId: { in: part } }, data: { reviewed } });
+      if (reviewed) await tx.budgetEdit.createMany({ data: part.filter(id => !have.has(id)).map(txnId => ({ userId, txnId, reviewed })) });
     }
     if (always) await tx.budgetStoreRule.upsert({ where: { userId_key: { userId, key: key! } }, create: { userId, key: key!, categoryId: categoryId!, source: 'user' }, update: { categoryId: categoryId!, source: 'user' } });
   });
@@ -113,7 +119,8 @@ export async function undoAssign(userId: number, token: UndoToken): Promise<{ re
   await prisma.$transaction(async tx => {
     for (const e of token.entries) {
       await tx.budgetTxn.deleteMany({ where: { userId, txnId: e.txnId } });
-      if (e.parts.length) await tx.budgetTxn.createMany({ data: e.parts.map(p => ({ userId, txnId: e.txnId, categoryId: p.categoryId, amountCents: p.amountCents, source: p.source })) });
+      if (!e.parts.length) await tx.budgetEdit.updateMany({ where: { userId, txnId: e.txnId }, data: { reviewed: false } });
+      else await tx.budgetTxn.createMany({ data: e.parts.map(p => ({ userId, txnId: e.txnId, categoryId: p.categoryId, amountCents: p.amountCents, source: p.source })) });
     }
     if (rule) {
       if (rule.before) await tx.budgetStoreRule.upsert({ where: { userId_key: { userId, key: rule.key } }, create: { userId, key: rule.key, categoryId: rule.before.categoryId, source: rule.before.source }, update: { categoryId: rule.before.categoryId, source: rule.before.source } });

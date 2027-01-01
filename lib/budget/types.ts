@@ -7,7 +7,7 @@ export type CategoryRow = { id: number; groupName: string; name: string; kind: C
 export type LimitRow = { categoryId: number; month: string; limitCents: number };   // month '' = standing
 
 /** One counted bank row. amountCents = full signed row amount; countedCents = signed personal part (links) or the whole amount (all), halved when someone else pays half. date and desc are the user's when they changed them, bankDate and bankDesc the bank's. */
-export type BudgetRow = { txnId: number; accountId: number; date: string; bankDate: string; half: boolean; note: string | null; reviewed: boolean; desc: string; bankDesc: string; key: string; amountCents: number; countedCents: number };
+export type BudgetRow = { txnId: number; accountId: number; date: string; bankDate: string; half: boolean; note: string | null; reviewed: boolean; hidden: boolean; /** the category Books' own mark puts it in */ booksCat: number | null; desc: string; bankDesc: string; key: string; amountCents: number; countedCents: number };
 export type AssignIn = { id: number; txnId: number; categoryId: number; amountCents: number | null; source: Source };
 /** A piece of a counted row: categoryId null = uncategorised. cents signed, sums to countedCents per txn. */
 export type Slice = { txnId: number; accountId: number; date: string; key: string; desc: string; categoryId: number | null; cents: number; source: Source | null };
@@ -46,7 +46,7 @@ export type MonthPayload = MonthCore & {
   reselling: { profitCents: number; drawsCents: number; contributionsCents: number; byBusiness: { business: string; profitCents: number }[] } | null;  // books on only, never added to totals
 };
 /** items = what was bought, when Books matched the charge to an order. halfStore = the whole store is set to half. */
-export type TxnListRow = { txnId: number; key: string; date: string; bankDate: string; desc: string; bankDesc: string; items: string | null; note: string | null; reviewed: boolean; half: boolean; halfStore: boolean; accountName: string; amountCents: number; countedCents: number; parts: { categoryId: number | null; categoryName: string | null; cents: number; source: Source | null }[] };
+export type TxnListRow = { txnId: number; key: string; date: string; bankDate: string; desc: string; bankDesc: string; items: string | null; note: string | null; reviewed: boolean; hidden: boolean; /** Books marks it as business, so its category and share are not changed here */ inBooks: boolean; half: boolean; halfStore: boolean; accountName: string; amountCents: number; countedCents: number; parts: { categoryId: number | null; categoryName: string | null; cents: number; source: Source | null }[] };
 
 export type ReviewGroup = {
   key: string; sample: string; count: number; outCents: number; inCents: number; firstDate: string; lastDate: string;

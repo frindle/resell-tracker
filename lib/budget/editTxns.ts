@@ -1,4 +1,4 @@
-// The right store name, a note, another day, "someone else pays half" and "reviewed" on budget charges. Never touches the bank row or the books.
+// The right store name, a note, another day, "someone else pays half", "reviewed" and "hidden" on budget charges. Never touches the bank row or the books.
 import { prisma } from '../db';
 import { isRealDay } from '../books/commission.ts';
 import { BudgetError } from './api.ts';
@@ -7,19 +7,20 @@ import { getPrefs, setPrefs } from './prefs.ts';
 import { storeKey } from './storeKey.ts';
 import { idList } from './validate.ts';
 
-export type EditBody = { txnIds?: number[]; reviewed?: boolean; name?: string | null; note?: string | null; date?: string | null; half?: boolean; halfStore?: boolean };
+export type EditBody = { txnIds?: number[]; reviewed?: boolean; hidden?: boolean; name?: string | null; note?: string | null; date?: string | null; half?: boolean; halfStore?: boolean };
 
-/** `reviewed` takes many charges; the rest one. date or name null = the bank's again. halfStore sets or clears half for the whole store. */
+/** `reviewed` and `hidden` take many charges; the rest one. date or name null = the bank's again. halfStore sets or clears half for the whole store. */
 export async function editTxns(userId: number, b: EditBody): Promise<{ changed: number }> {
   const ids = [...new Set(idList(b.txnIds, 5000, 'txnIds'))];
   if (!ids.length) throw new BudgetError(400, 'nothing to change');
-  for (const k of ['reviewed', 'half', 'halfStore'] as const) if (b[k] !== undefined && typeof b[k] !== 'boolean') throw new BudgetError(400, `${k} must be on or off`);
-  const before = (await loadSlices(userId)).rows;
+  for (const k of ['reviewed', 'hidden', 'half', 'halfStore'] as const) if (b[k] !== undefined && typeof b[k] !== 'boolean') throw new BudgetError(400, `${k} must be on or off`);
+  const before = (await loadSlices(userId, { hidden: true })).rows;
   const byId = new Map(before.map(r => [r.txnId, r]));
   if (ids.some(id => !byId.has(id))) throw new BudgetError(404, 'not found');
 
-  const data: { reviewed?: boolean; name?: string | null; note?: string | null; date?: string | null; half?: boolean | null } = {};
+  const data: { reviewed?: boolean; hidden?: boolean; name?: string | null; note?: string | null; date?: string | null; half?: boolean | null } = {};
   if (b.reviewed !== undefined) data.reviewed = b.reviewed;
+  if (b.hidden !== undefined) data.hidden = b.hidden;
   if (b.name !== undefined || b.note !== undefined || b.date !== undefined || b.half !== undefined || b.halfStore !== undefined) {
     if (ids.length !== 1) throw new BudgetError(400, 'change one charge at a time');
     const row = byId.get(ids[0])!, prefs = await getPrefs(userId);
@@ -55,7 +56,7 @@ export async function editTxns(userId: number, b: EditBody): Promise<{ changed: 
 
 /** A split has fixed amounts that add up to the counted amount. When that amount changed, its parts keep their proportions. */
 async function fitParts(userId: number, was: Map<number, number>) {
-  const now = new Map((await loadSlices(userId)).rows.filter(r => was.has(r.txnId) && was.get(r.txnId) !== Math.abs(r.countedCents)).map(r => [r.txnId, Math.abs(r.countedCents)]));
+  const now = new Map((await loadSlices(userId, { hidden: true })).rows.filter(r => was.has(r.txnId) && was.get(r.txnId) !== Math.abs(r.countedCents)).map(r => [r.txnId, Math.abs(r.countedCents)]));
   const parts = await inChunks([...now.keys()], ids => prisma.budgetTxn.findMany({ where: { userId, txnId: { in: ids } }, orderBy: { id: 'asc' } }));
   await prisma.$transaction(async tx => {
     for (const [txnId, total] of now) {

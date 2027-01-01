@@ -155,11 +155,12 @@ export function CategoryPicker({ anchor, title, value, moneyOut, storeKey, split
 }
 
 /** The category of one charge, as a button that opens the picker. */
-export function CategoryChip({ row, tools }: { row: { txnId: number; key: string; desc: string; countedCents: number; parts: { categoryId: number | null }[] }; tools: Tools }) {
+export function CategoryChip({ row, tools }: { row: { txnId: number; key: string; desc: string; countedCents: number; inBooks: boolean; parts: { categoryId: number | null }[] }; tools: Tools }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const ids = row.parts.map(p => p.categoryId);
   const cat = ids.length === 1 ? tools.cats.find(c => c.id === ids[0]) ?? null : null;
   const label = ids.length > 1 ? `Split in ${ids.length}` : cat?.name ?? 'No category';
+  if (row.inBooks) return <span title="Set in Books" className="inline-flex min-h-11 max-w-full items-center gap-2 px-2 text-sm text-gray-300 sm:min-h-9"><CatIcon cat={cat} small /><span className="truncate">{label}, set in Books</span></span>;
   return (
     <>
       <button aria-haspopup="dialog" aria-label={`${label}. Change the category of ${row.desc}`} onClick={e => setAnchor(e.currentTarget)}

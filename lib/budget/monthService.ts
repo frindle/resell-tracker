@@ -28,9 +28,9 @@ export async function getMonthPayload(userId: number, month: string, today: stri
 }
 
 /** One month, or every month when only a store key is given. */
-export async function listTxns(userId: number, q: { month?: string; categoryId?: number; uncategorised?: boolean; key?: string }): Promise<TxnListRow[]> {
+export async function listTxns(userId: number, q: { month?: string; categoryId?: number; uncategorised?: boolean; key?: string; hidden?: boolean }): Promise<TxnListRow[]> {
   if (q.categoryId != null && !(await prisma.budgetCategory.findFirst({ where: { id: q.categoryId, userId }, select: { id: true } }))) throw new BudgetError(404, 'not found');
-  const { rows, slices, categories, meta } = await loadSlices(userId, q.month ? { from: firstDayOf(q.month), to: lastDayOfMonth(q.month) } : undefined);
+  const { rows, slices, categories, meta } = await loadSlices(userId, { ...(q.month ? { from: firstDayOf(q.month), to: lastDayOfMonth(q.month) } : {}), hidden: q.hidden });
   const names = new Map(categories.map(c => [c.id, c.name]));
   const parts = new Map<number, Slice[]>();
   for (const s of slices) parts.set(s.txnId, [...(parts.get(s.txnId) ?? []), s]);
@@ -41,13 +41,13 @@ export async function listTxns(userId: number, q: { month?: string; categoryId?:
     .sort((a, b) => b.date.localeCompare(a.date) || b.txnId - a.txnId)
     .slice(0, 500);
   // Books keeps the order behind a personal charge as the link's refId (0 when there is none).
-  const links = await inChunks(found.map(r => r.txnId), ids => prisma.bankMatch.findMany({ where: { userId, kind: 'personal', refId: { gt: 0 }, txnId: { in: ids } }, select: { txnId: true, refId: true } }));
+  const links = await inChunks(found.map(r => r.txnId), ids => prisma.bankMatch.findMany({ where: { userId, kind: { in: ['personal', 'darkbloom_cost'] }, refId: { gt: 0 }, txnId: { in: ids } }, select: { txnId: true, refId: true } }));
   const bought = new Map((await inChunks([...new Set(links.map(l => l.refId))], ids => prisma.order.findMany({ where: { userId, id: { in: ids } }, select: { id: true, itemDescription: true } }))).map(o => [o.id, o.itemDescription]));
   const items = new Map(links.map(l => [l.txnId, bought.get(l.refId) || null]));
   const { halfStores } = await getPrefs(userId);
   return found
     .map(r => ({
-      txnId: r.txnId, key: r.key, date: r.date, bankDate: r.bankDate, desc: r.desc, bankDesc: r.bankDesc, items: items.get(r.txnId) ?? null, note: r.note, reviewed: r.reviewed, half: r.half, halfStore: halfStores.includes(r.key), accountName: meta.accountNames[r.accountId] ?? '', amountCents: r.amountCents, countedCents: r.countedCents,
+      txnId: r.txnId, key: r.key, date: r.date, bankDate: r.bankDate, desc: r.desc, bankDesc: r.bankDesc, items: items.get(r.txnId) ?? null, note: r.note, reviewed: r.reviewed, hidden: r.hidden, inBooks: r.booksCat != null, half: r.half, halfStore: halfStores.includes(r.key), accountName: meta.accountNames[r.accountId] ?? '', amountCents: r.amountCents, countedCents: r.countedCents,
       parts: (parts.get(r.txnId) ?? []).map(s => ({ categoryId: s.categoryId, categoryName: s.categoryId == null ? null : names.get(s.categoryId) ?? null, cents: s.cents, source: s.source })),
     }));
 }

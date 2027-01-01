@@ -17,7 +17,7 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
   const [cat, setCat] = useState('');       // '' all, 'none' without a category, else a category id
   const [account, setAccount] = useState('');
   const [dir, setDir] = useState('');
-  const [rev, setRev] = useState('');       // '' all, 'no' not reviewed, 'yes' reviewed
+  const [rev, setRev] = useState('');       // '' all, 'no' not reviewed, 'yes' reviewed, 'hidden' only the hidden ones
   const [open, setOpen] = useState<TxnListRow | null>(null);
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -25,7 +25,7 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
 
   useEffect(() => {
     let live = true;
-    api<{ rows: TxnListRow[] }>(`/api/budget/txns?month=${month}`).then(r => {
+    api<{ rows: TxnListRow[] }>(`/api/budget/txns?month=${month}&hidden=1`).then(r => {
       if (!live) return;
       if (r.ok) { setGot({ month, rows: r.data.rows }); setErr(''); } else setErr(r.data.error ?? 'Could not load the charges.');
     });
@@ -39,7 +39,8 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
     (!want || `${r.desc} ${r.bankDesc} ${r.items ?? ''} ${r.note ?? ''}`.toLowerCase().includes(want) || (/^\d+(\.\d*)?$/.test(amount) && (Math.abs(r.countedCents) / 100).toFixed(2).startsWith(amount)))
     && (!cat || r.parts.some(p => (cat === 'none' ? p.categoryId == null : p.categoryId === Number(cat))))
     && (!account || r.accountName === account)
-    && (!rev || r.reviewed === (rev === 'yes'))
+    && r.hidden === (rev === 'hidden')
+    && (!rev || r.hidden || r.reviewed === (rev === 'yes'))
     && (!dir || (dir === 'out' ? r.countedCents < 0 : r.countedCents > 0)));
   // Only rows on screen can be changed, so a filter never leaves hidden rows selected.
   const chosen = shown.filter(r => picked.has(r.txnId));
@@ -52,13 +53,13 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
   const filtered = !!(want || cat || account || dir || rev);
   const clear = () => { setQ(''); setCat(''); setAccount(''); setDir(''); setRev(''); };
   const toReview = chosen.some(r => !r.reviewed);
-  async function mark() {
-    const r = await api('/api/budget/txns', 'PATCH', { txnIds: chosen.map(c => c.txnId), reviewed: toReview });
+  async function mark(change: { reviewed: boolean } | { hidden: boolean }) {
+    const r = await api('/api/budget/txns', 'PATCH', { txnIds: chosen.map(c => c.txnId), ...change });
     if (!r.ok) return setErr(r.data.error ?? 'Could not save. Try again.');
     setPicked(new Set()); bump();
   }
   const accounts = [...new Set(rows.map(r => r.accountName))].sort();
-  // Transfers and card payments are listed but stay out of the totals, as on the Month tab.
+  // Transfers, card payments and business are listed but stay out of the totals, as on the Month tab.
   const aside = new Set<number | null>(tools.cats.filter(c => c.kind === 'excluded').map(c => c.id));
   const parts = shown.flatMap(r => r.parts), counted = parts.filter(p => !aside.has(p.categoryId));
   const sum = (sign: number) => counted.reduce((s, p) => s + Math.max(0, sign * p.cents), 0);
@@ -75,7 +76,7 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
         </select>
         {accounts.length > 1 && <select aria-label="Account" value={account} onChange={e => setAccount(e.target.value)} className="input min-h-11"><option value="">All accounts</option>{accounts.map(a => <option key={a}>{a}</option>)}</select>}
         <select aria-label="Money in or out" value={dir} onChange={e => setDir(e.target.value)} className="input min-h-11"><option value="">In and out</option><option value="out">Money out</option><option value="in">Money in</option></select>
-        <select aria-label="Reviewed or not" value={rev} onChange={e => setRev(e.target.value)} className={`input min-h-11 ${accounts.length > 1 ? '' : 'col-span-2 lg:col-span-1'}`}><option value="">Reviewed or not</option><option value="no">Not reviewed</option><option value="yes">Reviewed</option></select>
+        <select aria-label="Reviewed or hidden" value={rev} onChange={e => setRev(e.target.value)} className={`input min-h-11 ${accounts.length > 1 ? '' : 'col-span-2 lg:col-span-1'}`}><option value="">Reviewed or not</option><option value="no">Not reviewed</option><option value="yes">Reviewed</option><option value="hidden">Hidden</option></select>
       </div>
 
       <div className="sticky top-0 z-10 flex min-h-14 flex-wrap items-center gap-x-4 gap-y-1 border-b border-gray-800 bg-gray-950 px-2 pb-2 sm:px-3 sm:pb-0">
@@ -86,12 +87,13 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
         {chosen.length ? (
           <>
             <button aria-haspopup="dialog" onClick={e => setAnchor(e.currentTarget)} className={PRIMARY}>Choose a category</button>
-            <button onClick={mark} className={QUIET}>{toReview ? 'Mark reviewed' : 'Mark not reviewed'}</button>
+            <button onClick={() => mark({ reviewed: toReview })} className={QUIET}>{toReview ? 'Mark reviewed' : 'Mark not reviewed'}</button>
+            <button onClick={() => mark({ hidden: rev !== 'hidden' })} className={QUIET}>{rev === 'hidden' ? 'Show again' : 'Hide'}</button>
             <button onClick={() => setPicked(new Set())} className={`min-h-11 ${LINK}`}>Clear selection</button>
           </>
         ) : (
           <>
-            <span className="text-sm tabular-nums text-gray-400">{money(sum(-1))} out, {money(sum(1))} in{counted.length < parts.length && `, ${plural(parts.length - counted.length, 'transfer')} not counted`}</span>
+            <span className="text-sm tabular-nums text-gray-400">{money(sum(-1))} out, {money(sum(1))} in{counted.length < parts.length && `, ${parts.length - counted.length} not counted`}</span>
             {filtered && <button onClick={clear} className={`ml-auto min-h-11 ${LINK}`}>Clear filters</button>}
           </>
         )}
