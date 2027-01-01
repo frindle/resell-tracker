@@ -936,6 +936,9 @@ test('parseOrderEmail: Best Buy order placed, forwarded', () => {
   const p = parseOrderEmail({ subject: 'Fwd: Thanks for your order.', from: 'Sam <sam@example.com>', text });
   assert.deepEqual([p.platform, p.kind, p.orderNumber, p.itemDescription, p.cost], ['Best Buy', 'ordered', 'BBY01-123456789012', 'Acme - $100 Gift Card [Digital]', 85]);
   assert.equal(parseHeaderDate(p.date)?.getDate(), 7);
+  const plain = text.replace('Product Details\n', 'Product Details\n------------------------------\n[image: Product Image For: Acme - $100 Gift Card [Digital]]\n<https://click.example.com/a>\n').replace('Qty:\n1', 'Qty: 1')
+    .replace('Gift Card [Digital]\n$85.00', 'Gift Card [Digital]\n<https://click.example.com/b>\n$85.00');
+  assert.equal(parseOrderEmail({ subject: 'Fwd: Thanks for your order.', from: 'Sam <sam@example.com>', text: plain }).itemDescription, 'Acme - $100 Gift Card [Digital]');
   const two = parseOrderEmail({ subject: 'Thanks for your order.', from: 'info@emailinfo.bestbuy.com', text: body.join('\n').replace('Your Order Summary.', 'Widget\n$5.00\nQty: 2\nYour Order Summary.') });
   assert.equal(two.itemDescription, 'Acme - $100 Gift Card [Digital] (+1 more)');
   assert.equal(detectPlatform('Best Buy <sam@example.com>', 'best buy'), 'Unknown');

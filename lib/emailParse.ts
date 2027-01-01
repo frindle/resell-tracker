@@ -371,7 +371,8 @@ export function itemFromBody(platform: EmailPlatform, body: string): string {
 // Best Buy: "Product Details", then per item the title, its price lines, "Qty:" and the count (same line or the next).
 // shortcut: seen with one item only, check the title of a second one when such an email arrives.
 function bestBuyItems(raw: readonly string[]): { name: string; qty: number }[] {
-  const lines = raw.map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean);
+  // The text part has rules of dashes, "[image: ...]" and "<https://...>" lines around the title.
+  const lines = raw.map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(l => /[a-z0-9]/i.test(l) && !/^(?:\[image:|<?https?:)/i.test(l));
   const items: { name: string; qty: number }[] = [];
   let name = '';
   for (let i = lines.findIndex(l => /^product details:?$/i.test(l)) + 1; i > 0 && i < lines.length; i++) {
