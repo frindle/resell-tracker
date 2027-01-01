@@ -419,7 +419,7 @@ test('card payment round 10: controls: the round 10 worlds without the extra han
   assert.deepEqual(await v.links(old.id), [['card_payment', v.acct.id, 'auto:card_payment']]);
 });
 
-test('card payment round 10: a text hand-linked twice to one card and once as a card payment to another never auto-links (learned path)', async () => {
+test('card payment: a text hand-linked twice to one card and once as a card payment to another links to the card with the matching credit', async () => {
   const w = await payWorld('r10d1');
   const acct2 = await r10Orbit(w, 'r10d1');
   await r10Twice(w, 'ONLINE PMTS');
@@ -430,8 +430,8 @@ test('card payment round 10: a text hand-linked twice to one card and once as a 
   const d = await w.mk(w.checking.id, -30000, '2027-03-05', 'ONLINE PMTS');
   const c = await w.mk(w.acct.id, 30000, '2027-03-06', 'PAYMENT THANK YOU');
   await svc.runMatching(w.userId);
-  assert.deepEqual(await w.links(d.id), []);
-  assert.deepEqual(await w.links(c.id), []);
+  assert.deepEqual(await w.links(d.id), [['transfer', c.id, 'auto:card_payment']]);
+  assert.deepEqual(await w.links(c.id), [['transfer', d.id, 'auto:card_payment']]);
 });
 
 test('card payment round 10: same, on the main path (a debit dated before the card history)', async () => {

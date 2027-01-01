@@ -309,9 +309,11 @@ export type CardPaymentMore = {
 export const ISSUER_PAYMENT_FORMS: ReadonlySet<string> = new Set([
   'payment thank you', 'autopay payment thank you', 'online payment thank you', 'mobile payment thank you', 'payment received thank you',
 ]);
-/** A card credit's text as rule 1 compares it: readable(), lowercase, digits removed, every run of anything but letters one space. Null with no letter. */
+/** "CONF#xn4g34c8j": a confirmation code is random letters and digits, new on every payment. One with no letter stays: it may be an account's number. */
+const noConfCode = (s: string) => readable(s).replace(/\b(conf)\s*#\s*(?=\S*[a-z])[a-z0-9]+/gi, '$1');
+/** A card credit's text as rule 1 compares it: readable(), its confirmation code dropped, lowercase, digits removed, every run of anything but letters one space. Null with no letter. */
 export function cardCreditForm(s: string): string | null {
-  const f = readable(s).toLowerCase().replace(/\p{Nd}+/gu, '').replace(/[^\p{L}\p{M}]+/gu, ' ').trim();
+  const f = noConfCode(s).toLowerCase().replace(/\p{Nd}+/gu, '').replace(/[^\p{L}\p{M}]+/gu, ' ').trim();
   return /\p{L}/u.test(f) ? f : null;
 }
 /**
@@ -323,7 +325,7 @@ export function cardCreditForm(s: string): string | null {
  */
 export function creditNumbersOk(description: string, bankLast4: string | null | undefined): boolean {
   if (hasOddDigits(description)) return false;
-  const text = readable(description);
+  const text = noConfCode(description);
   const joined = joinGroups(text);
   const ok = (r: string) => !!bankLast4 && r.length <= bankLast4.length && bankLast4.endsWith(r);
   return [...(joined.match(/\p{Nd}{3,}/gu) ?? []), ...(text.match(/\p{Nd}{3,}/gu) ?? [])].every(ok);
@@ -338,17 +340,18 @@ export function creditNumbersOk(description: string, bankLast4: string | null | 
  *     owner linked by hand to a bank debit before.
  *  2. The credit carries no number but the debit account's own last four (creditNumbersOk), and no other account or card has
  *     that number.
- *  3. Debit side, learned: the owner linked this exact text (debitKey, digits kept) from this same bank account by hand to this
- *     card LEARN_MIN times or more and never anywhere else (learnedRules: a transfer or a card payment to a card or a bank
- *     account, or any other kind of link, counts as a place), and the debit carries no other card's last four; or
+ *  3. Debit side, learned: the owner linked this exact text (debitKey, digits kept) from this same bank account by hand to
+ *     cards LEARN_MIN times or more, and no link of it from any account, of any kind, went anywhere but a card (learnedRules).
+ *     Which card does not matter ("AMEX EPAYMENT" pays three of them): the credit's card is the one paid, and rule 5 makes the
+ *     pair the only one. The debit carries no other card's last four; or
  *  4. Debit side, certain: the debit names the card by its last four, standalone ("CRD 4444", "XXXX4444"; not "#4444", a
  *     reference number such as "REF 4444", a phone number, a date or its own account's), a number only that card has; it says
  *     payment or transfer, is not a person-to-person, wallet, loan, insurance or tax debit, carries no other account's or card's
  *     number (a number some tracked account or card has is never read as a date; the debit account's own is skipped only when
  *     nothing else has it), and has nothing left once pay, transfer, channel, account and reference words, numbers and the
  *     card's own name words are gone (leftover). A card name alone, an issuer word alone or a payee-less text is a suggestion.
- *  Either way, an earlier link (by hand or rule, of any kind) of this exact text (debitKey), from any account, to anything but
- *  this card refuses; so does a digit outside 0-9 left after readable() anywhere in the debit or the credit.
+ *  Under rule 4 an earlier link (by hand or rule, of any kind) of this exact text (debitKey), from any account, to anything but
+ *  this card refuses. Under both so does a digit outside 0-9 left after readable() anywhere in the debit or the credit.
  *  5. One to one: among the open and pending rows of the amount, the credit is the only credit on another account (card or
  *     bank) within TRANSFER_DAYS of the debit, and the debit the only bank debit within TRANSFER_DAYS of the credit. A tie is a
  *     suggestion.
@@ -386,18 +389,18 @@ export function cardPaymentPicks(
     if (f) { const k = cardKey(to!); (handForms.get(k) ?? handForms.set(k, new Set()).get(k)!).add(f); }
   }
   const cardSide = (c: MatchTxn) => { const f = cardCreditForm(c.description); return f != null && (ISSUER_PAYMENT_FORMS.has(f) || !!handForms.get(cardKey(c.accountId))?.has(f)); };
-  // Rule 3: every earlier link of a bank debit by its exact text and account, wherever it went (a card, a bank account, or any
-  // other kind of link); hand links teach. Two accounts of one card are one place.
   const dest = (h: PastTransfer) => (h.creditAccountId != null ? cardKey(h.creditAccountId) : `kind:${h.kind ?? 'transfer'}`);
-  const taught = past.map(h => ({ accountId: h.debitAccountId, description: h.debitDesc, to: dest(h), byHand: !!h.byHand, id: h.debitId }));
-  const rules = learnedRules(taught);
+  const isCardDest = (to: string) => to.startsWith('card:');
+  // Any card counts as one place here.
+  const rules = learnedRules(past.map(h => ({ accountId: h.debitAccountId, description: h.debitDesc, to: isCardDest(dest(h)) ? 'card' : dest(h), byHand: !!h.byHand, id: h.debitId })));
   // Where every earlier link of each exact text went, from any account.
   const went = new Map<string, Set<string>>();
   for (const h of history) { const k = debitKey(h.debitDesc); if (k != null) (went.get(k) ?? went.set(k, new Set()).get(k)!).add(dest(h)); }
   const namesOtherCard = (d: MatchTxn, key: string) => lastFoursIn(d.description).some(n => [...(owners.get(n) ?? [])].some(k => k !== key && k.startsWith('card:')));
-  const learnedTo = (d: MatchTxn): string | null => {
-    const k = learnedKey(d.accountId, d.description), to = k != null ? rules.get(k) : undefined;
-    return to != null && to.startsWith('card:') && !hasOddDigits(d.description) && !namesOtherCard(d, to) ? to : null;
+  // Rule 3.
+  const paysCards = (d: MatchTxn) => {
+    const k = learnedKey(d.accountId, d.description);
+    return k != null && rules.get(k) === 'card' && !hasOddDigits(d.description) && [...went.get(debitKey(d.description)!)!].every(isCardDest);
   };
   // An earlier link (hand or rule, any kind) of this exact text, from any account, went somewhere else.
   const linkedElsewhere = (d: MatchTxn, key: string) => {
@@ -442,7 +445,7 @@ export function cardPaymentPicks(
     const mine = acct.get(d.accountId)?.last4;
     if (!cardSide(c) || !creditNumbersOk(c.description, mine && only(mine) === cardKey(d.accountId) ? mine : null)) return false;
     const key = cardKey(c.accountId);
-    if ((target(d) !== key && learnedTo(d) !== key) || linkedElsewhere(d, key)) return false;
+    if (!(paysCards(d) && !namesOtherCard(d, key)) && (target(d) !== key || linkedElsewhere(d, key))) return false;
     return oneToOne(d, c);
   }).map(({ aId, bId, days }) => ({ aId, bId, days }));
 }

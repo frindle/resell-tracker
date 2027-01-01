@@ -231,7 +231,24 @@ test('card payments: a card credit carrying any number but the debit account\'s 
     assert.equal(cardPaymentPicks(cpPair('CARD PMT 4444', 'PAYMENT THANK YOU 2222'), shared, [], new Set(), cpNames).length, 0);
 });
 
-test('card payments: learned path: the exact text from the same bank account, linked by hand twice to one card', () => {
+test('card payments: a confirmation code is new on every payment and never part of the text', () => {
+  const learned = taught('ACH BIG BANK', 4, 2, { creditDesc: 'ONLINE/MOBILE PAYMENT CONF#x1jagoa0q' });
+  for (const c of ['ONLINE/MOBILE PAYMENT CONF#xn4g34c8j', 'ONLINE/MOBILE PAYMENT CONF#x197z5ave', 'ONLINE/MOBILE PAYMENT CONF# x9876543y'])
+    assert.deepEqual(cpPick(cpPair('ACH BIG BANK', c), learned), [[1, 2]], c);
+  // a code with no letter may be an account's number; other text beside the code still counts
+  for (const c of ['ONLINE/MOBILE PAYMENT CONF#9876', 'ONLINE/MOBILE PAYMENT CONF#xn4g34c8j FROM 9876', 'ONLINE/MOBILE PAYMENT REVERSAL CONF#xn4g34c8j'])
+    assert.deepEqual(cpPick(cpPair('ACH BIG BANK', c), learned), [], c);
+});
+
+test('card payments: one text that pays several cards links to the card with the matching credit', () => {
+  const learned = [...taught('ACH ISSUER EPAYMENT', 4, 1), ...taught('ACH ISSUER EPAYMENT', 5, 1)];
+  const pair = (cAcct: number) => cpPair('ACH ISSUER EPAYMENT', 'MOBILE PAYMENT - THANK YOU', { cAcct });
+  for (const cAcct of [4, 5, 6]) assert.deepEqual(cpPick(pair(cAcct), learned), [[1, 2]], `card account ${cAcct}`);
+  // the same amount on two cards is a tie: a suggestion
+  assert.deepEqual(cpPick([...pair(4), { ...pair(5)[1], id: 3 }], learned), []);
+});
+
+test('card payments: learned path: the exact text from the same bank account, linked by hand twice to cards', () => {
   const d = (text: string, o: Partial<MatchTxn> = {}) => tx({ id: 1, accountId: 2, amountCents: -9000, postedDate: '2027-03-02', description: text, ...o });
   const c = tx({ id: 2, accountId: 6, amountCents: 9000, postedDate: '2027-03-03', description: 'ONLINE PAYMENT CONF' });
   // linked by hand to account 8 (card 16 too) with the card's own credit text
@@ -243,12 +260,13 @@ test('card payments: learned path: the exact text from the same bank account, li
   assert.deepEqual(cpPick([d('ACH BIG BANK 1'), c], past.slice(0, 1)), []);
   assert.deepEqual(cpPick([d('ACH BIG BANK 1'), c], [past[0], { ...past[0] }]), []); // one debit twice is once
   assert.deepEqual(cpPick([d('ACH BIG BANK 1'), c], taught('ACH BIG BANK 1', 8, 3, { creditDesc: 'ONLINE PAYMENT CONF', byHand: false })), []);
-  // another card: not learned
+  // another card whose credit text the owner never linked: not learned
   assert.deepEqual(cpPick([d('ACH BIG BANK 1'), { ...c, accountId: 7 }], past), []);
-  // the same text also went to another card or a bank account, by hand or by rule, from this or another bank account: nothing
-  for (const more of [taught('ACH BIG BANK 1', 7, 1), taught('ACH BIG BANK 1', 7, 1, { byHand: false }), taught('ACH BIG BANK 1', 3, 1),
-    taught('ACH BIG BANK 1', 7, 1, { from: 3 })])
-    assert.deepEqual(cpPick([d('ACH BIG BANK 1'), c], [...past, ...more]), [], JSON.stringify(more[0]));
+  // the same text also went to another card, by hand or by rule, from this or another bank account: still a card payer
+  for (const more of [taught('ACH BIG BANK 1', 7, 1), taught('ACH BIG BANK 1', 7, 1, { byHand: false }), taught('ACH BIG BANK 1', 7, 1, { from: 3 })])
+    assert.deepEqual(cpPick([d('ACH BIG BANK 1'), c], [...past, ...more]), [[1, 2]], JSON.stringify(more[0]));
+  // to a bank account: nothing
+  assert.deepEqual(cpPick([d('ACH BIG BANK 1'), c], [...past, ...taught('ACH BIG BANK 1', 3, 1)]), []);
   // a rule is the bank account's own: text linked from bank 3 says nothing about bank 2's debit, and the other way
   assert.deepEqual(cpPick([d('ACH BIG BANK 1'), c], taught('ACH BIG BANK 1', 8, 2, { from: 3, creditDesc: 'ONLINE PAYMENT CONF' })), []);
   assert.deepEqual(cpPick([d('ACH BIG BANK 1', { accountId: 3 }), c], past), []);
@@ -461,18 +479,20 @@ test('card payments: round 10: every hand link of the text counts, a transfer or
   const pair = cpPair('ONLINE PMTS', 'PAYMENT THANK YOU');
   const two = taught('ONLINE PMTS'); // by hand twice to card 4, with the card's own credit text
   assert.deepEqual(cpPick(pair, two), [[1, 2]], 'control');
-  // R9-D1: also a hand card_payment (no credit row) to another card, or a hand transfer to a bank account, or by a rule
-  for (const more of [cpHist('ONLINE PMTS', 5), cpHist('ONLINE PMTS', 5, { kind: 'card_payment' }), cpHist('ONLINE PMTS', 3, { creditDesc: 'TRANSFER FROM CHK' }),
-    cpHist('ONLINE PMTS', 3, { kind: 'card_payment' }), cpHist('ONLINE PMTS', 5, { byHand: false }), cpHist('ONLINE PMTS', 3, { from: 3 }),
-    cpHist('ONLINE PMTS', null, { kind: 'personal' }), cpHist('ONLINE PMTS', null, { kind: 'cost', byHand: false }), cpHist('ONLINE PMTS', null, { kind: 'ignore', from: 3 }),
+  // also a transfer to another card or a card_payment to one (no credit row), by hand or by a rule: still a card payer
+  for (const more of [cpHist('ONLINE PMTS', 5), cpHist('ONLINE PMTS', 5, { kind: 'card_payment' }), cpHist('ONLINE PMTS', 5, { byHand: false }),
     cpHist('ONLINE  pmts', 5, { kind: 'card_payment' }), cpHist('ONLINE PMTS', 8, { kind: 'card_payment' })])
+    assert.deepEqual(cpPick(pair, [...two, more]), [[1, 2]], JSON.stringify(more));
+  // to a bank account, or to something no account names: nothing
+  for (const more of [cpHist('ONLINE PMTS', 3, { creditDesc: 'TRANSFER FROM CHK' }), cpHist('ONLINE PMTS', 3, { kind: 'card_payment' }), cpHist('ONLINE PMTS', 3, { from: 3 }),
+    cpHist('ONLINE PMTS', null, { kind: 'personal' }), cpHist('ONLINE PMTS', null, { kind: 'cost', byHand: false }), cpHist('ONLINE PMTS', null, { kind: 'ignore', from: 3 })])
     assert.deepEqual(cpPick(pair, [...two, more]), [], JSON.stringify(more));
   // a card_payment hand link to the same card counts as a hand link, not as a second place; so does one to its other account
   assert.deepEqual(cpPick(pair, [...taught('ONLINE PMTS', 4, 1), cpHist('ONLINE PMTS', 4, { kind: 'card_payment' })]), [[1, 2]]);
   assert.deepEqual(cpPick(cpPair('ONLINE PMTS', 'PAYMENT THANK YOU', { cAcct: 6 }), [...taught('ONLINE PMTS', 6), cpHist('ONLINE PMTS', 8, { kind: 'card_payment' })]), [[1, 2]],
     'two accounts of one card are one card');
-  assert.deepEqual(cpPick(cpPair('ONLINE PMTS', 'PAYMENT THANK YOU', { cAcct: 6 }), [...taught('ONLINE PMTS', 6), cpHist('ONLINE PMTS', 7, { kind: 'card_payment' })]), [],
-    'another card of the same issuer is another place');
+  assert.deepEqual(cpPick(cpPair('ONLINE PMTS', 'PAYMENT THANK YOU', { cAcct: 6 }), [...taught('ONLINE PMTS', 6), cpHist('ONLINE PMTS', 7, { kind: 'card_payment' })]), [[1, 2]],
+    'another card of the same issuer is a card too');
   // two hand card payments alone teach the card (no credit text: the credit must be an issuer form)
   assert.deepEqual(cpPick(pair, [cpHist('ONLINE PMTS', 4, { kind: 'card_payment' }), cpHist('ONLINE PMTS', 4, { kind: 'card_payment' })]), [[1, 2]]);
   assert.deepEqual(cpPick(cpPair('ONLINE PMTS', 'PAYMENT RECEIVED ONLINE'), [cpHist('ONLINE PMTS', 4, { kind: 'card_payment', creditDesc: 'PAYMENT RECEIVED ONLINE' }), cpHist('ONLINE PMTS', 4, { kind: 'card_payment' })]), []);
