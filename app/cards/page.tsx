@@ -347,6 +347,8 @@ function CardForm({
 
 export default function CardsPage() {
   const [cards, setCards] = useState<Card[]>([]);
+  const [closed, setClosed] = useState<{ id: number; name: string; last4: string | null }[]>([]);
+  const [closeErr, setCloseErr] = useState('');
   const [name, setName] = useState('');
   const [last4, setLast4] = useState('');
   const [milesProgram, setMilesProgram] = useState('');
@@ -379,6 +381,7 @@ export default function CardsPage() {
 
   function load() {
     fetch('/api/cards').then(r => r.json()).then(setCards);
+    fetch('/api/cards?closed=1').then(r => r.json()).then(setClosed);
   }
 
   useEffect(() => { load(); }, []);
@@ -421,6 +424,14 @@ export default function CardsPage() {
     setSpendYearResetMMDD('');
     setAdditionalLastFours([]);
     setSaving(false);
+    load();
+  }
+
+  async function setCardClosed(id: number, close: boolean) {
+    if (close && !confirm('Close this card? It leaves every list. Its orders, and the bank transactions saved for it, stay.')) return;
+    const r = await fetch(`/api/cards/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ closed: close }) });
+    setCloseErr(r.ok ? '' : (await r.json().catch(() => null))?.error ?? 'That did not work. Try again.');
+    if (openRates === id) setOpenRates(null);
     load();
   }
 
@@ -595,6 +606,7 @@ export default function CardsPage() {
                   </button>
                 )}
                 <button onClick={() => startEdit(c)} className="text-gray-400 hover:text-white text-xs transition-colors">Edit</button>
+                <button onClick={() => setCardClosed(c.id, true)} className="text-gray-400 hover:text-white text-xs transition-colors">Close</button>
                 <button onClick={() => remove(c.id)} className="text-gray-500 hover:text-red-400 text-xs transition-colors">Remove</button>
               </div>
             </div>
@@ -644,6 +656,20 @@ export default function CardsPage() {
           </div>
         ))}
       </div>
+      {closeErr && <p role="alert" className="text-sm text-red-400">{closeErr}</p>}
+      {closed.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-sm text-gray-300">Closed cards ({closed.length})</summary>
+          <ul className="mt-2 divide-y divide-gray-800">
+            {closed.map(c => (
+              <li key={c.id} className="flex items-center justify-between gap-3 py-2 text-sm text-gray-300">
+                <span>{c.name}{c.last4 ? ` ${c.last4}` : ''}</span>
+                <button onClick={() => setCardClosed(c.id, false)} className="text-gray-400 hover:text-white text-xs transition-colors">Reopen</button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }

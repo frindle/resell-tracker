@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { NextRequest } from 'next/server';
 import { setCurrentRate } from '@/lib/cardRateStore';
+import { HttpError, setCardClosed } from '@/lib/books/bank/service';
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -83,6 +84,22 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   } catch (e) {
     reportRouteFailure('app/api/cards/[id]/route.ts', e);
     return Response.json({ error: String(e) }, { status: 500 });
+  }
+}
+
+/** Body { closed }: close the card (out of every list, kept on its orders, its bank rows kept) or reopen it. */
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const userId = await getSessionUserId();
+    if (userId == null) return Response.json({ error: 'sign in required' }, { status: 401 });
+    const body = await req.json().catch(() => null);
+    if (typeof body?.closed !== 'boolean') return Response.json({ error: 'closed must be true or false' }, { status: 400 });
+    await setCardClosed(userId, Number((await params).id), body.closed);
+    return Response.json({ ok: true });
+  } catch (e) {
+    if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status });
+    reportRouteFailure('app/api/cards/[id]/route.ts', e);
+    return Response.json({ error: 'something went wrong' }, { status: 500 });
   }
 }
 

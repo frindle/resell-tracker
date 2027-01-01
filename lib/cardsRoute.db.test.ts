@@ -15,6 +15,7 @@ execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 
 const { prisma } = await import('./db.ts');
 const { laDay, addDays } = await import('./books/dates.ts');
 const { GET } = await import('../app/api/cards/route.ts');
+const { PATCH } = await import('../app/api/cards/[id]/route.ts');
 const { cardsNewlyOver } = await import('./cardSpendDb.ts');
 const { BUY_TODAY_KEY } = await import('./buyToday/prefs.ts');
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
@@ -74,4 +75,15 @@ test('with a bank feed every charge counts, and passing the yearly limit is flag
   await limit(100); c = await card();
   assert.equal(c.overSince, today, 'the order still to be charged takes it over');
   assert.equal(await cardsNewlyOver(userId), 1);
+});
+
+test('a closed card leaves the lists and can be reopened', async () => {
+  const userId = (await prisma.user.create({ data: { name: 'three' } })).id, id = (await prisma.creditCard.create({ data: { userId, name: 'Old card' } })).id;
+  (globalThis as { __testCookies?: Record<string, string> }).__testCookies = { resell_uid: String(userId) };
+  const patch = async (closed: unknown, card = id) => (await PATCH(new Request('http://internal.invalid/x', { method: 'PATCH', body: JSON.stringify({ closed }) }) as never, { params: Promise.resolve({ id: String(card) }) })).status;
+  const names = async (q = '') => (await (await GET(new Request(`http://internal.invalid/api/cards${q}`))).json()).map((c: { name: string }) => c.name);
+  assert.deepEqual([await patch('yes'), await patch(true, 9999), await patch(true)], [400, 404, 200]);
+  assert.deepEqual([await names(), await names('?closed=1')], [[], ['Old card']]);
+  assert.equal(await patch(false), 200);
+  assert.deepEqual([await names(), await names('?closed=1')], [['Old card'], []]);
 });

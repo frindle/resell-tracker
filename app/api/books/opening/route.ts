@@ -19,15 +19,17 @@ export async function GET() {
     const built = buildOpening(orders, input, { goLive, now: new Date(), events });
     const [accounts, cards, loans] = await Promise.all([
       store.listAccounts(userId),
-      prisma.creditCard.findMany({ where: { userId }, select: { id: true, name: true } }),
+      prisma.creditCard.findMany({ where: { userId }, select: { id: true, name: true, retiredAt: true } }),
       prisma.loan.findMany({ where: { userId }, select: { id: true, name: true } }),
     ]);
     const saved = input !== EMPTY_OPENING;
+    const suggested = saved ? null : await openingFromSnapshot(userId, goLive);
+    const owing = new Set((suggested?.input ?? input).cards.filter(c => c.cents !== 0).map(c => c.cardId)); // a closed card shows only while it still has a figure
     return Response.json({
       goLive, input, saved, early: laDay(new Date()) < goLive,
-      suggested: saved ? null : await openingFromSnapshot(userId, goLive),
+      suggested,
       banks: accounts.filter(a => /^10\d\d$/.test(a.code)),
-      cards, loans,
+      cards: cards.filter(c => !c.retiredAt || owing.has(c.id)).map(({ id, name }) => ({ id, name })), loans,
       preview: { inventoryCents: built.inventoryCents, receivableCents: built.receivableCents },
     });
   });

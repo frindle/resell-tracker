@@ -8,7 +8,7 @@ import { booksEnabled, getGoLive, reconcileInner } from '../service.ts';
 import { bankPostingEnabled } from './posting.ts';
 import { PrismaStore } from '../prismaStore.ts';
 import { postEntry } from '../ledger.ts';
-import { laDay, DAY_RE } from '../dates.ts';
+import { addDays, laDay, DAY_RE } from '../dates.ts';
 import { cents } from '../money.ts';
 import { cbTriple, isGiftCardOrder } from '../orderPostings.ts';
 import { isMapped, accountRef, parseCashbackNote, cashbackNote } from '../bankPostings.ts';
@@ -33,7 +33,7 @@ import { transferRefusal } from './transferPair.ts';
 import { cardPaymentRefusal, cardPaymentAuto, cardAccountIdOf, lastFoursIn } from './cardPayments.ts';
 import { loadCardPaymentPicks, loadCardSideFlags, loadDebitLinks, type DebitLink } from './cardPaymentsLoad.ts';
 import { amazonPaymentPicks } from './amazonCharges.ts';
-import { namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, cardPaymentPicks, cardStepOpen, cardStepRivals, precedentPlan, saysPayment, type PastTransfer } from './autofix.ts';
+import { personPaymentPicks, namedSwap, nearNumberPick, rewardsAutoPick, transferAutoPicks, cardPaymentPicks, cardStepOpen, cardStepRivals, precedentPlan, saysPayment, type PastTransfer } from './autofix.ts';
 import { groupMerchants } from './merchants.ts';
 import { loadCancelledCharges, returnOrderIds } from './cancelRefundLoad.ts';
 import { cancelRefundKind } from './cancelRefund.ts';
@@ -364,7 +364,7 @@ async function runMatchingInner(userId: number) {
     prisma.order.findMany({ where: { userId, cancelled: false, OR: [{ cashbackAmount: { gt: 0 } }, { portalCashback: { gt: 0 } }, { amexOfferDollars: { gt: 0 } }] }, include: { card: { include: { rateHistory: true } } } }),
     prisma.bankMatch.findMany({ where: { userId, kind: 'cashback' } }),
     prisma.matchRule.findMany({ where: { userId, enabled: true }, orderBy: { id: 'asc' } }),
-    prisma.bankAccount.findMany({ where: { userId, OR: [{ creditCardId: { not: null } }, { ledgerAccountId: { not: null } }] }, select: { id: true } }),
+    prisma.bankAccount.findMany({ where: { userId, OR: [{ creditCardId: { not: null } }, { ledgerAccountId: { not: null } }] }, select: { id: true, creditCardId: true, ledgerAccountId: true, personal: true } }),
   ]);
   // Rows dated after a closed account's closedOn are kept for review but never auto-matched.
   const closedOnById = new Map(accts.map(a => [a.id, a.closedOn]));
@@ -742,6 +742,16 @@ async function runMatchingInner(userId: number) {
       try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'order_charge', refId: p.orderId, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:twin'); sug.delete(p.txnId); ruled.add(p.txnId); } catch { /* stays suggested */ }
     }
   }
+  // A person who pays for an order (Order.paidBy): the one credit that names them for exactly what that order is owed.
+  if (payouts) {
+    const people = await prisma.order.findMany({ where: { userId, paidBy: { not: null }, cancelled: false, salePrice: { gt: 0 } } });
+    const due = new Map(payouts.map(p => [p.orderId, p.openCents]));
+    const open = txns.filter(t => depositAccountIds.has(t.accountId) && !ruled.has(t.id) && !noRule.has(t.id));
+    for (const p of personPaymentPicks(open, people.map(o => ({ id: o.id, paidBy: o.paidBy!, day: laDay(o.orderDate), cents: due.get(o.id) ?? (o.bgPaidAmount == null ? cents(o.salePrice!) : 0) })))) {
+      const t = hitTxn.get(p.txnId)!, o = people.find(x => x.id === p.orderId)!, a = mappedAccts.find(x => x.id === t.bankAccountId)!;
+      try { await linkSalePayment(userId, { ...t, account: a }, o, 'auto:person'); sug.delete(t.id); ruled.add(t.id); } catch { /* stays open */ }
+    }
+  }
   // Deposits auto-accept with a known payee (or a group's own payment of that amount) and one exact answer; the orders are
   // claimed one deposit at a time. A payment the group's API reported links whether or not autoMatch is on: there is
   // nothing for the user to check. Others need autoMatch, unless the answer is certain (certainDepositOption: one exact option,
@@ -786,6 +796,16 @@ async function runMatchingInner(userId: number) {
   // Personal by precedent: a row like rows the user alone marked Personal (same account, sign, description). Two or more link at once,
   // one is suggested. Whether or not autoMatch is on. Runs last among the auto-links: a charge any order, transfer, deposit or
   // payment step could take must never become Personal first. It must stay after the card-payment step (PR #308) too.
+  // Whose each last four is (an account's, a card's); a text naming a number owned by anyone but the row's own account or its card
+  // is never Personal by itself (a payment to another card: the card-payment step may have refused it).
+  const owned = new Map<string, Set<string>>();
+  const own = (n: string, k: string) => (owned.get(n) ?? owned.set(n, new Set()).get(n)!).add(k);
+  for (const a of accts) if (a.last4) own(a.last4, a.creditCardId != null ? `c:${a.creditCardId}` : `a:${a.id}`);
+  for (const [cid, fs] of plainLastFours) for (const f of fs) own(f, `c:${cid}`);
+  const namesOther = (accountId: number, description: string) => {
+    const me = accts.find(a => a.id === accountId), mine = me?.creditCardId != null ? `c:${me.creditCardId}` : `a:${accountId}`;
+    return lastFoursIn(description).some(n => [...(owned.get(n) ?? [])].some(k => k !== mine));
+  };
   try {
     const rest = txns.filter(t => !sug.has(t.id) && !ruled.has(t.id) && !noRule.has(t.id) && !cardSideIds.has(t.id));
     if (rest.length) {
@@ -793,16 +813,6 @@ async function runMatchingInner(userId: number) {
         where: { userId, matchStatus: { in: ['matched', 'ignored'] }, bankAccountId: { in: [...new Set(rest.map(t => t.accountId))] } },
         select: { id: true, bankAccountId: true, amountCents: true, description: true, matchStatus: true, links: { select: { kind: true, refId: true, amountCents: true, matchedBy: true } } },
       });
-      // Whose each last four is (an account's, a card's); a text naming a number owned by anyone but the row's own account or its card
-      // is never Personal by precedent (a payment to another card: the card-payment step may have refused it).
-      const owned = new Map<string, Set<string>>();
-      const own = (n: string, k: string) => (owned.get(n) ?? owned.set(n, new Set()).get(n)!).add(k);
-      for (const a of accts) if (a.last4) own(a.last4, a.creditCardId != null ? `c:${a.creditCardId}` : `a:${a.id}`);
-      for (const [cid, fs] of plainLastFours) for (const f of fs) own(f, `c:${cid}`);
-      const namesOther = (accountId: number, description: string) => {
-        const me = accts.find(a => a.id === accountId), mine = me?.creditCardId != null ? `c:${me.creditCardId}` : `a:${accountId}`;
-        return lastFoursIn(description).some(n => [...(owned.get(n) ?? [])].some(k => k !== mine));
-      };
       const plan = precedentPlan(rest, hist.map(h => ({ id: h.id, accountId: h.bankAccountId, amountCents: h.amountCents, description: h.description, matchStatus: h.matchStatus, links: h.links })), [...new Set(orders.map(o => o.platform))], namesOther);
       for (const [id, prev] of plan.suggest) sug.set(id, { kind: 'personal_like', txnId: prev, count: 1 });
       for (const id of plan.auto) {
@@ -841,6 +851,13 @@ async function runMatchingInner(userId: number) {
       try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'utility', refId: 0, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:utility'); ruled.add(id); } catch { /* stays open */ }
     }
   } catch (e) { console.error('[books] utility auto-link failed:', e instanceof Error ? e.message : 'error'); }
+  // An account marked Personal: what nothing above claimed is private money. A week's wait lets a late order, payout or other side claim it first.
+  const privateIds = new Set(mappedAccts.filter(a => a.personal).map(a => a.id)), settled = addDays(laDay(new Date()), -7);
+  for (const t of txns) {
+    const sg = sug.get(t.id);
+    if (!privateIds.has(t.accountId) || t.postedDate > settled || t.amountCents === 0 || (sg && sg.kind !== 'personal_like') || ruled.has(t.id) || noRule.has(t.id) || cardSideIds.has(t.id) || namesOther(t.accountId, t.description)) continue;
+    try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'personal', refId: 0, amountCents: Math.abs(t.amountCents) }], 'matched', undefined, 'auto:account'); sug.delete(t.id); ruled.add(t.id); } catch { /* stays open */ }
+  }
   const ops = [];
   // Pending rows and posted copies left out above: no suggestion of their own.
   for (const t of allTxnRows) if ((t.pending || copies.has(t.id)) && (t.matchStatus !== 'unmatched' || t.suggestion != null)) ops.push(prisma.bankTransaction.update({ where: { id: t.id }, data: { matchStatus: 'unmatched', suggestion: null } }));
@@ -1398,12 +1415,12 @@ export function saleMarkRefusal(o: SaleOrder, giftCards: number): string | null 
  * a payout link. A sale nobody has marked paid (a direct sale) is marked paid at its sale price on the row's day, then linked;
  * if the link is refused the order is put back as it was.
  */
-async function linkSalePayment(userId: number, t: Parameters<typeof linkDeposit>[1] & { postedDate: string }, o: SaleOrder) {
+async function linkSalePayment(userId: number, t: Parameters<typeof linkDeposit>[1] & { postedDate: string }, o: SaleOrder, by = 'user') {
   const { all } = await loadPayoutOrders(userId);
   const waiting = all.find(p => p.orderId === o.id);
   if (waiting) {
     if (waiting.openCents <= 0) throw new HttpError(409, "that order's payment is already linked to a deposit");
-    await linkDeposit(userId, t, [o.id], 'user');
+    await linkDeposit(userId, t, [o.id], by);
     return;
   }
   if (o.bgPaidAmount != null) throw new HttpError(409, 'that order is marked paid but is not waiting for a deposit');
@@ -1411,7 +1428,7 @@ async function linkSalePayment(userId: number, t: Parameters<typeof linkDeposit>
   if (why) throw new HttpError(409, why);
   await prisma.order.update({ where: { id: o.id }, data: { bgPaidAmount: o.salePrice, bgPaidAt: new Date(`${t.postedDate}T12:00:00Z`) } });
   try {
-    await linkDeposit(userId, t, [o.id], 'user');
+    await linkDeposit(userId, t, [o.id], by);
   } catch (e) {
     await prisma.order.update({ where: { id: o.id }, data: { bgPaidAmount: null, bgPaidAt: null } });
     throw e;
@@ -1816,8 +1833,13 @@ export async function connectionStatus(userId: number) {
 
 // ---- closed accounts ----
 
-/** Mark an account closed on a day, or reopen it (null). Refused when the day is before the last posted row. History, links and postings stay. */
-export function setAccountClosed(userId: number, accountId: number, closedOn: string | null) {
+/**
+ * Mark an account closed on a day, or reopen it (null). Refused when the day is before the last posted row. History, links and
+ * postings stay, also once the bank drops the account from the login. Closing first takes what the bank still has (the last rows and
+ * balance), and the account's card closes and reopens with it.
+ */
+export async function setAccountClosed(userId: number, accountId: number, closedOn: string | null) {
+  if (closedOn !== null) await syncSimpleFin(userId, { manual: true }).catch(() => {}); // no feed, a feed that is down, or read minutes ago: close with what is stored
   return exclusive(userId, async () => {
     const a = await prisma.bankAccount.findFirst({ where: { id: accountId, userId } });
     if (!a) throw new HttpError(404, 'not found');
@@ -1827,10 +1849,28 @@ export function setAccountClosed(userId: number, accountId: number, closedOn: st
       if (refusal) throw new HttpError(400, refusal);
     }
     await prisma.bankAccount.update({ where: { id: a.id }, data: { closedOn } });
+    if (a.creditCardId != null) {
+      const open = await prisma.bankAccount.count({ where: { userId, creditCardId: a.creditCardId, closedOn: null } });
+      await prisma.creditCard.updateMany({ where: { id: a.creditCardId, userId }, data: { retiredAt: open ? null : new Date() } });
+    }
     // Reopening puts the rows that were held out back in play; closing moves the cutoff.
     await runMatchingInner(userId);
-    return { ok: true };
+    const kept = await prisma.bankTransaction.aggregate({ where: { bankAccountId: a.id }, _count: true, _min: { postedDate: true }, _max: { postedDate: true } });
+    return { ok: true, kept: kept._count, from: kept._min.postedDate, to: kept._max.postedDate };
   });
+}
+
+/** Close or reopen a card, with every bank account tied to it. A card the bank feed never had just leaves the lists. Its orders keep it. */
+export async function setCardClosed(userId: number, cardId: number, closed: boolean) {
+  const card = await prisma.creditCard.findFirst({ where: { id: cardId, userId } });
+  if (!card) throw new HttpError(404, 'not found');
+  for (const a of await prisma.bankAccount.findMany({ where: { userId, creditCardId: cardId, closedOn: closed ? null : { not: null } } })) {
+    // After the last read (setAccountClosed's own is then skipped as just done), so a row that came in with it cannot be after the day.
+    if (closed) await syncSimpleFin(userId, { manual: true }).catch(() => {});
+    const last = (await prisma.bankTransaction.aggregate({ where: { bankAccountId: a.id, pending: false }, _max: { postedDate: true } }))._max.postedDate ?? '', today = laDay(new Date());
+    await setAccountClosed(userId, a.id, closed ? (last > today ? last : today) : null);
+  }
+  await prisma.creditCard.updateMany({ where: { id: cardId, userId }, data: { retiredAt: closed ? card.retiredAt ?? new Date() : null } });
 }
 
 /**
@@ -1850,7 +1890,7 @@ export async function businessRefusal(userId: number, ledgerAccountId: number | 
  * Change a bank account's links (card, ledger account, last 4, name, hidden) and, optionally, its business, in ONE transaction. The business
  * and the mapping it lands on are checked first, so a refusal writes nothing.
  */
-export function updateAccountAndBusiness(userId: number, accountId: number, data: { creditCardId?: number | null; ledgerAccountId?: number | null; last4?: string | null; name?: string; hidden?: boolean }, business?: string) {
+export function updateAccountAndBusiness(userId: number, accountId: number, data: { creditCardId?: number | null; ledgerAccountId?: number | null; last4?: string | null; name?: string; hidden?: boolean; personal?: boolean }, business?: string) {
   return exclusive(userId, async () => {
     const a = await prisma.bankAccount.findFirst({ where: { id: accountId, userId } });
     if (!a) throw new HttpError(404, 'not found');
@@ -1860,6 +1900,7 @@ export function updateAccountAndBusiness(userId: number, accountId: number, data
       await tx.bankAccount.update({ where: { id: a.id }, data });
       if (business !== undefined && ledgerId != null) await tx.ledgerAccount.update({ where: { id: ledgerId }, data: { business } });
     });
+    if (data.personal) await runMatchingInner(userId);
     if (business !== undefined) await postAfterChange(userId); // the interest entries re-post to the right account (the old one is reversed)
     return { ok: true };
   });

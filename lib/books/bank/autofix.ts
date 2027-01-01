@@ -7,6 +7,7 @@
 //  - cardPaymentPicks: a bank debit paying a card, on positive evidence only (the owner's own hand links, or the card's last four).
 //  - precedentPlan: Personal, like rows the user already marked Personal.
 
+import { addDays } from '../dates.ts';
 import {
   dayDiff, expectedChargeCents, inChargeWindow, orderCovered, orderNumberHit, remainingChargeCents, retailerHit, REWARDS_REDEMPTION,
   TRANSFER_DAYS, transferCandidates, type CardLastFours, type MatchAccount, type MatchOrder, type MatchTxn, type Suggestion, type TransferPair,
@@ -513,4 +514,15 @@ export function precedentPlan(open: MatchTxn[], history: PrecedentRow[], platfor
     else plan.suggest.set(t.id, ids[0]);
   }
   return plan;
+}
+
+/**
+ * `orders`: what a person (not a buying group) still owes on each. A credit that names the person and is exactly that amount, from the
+ * order's day to four months on, is the payment when it is the only such credit and that is the only such order.
+ */
+export function personPaymentPicks(open: MatchTxn[], orders: { id: number; paidBy: string; day: string; cents: number }[]): { txnId: number; orderId: number }[] {
+  const fits = (t: MatchTxn, o: (typeof orders)[number]) => o.cents > 0 && t.amountCents === o.cents && t.postedDate >= o.day && t.postedDate <= addDays(o.day, 120)
+    && ` ${normDesc(t.description)} `.includes(` ${normDesc(o.paidBy)} `);
+  const pairs = orders.filter(o => normDesc(o.paidBy)).flatMap(o => open.filter(t => fits(t, o)).map(t => ({ txnId: t.id, orderId: o.id })));
+  return pairs.filter(p => pairs.filter(x => x.txnId === p.txnId || x.orderId === p.orderId).length === 1);
 }

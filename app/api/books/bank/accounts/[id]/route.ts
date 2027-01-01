@@ -12,7 +12,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const a = await prisma.bankAccount.findFirst({ where: { id: Number(id), userId } });
     if (!a) return Response.json({ error: 'not found' }, { status: 404 });
     const body = await req.json().catch(() => ({}));
-    const data: { interestMode?: string | null; creditCardId?: number | null; ledgerAccountId?: number | null; last4?: string | null; name?: string; hidden?: boolean } = {};
+    const data: { interestMode?: string | null; creditCardId?: number | null; ledgerAccountId?: number | null; last4?: string | null; name?: string; hidden?: boolean; personal?: boolean } = {};
     if ('creditCardId' in body) {
       if (body.creditCardId != null && !(await prisma.creditCard.findFirst({ where: { id: Number(body.creditCardId), userId } }))) return Response.json({ error: 'unknown card' }, { status: 400 });
       data.creditCardId = body.creditCardId == null ? null : Number(body.creditCardId);
@@ -34,6 +34,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (typeof body.hidden !== 'boolean') return Response.json({ error: 'hidden must be true or false' }, { status: 400 });
       data.hidden = body.hidden;
     }
+    if ('personal' in body) {
+      if (typeof body.personal !== 'boolean') return Response.json({ error: 'personal must be true or false' }, { status: 400 });
+      if (body.personal && (data.ledgerAccountId !== undefined ? data.ledgerAccountId : a.ledgerAccountId) == null) return Response.json({ error: 'map this account to a ledger account first' }, { status: 409 });
+      data.personal = body.personal;
+    }
     // Judged on the account as it would be after this change, so a link set in the same request counts.
     const after = { creditCardId: data.creditCardId !== undefined ? data.creditCardId : a.creditCardId, ledgerAccountId: data.ledgerAccountId !== undefined ? data.ledgerAccountId : a.ledgerAccountId, hidden: data.hidden ?? a.hidden };
     const refusal = hideRefusal(after);
@@ -45,10 +50,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (r) return Response.json({ error: r.message }, { status: r.status });
     }
     try {
-      if ('closedOn' in body) await setAccountClosed(userId, a.id, body.closedOn == null ? null : String(body.closedOn));
+      const closing = 'closedOn' in body ? await setAccountClosed(userId, a.id, body.closedOn == null ? null : String(body.closedOn)) : {};
       if (body.writeOff === true) return Response.json(await writeOffClosedBalance(userId, a.id));
       await updateAccountAndBusiness(userId, a.id, data, business);
+      return Response.json({ ...closing, ok: true });
     } catch (e) { if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status }); throw e; }
-    return Response.json({ ok: true });
   });
 }

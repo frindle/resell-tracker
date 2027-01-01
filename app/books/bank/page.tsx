@@ -20,7 +20,7 @@ import { isOpenTxn, type Txn } from './txnTypes';
 type Acct = {
   id: number; name: string; bankName?: string; orgName: string | null; kind: string; last4: string | null; provider: string;
   creditCardId: number | null; ledgerAccountId: number | null; business?: string | null; balanceCents: number | null; balanceDate: string | null; hidden: boolean; interestMode?: string | null; interestEffective?: { mode: string; source: string };
-  closedOn?: string | null; leftoverCents?: number | null; leftoverMessage?: string | null; postCloseRows?: number; lastPostedDate?: string | null;
+  personal?: boolean; closedOn?: string | null; leftoverCents?: number | null; leftoverMessage?: string | null; postCloseRows?: number; lastPostedDate?: string | null;
   counts: Record<string, number>;
 };
 type FeedError = {
@@ -92,7 +92,7 @@ export default function BankPage() {
   async function run(label: string, fn: () => Promise<{ ok: boolean; data: { error?: string } & Record<string, unknown> }>) {
     setBusy(true); setMsg(`${label}...`);
     const r = await fn();
-    setMsg(r.ok ? (r.data.syncError ? `${label}: connected, but the first sync failed: ${r.data.syncError}` : `${label}: done`) : `${label} failed: ${r.data.error}`);
+    setMsg(r.ok ? (r.data.kept != null ? `${label}: done. ${r.data.kept} transactions${r.data.from ? `, ${r.data.from} to ${r.data.to},` : ''} stay saved here, even after the bank removes the account.` : r.data.syncError ? `${label}: connected, but the first sync failed: ${r.data.syncError}` : `${label}: done`) : `${label} failed: ${r.data.error}`);
     setBusy(false);
     await load();
     return r.ok;
@@ -387,8 +387,8 @@ export default function BankPage() {
             <option value="">none</option>{ov.ledger.map(k => <option key={k.id} value={k.id}>{k.code} {k.name}{k.closedOn ? ' (closed)' : ''}</option>)}
           </select>,
           a.ledgerAccountId && a.business != null
-            ? <select key="biz" className="input" title="Where this account's interest is credited" value={a.business ?? 'shared'} onChange={e => link(a.id, { business: e.target.value })}>
-              <option value="resell">Resell</option><option value="darkbloom">AI (Darkbloom)</option><option value="shared">Shared</option>
+            ? <select key="biz" className="input" title="Where this account's interest is credited. Personal: whatever no order or transfer claims within a week is marked Personal by itself." value={a.personal ? 'personal' : a.business ?? 'shared'} onChange={e => link(a.id, e.target.value === 'personal' ? { personal: true } : { personal: false, business: e.target.value })}>
+              <option value="resell">Resell</option><option value="darkbloom">AI (Darkbloom)</option><option value="shared">Shared</option><option value="personal">Personal</option>
             </select>
             : <span key="biz" className="text-xs text-gray-400">-</span>,
           <select key="i" className="input min-w-44" title="Where this account's interest rows go on their own. Automatic follows how earlier interest was classified, then the mapping." value={a.interestMode ?? ''} onChange={e => link(a.id, { interestMode: e.target.value || null })}>
