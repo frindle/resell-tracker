@@ -15,7 +15,7 @@ import { parseAmazonReward, type AmazonReward } from './amazonReward.ts';
 import { isPayPalSender, parsePayPalReceipt, type PayPalReceipt } from './paypalReceipt.ts';
 import { cancelledBy } from './cancelBy.ts';
 
-export type EmailPlatform = 'Amazon' | 'Walmart' | 'BuyingGroup' | 'Costco' | 'Lenovo' | 'Target' | 'Uber' | 'Unknown';
+export type EmailPlatform = 'Amazon' | 'Walmart' | 'BuyingGroup' | 'Costco' | 'Lenovo' | 'Target' | 'Uber' | 'Best Buy' | 'Unknown';
 // 'payment' is a PayPal receipt: it says which card paid, not what was ordered.
 // 'action-needed' is a store asking the owner a question ("keep or cancel your order"): it never changes the order.
 export type EmailKind = 'ordered' | 'shipped' | 'delivered' | 'cancelled' | 'refund' | 'delayed' | 'address-updated' | 'payment' | 'action-needed' | 'other';
@@ -197,6 +197,7 @@ export function detectPlatform(from: string, subject: string): EmailPlatform {
   // Sender domain only (orders@oe1.target.com): "target" in a subject or display name is too common a word.
   if (emailAddresses(f).some(a => /@(?:[a-z0-9-]+\.)*target\.com$/.test(a))) return 'Target';
   if (emailAddresses(f).some(a => /@(?:[a-z0-9-]+\.)*uber\.com$/.test(a))) return 'Uber';
+  if (emailAddresses(f).some(a => /@(?:[a-z0-9-]+\.)*bestbuy\.com$/.test(a))) return 'Best Buy';
   return 'Unknown';
 }
 
@@ -346,12 +347,13 @@ export function itemFromImageAlts(html: string): string {
  * "Item", item number, "Price", price, "Quantity", quantity.
  */
 export function itemFromBody(platform: EmailPlatform, body: string): string {
-  if (platform !== 'Lenovo' && platform !== 'Costco' && platform !== 'Target') return '';
+  if (platform !== 'Lenovo' && platform !== 'Costco' && platform !== 'Target' && platform !== 'Best Buy') return '';
   // Soft hyphens and zero-width marks pad Costco's figures (and Amazon's preheader).
   const lines = String(body ?? '').replace(/[­͏​-‏‪-‮⁠﻿]/g, '')
     .split('\n').map(l => l.trim()).filter(Boolean);
   if (platform === 'Costco') return summarizeItems(costcoItems(lines));
   if (platform === 'Target') return summarizeItems(targetItems(lines));
+  if (platform === 'Best Buy') return summarizeItems(bestBuyItems(lines));
   const head = lines.findIndex(l => /(?:^|\s)total price$/i.test(l));
   if (head < 0) return '';
   const items: { name: string; qty: number }[] = [];
@@ -364,6 +366,23 @@ export function itemFromBody(platform: EmailPlatform, body: string): string {
     if (/^\$[\d,]+\.\d{2}$/.test(l)) { items.push({ name, qty }); name = ''; }
   }
   return summarizeItems(items);
+}
+
+// Best Buy: "Product Details", then per item the title, its price lines, "Qty:" and the count (same line or the next).
+// shortcut: seen with one item only, check the title of a second one when such an email arrives.
+function bestBuyItems(raw: readonly string[]): { name: string; qty: number }[] {
+  const lines = raw.map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean);
+  const items: { name: string; qty: number }[] = [];
+  let name = '';
+  for (let i = lines.findIndex(l => /^product details:?$/i.test(l)) + 1; i > 0 && i < lines.length; i++) {
+    if (/^your order summary/i.test(lines[i])) break;
+    const q = `${lines[i]} ${lines[i + 1] ?? ''}`.match(/^qty:?\s*(\d{1,3})\b/i);
+    if (!q) { name ||= lines[i]; continue; }
+    if (name) items.push({ name, qty: parseInt(q[1], 10) });
+    name = '';
+    if (/^qty:?$/i.test(lines[i])) i++;
+  }
+  return items;
 }
 
 // Target: the title line, then "Qty: 1", then "$500.00 / ea". A forwarded copy has "> " quote prefixes.

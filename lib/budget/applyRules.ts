@@ -1,7 +1,7 @@
 // The sync hook's two steps: store rules, then auto-sort. No lock inside (the caller holds the sync lock).
 import { prisma } from '../db';
 import { unassigned } from './assign.ts';
-import { autoSortPicks } from './autoSort.ts';
+import { autoSortPicks, isCardCredit } from './autoSort.ts';
 import { loadSlices } from './load.ts';
 import { getPrefs } from './prefs.ts';
 import { fits } from './rows.ts';
@@ -35,10 +35,13 @@ const TARGET_NAME = { transfers: 'transfers', card_payments: 'card payments' } a
 /** Never destructive: only rows with no assignment, only into an excluded category that exists and is not archived. */
 export async function applyAutoSort(userId: number): Promise<{ assigned: number }> {
   if (!(await getPrefs(userId)).autoSort) return { assigned: 0 };
-  const [{ rows, slices, categories }, accounts] = await Promise.all([loadSlices(userId), prisma.bankAccount.findMany({ where: { userId }, select: { id: true, kind: true } })]);
+  const [{ rows, slices, categories }, accounts] = await Promise.all([loadSlices(userId, { open: true }), prisma.bankAccount.findMany({ where: { userId }, select: { id: true, kind: true } })]);
   const kind = new Map(accounts.map(a => [a.id, a.kind]));
   const free = new Set(unassigned(slices).map(s => s.txnId));
-  const picks = autoSortPicks({ items: rows.filter(r => free.has(r.txnId)).map(r => ({ txnId: r.txnId, accountId: r.accountId, accountKind: kind.get(r.accountId) ?? 'other', date: r.date, cents: r.countedCents, desc: r.desc })) });
+  const byId = new Map(rows.map(r => [r.txnId, r]));
+  const landsOnCard = (id?: number) => { const r = byId.get(id ?? 0); return !!r && isCardCredit({ cents: r.countedCents, desc: r.desc }, kind.get(r.accountId)); };
+  const paysCard = (s: (typeof rows)[number]['suggested']) => s?.kind === 'card_payment' || (s?.kind === 'transfer' && landsOnCard(s.txnId));
+  const picks = autoSortPicks({ items: rows.filter(r => free.has(r.txnId)).map(r => ({ txnId: r.txnId, accountId: r.accountId, accountKind: kind.get(r.accountId) ?? 'other', date: r.date, cents: r.countedCents, desc: r.desc, ...(r.open ? { open: true, paysCard: paysCard(r.suggested) } : {}) })) });
   const target = (t: keyof typeof TARGET_NAME) => categories.find(c => c.kind === 'excluded' && !c.archived && (c.name.toLowerCase() === TARGET_NAME[t] || c.aliases.includes(TARGET_NAME[t])));
   const to = { transfers: target('transfers'), card_payments: target('card_payments') };
   const data = picks.flatMap(p => (to[p.target] ? [{ userId, txnId: p.txnId, categoryId: to[p.target]!.id, amountCents: null, source: 'auto' }] : []));

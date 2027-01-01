@@ -24,3 +24,12 @@ test('every txn appears once', () => {
   const p = autoSortPicks({ items: [it(1, 1, 'bank', '2026-01-03', -100, 'X'), it(2, 2, 'credit', '2026-01-03', 100, 'PAYMENT THANK YOU')] });
   assert.equal(new Set(p.map(x => x.txnId)).size, p.length);
 });
+test('a row Books has not placed: equal amounts alone are no transfer, a payment on a card is', () => {
+  const open = (x: ReturnType<typeof it>, paysCard = false) => ({ ...x, open: true, paysCard });
+  const picks = autoSortPicks({ items: [
+    open(it(1, 1, 'bank', '2026-12-03', -8500, 'ACME SHOP')), open(it(2, 2, 'bank', '2026-12-03', 8500, 'PAY A FRIEND SAM')),
+    open(it(3, 1, 'bank', '2026-12-04', -50000, 'ACH ACME BANK'), true), open(it(4, 3, 'credit', '2026-12-04', 50000, 'ONLINE PAYMENT CONF#ab1')),
+    open(it(5, 3, 'credit', '2026-12-05', 2000, 'ACME SHOP REFUND')),
+  ] });
+  assert.deepEqual(byId(picks), { 3: 'card_payments', 4: 'card_payments' });
+});

@@ -16,6 +16,7 @@ const { prisma, upsertSetting } = await import('../db.ts');
 const { listTxns, getMonthPayload } = await import('./monthService.ts');
 const { setPrefs } = await import('./prefs.ts');
 const { assignAndPlace, undoAssignAndPlace } = await import('./toBooks.ts');
+const { applyStoreRules } = await import('./applyRules.ts');
 const { markPersonal, postDarkbloomCost } = await import('../books/bank/service.ts');
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
@@ -115,4 +116,22 @@ test('two parts in one category count in their own months, and undo puts them to
   await assert.rejects(assignAndPlace(u, { txnIds: [x.id], categoryId: null, parts: [{ categoryId: pets.id, amountCents: 7725, date: '2026-13-02' }, { categoryId: pets.id, amountCents: null }] }), /date is not valid/);
   await undoAssignAndPlace(u, r.undo);
   assert.deepEqual(await parts('2026-12'), [[[-10875, '2026-12-09']]]);
+});
+
+test('card payments Books has not placed are labelled after a sync and stop waiting for a category', async () => {
+  const { u, a } = await setup();
+  const payments = await category(u, 'Card payments', 'excluded');
+  const card = await prisma.bankAccount.create({ data: { userId: u, provider: 'ofx', providerAccountId: `p${n++}`, name: 'Test Card', kind: 'credit' } });
+  const suggest = (id: number, s: object) => prisma.bankTransaction.update({ where: { id }, data: { matchStatus: 'suggested', suggestion: JSON.stringify(s) } });
+  const out = await txn(u, a.id, '2026-12-28', -350000, 'ACH ACME BANK'), inn = await txn(u, card.id, '2026-12-28', 350000, 'ONLINE PAYMENT CONF#ab1');
+  await suggest(out.id, { kind: 'transfer', txnId: inn.id }); await suggest(inn.id, { kind: 'transfer', txnId: out.id });
+  const lone = await txn(u, a.id, '2026-12-29', -105600, 'ACME CARD PMT'); await suggest(lone.id, { kind: 'card_payment', accountId: card.id });
+  const vet = await txn(u, a.id, '2026-12-29', -65352, 'ACME VET'), friend = await txn(u, card.id, '2026-12-29', 65352, 'ACME VET REFUND');
+  assert.equal((await getMonthPayload(u, '2026-12')).unreviewed, 5);
+
+  assert.deepEqual(await applyStoreRules(u), { assigned: 3 });
+  const cat = new Map((await all(u)).map(r => [r.txnId, r.parts[0].categoryId]));
+  assert.deepEqual([out, inn, lone, vet, friend].map(t => cat.get(t.id)), [payments.id, payments.id, payments.id, null, null]);
+  const m = await getMonthPayload(u, '2026-12');
+  assert.deepEqual([m.unreviewed, m.spendCents, await links(out.id)], [2, 0, []], 'Books still asks for its own match');
 });
