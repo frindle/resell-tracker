@@ -21,9 +21,12 @@ export function CategoryOptions({ cats }: { cats: CategoryRow[] }) {
   ));
 }
 
-/** Two to four parts of one charge. The last part can stay empty to take the rest. */
-export function SplitForm({ txnId, cents, tools, onDone, onBack }: { txnId: number; cents: number; tools: Tools; onDone: () => void; onBack: () => void }) {
-  const [parts, setParts] = useState([{ cat: '', amount: '' }, { cat: '', amount: '' }]);
+type SplitOf = { txnId: number; cents: number; parts: { categoryId: number | null; cents: number; hidden?: boolean }[] };
+
+/** Two to four parts of one charge. The last part can stay empty to take the rest. A hidden part counts nowhere. */
+export function SplitForm({ txnId, cents, parts: now, tools, onDone, onBack }: SplitOf & { tools: Tools; onDone: () => void; onBack: () => void }) {
+  const blank = { cat: String(now[0]?.categoryId ?? ''), amount: '', hidden: false };
+  const [parts, setParts] = useState(now.length > 1 ? now.map(p => ({ cat: String(p.categoryId ?? ''), amount: (Math.abs(p.cents) / 100).toFixed(2), hidden: p.hidden ?? false })) : [blank, blank]);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const cats = usable(tools.cats, cents < 0);
@@ -35,28 +38,29 @@ export function SplitForm({ txnId, cents, tools, onDone, onBack }: { txnId: numb
     const bad = parts.some((p, i) => !p.cat || (p.amount.trim() === '' ? i < parts.length - 1 : !(Number(p.amount) > 0)));
     if (bad) return setErr('Pick a category and an amount for every part. Only the last part can be left empty to take the rest.');
     setBusy(true);
-    const e = await tools.assign({ txnIds: [txnId], categoryId: null, parts: parts.map(p => ({ categoryId: Number(p.cat), amountCents: p.amount.trim() ? Math.round(Number(p.amount) * 100) : null })) });
+    const e = await tools.assign({ txnIds: [txnId], categoryId: null, parts: parts.map(p => ({ categoryId: Number(p.cat), amountCents: p.amount.trim() ? Math.round(Number(p.amount) * 100) : null, hidden: p.hidden })) });
     setBusy(false);
     if (e) setErr(e); else onDone();
   }
 
   return (
     <form className="space-y-3 p-4" onSubmit={e => { e.preventDefault(); save(); }}>
-      <p className="text-sm text-gray-300">Split {money(Math.abs(cents))} between categories.</p>
+      <p className="text-sm text-gray-300">Split {money(Math.abs(cents))} into parts. A hidden part counts nowhere in your budget.</p>
       {parts.map((p, i) => (
         <div key={i} className="flex gap-2">
           <select aria-label={`Category for part ${i + 1}`} className="input min-h-11 min-w-0 flex-1" value={p.cat} onChange={e => set(i, { cat: e.target.value })}>
             <option value="">Category</option>
             <CategoryOptions cats={cats} />
           </select>
-          <div className="w-28 shrink-0"><input aria-label={`Amount for part ${i + 1}`} inputMode="decimal" placeholder={i === parts.length - 1 && rest > 0 ? (rest / 100).toFixed(2) : '0.00'} className="input min-h-11" value={p.amount} onChange={e => set(i, { amount: e.target.value })} /></div>
+          <div className="w-24 shrink-0"><input aria-label={`Amount for part ${i + 1}`} inputMode="decimal" placeholder={i === parts.length - 1 && rest > 0 ? (rest / 100).toFixed(2) : '0.00'} className="input min-h-11" value={p.amount} onChange={e => set(i, { amount: e.target.value })} /></div>
+          <label className="flex min-h-11 shrink-0 items-center gap-2 text-sm text-gray-300"><input type="checkbox" aria-label={`Hide part ${i + 1}`} checked={p.hidden} onChange={e => set(i, { hidden: e.target.checked })} className="size-5 accent-blue-500" />Hide</label>
         </div>
       ))}
       {rest < 0 && <p className="text-sm text-amber-300">The parts add up to {money(-rest)} more than the charge.</p>}
       {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
       <div className="flex flex-wrap items-center gap-3">
         <button disabled={busy} className={PRIMARY}>Save split</button>
-        {parts.length < 4 && <button type="button" onClick={() => setParts([...parts, { cat: '', amount: '' }])} className={QUIET}>Add a part</button>}
+        {parts.length < 4 && <button type="button" onClick={() => setParts([...parts, blank])} className={QUIET}>Add a part</button>}
         <button type="button" onClick={onBack} className={LINK}>Back</button>
       </div>
     </form>
@@ -68,7 +72,7 @@ export function SplitForm({ txnId, cents, tools, onDone, onBack }: { txnId: numb
  * `split` is the charge to offer a split for. `storeKey` offers "this store from now on".
  */
 export function CategoryPicker({ anchor, title, value, moneyOut, storeKey, split, tools, choose, onClose }: {
-  anchor: HTMLElement; title: string; value?: number | null; moneyOut: boolean; storeKey?: string; split?: { txnId: number; cents: number };
+  anchor: HTMLElement; title: string; value?: number | null; moneyOut: boolean; storeKey?: string; split?: SplitOf;
   tools: Tools; choose: (categoryId: number | null, always: boolean) => Promise<string | null>; onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -105,7 +109,7 @@ export function CategoryPicker({ anchor, title, value, moneyOut, storeKey, split
       className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-[80dvh] w-full max-w-none overflow-hidden rounded-t-2xl border border-gray-700 bg-gray-900 p-0 text-gray-100 shadow-2xl backdrop:bg-black/50 sm:rounded-xl sm:backdrop:bg-black/20"
       style={place}
     >
-      {splitting && split ? <SplitForm txnId={split.txnId} cents={split.cents} tools={tools} onDone={onClose} onBack={() => setSplitting(false)} /> : (
+      {splitting && split ? <SplitForm {...split} tools={tools} onDone={onClose} onBack={() => setSplitting(false)} /> : (
         <div className="flex max-h-[inherit] flex-col">
           <div className="space-y-3 border-b border-gray-800 p-4">
             <div className="flex items-center justify-between gap-3">
@@ -155,11 +159,11 @@ export function CategoryPicker({ anchor, title, value, moneyOut, storeKey, split
 }
 
 /** The category of one charge, as a button that opens the picker. */
-export function CategoryChip({ row, tools }: { row: { txnId: number; key: string; desc: string; countedCents: number; inBooks: boolean; parts: { categoryId: number | null }[] }; tools: Tools }) {
+export function CategoryChip({ row, tools }: { row: { txnId: number; key: string; desc: string; countedCents: number; inBooks: boolean; parts: SplitOf['parts'] }; tools: Tools }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const ids = row.parts.map(p => p.categoryId);
+  const ids = [...new Set(row.parts.map(p => p.categoryId))], n = row.parts.length;
   const cat = ids.length === 1 ? tools.cats.find(c => c.id === ids[0]) ?? null : null;
-  const label = ids.length > 1 ? `Split in ${ids.length}` : cat?.name ?? 'No category';
+  const label = ids.length > 1 ? `Split in ${n}` : `${cat?.name ?? 'No category'}${n > 1 ? `, split in ${n}` : ''}`;
   if (row.inBooks) return <span title="Set in Books" className="inline-flex min-h-11 max-w-full items-center gap-2 px-2 text-sm text-gray-300 sm:min-h-9"><CatIcon cat={cat} small /><span className="truncate">{label}, set in Books</span></span>;
   return (
     <>
@@ -169,7 +173,7 @@ export function CategoryChip({ row, tools }: { row: { txnId: number; key: string
         <span className="truncate">{label}</span>
       </button>
       {anchor && (
-        <CategoryPicker anchor={anchor} title={row.desc} value={cat?.id ?? null} moneyOut={row.countedCents < 0} storeKey={row.key} split={{ txnId: row.txnId, cents: row.countedCents }} tools={tools}
+        <CategoryPicker anchor={anchor} title={row.desc} value={cat?.id ?? null} moneyOut={row.countedCents < 0} storeKey={row.key} split={{ txnId: row.txnId, cents: row.countedCents, parts: row.parts }} tools={tools}
           choose={(categoryId, always) => tools.assign(always ? { txnIds: [row.txnId], key: row.key, categoryId, always } : { txnIds: [row.txnId], categoryId })}
           onClose={() => setAnchor(null)} />
       )}

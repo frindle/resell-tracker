@@ -110,24 +110,13 @@ export async function deleteCategory(userId: number, id: number): Promise<void> 
   ]);
 }
 
-const RANK: Record<string, number> = { user: 3, origin: 2, rule: 1, auto: 0 };
-
 export async function mergeCategories(userId: number, fromId: number, toId: number): Promise<{ moved: number }> {
   if (fromId === toId) throw new BudgetError(400, 'pick two different categories');
   const [from, to] = await Promise.all([prisma.budgetCategory.findFirst({ where: { id: fromId, userId } }), prisma.budgetCategory.findFirst({ where: { id: toId, userId } })]);
   if (!from || !to) throw new BudgetError(404, 'not found');
   if (from.kind !== to.kind) throw new BudgetError(400, 'both categories must be the same type');
   return prisma.$transaction(async tx => {
-    const mine = await tx.budgetTxn.findMany({ where: { userId, categoryId: fromId } });
-    const theirs = new Map((await tx.budgetTxn.findMany({ where: { userId, categoryId: toId } })).map(t => [t.txnId, t]));
-    for (const m of mine) {
-      const t = theirs.get(m.txnId);
-      if (!t) { await tx.budgetTxn.update({ where: { id: m.id }, data: { categoryId: toId } }); continue; }
-      const amountCents = m.amountCents == null || t.amountCents == null ? null : m.amountCents + t.amountCents;
-      const source = (RANK[m.source] ?? 0) > (RANK[t.source] ?? 0) ? m.source : t.source;
-      await tx.budgetTxn.delete({ where: { id: m.id } });
-      await tx.budgetTxn.update({ where: { id: t.id }, data: { amountCents, source } });
-    }
+    const { count: moved } = await tx.budgetTxn.updateMany({ where: { userId, categoryId: fromId }, data: { categoryId: toId } });
     await tx.budgetStoreRule.updateMany({ where: { userId, categoryId: fromId }, data: { categoryId: toId } });
     await tx.budgetBill.updateMany({ where: { userId, categoryId: fromId }, data: { categoryId: toId } });
     const has = new Set((await tx.budgetLimit.findMany({ where: { userId, categoryId: toId } })).map(l => l.month));
@@ -137,6 +126,6 @@ export async function mergeCategories(userId: number, fromId: number, toId: numb
     const aliases = [...new Set([...aliasesOf(to.aliases), from.name.toLowerCase(), ...aliasesOf(from.aliases)])];
     await tx.budgetCategory.update({ where: { id: toId }, data: { aliases: JSON.stringify(aliases) } });
     await tx.budgetCategory.update({ where: { id: fromId }, data: { archivedAt: from.archivedAt ?? new Date() } });
-    return { moved: mine.length };
+    return { moved };
   });
 }

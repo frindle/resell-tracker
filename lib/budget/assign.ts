@@ -10,7 +10,7 @@ import type { AssignResult, CatKind, Slice, Source, UndoToken } from './types.ts
 
 const SOURCES: Source[] = ['user', 'rule', 'origin', 'auto'];
 const CHUNK = 500;
-type Part = { categoryId: number; amountCents: number | null };
+type Part = { categoryId: number; amountCents: number | null; hidden?: boolean };
 
 const chunks = <T>(a: T[]): T[][] => Array.from({ length: Math.ceil(a.length / CHUNK) }, (_, i) => a.slice(i * CHUNK, (i + 1) * CHUNK));
 const posInt = (v: unknown, field: string): number => {
@@ -40,7 +40,7 @@ export async function assignTxns(userId: number, i: { txnIds?: number[]; key?: s
   if (i.parts !== undefined && (categoryId !== null || always)) throw new BudgetError(400, 'a split takes parts, not a category');
   if (always && (categoryId === null || key === undefined)) throw new BudgetError(400, 'always needs a category and a store');
   if (i.parts !== undefined && !Array.isArray(i.parts)) throw new BudgetError(400, 'parts must be a list');
-  const parts = i.parts === undefined ? null : i.parts.map(p => ({ categoryId: posInt(p?.categoryId, 'part category'), amountCents: p.amountCents ?? null }));
+  const parts = i.parts === undefined ? null : i.parts.map(p => ({ categoryId: posInt(p?.categoryId, 'part category'), amountCents: p.amountCents ?? null, hidden: p.hidden === true }));
   if (parts && (txnIds.length !== 1 || key !== undefined)) throw new BudgetError(400, 'a split needs exactly one charge');
   const single = txnIds.length === 1 && key === undefined;
 
@@ -70,7 +70,7 @@ export async function assignTxns(userId: number, i: { txnIds?: number[]; key?: s
   const before = new Map<number, UndoToken['entries'][number]['parts']>(ok.map(id => [id, []]));
   for (const part of chunks(ok)) {
     for (const b of await prisma.budgetTxn.findMany({ where: { userId, txnId: { in: part } }, orderBy: { id: 'asc' } })) {
-      before.get(b.txnId)!.push({ categoryId: b.categoryId, amountCents: b.amountCents, source: b.source as Source });
+      before.get(b.txnId)!.push({ categoryId: b.categoryId, amountCents: b.amountCents, source: b.source as Source, hidden: b.hidden });
     }
   }
   const rule = always ? await prisma.budgetStoreRule.findFirst({ where: { userId, key } }) : null;
@@ -79,7 +79,7 @@ export async function assignTxns(userId: number, i: { txnIds?: number[]; key?: s
   await prisma.$transaction(async tx => {
     for (const part of chunks(ok)) {
       await tx.budgetTxn.deleteMany({ where: { userId, txnId: { in: part } } });
-      await tx.budgetTxn.createMany({ data: part.flatMap(txnId => next.map(p => ({ userId, txnId, categoryId: p.categoryId, amountCents: p.amountCents, source: 'user' }))) });
+      await tx.budgetTxn.createMany({ data: part.flatMap(txnId => next.map(p => ({ userId, txnId, categoryId: p.categoryId, amountCents: p.amountCents, source: 'user', hidden: p.hidden }))) });
       // Sorting a charge by hand is looking at it; taking its category away asks for another look.
       const reviewed = next.length > 0, have = new Set((await tx.budgetEdit.findMany({ where: { txnId: { in: part } }, select: { txnId: true } })).map(e => e.txnId));
       await tx.budgetEdit.updateMany({ where: { txnId: { in: part } }, data: { reviewed } });
@@ -120,7 +120,7 @@ export async function undoAssign(userId: number, token: UndoToken): Promise<{ re
     for (const e of token.entries) {
       await tx.budgetTxn.deleteMany({ where: { userId, txnId: e.txnId } });
       if (!e.parts.length) await tx.budgetEdit.updateMany({ where: { userId, txnId: e.txnId }, data: { reviewed: false } });
-      else await tx.budgetTxn.createMany({ data: e.parts.map(p => ({ userId, txnId: e.txnId, categoryId: p.categoryId, amountCents: p.amountCents, source: p.source })) });
+      else await tx.budgetTxn.createMany({ data: e.parts.map(p => ({ userId, txnId: e.txnId, categoryId: p.categoryId, amountCents: p.amountCents, source: p.source, hidden: p.hidden === true })) });
     }
     if (rule) {
       if (rule.before) await tx.budgetStoreRule.upsert({ where: { userId_key: { userId, key: rule.key } }, create: { userId, key: rule.key, categoryId: rule.before.categoryId, source: rule.before.source }, update: { categoryId: rule.before.categoryId, source: rule.before.source } });

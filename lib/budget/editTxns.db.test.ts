@@ -217,3 +217,17 @@ test('only part of a charge is shared, and only what insurance left of it is hal
   const off = (await one(u, bill.id))!;
   assert.deepEqual([off.countedCents, off.sharedCents, off.coveredCents], [-30000, null, null]);
 });
+
+test('a charge can be split in one category with one of the parts hidden', async () => {
+  const u = await user(), a = await account(u), c = await category(u, 'Pets');
+  const x = await txn(u, a.id, '2026-12-09', -30000, 'ANIMAL CLINIC');
+  const spent = async () => (await getMonthPayload(u, '2026-12')).spendCents;
+  await assignTxns(u, { txnIds: [x.id], categoryId: null, parts: [{ categoryId: c.id, amountCents: 12500 }, { categoryId: c.id, amountCents: 3750, hidden: true }, { categoryId: c.id, amountCents: null }] });
+  assert.equal(await spent(), 26250);
+  assert.deepEqual((await one(u, x.id))!.parts.map(p => p.cents), [-12500, -13750], 'the month lists only what counts');
+  assert.deepEqual((await listTxns(u, { month: '2026-12', hidden: true }))[0].parts.map(p => [p.cents, !!p.hidden]), [[-12500, false], [-3750, true], [-13750, false]]);
+  const { undo } = await assignTxns(u, { txnIds: [x.id], categoryId: c.id });
+  assert.equal(await spent(), 30000);
+  await undoAssign(u, undo);
+  assert.equal(await spent(), 26250, 'undo brings the hidden part back');
+});

@@ -47,7 +47,7 @@ export default function ChargeEditor({ row, today, tools, onSaved, onClose }: { 
   return (
     <dialog ref={ref} aria-label={row.desc} onClose={onClose} onClick={e => { if (e.target === ref.current) ref.current?.close(); }}
       className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-[85dvh] w-full max-w-none overflow-y-auto rounded-t-2xl border border-gray-700 bg-gray-900 p-0 text-gray-100 shadow-2xl backdrop:bg-black/50 sm:inset-0 sm:m-auto sm:h-fit sm:w-[28rem] sm:rounded-xl">
-      {splitting ? <SplitForm txnId={row.txnId} cents={row.countedCents} tools={tools} onDone={onClose} onBack={() => setSplitting(false)} /> : (
+      {splitting ? <SplitForm txnId={row.txnId} cents={row.countedCents} parts={row.parts} tools={tools} onDone={onClose} onBack={() => setSplitting(false)} /> : (
         <form className="space-y-4 p-4" onSubmit={e => { e.preventDefault(); save(); }}>
           <div>
             <h2 className="break-words text-base font-medium text-white">{row.desc}</h2>
@@ -95,7 +95,7 @@ export default function ChargeEditor({ row, today, tools, onSaved, onClose }: { 
           {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
           <div className="flex flex-wrap items-center gap-3">
             <button disabled={busy} className={PRIMARY}>Save</button>
-            {!row.inBooks && <button type="button" onClick={() => setSplitting(true)} className={QUIET}>Split between categories</button>}
+            {!row.inBooks && <button type="button" onClick={() => setSplitting(true)} className={QUIET}>Split or hide part</button>}
             <button type="button" onClick={() => ref.current?.close()} className={`min-h-11 ${LINK}`}>Cancel</button>
           </div>
         </form>

@@ -48,7 +48,7 @@ export async function listTxns(userId: number, q: { month?: string; categoryId?:
   return found
     .map(r => ({
       txnId: r.txnId, key: r.key, date: r.date, bankDate: r.bankDate, desc: r.desc, bankDesc: r.bankDesc, items: items.get(r.txnId) ?? null, note: r.note, reviewed: r.reviewed, hidden: r.hidden, inBooks: r.booksCat != null, half: r.half, sharedCents: r.sharedCents, coveredCents: r.coveredCents, halfStore: halfStores.includes(r.key), accountName: meta.accountNames[r.accountId] ?? '', amountCents: r.amountCents, countedCents: r.countedCents,
-      parts: (parts.get(r.txnId) ?? []).map(s => ({ categoryId: s.categoryId, categoryName: s.categoryId == null ? null : names.get(s.categoryId) ?? null, cents: s.cents, source: s.source })),
+      parts: (parts.get(r.txnId) ?? []).map(s => ({ categoryId: s.categoryId, categoryName: s.categoryId == null ? null : names.get(s.categoryId) ?? null, cents: s.cents, source: s.source, hidden: s.hidden })),
     }));
 }
 

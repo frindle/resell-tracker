@@ -1841,9 +1841,10 @@ model BudgetTxn {
   category    BudgetCategory  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   amountCents Int?
   source      String          // user | rule | origin | auto   (user is never overwritten by rule/origin/auto; auto = decision 21)
+  hidden      Boolean         @default(false)  // a part of a split that counts nowhere in the budget
   createdAt   DateTime        @default(now())
 
-  @@unique([txnId, categoryId])
+  @@index([txnId])
   @@index([userId, categoryId])
 }
 

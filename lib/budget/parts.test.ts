@@ -8,7 +8,7 @@ test('checkParts', () => {
   assert.ok(checkParts(5000, [{ categoryId: 1, amountCents: 3000 }, { categoryId: 2, amountCents: 1000 }]));
   assert.ok(checkParts(5000, [{ categoryId: 1, amountCents: 5000 }, { categoryId: 2, amountCents: null }]));
   assert.ok(checkParts(5000, [{ categoryId: 1, amountCents: null }, { categoryId: 2, amountCents: null }]));
-  assert.ok(checkParts(5000, [{ categoryId: 1, amountCents: 2500 }, { categoryId: 1, amountCents: 2500 }]));
+  assert.equal(checkParts(5000, [{ categoryId: 1, amountCents: 2500 }, { categoryId: 1, amountCents: 2500 }]), null, 'two parts can share a category');
   assert.ok(checkParts(5000, [{ categoryId: 1, amountCents: 0 }, { categoryId: 2, amountCents: 5000 }]));
   assert.ok(checkParts(5000, [{ categoryId: 1, amountCents: 12.5 }, { categoryId: 2, amountCents: null }]));
   assert.ok(checkParts(5000, [{ categoryId: 1, amountCents: null }]));
