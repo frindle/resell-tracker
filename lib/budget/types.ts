@@ -98,7 +98,7 @@ export type BillDecision = { key: string; status: 'confirmed' | 'dismissed' | 'm
 export type BillsPayload = { bills: Bill[]; dismissedCount: number; monthsOfData: number };
 export type ForecastDay = { date: string; balanceCents: number; inCents: number; outCents: number; variableCents: number };
 export type ForecastPayload = {
-  today: string; days: ForecastDay[]; startCents: number; cardsOwedCents: number; cardsIncluded: boolean; dailyVariableCents: number; variableIncluded: boolean;
+  today: string; days: ForecastDay[]; startCents: number; cardsOwedCents: number; /** left out of cardsOwedCents */ cardsBusinessCents: number; cardsIncluded: boolean; dailyVariableCents: number; variableIncluded: boolean;
   lowest: { date: string; cents: number }; firstBelowZero: string | null;
   billsDue: { date: string; key: string; label: string; amountCents: number }[];
   buyersOwedCents: number | null;                 // books on only; date unknown

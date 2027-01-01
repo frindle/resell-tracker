@@ -6,6 +6,18 @@ import type { Bill, CatKind, ForecastDay } from './types.ts';
 
 const CARD_PAYMENT = /payment|pymt|autopay/;
 
+/** The business part of what a card owes. A payment covers the oldest charges first, so the newest ones are what is still owed. */
+export function businessOwed(owedCents: number, newestFirst: { cents: number; business: boolean }[]): number {
+  let left = owedCents, out = 0;
+  for (const c of newestFirst) {
+    if (left <= 0) break;
+    const open = Math.min(left, c.cents);
+    left -= open;
+    if (c.business) out += open;
+  }
+  return out;
+}
+
 export function buildForecast(i: { today: string; days: 30 | 60; startCents: number; cardsOwedCents: number; includeCards: boolean; bills: Bill[]; dailyVariableCents: number; includeVariable: boolean }): { days: ForecastDay[]; lowest: { date: string; cents: number }; firstBelowZero: string | null; billsDue: { date: string; key: string; label: string; amountCents: number }[] } {
   const end = addDays(i.today, i.days);
   // A suggested inflow is never counted: pay has to be confirmed first.
