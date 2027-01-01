@@ -68,7 +68,12 @@ function Brokers({ source, view, today, onView }: { source: Source; view: View; 
     if (!r.ok) return setErr(r.data.error ?? 'That did not work. Try again.');
     setErr(''); setId(''); setSecret(''); onView(r.data);
   }
-  useEffect(() => { if (stale) void run('POST'); }, [stale]); // eslint-disable-line react-hooks/exhaustive-deps -- once per day, not per render
+  useEffect(() => {
+    if (!stale) return;
+    let live = true;
+    api<View>(BROKERS, 'POST', { source }).then(r => { if (!live) return; if (r.ok) onView(r.data); else setErr(r.data.error ?? 'Could not read your accounts. Try again later.'); });
+    return () => { live = false; };
+  }, [stale, source, onView]);
 
   async function signIn(login?: string) {
     setBusy(true); setErr('');
@@ -96,7 +101,7 @@ function Brokers({ source, view, today, onView }: { source: Source; view: View; 
       )}
       {b && (
         <>
-          <p className="text-sm text-gray-300">{busy ? 'Reading your accounts...' : `Last read ${shortDay(b.asOf, today)}.`} These {view.year} figures are already in the estimate, so do not add them again below.</p>
+          <p className="text-sm text-gray-300">{busy || (stale && !err) ? 'Reading your accounts...' : `Last read ${shortDay(b.asOf, today)}.`} These {view.year} figures are already in the estimate, so do not add them again below.</p>
           {!b.accounts.length && <p className="text-sm text-gray-300">No investment accounts yet. {source === 'plaid' ? 'Add a brokerage to start.' : 'Connect one at SnapTrade, then choose Read again.'}</p>}
           {b.accounts.map(a => (
             <div key={a.id} className="space-y-1 border-t border-gray-800 pt-3 text-sm text-gray-300">
