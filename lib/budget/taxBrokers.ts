@@ -16,7 +16,7 @@ export type LinkKey = { clientId: string; consumerKey: string };
 export type Login = { id: string; token: string; name: string };
 /** One account as read, before the sums. */
 export type AccountRead = { id: string; name: string; type: string; trades: Trade[]; held: Map<string, number> };
-export type BrokerAccount = Gains & { id: string; name: string; /** Sales in a retirement account are not taxed. */ taxable: boolean; /** The broker sells the shares with the lowest tax first, not the oldest. */ lowestTax?: boolean };
+export type BrokerAccount = Gains & { id: string; name: string; /** Sales in a retirement account are not taxed. */ taxable: boolean; /** The broker sells the shares with the lowest tax first, not the oldest. */ lowestTax?: boolean; /** The same sums for the year before, to hold against the broker's own tax form. `unsure` is how many sales had no certain cost. Not part of any estimate. */ lastYear?: { shortCents: number; longCents: number; sales: number; unsure: number } };
 export type BrokerLink = { source: Source; asOf: string; accounts: BrokerAccount[]; logins: { id: string; name: string }[] };
 type Stored = LinkKey & { asOf: string; accounts: BrokerAccount[]; logins?: Login[] };
 
@@ -56,7 +56,8 @@ async function read(userId: number, source: Source, s: Stored): Promise<void> {
   const today = laDay(new Date()), found = source === 'plaid' ? await readPlaid(s, s.logins ?? [], today) : await readSnapTrade(s);
   const accounts = found.map((a): BrokerAccount => {
     const old = s.accounts.find(x => x.id === a.id), lowestTax = old?.lowestTax === true;
-    return { id: a.id, name: a.name, taxable: old?.taxable ?? !RETIREMENT.test(`${a.type} ${a.name}`.replace(/_/g, ' ')), lowestTax, ...gainsOf(a.trades, a.held, TAX_YEAR, lowestTax) };
+    const before = gainsOf(a.trades, a.held, TAX_YEAR - 1, lowestTax), sales = a.trades.filter(t => t.type === 'SELL' && t.day.startsWith(`${TAX_YEAR - 1}-`)).length;
+    return { id: a.id, name: a.name, lastYear: { shortCents: before.shortCents, longCents: before.longCents, sales, unsure: before.unsure.length }, taxable: old?.taxable ?? !RETIREMENT.test(`${a.type} ${a.name}`.replace(/_/g, ' ')), lowestTax, ...gainsOf(a.trades, a.held, TAX_YEAR, lowestTax) };
   });
   await store(userId, source, { ...s, asOf: today, accounts });
 }

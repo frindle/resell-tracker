@@ -121,12 +121,13 @@ test('Plaid: a login is added, read page by page, and its sums follow the chosen
   assert.deepEqual(plaidCalls.at(-1)![1].products, ['investments']);
   // Bought at $100 and $140, one sold at $120: oldest first gains $20, lowest tax first loses $20.
   moves = [move('sell', 'sell', '2027-02-01', -1, -120), move('buy', 'buy', '2027-01-04', 1, 100), move('buy', 'buy', '2027-01-05', 1, 140), move('cash', 'qualified dividend', '2027-01-06', 0, -3),
-    move('cash', 'deposit', '2027-01-06', 0, -900, null), move('sell', 'sell', '2027-01-07', -50, -50, 's2'), ...Array.from({ length: 600 }, () => move('fee', 'management fee', '2026-05-05', 0, 1))];
+    move('buy', 'buy', '2026-03-01', 1, 10), move('sell', 'sell', '2026-04-01', -1, -15), move('cash', 'deposit', '2027-01-06', 0, -900, null), move('sell', 'sell', '2027-01-07', -50, -50, 's2'), ...Array.from({ length: 600 }, () => move('fee', 'management fee', '2026-05-05', 0, 1))];
   held = [{ account_id: 'p1', security_id: 's1', quantity: 1 }];
   const r = await plaid.PUT(req({ publicToken: 'pub', name: 'Somewhere' })), body = await r.text();
   assert.equal(r.status, 200);
   const sums = (v: Row) => { const a = (v.brokers as { accounts: Row[] }[])[0].accounts; return a.map(x => [x.name, x.shortCents, x.longCents, x.dividendsCents, x.unsure]); };
   assert.deepEqual(sums(JSON.parse(body)), [['Somewhere Index 3333', 2_000, 0, 300, []]]);
+  assert.deepEqual(JSON.parse(body).brokers[0].accounts[0].lastYear, { shortCents: 500, longCents: 0, sales: 1, unsure: 0 });
   assert.ok(!/made-up-(access-token|plaid-secret)/.test(body), 'no key or token on the page');
   assert.deepEqual(sums(await (await PATCH(req({ ...send, id: 'p1', lowestTax: true }))).json()), [['Somewhere Index 3333', -2_000, 0, 300, []]]);
 
