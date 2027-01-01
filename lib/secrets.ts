@@ -37,6 +37,8 @@ export const SENSITIVE_SETTING_KEYS = new Set([
   // The brokerage links: their keys and what they last read (lib/budget/taxBrokers.ts), and the tax form with pay and sales.
   'budget.snaptrade',
   'budget.plaid',
+  'budget.mcp',
+  'budget.mcp.pending',
   'budget.tax.2027',
 ]);
 

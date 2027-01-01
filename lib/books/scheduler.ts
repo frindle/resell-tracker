@@ -3,6 +3,7 @@
 import { reconcileAllUsers, tallyAllUsers } from './service.ts';
 import { gated, shouldRunBackground } from '../primaryFlag.ts';
 import { syncAllBankUsers } from './bank/service.ts';
+import { syncAllBrokers } from '../budget/taxBrokers.ts';
 import { dueAsOf } from './yearEnd/snapshot.ts';
 import { runScheduledSnapshots } from './yearEnd/service.ts';
 
@@ -28,6 +29,7 @@ export function startBooks() {
     if (Number(g('hour')) >= 6 && day !== lastTallyDay) {
       lastTallyDay = day;
       // A failed run clears the mark so the next 10-minute tick retries instead of waiting for tomorrow.
+      syncAllBrokers().catch(e => console.error('[budget] brokerages:', e instanceof Error ? e.message : 'error'));
       tallyAllUsers().catch(e => { lastTallyDay = ''; console.error('[books] tally:', e); });
     }
     syncAllBankUsers().catch(e => console.error('[books] bank sync:', e instanceof Error ? e.message : 'error'));
