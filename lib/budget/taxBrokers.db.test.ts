@@ -207,6 +207,8 @@ test('Plaid: a login survives a failed first read, and the message says what to 
 
 test('a brokerage\'s own connection: sign in there, come back, and every renewed token is saved before it is used', async () => {
   const u = await user(), post = (body: unknown, origin = 'https://app.example.com') => mcp.POST(new Request('http://internal.invalid/x', { method: 'POST', headers: { origin }, body: JSON.stringify(body) }) as never);
+  const plain = await post({ url: 'https://broker.example.com/mcp' }, 'http://10.0.0.5:3000');
+  assert.match((await plain.json()).error, /https address/);
   const back = (q: string) => mcp.GET(new Request(`http://internal.invalid/x?${q}`) as never);
   for (const url of ['http://broker.example.com/mcp', 'https://localhost/mcp', 'https://10.0.0.1/mcp', 'https://nas.local/mcp', 'x']) assert.equal((await post({ url })).status, 502, url);
   assert.equal((await post({})).status, 400, 'nothing to sign in to again');

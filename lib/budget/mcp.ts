@@ -27,6 +27,9 @@ const described = (url: string, name: string) => { const u = new URL(url); retur
 
 /** Finds the brokerage's sign-in page and registers this app with it. `go` is where to send the browser. */
 export async function begin(typed: unknown, redirect: string): Promise<{ pending: McpPending; go: string }> {
+  // Sign-in servers refuse a plain http way back, other than to this computer.
+  const back = new URL(redirect);
+  if (back.protocol !== 'https:' && back.hostname !== 'localhost') throw new McpError('Open the tracker at its https address first. A brokerage only sends you back to a secure page.');
   const url = web(typed, 'That'), none = new McpError('That address does not offer a sign-in this app can use.');
   const about = parse((await ask(described(url, 'oauth-protected-resource'))).text), server = (about?.authorization_servers as unknown[] | undefined)?.[0];
   if (!server) throw none;
@@ -34,8 +37,8 @@ export async function begin(typed: unknown, redirect: string): Promise<{ pending
   if (!meta?.registration_endpoint || !(meta.code_challenge_methods_supported as string[] | undefined)?.includes('S256')) throw none;
   const authorize = new URL(web(meta.authorization_endpoint, 'The sign-in page')), tokenUrl = web(meta.token_endpoint, 'The sign-in server');
   const made = await ask(web(meta.registration_endpoint, 'The sign-in server'), json({ client_name: 'Budget taxes', redirect_uris: [redirect], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }));
-  const clientId = parse(made.text)?.client_id;
-  if (!made.ok || typeof clientId !== 'string') throw new McpError(`The brokerage did not let this app register (${made.status}).`);
+  const said = parse(made.text), clientId = said?.client_id;
+  if (!made.ok || typeof clientId !== 'string') throw new McpError(`The brokerage did not let this app register (${made.status}). ${String(said?.error_description ?? said?.error ?? '').slice(0, 200)}`.trim());
   const state = crypto.randomBytes(24).toString('base64url'), verifier = crypto.randomBytes(48).toString('base64url');
   const q = { response_type: 'code', client_id: clientId, redirect_uri: redirect, state, code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', resource: url };
   for (const [k, v] of Object.entries(q)) authorize.searchParams.set(k, v);
