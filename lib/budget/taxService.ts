@@ -4,6 +4,7 @@ import { scheduleC } from '../books/scheduleC.ts';
 import { isRealDay } from '../books/commission.ts';
 import { laDay } from '../books/dates.ts';
 import { BudgetError } from './api.ts';
+import { brokerView } from './taxBrokers.ts';
 import { EMPTY_TAX, TAX_YEAR, estimateTax, type FilingStatus, type TaxInput } from './tax.ts';
 
 const KEY = `budget.tax.${TAX_YEAR}`;
@@ -46,9 +47,13 @@ export function checkTaxInput(raw: unknown): TaxInput {
 export async function taxView(userId: number, now = new Date()) {
   const today = laDay(now), input = await getTaxInput(userId), lines = await new PrismaStore().ledgerLines(userId);
   const resellCents = scheduleC(lines, TAX_YEAR, 'resell').line31Cents, darkbloomCents = scheduleC(lines, TAX_YEAR, 'darkbloom').line31Cents;
+  const brokers = await brokerView(userId), counted = brokers.flatMap(b => b.accounts.filter(a => a.taxable).map(a => ({ ...a, asOf: b.asOf })));
+  const add = (k: 'interestCents' | 'dividendsCents') => counted.reduce((s, a) => s + a[k], 0);
+  // Linked accounts are added to the typed figures, never written into the form.
+  const all = input && { ...input, sales: [...input.sales, ...counted.map(a => ({ name: a.name, shortCents: a.shortCents, longCents: a.longCents, asOf: a.asOf }))], interestCents: input.interestCents + add('interestCents'), dividendsCents: input.dividendsCents + add('dividendsCents') };
   return {
-    year: TAX_YEAR, today, input: input ?? EMPTY_TAX, saved: !!input, business: { resellCents, darkbloomCents },
-    estimate: input && today >= `${TAX_YEAR}-01-01` ? estimateTax(input, resellCents + darkbloomCents, today) : null,
+    brokers, year: TAX_YEAR, today, input: input ?? EMPTY_TAX, saved: !!input, business: { resellCents, darkbloomCents },
+    estimate: all && today >= `${TAX_YEAR}-01-01` ? estimateTax(all, resellCents + darkbloomCents, today) : null,
   };
 }
 export type TaxView = Awaited<ReturnType<typeof taxView>>;
