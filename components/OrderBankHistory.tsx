@@ -1,3 +1,4 @@
+import BankRowButton from '@/components/BankRowButton';
 import { booksEnabled } from '@/lib/books/service';
 import { loadOrderBankHistory } from '@/lib/books/bank/orderHistory';
 
@@ -11,7 +12,8 @@ const SUGGESTED: Record<string, string> = {
 
 /**
  * The order's bank rows: what was charged for it, refunded, paid out for the sale or earned as cashback, with the row's
- * account, date and description, and the open rows that suggest it (accept those on the Bank page). Only when books are on.
+ * account, date and description, and the open rows that suggest it. A charge can be linked or undone here; refunds, payouts
+ * and charges shared between orders are handled on the Bank page. Only when books are on.
  */
 export default async function OrderBankHistory({ orderId, userId, orderTotalCents }: { orderId: number; userId: number; orderTotalCents: number }) {
   if (!(await booksEnabled(userId))) return null;
@@ -43,6 +45,7 @@ export default async function OrderBankHistory({ orderId, userId, orderTotalCent
                 <span className={`tabular-nums ${r.txnCents < 0 ? 'text-gray-200' : 'text-emerald-300'}`}>{money(r.txnCents)}</span>
                 {r.pending && <span className="text-amber-300">pending</span>}
                 <span className="text-gray-600">t#{r.txnId}</span>
+                {r.undoable && <BankRowButton txnId={r.txnId} body={{ action: 'reset' }} label="Undo" name={`${r.postedDate} ${money(r.txnCents)}`} confirmText="Undo this link? The charge becomes unmatched again and you can link the right one." />}
                 <span className="basis-full text-gray-500">
                   {r.links.map((l, i) => (
                     <span key={i}>{i > 0 ? '; ' : ''}{l.label}{l.returnId ? ` #${l.returnId}` : ''} {money(l.cents)}{l.note ? ` (${l.note})` : ''}{l.by ? ` · ${l.by}` : ''}</span>
@@ -54,7 +57,7 @@ export default async function OrderBankHistory({ orderId, userId, orderTotalCent
         )}
         {h.suggested.length > 0 && (
           <div className="space-y-1">
-            <div className="text-xs text-gray-400">Suggested, not accepted yet (accept on the Bank page):</div>
+            <div className="text-xs text-gray-400">Suggested, not accepted yet:</div>
             <ul className="text-xs space-y-0.5">
               {h.suggested.map(r => (
                 <li key={r.txnId} className="flex flex-wrap items-baseline gap-x-3">
@@ -65,10 +68,30 @@ export default async function OrderBankHistory({ orderId, userId, orderTotalCent
                   {r.pending && <span className="text-amber-300">pending</span>}
                   <span className="text-gray-500">{SUGGESTED[r.kind] ?? r.kind}</span>
                   <span className="text-gray-600">t#{r.txnId}</span>
+                  {r.txnCents < 0 && !r.pending && ['order', 'split'].includes(r.kind)
+                    ? <BankRowButton txnId={r.txnId} body={{ action: 'link', orderId }} label="Link" name={`${r.postedDate} ${money(r.txnCents)}`} />
+                    : <a href="/books/bank" className="text-blue-400 hover:underline">Accept on the Bank page</a>}
                 </li>
               ))}
             </ul>
           </div>
+        )}
+        {h.candidates.length > 0 && (
+          <details className="text-xs">
+            <summary className="cursor-pointer text-blue-400">Link a charge</summary>
+            <p className="text-gray-500 mt-1">Unmatched charges around the order date, the closest amount first.</p>
+            <ul className="divide-y divide-gray-800">
+              {h.candidates.map(r => (
+                <li key={r.txnId} className="py-1.5 flex flex-wrap items-baseline gap-x-3">
+                  <span className="text-gray-400 tabular-nums">{r.postedDate}</span>
+                  <span className="text-gray-300">{r.account}</span>
+                  <span className="text-gray-500 truncate max-w-xs" title={r.description}>{r.description}</span>
+                  <span className="tabular-nums text-gray-200">{money(r.txnCents)}</span>
+                  <BankRowButton txnId={r.txnId} body={{ action: 'link', orderId }} label="Link" name={`${r.postedDate} ${money(r.txnCents)}`} />
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
       </div>
     </div>

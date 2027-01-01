@@ -424,8 +424,17 @@ test('order bank history: charges, the refund of its return and the payout, olde
   assert.equal(h.linked[0].account, 'Mapped checking');
   assert.deepEqual(h.totals, { charged: 6000, refunded: 1500, paid: 7000, cashback: 0 });
   assert.deepEqual(h.suggested.map(x => [x.txnId, x.kind]), [[sug.id, 'order']]);
+  assert.deepEqual(h.linked.map(x => x.undoable), [true, true, false, false], 'only a whole charge is undone here');
   const none = await loadOrderBankHistory(u1, o.id);
-  assert.deepEqual([none.linked.length, none.suggested.length], [0, 0]);
+  assert.deepEqual([none.linked.length, none.suggested.length, none.candidates.length], [0, 0, 0]);
+
+  const near = await row(mapped.id, 'oh8', -6000, '2027-02-05'), close = await row(mapped.id, 'oh9', -5900, '2027-02-04');
+  await row(mapped.id, 'oh10', -6000, '2027-05-01'); await row(mapped.id, 'oh11', 6000, '2027-02-05');
+  assert.deepEqual((await loadOrderBankHistory(u3, o.id)).candidates.slice(0, 2).map(x => x.txnId), [near.id, close.id], 'money out around the order, the closest amount first');
+  await svc.applyMatchAction(u3, a.id, { action: 'reset' });
+  await svc.applyMatchAction(u3, near.id, { action: 'link', orderId: o.id });
+  const now = await loadOrderBankHistory(u3, o.id);
+  assert.deepEqual([now.linked.some(x => x.txnId === near.id), now.linked.some(x => x.txnId === a.id), now.candidates.some(x => x.txnId === a.id)], [true, false, true]);
 });
 
 test('mark several rows Personal at once; rows already linked are skipped', async () => {

@@ -13,7 +13,7 @@ test('orderIdsOf reads every suggestion shape and the order links, once each; a 
 });
 
 test('historyTotals sums by what a link means for the order; a shortfall moves no money', () => {
-  const row = (links: [string, number][]): HistoryRow => ({ txnId: 1, postedDate: '2027-01-01', account: 'a', description: 'd', txnCents: 0, pending: false,
+  const row = (links: [string, number][]): HistoryRow => ({ txnId: 1, postedDate: '2027-01-01', account: 'a', description: 'd', txnCents: 0, pending: false, undoable: false,
     links: links.map(([kind, cents]) => ({ kind, label: kind, cents, note: null, by: null, returnId: null })) });
   assert.deepEqual(historyTotals([row([['order_charge', 4000], ['personal', 500]]), row([['darkbloom_cost', 100]]), row([['order_refund', 300]]), row([['payout', 5700], ['payout_bonus', 5], ['payout_shortfall', 200]]), row([['cashback', 40]])]),
     { charged: 4600, refunded: 300, paid: 5705, cashback: 40 });
