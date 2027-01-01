@@ -17,6 +17,8 @@ type Card = {
   spendYearType: string;
   spendYearResetMMDD: string | null;
   currentSpend: number;
+  yearLimit: { amount: number; rateAfter: number } | null;
+  overSince: string | null;
   lastFours: { id: number; last4: string }[];
 };
 type RateHistoryRow = { id: number; effectiveFrom: string; rewardsRate: number | null; basePointsPerDollar: number | null };
@@ -575,8 +577,13 @@ export default function CardsPage() {
                 </div>
                 <div className="text-xs text-gray-500 mt-0.5">
                   <span className="text-gray-400 font-medium">{fmt(c.currentSpend)}</span>
-                  <span className="ml-1">spent · {spendLabel(c)}</span>
+                  <span className="ml-1">{c.yearLimit ? `of ${fmt(c.yearLimit.amount)} ` : ''}spent · {spendLabel(c)}</span>
                 </div>
+                {c.yearLimit && c.overSince && (
+                  <div role="alert" className="text-xs text-red-400 mt-0.5">
+                    Over this year’s limit since {c.overSince}. New charges earn {c.yearLimit.rateAfter}{c.rewardsRate != null ? '%' : 'x'} until it resets.
+                  </div>
+                )}
               </div>
               <div className="flex gap-3 items-center ml-3 shrink-0">
                 {c.basePointsPerDollar != null && (

@@ -20,6 +20,19 @@ export type SpendOrder = { orderDate: Date; shippedAt: Date | null; trackingNumb
 export function spendDay(o: SpendOrder, chargedOn: string | undefined, today: string): string {
   if (chargedOn) return chargedOn;
   if (o.shippedAt) return laDay(o.shippedAt);
-  if (!o.trackingNumbers && o.expectedDeliveryEnd && o.expectedDeliveryEnd.toISOString().slice(0, 10) >= today) return today;
-  return laDay(o.orderDate);
+  return stillDue(o, today) ? today : laDay(o.orderDate);
+}
+
+/** Not shipped and still due: a store charges when it ships, so this one will be charged later. */
+export const stillDue = (o: SpendOrder, today: string) =>
+  !o.shippedAt && !o.trackingNumbers && !!o.expectedDeliveryEnd && o.expectedDeliveryEnd.toISOString().slice(0, 10) >= today;
+
+/** The day the running total first passed the limit; null while the total is not over it. */
+export function overSince(entries: readonly { day: string; cents: number }[], limitCents: number): string | null {
+  let sum = 0, since: string | null = null;
+  for (const e of [...entries].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))) {
+    sum += e.cents;
+    if (sum <= limitCents) since = null; else since ??= e.day;
+  }
+  return since;
 }
