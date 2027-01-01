@@ -155,7 +155,9 @@ export async function preGoLiveUndeposited(userId: number, now = new Date()): Pr
   const early = await prisma.bankTransaction.findMany({ where: { userId, postedDate: { lt: goLive }, id: { in: [...new Set(links.map(l => l.txnId))] } }, select: { id: true } });
   const earlyIds = new Set(early.map(r => r.id));
   const clearedEarly = clearedByOrder(links.filter(l => earlyIds.has(l.txnId)));
-  const sum = goLiveCheckSum(all, goLive, clearedEarly);
+  // Matching keeps a margin before the first bank row. Here an order paid before that row and over 30 days before go-live was deposited long ago.
+  const old = (day: string) => feedStart != null && day < feedStart && day < goLiveCheckStart(goLive);
+  const sum = goLiveCheckSum(all.map(o => ({ ...o, preFeed: o.preFeed || old(o.paidDay) })), goLive, clearedEarly);
   const opening = (await readOpeningInput(userId)).undepositedCents ?? 0;
   return {
     ordersCents: sum.ordersCents, openingCents: opening, differenceCents: sum.ordersCents - opening, orders: sum.orders,

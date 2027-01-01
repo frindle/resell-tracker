@@ -11,7 +11,7 @@ process.env.DATABASE_URL = `file:${path.join(dir, 'test.db')}`;
 execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 'pipe' });
 
 const { prisma, upsertSetting } = await import('../../db.ts');
-const { takeSnapshot, readSnapshot, listSnapshots, addItem, exportSnapshot, runScheduledSnapshots } = await import('./service.ts');
+const { takeSnapshot, readSnapshot, listSnapshots, addItem, exportSnapshot, runScheduledSnapshots, openingFromSnapshot } = await import('./service.ts');
 const { PrismaStore } = await import('../prismaStore.ts');
 const { loadOrders } = await import('../service.ts');
 const { buildOpening, EMPTY_OPENING } = await import('../opening.ts');
@@ -117,6 +117,22 @@ test('a figure added by hand sits next to the record; a later one replaces it on
   assert.match(csv, /'=Cash,other,10\.00,.*replaced by a later entry/);
   assert.match(csv, /'=Cash,other,20\.00/);
   assert.match(csv, /Goods on hand, at cost.*TOTAL.*175\.00/);
+});
+
+test('the opening form starts from the newest snapshot: owed is positive, a figure added by hand wins, unknown amounts are named', async () => {
+  const ledger = await prisma.ledgerAccount.create({ data: { userId: me, code: '1000', name: 'Checking', type: 'asset' } });
+  await prisma.bankAccount.updateMany({ where: { userId: me, name: 'Checking' }, data: { ledgerAccountId: ledger.id } });
+  const id = await take(me);
+  const loan = await prisma.loan.findFirstOrThrow({ where: { userId: me } });
+  const cardId = (await prisma.bankAccount.findFirstOrThrow({ where: { userId: me, name: 'Card feed' } })).creditCardId;
+  const first = (await openingFromSnapshot(me, '2027-01-01'))!;
+  assert.deepEqual([first.asOf, first.input.banks, first.input.cards, first.input.loans], ['2026-12-31', [{ accountId: ledger.id, cents: 500100 }], [{ cardId, cents: 30000 }], []]);
+  assert.match(first.check.join('|'), /Credit line/);
+  await addItem(me, id, { key: `loan:${loan.id}`, label: 'Credit line', amountCents: -25000, date: '2026-12-31' });
+  const typed = (await openingFromSnapshot(me, '2027-01-01'))!;
+  assert.deepEqual(typed.input.loans, [{ loanId: loan.id, cents: 25000 }]);
+  assert.doesNotMatch(typed.check.join('|'), /Credit line/);
+  assert.equal(await openingFromSnapshot(me, '2028-01-01'), null, 'no snapshot of that day');
 });
 
 test('one user can never read or add to another user\'s snapshot', async () => {

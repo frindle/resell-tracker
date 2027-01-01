@@ -3,7 +3,7 @@
 // Goods, gift cards and the money groups owe come from buildOpening, the code that makes the opening balance entry, run with empty
 // figures and go-live = the day after `asOf`. So the snapshot and the opening agree by construction. The rest (account balances,
 // refunds and cashback to come, commissions, payouts not seen in the bank) the opening flow leaves to be typed or does not carry.
-import { buildOpening, EMPTY_OPENING } from '../opening.ts';
+import { buildOpening, EMPTY_OPENING, type OpeningInput } from '../opening.ts';
 import { type OrderForBooks, cbTriple, orderDay, orderState, returnShares, taxFillCents } from '../orderPostings.ts';
 import { cents, decimalCents } from '../money.ts';
 import { addDays } from '../dates.ts';
@@ -181,6 +181,32 @@ export type HandItem = { id: number; key: string; label: string; amountCents: nu
 /** The figure that counts for each key: the last one added. */
 export function latestItems(items: readonly HandItem[]): Map<string, HandItem> {
   return new Map([...items].sort((a, b) => a.id - b.id).map(x => [x.key, x]));
+}
+
+/**
+ * The opening form's first figures: this record's balances, with a figure added by hand winning. `ref` maps a bank row's key to its
+ * card or ledger account (null = not in the books). `check` names every amount the record did not know or was not sure of.
+ */
+export function openingFigures(p: YearEndPayload, items: readonly HandItem[], ref: (key: string) => string | number | null): { input: OpeningInput; check: string[] } {
+  const hand = latestItems(items), cents = new Map(p.balances.map(b => [b.key, b.cents]));
+  for (const [k, h] of hand) cents.set(k, h.amountCents);
+  const sums = new Map<string | number, number>();
+  for (const [key, c] of cents) {
+    const to = key.startsWith('bank:') ? ref(key) : /^(card|loan):\d+$/.test(key) ? key : null;
+    if (to != null) sums.set(to, (sums.get(to) ?? 0) + c);
+  }
+  // owed is negative in the record and positive on the form; `0 -` keeps a zero from becoming -0
+  const owed = (kind: 'card' | 'loan') => [...sums].filter(([k]) => typeof k === 'string' && k.startsWith(`${kind}:`)).map(([k, c]) => ({ id: Number(String(k).slice(5)), cents: 0 - c }));
+  return {
+    input: {
+      banks: [...sums].flatMap(([k, c]) => (typeof k === 'number' ? [{ accountId: k, cents: c }] : [])),
+      cards: owed('card').map(x => ({ cardId: x.id, cents: x.cents })),
+      loans: owed('loan').map(x => ({ loanId: x.id, cents: x.cents })),
+      darkbloomCents: cents.get('darkbloom') ?? 0,
+      undepositedCents: hand.get('undeposited')?.amountCents ?? p.totals.undeposited,
+    },
+    check: p.unread.filter(u => u.amount && /^((bank|card|loan):\d+|darkbloom|undeposited)$/.test(u.key) && !hand.has(u.key)).map(u => `${u.label}: ${u.why.replace(' as a negative number', '')}`),
+  };
 }
 
 export function snapshotCsv(p: YearEndPayload, hash: string, items: readonly HandItem[]): string {

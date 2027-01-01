@@ -145,7 +145,7 @@ const outbound = (r: readonly Req[]) => r.filter(x => x.who === 'bg' || x.who ==
 async function commitment(count: number, over: Record<string, unknown> = {}) {
   const n = ++seq;
   const cm = `CM-${n}`;
-  const rec = { key: `k${n}`, commitment_id: cm, deal: { key: `deal-${n}`, title: 'Acme Kettle', deal_id: `DL-${n}` }, deal_id: `DL-${n}`, item: { key: `item-${n}`, item_id: `IT-${n}` }, deal_status: true, status: 'ACTIVE', count, fulfilled: 0, expiry_day: '12-31-2026', price: '10', commission: '0', total: String(10 * count), editable: true, ...over };
+  const rec = { key: `k${n}`, commitment_id: cm, deal: { key: `deal-${n}`, title: 'Acme Kettle', deal_id: `DL-${n}` }, deal_id: `DL-${n}`, item: { key: `item-${n}`, item_id: `IT-${n}` }, deal_status: true, status: 'ACTIVE', count, fulfilled: 0, expiry_day: '12-31-2099', price: '10', commission: '0', total: String(10 * count), editable: true, ...over };
   bgRecs.set(cm, rec);
   const row = await prisma.buyingGroupCommitment.create({ data: { userId, commitmentId: cm, dealId: rec.deal_id, dealTitle: 'Acme Kettle', count, fulfilled: 0, price: 10, commission: 0, total: 10 * count, status: String(rec.status), raw: JSON.stringify(rec) } });
   return { row, rec };
