@@ -58,6 +58,10 @@ const deps: CashstarGiftDeps = {
       await tx.orderMgcpLink.create({ data: { orderId, linkEnc: encryptSetting(link), linkHash: hashMgcpLink(link), giftCardId: card.id } });
     });
   },
+  saveEmail: async (userId, link, email) => {
+    const row = await prisma.orderMgcpLink.findFirst({ where: { linkHash: hashMgcpLink(link), order: { userId, egiftEmail: null } }, select: { orderId: true } });
+    if (row) await prisma.orderEgiftEmail.upsert({ where: { orderId: row.orderId }, create: { orderId: row.orderId, emailEnc: encryptSetting(email) }, update: {} });
+  },
   saveReceipt: async (userId, orderNumber, loadRaw) => {
     // The real row, not orderExists: an order the user deleted stays deleted and gets no file.
     const order = await prisma.order.findFirst({ where: { userId, platform: BEST_BUY, orderNumber }, select: { id: true, orderDate: true } });

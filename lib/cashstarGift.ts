@@ -12,7 +12,8 @@ export const CASHSTAR_URL_RE = /https?:\/\/[a-z0-9.-]*cashstar\.com\/(?:gift-car
 
 export type CashstarGiftMail =
   | { kind: 'receipt'; orderNumber: string; face: number; paid: number; at: string; last4?: string }
-  | { kind: 'delivery'; link: string; face: number; paid: number; at: string }
+  /** `to`: the address the card was sent to, which the gift card page asks for (personal data, never logged). */
+  | { kind: 'delivery'; link: string; face: number; paid: number; at: string; to?: string }
   | { kind: 'other'; at: string };
 
 const money = (s: string) => Math.round(parseFloat(s.replace(/,/g, '')) * 100) / 100;
@@ -20,7 +21,7 @@ const money = (s: string) => Math.round(parseFloat(s.replace(/,/g, '')) * 100) /
 export const isCashstarSender = (from: string) =>
   /^[^@\s<>]+@(?:[a-z0-9-]+\.)*cashstar\.com$/i.test((/<([^<>]*)>\s*$/.exec(from.trim())?.[1] ?? from).trim());
 
-export function parseCashstarGiftMail(a: { from: string; html: string; text: string; at: string }): CashstarGiftMail | null {
+export function parseCashstarGiftMail(a: { from: string; html: string; text: string; at: string; to?: string | null }): CashstarGiftMail | null {
   if (!isCashstarSender(a.from)) return null;
   const all = `${a.html}\n${a.text}`.replace(/&amp;/g, '&');
   const text = a.text.replace(/\s+/g, ' ');
@@ -29,7 +30,7 @@ export function parseCashstarGiftMail(a: { from: string; html: string; text: str
   if (!face || !paid) return { kind: 'other', at: a.at };
   const tokens = new Set([...all.matchAll(VIEW_RE)].map(m => m[1]));
   // shortcut: a delivery with several different links (a multi-card order) is left alone, it needs a person.
-  if (tokens.size === 1) return { kind: 'delivery', link: `https://bestbuy.cashstar.com/gift-card/view/${[...tokens][0]}/`, face: money(face), paid: money(paid), at: a.at };
+  if (tokens.size === 1) return { kind: 'delivery', link: `https://bestbuy.cashstar.com/gift-card/view/${[...tokens][0]}/`, face: money(face), paid: money(paid), at: a.at, ...(a.to ? { to: a.to } : {}) };
   const orderNumber = /\border\s+number:\s*([A-Za-z0-9-]{6,40})\b/i.exec(text)?.[1];
   if (!tokens.size && orderNumber) {
     const last4 = /(?:X{4}[- ]?){3}(\d{4})\b/i.exec(all)?.[1];

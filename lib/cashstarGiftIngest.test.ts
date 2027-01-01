@@ -6,16 +6,17 @@ const LINK = 'https://bestbuy.cashstar.com/gift-card/view/FAKETOKEN0001/';
 const T = new Date('2026-01-15T05:00:00Z');
 const at = (s: number) => new Date(T.getTime() + s * 1000);
 const receipt = (owner: number | null = 1, orderNumber = 'ABCDEF123456'): CashstarItem => ({ owner, mail: { kind: 'receipt', orderNumber, face: 100, paid: 95, at: T.toISOString() } });
-const delivery = (owner: number | null = 1): CashstarItem => ({ owner, mail: { kind: 'delivery', link: LINK, face: 100, paid: 95, at: at(6).toISOString() } });
+const delivery = (owner: number | null = 1): CashstarItem => ({ owner, mail: { kind: 'delivery', link: LINK, face: 100, paid: 95, at: at(6).toISOString(), to: 'buyer@example.com' } });
 
 function mk(o: { cands?: CashstarOrder[]; stored?: boolean; existing?: boolean; throws?: boolean; receiptThrows?: boolean } = {}) {
-  const log = { created: [] as string[], cards: [] as [number, number][], receipts: [] as string[], windows: [] as { from: Date; to: Date }[] };
+  const log = { created: [] as string[], cards: [] as [number, number][], receipts: [] as string[], windows: [] as { from: Date; to: Date }[], emails: [] as [number, string, string][] };
   const deps: CashstarGiftDeps = {
     orderExists: async () => !!o.existing || log.created.length > 0,
     createOrder: async (_u, x) => { if (o.throws) throw new Error(LINK); log.created.push(x.orderNumber); },
     linkStored: async () => !!o.stored,
     candidates: async (_u, q) => { log.windows.push(q); return o.cands ?? []; },
     storeCard: async (id, face) => { log.cards.push([id, face]); },
+    saveEmail: async (u, link, email) => { log.emails.push([u, link, email]); },
     saveReceipt: async (_u, n, load) => { if (o.receiptThrows) throw new Error(LINK); if (!(await load())) return false; log.receipts.push(n); return true; },
   };
   return { deps, log };
@@ -109,4 +110,15 @@ test('an order that cannot be created gets no receipt', async () => {
   const { deps, log } = mk({ throws: true });
   const c = await ingestCashstarGifts([withRaw(receipt())], deps);
   assert.deepEqual([c.failed, c.receiptsSaved, log.receipts.length], [1, 0, 0]);
+});
+
+test('the address the card was sent to is kept for a new card and for one already stored, and for nobody else\'s mail', async () => {
+  for (const [o, want] of [[{ cands: [{ id: 1, orderedAt: T }] }, 1], [{ stored: true }, 1], [{}, 0]] as const) {
+    const { deps, log } = mk({ ...o, cands: 'cands' in o ? [...o.cands] : [] });
+    await ingestCashstarGifts([delivery()], deps, { userId: 1 });
+    assert.deepEqual(log.emails, want ? [[1, LINK, 'buyer@example.com']] : []);
+  }
+  const { deps, log } = mk({ stored: true });
+  await ingestCashstarGifts([delivery(2)], deps, { userId: 1 });
+  assert.equal(log.emails.length, 0);
 });

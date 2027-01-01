@@ -31,6 +31,7 @@ test('delivery: one deduped link, face and paid; never in the snippet or the JSO
     assert.equal(g.link, LINK);
     assert.equal(CASHSTAR_LINK_RE.test(g.link), true);
     assert.deepEqual([g.face, g.paid], [100, 95]);
+    assert.equal(g.to, 'buyer@orders.example.com'); // the gift card page asks for this address
   }
   assert.equal(isOrderEmail(r), false);
   // #641: handled by the gift ingest, so triage neither lists it nor files a parser report.

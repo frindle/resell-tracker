@@ -212,11 +212,17 @@ export async function parseRawOrderEmail(
   const uberLink = p.platform === 'Uber' ? extractUberRedeemLink(html, plain, htmlText) : null;
   const amazonGift = p.platform === 'Amazon'
     ? parseAmazonGiftMail({ from: `${p.from} ${p.senders.join(' ')}`, subject: p.subject, html, text: plain || htmlText, at: (parsed.date ?? new Date()).toISOString() }) : null;
+  // The address a gift card email was sent to (a forward's original To, else the To header) is the one the card's page asks
+  // for; the worker's envelope recipient is the tracker's inbox, used only when nothing else names one.
+  const inbox = emailAddresses(opts.envelopeTo);
+  const headerTo = (Array.isArray(parsed.to) ? parsed.to : parsed.to ? [parsed.to] : [])
+    .flatMap(t => t.value.map(v => v.address ?? ''));
+  const sentTo = deliveryRecipient([...(p.forwardedTo ?? []), ...headerTo], inbox);
   // CashStar's Best Buy eGift mail never goes through the order importer (it keys orders by digits, CashStar's numbers are mostly letters):
   // the generic parse of its order number, cost and kind is dropped, so it is no order email (isOrderEmail) and lib/cashstarGiftIngest makes the order.
   const cashstarFrom = originalFrom ?? unwrapReverseAlias(parsed.from?.value?.[0]?.address ?? '');
   const cashstarGift = isCashstarSender(cashstarFrom)
-    ? parseCashstarGiftMail({ from: cashstarFrom, html, text: plain || htmlText, at: (parsed.date ?? new Date()).toISOString() }) : null;
+    ? parseCashstarGiftMail({ from: cashstarFrom, html, text: plain || htmlText, at: (parsed.date ?? new Date()).toISOString(), to: sentTo }) : null;
   if (cashstarGift) p = { ...p, orderNumber: '', cost: 0, itemDescription: '', kind: 'other' };
   // Mail the parser positively knows is not an order. Nothing of its body is kept.
   if (opts.shared && opts.noise) {
@@ -249,15 +255,10 @@ export async function parseRawOrderEmail(
     if (opts.bgReceipts && !ACCOUNT_MAIL.test(`${p.subject}\n${p.body.slice(0, 600)}`)) opts.onUnparsed?.({ group: groupOf(p.senders) ?? 'other', subject: p.subject, body: p.body, date: date0 });
     return null;
   }
-  // A Costco eGift delivery email carries the per-order delivery link. The address Costco sent it to
-  // (a forward's original To, else the To header) is the address the delivery page asks for; the
-  // worker's envelope recipient is the tracker's inbox, used only when nothing else names one.
-  const inbox = emailAddresses(opts.envelopeTo);
-  const headerTo = (Array.isArray(parsed.to) ? parsed.to : parsed.to ? [parsed.to] : [])
-    .flatMap(t => t.value.map(v => v.address ?? ''));
+  // A Costco eGift delivery email carries the per-order delivery link.
   const egift = extractEgiftDelivery({
     html, text: `${plain}\n${htmlText}`, parsedOrderNumber: p.orderNumber,
-    toAddress: deliveryRecipient([...(p.forwardedTo ?? []), ...headerTo], inbox),
+    toAddress: sentTo,
     inbox,
   });
   const labelParse = parseWalmartReturnLabel({ platform: p.platform, subject: p.subject, body: p.body, html, orderNumber: p.orderNumber });

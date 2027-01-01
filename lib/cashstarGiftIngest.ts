@@ -25,6 +25,8 @@ export type CashstarGiftDeps = {
   /** The user's Best Buy orders with this cost and face text, ordered within the window, that have no link yet. */
   candidates: (userId: number, q: { face: number; paid: number; from: Date; to: Date }) => Promise<CashstarOrder[]>;
   storeCard: (orderId: number, face: number, link: string) => Promise<void>;
+  /** Keeps the address the card was sent to on the link's order, unless that order has one. The capture fills it in on the card's page. */
+  saveEmail: (userId: number, link: string, email: string) => Promise<void>;
   /** Saves the receipt PDF on the user's existing order, once. True when one was saved; false when there is no such order or it has one already. */
   saveReceipt: (userId: number, orderNumber: string, loadRaw: () => Promise<Buffer | null>) => Promise<boolean>;
 };
@@ -72,13 +74,14 @@ export async function ingestCashstarGifts(
     if (!mine(it)) continue;
     try {
       // Before pairing: a stored link must never pair to a second identical order.
-      if (await deps.linkStored(m.link)) { c.alreadyStored++; continue; }
+      if (await deps.linkStored(m.link)) { c.alreadyStored++; if (m.to) await deps.saveEmail(it.owner, m.link, m.to); continue; }
       const at = new Date(m.at);
       // shortcut: one card per delivery; a multi-card order has no sample, so it finds no unique order and waits as noMatch (a mail with several links is kind 'other' and never reaches here).
       const order = nearestOrder(await deps.candidates(it.owner, { face: m.face, paid: m.paid, from: new Date(at.getTime() - PAIR_BEFORE_MS), to: new Date(at.getTime() + PAIR_AFTER_MS) }), at);
       if (!order) { c.noMatch++; continue; }
       await deps.storeCard(order.id, m.face, m.link);
       c.stored++;
+      if (m.to) await deps.saveEmail(it.owner, m.link, m.to);
     } catch { c.failed++; }
   }
   return c;
