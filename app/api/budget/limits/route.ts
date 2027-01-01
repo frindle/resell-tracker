@@ -19,7 +19,7 @@ export async function PUT(req: NextRequest) {
     if (!Array.isArray(list) || !list.length || list.length > 50) throw new BudgetError(400, 'changes must be a list of 1 to 50 limits');
     const changes = list.map(c => {
       if (!Number.isInteger(c?.categoryId)) throw new BudgetError(400, 'categoryId is required');
-      return { categoryId: c.categoryId!, month: c.month === '' ? '' : monthParam(c.month), limitCents: c.limitCents == null ? null : cents(c.limitCents, 'limitCents', { min: 0 }) };
+      return { categoryId: c.categoryId!, month: c.month === '' ? '' : String(c.month).endsWith('+') ? `${monthParam(String(c.month).slice(0, -1))}+` : monthParam(c.month), limitCents: c.limitCents == null ? null : cents(c.limitCents, 'limitCents', { min: 0 }) };
     });
     if (new Set(changes.map(c => `${c.categoryId}|${c.month}`)).size !== changes.length) throw new BudgetError(400, 'the same limit is listed twice');
     await exclusive(userId, () => putLimits(userId, changes));

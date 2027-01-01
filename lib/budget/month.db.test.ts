@@ -98,6 +98,23 @@ test('limits: standing, one-month override, delete, audit rows, bad input', asyn
   assert.equal((await limitsRoute.GET(req('/api/budget/limits?month=2026-12'))).status, 200);
 });
 
+test('a limit from a month on: earlier months keep theirs, it can end, and undo leaves nothing behind', async () => {
+  const u = await user();
+  const c = await category(u, 'Zz Water');
+  as(u);
+  const put = async (month: string, limitCents: number | null) => assert.equal((await limitsRoute.PUT(req('/api/budget/limits', 'PUT', { categoryId: c.id, month, limitCents }))).status, 200);
+  const usual = async (month: string) => (await getLimits(u, month))[0]?.standingCents ?? null;
+  await put('2026-12+', 20000);
+  await put('2027-02+', 30000);
+  assert.deepEqual([await usual('2026-11'), await usual('2026-12'), await usual('2027-01'), await usual('2027-02'), await usual('2028-01')], [null, 20000, 20000, 30000, 30000]);
+  await put('2027-02+', null);
+  assert.deepEqual([await usual('2027-01'), await usual('2027-02')], [20000, null]);
+  await put('2027-02+', 20000); // what undo sends: the amount that held before
+  await put('2026-12+', null);
+  assert.equal(await prisma.budgetLimit.count({ where: { userId: u } }), 0);
+  assert.equal((await limitsRoute.PUT(req('/api/budget/limits', 'PUT', { categoryId: c.id, month: '2026-13+', limitCents: 1 }))).status, 400);
+});
+
 test('several limits are saved together or not at all', async () => {
   const u = await user();
   const [from, to] = [await category(u, 'Zz From'), await category(u, 'Zz To')];

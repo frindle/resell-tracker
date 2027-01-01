@@ -1,7 +1,7 @@
 // One calendar year, month by month: real money for the past, then limits, bills and usual spending for what is ahead.
 import { monthOf } from '../books/dates.ts';
 import { addMonthsClamped } from './dates.ts';
-import { suggestLimits } from './month.ts';
+import { limitLookup, suggestLimits } from './month.ts';
 import { amountOn, occurrences } from './recurring.ts';
 import type { Bill, CategoryRow, LimitRow, Slice } from './types.ts';
 
@@ -24,7 +24,7 @@ export function yearPlan(i: { slices: Slice[]; categories: CategoryRow[]; limits
   const months = Array.from({ length: 12 }, (_, n) => addMonthsClamped(`${year}-01-01`, n).slice(0, 7));
   const kind = new Map(i.categories.map(c => [c.id, c.kind]));
   const first = i.slices.reduce((m, s) => (s.date < m ? s.date : m), today);
-  const limitOf = new Map(i.limits.map(l => [`${l.categoryId}|${l.month}`, l.limitCents]));
+  const lim = limitLookup(i.limits);
 
   // Positive = spent (or, for INCOME, received). Uncategorised money in is not income, as on the month page.
   const slices = i.slices.map(s => {
@@ -61,8 +61,8 @@ export function yearPlan(i: { slices: Slice[]; categories: CategoryRow[]; limits
     const k = `${c.id}|${m}`;
     const spent = real.get(k) ?? 0, billCents = (often.get(k) ?? 0) + (rare.get(k) ?? 0);
     if (m < cur) return m < monthOf(first) ? null : { cents: spent, billCents: 0, limitCents: null, overrideCents: null };
-    const overrideCents = limitOf.get(k) ?? null;
-    const limitCents = c.archived ? null : overrideCents ?? limitOf.get(`${c.id}|`) ?? null;
+    const overrideCents = lim.own(c.id, m);
+    const limitCents = c.archived ? null : overrideCents ?? lim.usual(c.id, m);
     // Rollover saves up for a big bill, so its month costs the limit and not the whole bill again.
     const saved = limitCents != null && c.rolloverFrom != null && c.rolloverFrom <= m;
     const soFar = m === cur ? spent : 0;

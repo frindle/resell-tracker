@@ -193,6 +193,7 @@ test('merge: parts of one row keep their amounts, rules and limits move, kinds m
   await row(t3.id, from.id, null);
   await prisma.budgetLimit.create({ data: { userId: u, categoryId: from.id, limitCents: 100 } });
   await prisma.budgetLimit.create({ data: { userId: u, categoryId: from.id, month: '2026-11', limitCents: 200 } });
+  await prisma.budgetLimit.create({ data: { userId: u, categoryId: from.id, month: '2026-12+', limitCents: 300 } }); // the target has its own usual limit, so this one stays behind
   await prisma.budgetLimit.create({ data: { userId: u, categoryId: to.id, limitCents: 999 } });
   await prisma.budgetStoreRule.create({ data: { userId: u, key: 'cafe a', categoryId: from.id, source: 'user' } });
   await assert.rejects(cats.mergeCategories(u, from.id, income.id), { status: 400 });

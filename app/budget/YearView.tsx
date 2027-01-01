@@ -12,7 +12,7 @@ const andList = (l: string[]) => new Intl.ListFormat('en-US').format(l);
 const NAME = 'sticky left-0 z-10 w-32 min-w-32 bg-gray-950 py-2 pr-3 text-left font-normal sm:w-48 sm:min-w-48';
 const CELL = 'min-w-18 text-right';
 
-/** One category in one month. Saving here only sets that month (or the months after it), never the limit for every month. */
+/** One category in one month. Saving here only sets that month (or the months after it), never the usual limit. */
 function CellForm({ row, at, data, tools, onClose }: { row: YearRow; at: number; data: YearPayload; tools: Tools; onClose: () => void }) {
   const cell = row.cells[at]!, month = monthOnly(data.months[at]);
   const [v, setV] = useState(cell.limitCents == null ? '' : String(cell.limitCents / 100));
@@ -40,7 +40,7 @@ function CellForm({ row, at, data, tools, onClose }: { row: YearRow; at: number;
       <p className="text-sm text-gray-300">
         <span className="text-base font-medium text-white">{row.name}, {monthName(data.months[at])}</span><br />
         {cell.billCents > 0 && `${dollars(cell.billCents)} due from Bills. `}
-        {cell.overrideCents != null ? 'This month has its own limit. Empty the box to remove it.' : cell.limitCents != null ? `The limit is ${dollars(cell.limitCents)} every month.` : `No limit yet. ${dollars(cell.cents)} is the usual month plus bills.`}
+        {cell.overrideCents != null ? 'This month has its own limit. Empty the box to remove it.' : cell.limitCents != null ? `The usual limit is ${dollars(cell.limitCents)} a month.` : `No limit yet. ${dollars(cell.cents)} is the usual month plus bills.`}
       </p>
       <div className="flex flex-wrap items-end gap-3">
         <label className="block w-32 text-sm text-gray-300">Limit

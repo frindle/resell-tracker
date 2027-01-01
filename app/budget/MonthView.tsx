@@ -46,6 +46,7 @@ function headline(d: MonthPayload, limited: MonthCat[]): string {
 export default function MonthView({ today, tick, bump, data, tools, go }: ViewProps & { data: MonthPayload; tools: Tools; go: (tab: 'review' | 'setup' | 'transactions') => void }) {
   const [open, setOpen] = useState('');
   const [editing, setEditing] = useState(false);
+  const [only, setOnly] = useState(false);
   const [suggest, setSuggest] = useState<Suggestion[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -94,7 +95,7 @@ export default function MonthView({ today, tick, bump, data, tools, go }: ViewPr
     if (!r.ok) return setErr(r.data.error ?? 'Could not save the limits. Try again.');
     setSuggest(null);
     tools.done(`Added ${plural(list.length, 'limit')}.`, async () => {
-      for (const s of list) { const e = await saveLimit(s.categoryId, '', null); if (e) return e; }
+      for (const s of list) { const e = await saveLimit(s.categoryId, `${data!.today.slice(0, 7)}+`, null); if (e) return e; }
       return null;
     });
   }
@@ -171,7 +172,7 @@ export default function MonthView({ today, tick, bump, data, tools, go }: ViewPr
 
       <div className="min-w-0 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-medium text-white">{editing ? 'Limits for every month' : 'Categories'}</h2>
+          <h2 className="text-lg font-medium text-white">{editing ? 'Limits' : 'Categories'}</h2>
           <div className="flex gap-3">
             {editing && !suggest && limited.length > 0 && <button disabled={busy} onClick={askSuggest} className={QUIET}>Fill the empty ones</button>}
             <button onClick={() => setEditing(!editing)} className={editing ? PRIMARY : QUIET}>{editing ? 'Done' : 'Edit limits'}</button>
@@ -179,8 +180,11 @@ export default function MonthView({ today, tick, bump, data, tools, go }: ViewPr
         </div>
         {editing ? (
           <>
-            <p className="text-sm text-gray-300">All limits together: {dollars(data.categories.reduce((s, c) => s + (c.standingCents ?? 0), 0))} a month. A box saves when you leave it.</p>
-            <LimitList cats={bySort.filter(c => !c.archived)} ctx={ctx} />
+            <div role="group" aria-label="Which months a limit is for" className="flex w-fit rounded-md border border-gray-700 p-0.5">
+              {[false, true].map(o => <button key={String(o)} aria-pressed={only === o} onClick={() => setOnly(o)} className={`min-h-10 rounded px-3 text-sm ${FOCUS} ${only === o ? 'bg-gray-700 text-white' : 'text-gray-300 hover:text-white'}`}>{o ? `Only ${monthOnly(data.month)}` : `From ${monthOnly(data.month)} on`}</button>)}
+            </div>
+            <p className="text-sm text-gray-300">All limits together: {dollars(data.categories.reduce((s, c) => s + ((only ? c.limitCents : c.standingCents) ?? 0), 0))} {only ? `in ${monthOnly(data.month)}` : 'a month'}. A box saves when you leave it.</p>
+            <LimitList cats={bySort.filter(c => !c.archived)} only={only} ctx={ctx} />
           </>
         ) : (
           <>
