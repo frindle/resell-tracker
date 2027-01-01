@@ -66,7 +66,7 @@ export default function FeedPanel({ status, onChange }: { status: StatusPayload;
           {reconnect && <div className="space-y-2"><p className="text-xs text-gray-400">Make a new Setup Token at <a className="underline" href={BRIDGE} target="_blank" rel="noreferrer">SimpleFIN Bridge</a>, then paste it here.</p>{tokenForm('Reconnect')}</div>}
         </div>
       )}
-      {status.booksOn && <p className="text-xs text-gray-400">Matching charges to your books happens on the <a className="underline" href="/books/bank">bank feed page</a>.</p>}
+      {status.booksOn && <p className="text-xs text-gray-400">Orders and payouts are matched on the <a className="underline" href="/books/bank">bank feed page</a>.</p>}
       {msg && <p role={bad ? 'alert' : 'status'} className={`text-sm ${bad ? 'text-red-400' : 'text-gray-300'}`}>{msg}</p>}
     </div>
   );

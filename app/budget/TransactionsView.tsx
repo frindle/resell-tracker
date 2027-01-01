@@ -111,7 +111,7 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
                 <span className="-ml-3 min-w-0">
                   <button aria-haspopup="dialog" onClick={() => setOpen(r)} title={r.desc} className={`block max-w-full truncate text-left text-base text-gray-100 hover:underline ${FOCUS}`}>{r.desc}</button>
                   {r.items && <span className="block truncate text-sm text-gray-300" title={r.items}>{r.items}</span>}
-                  {r.open && <span className="block text-sm text-gray-400">Not counted until it has a category</span>}
+                  {r.open && <span className="block text-sm text-gray-400">{r.parts.some(p => p.categoryId != null) ? 'Not matched in Books yet' : 'Not counted until it has a category'}</span>}
                   {r.note && <span className="block truncate text-sm text-amber-200" title={r.note}>{r.note}</span>}
                   {(r.reviewed || Math.abs(r.amountCents) > Math.abs(own(r))) && <span className="block truncate text-sm text-gray-400">{[Math.abs(r.amountCents) > Math.abs(own(r)) && `Your part of ${money(Math.abs(r.amountCents))}`, r.businessCents > 0 && `${money(r.businessCents)} is business in Books`, r.reviewed && 'Reviewed'].filter(Boolean).join(', ')}</span>}
                   <span className="hidden truncate text-sm text-gray-400 md:block">{r.accountName}</span>
