@@ -9,9 +9,10 @@ import { LINK, PRIMARY, QUIET, shortDay, type Tools } from './look';
 
 const CHECK = 'mt-0.5 size-5 accent-blue-500';
 
-/** Date, note, half and reviewed of one charge. They change the budget only, never the bank's row. */
+/** Store name, date, note, half and reviewed of one charge. They change the budget only, never the bank's row. */
 export default function ChargeEditor({ row, today, tools, onSaved, onClose }: { row: TxnListRow; today: string; tools: Tools; onSaved: () => void; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [name, setName] = useState(row.desc);
   const [date, setDate] = useState(row.date);
   const [note, setNote] = useState(row.note ?? '');
   const [half, setHalf] = useState(row.half);
@@ -26,7 +27,7 @@ export default function ChargeEditor({ row, today, tools, onSaved, onClose }: { 
     setBusy(true);
     const store = half && halfStore;
     const r = await api('/api/budget/txns', 'PATCH', {
-      txnIds: [row.txnId], reviewed, note, date: date || null,
+      txnIds: [row.txnId], reviewed, name, note, date: date || null,
       ...(half !== row.half || store !== row.halfStore ? { half, halfStore: store } : {}),
     });
     setBusy(false);
@@ -44,6 +45,10 @@ export default function ChargeEditor({ row, today, tools, onSaved, onClose }: { 
             <p className="text-sm text-gray-400">{money(Math.abs(row.amountCents))}, {row.accountName}</p>
             {row.items && <p className="mt-2 text-sm text-gray-200">{row.items}</p>}
           </div>
+          <label className="block text-sm text-gray-300">Store
+            <input maxLength={100} value={name} onChange={e => setName(e.target.value)} className="input mt-1 min-h-11" />
+            {name.trim() !== row.bankDesc && <span className="mt-1 block text-gray-400">The bank says {row.bankDesc}. <button type="button" onClick={() => setName(row.bankDesc)} className={LINK}>Use that</button></span>}
+          </label>
           <label className="block text-sm text-gray-300">Date
             <input type="date" required value={date} onChange={e => setDate(e.target.value)} className="input mt-1 min-h-11" />
             {date !== row.bankDate && <span className="mt-1 block text-gray-400">The bank says {shortDay(row.bankDate, today)}. <button type="button" onClick={() => setDate(row.bankDate)} className={LINK}>Use that</button></span>}

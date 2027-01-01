@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
   });
 }
 
-/** Body { txnIds, reviewed?, note?, date?, half?, halfStore? }; everything but reviewed takes one charge. */
+/** Body { txnIds, reviewed?, name?, note?, date?, half?, halfStore? }; everything but reviewed takes one charge. */
 export async function PATCH(req: NextRequest) {
   return withBudget(async userId => {
     const body = (await req.json().catch(() => null)) ?? {};

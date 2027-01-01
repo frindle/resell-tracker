@@ -9,7 +9,7 @@ import { FOCUS, LINK, monthName, plural, PRIMARY, QUIET, type Tools } from './lo
 
 const dayName = (d: string, today: string) => d === today ? 'Today' : new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
 
-/** Every charge of the month: find it, filter it, open it to change its day, note or share, or change many at once. */
+/** Every charge of the month: find it, filter it, open it to change its store, day, note or share, or change many at once. */
 export default function TransactionsView({ month, today, tick, bump, tools }: ViewProps & { tools: Tools }) {
   const [got, setGot] = useState<{ month: string; rows: TxnListRow[] } | null>(null);
   const [err, setErr] = useState('');
@@ -36,7 +36,7 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
   const want = q.trim().toLowerCase();
   const amount = want.replace(/[$,]/g, '');
   const shown = rows.filter(r =>
-    (!want || `${r.desc} ${r.items ?? ''} ${r.note ?? ''}`.toLowerCase().includes(want) || (/^\d+(\.\d*)?$/.test(amount) && (Math.abs(r.countedCents) / 100).toFixed(2).startsWith(amount)))
+    (!want || `${r.desc} ${r.bankDesc} ${r.items ?? ''} ${r.note ?? ''}`.toLowerCase().includes(want) || (/^\d+(\.\d*)?$/.test(amount) && (Math.abs(r.countedCents) / 100).toFixed(2).startsWith(amount)))
     && (!cat || r.parts.some(p => (cat === 'none' ? p.categoryId == null : p.categoryId === Number(cat))))
     && (!account || r.accountName === account)
     && (!rev || r.reviewed === (rev === 'yes'))
