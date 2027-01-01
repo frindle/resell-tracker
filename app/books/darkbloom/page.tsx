@@ -39,7 +39,8 @@ export default function BloomPage() {
     if (w.ok) setPower((await w.json()).months);
     setLoading(false);
   }, []);
-  useEffect(() => { load().catch(() => setLoading(false)); }, [load]);
+  // State is set in the .then callback, not synchronously in the effect (react-hooks/set-state-in-effect).
+  useEffect(() => { Promise.resolve().then(load).catch(() => setLoading(false)); }, [load]);
 
   async function sync() {
     setBusy(true); setMsg('');
