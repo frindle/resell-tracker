@@ -15,6 +15,7 @@ execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 
 const { prisma, upsertSetting } = await import('../db.ts');
 const { listTxns, getMonthPayload } = await import('./monthService.ts');
 const { setPrefs } = await import('./prefs.ts');
+const { loadSlices } = await import('./load.ts');
 const { assignAndPlace, undoAssignAndPlace } = await import('./toBooks.ts');
 const { applyStoreRules } = await import('./applyRules.ts');
 const { markPersonal, postDarkbloomCost } = await import('../books/bank/service.ts');
@@ -99,6 +100,30 @@ test('the part of a charge that Books gives to an order is shown', async () => {
   for (const [kind, refId, amountCents] of [['order_charge', 1, 4000], ['personal', 0, 1000]] as const) await prisma.bankMatch.create({ data: { userId: u, txnId: x.id, kind, refId, amountCents } });
   await prisma.bankTransaction.update({ where: { id: x.id }, data: { matchStatus: 'matched' } });
   assert.deepEqual((await all(u)).map(r => [r.countedCents, r.businessCents]), [[-1000, 4000]]);
+});
+
+test('what Books matched to orders, payouts and transfers is listed as not counted, and only changed there', async () => {
+  const { u, a, pets, transfer } = await setup();
+  await prisma.budgetCategory.update({ where: { id: transfer.id }, data: { aliases: '["transfers"]' } });
+  const sell = await category(u, 'Reselling payment', 'excluded'), buy = await category(u, 'Reselling purchase', 'excluded');
+  const order = (itemDescription: string) => prisma.order.create({ data: { userId: u, platform: 'Made Up Shop', orderNumber: `M${n++}`, orderDate: new Date('2026-12-01T20:00:00Z'), cost: 60, itemDescription } });
+  const o1 = await order('Made up lamp'), o2 = await order('Made up chair');
+  const mark = async (cents: number, links: [string, number, number][], matchStatus = 'matched') => {
+    const t = await txn(u, a.id, '2026-12-09', cents);
+    for (const [kind, refId, amountCents] of links) await prisma.bankMatch.create({ data: { userId: u, txnId: t.id, kind, refId, amountCents } });
+    await prisma.bankTransaction.update({ where: { id: t.id }, data: { matchStatus } });
+    return t.id;
+  };
+  const payout = await mark(12000, [['payout', o1.id, 7000], ['payout', o2.id, 4800], ['payout_bonus', o2.id, 200]]), charge = await mark(-6000, [['order_charge', o1.id, 6000]]);
+  const move = await mark(-900, [['transfer', 1, 900]]), dupe = await mark(-900, [['ignore', 0, 900]], 'ignored');
+  const rows = new Map((await all(u)).map(r => [r.txnId, r]));
+  assert.deepEqual([payout, charge, move].map(id => [rows.get(id)!.parts[0].categoryId, rows.get(id)!.countedCents, rows.get(id)!.items, rows.get(id)!.inBooks]), [
+    [sell.id, 12000, 'Made up lamp, Made up chair', true], [buy.id, -6000, 'Made up lamp', true], [transfer.id, -900, null, true]]);
+  assert.equal(rows.has(dupe), false);
+  const m = await getMonthPayload(u, '2026-12');
+  assert.deepEqual([m.spendCents, m.unreviewed], [0, 0]);
+  await assert.rejects(assignAndPlace(u, { txnIds: [payout], categoryId: pets.id }), /Change it there/);
+  assert.deepEqual((await loadSlices(u, { history: true })).rows, [], 'bills, alerts and the forecast read them as before');
 });
 
 test('two parts in one category count in their own months, and undo puts them together again', async () => {
