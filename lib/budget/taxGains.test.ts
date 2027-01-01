@@ -45,3 +45,9 @@ test('one symbol in doubt does not stop another, and a money market fund has no 
     t('INTEREST', '2027-02-03', 0, 1.25, { symbol: null }), t('INTEREST', '2026-12-31', 0, 9, { symbol: null }), t('CAPITAL_GAINS_LONG', '2027-02-03', 0, 7), t('CAPITAL_GAINS_SHORT', '2027-02-03', 0, 3)], new Map(), 2027);
   assert.deepEqual(g, { shortCents: 1_000, longCents: 700, dividendsCents: 300, interestCents: 125, unsure: [{ day: '2027-02-01', symbol: 'OLD', proceedsCents: 50_000 }] });
 });
+
+test('lowest tax first: short losses, long losses, then long gains before short gains', () => {
+  const buys = [t('BUY', '2025-01-02', 1, -10), t('BUY', '2025-01-03', 1, -130), t('BUY', '2027-01-04', 1, -60), t('BUY', '2027-01-05', 1, -150), t('BUY', '2027-01-06', 1, -110)];
+  const g = (n: number) => { const x = gainsOf([...buys, t('SELL', '2027-02-01', -n, 100 * n)], held(5 - n), 2027, true); return [x.shortCents, x.longCents]; };
+  assert.deepEqual([g(1), g(2), g(3), g(4), g(5)], [[-5_000, 0], [-6_000, 0], [-6_000, -3_000], [-6_000, 6_000], [-2_000, 6_000]]);
+});

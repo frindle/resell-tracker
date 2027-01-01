@@ -1,4 +1,4 @@
-// Works out one account's gains from its buys and sells, oldest shares first (how brokers sell unless told otherwise). Pure.
+// Works out one account's gains from its buys and sells: oldest shares first (how most brokers sell unless told otherwise), or lowest tax first. Pure.
 // A sale whose cost is not certain is never guessed: it goes on the `unsure` list for the person to add by hand.
 // shortcut: wash sales and hand-picked lots are not seen here; the broker's own tax form is right when it arrives.
 export type Trade = { type: string; day: string; symbol: string | null; kind: string | null; units: number; amount: number; usd: boolean };
@@ -13,8 +13,14 @@ const near = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Mat
 /** Long-term means held for more than a year: sold after the same date one year on. */
 const isLong = (bought: string, sold: string) => sold > `${Number(bought.slice(0, 4)) + 1}${bought.slice(4)}`;
 
+/** Short-term losses first, then long-term losses, no gain, long-term gains, short-term gains. Within each, the dearest shares go first: the largest loss or the smallest gain. */
+function taxRank(lot: { day: string; each: number }, price: number, sold: string): number {
+  const long = isLong(lot.day, sold), gain = near(price, lot.each) ? 0 : price - lot.each;
+  return gain < 0 ? (long ? 1 : 0) : gain === 0 ? (long ? 3 : 2) : long ? 4 : 5;
+}
+
 /** `trades` is the account's whole history, `held` what it holds now. Shares that the history cannot explain make that symbol's sales unsure. */
-export function gainsOf(trades: readonly Trade[], held: ReadonlyMap<string, number>, year: number): Gains {
+export function gainsOf(trades: readonly Trade[], held: ReadonlyMap<string, number>, year: number, lowestTax = false): Gains {
   const inYear = (t: Trade) => t.day.startsWith(`${year}-`);
   const sum = (types: string[]) => Math.round(trades.filter(t => types.includes(t.type) && inYear(t)).reduce((s, t) => s + t.amount, 0) * 100);
   let short = 0, long = sum(['CAPITAL_GAINS_LONG']) / 100;
@@ -42,6 +48,7 @@ export function gainsOf(trades: readonly Trade[], held: ReadonlyMap<string, numb
       const each = Math.abs(t.amount) / units;
       if (t.type !== 'SELL') { lots.push({ day: t.day, units, each }); continue; }
       let left = units;
+      if (lowestTax) lots.sort((a, b) => taxRank(a, each, t.day) - taxRank(b, each, t.day) || b.each - a.each);
       while (known && left > 1e-9 && lots.length) {
         const lot = lots[0], n = Math.min(left, lot.units);
         if (inYear(t)) { if (isLong(lot.day, t.day)) long += n * (each - lot.each); else short += n * (each - lot.each); }

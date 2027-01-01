@@ -34,8 +34,9 @@ export const SENSITIVE_SETTING_KEYS = new Set([
   'egift_default_email',
   // The last Amazon "Your Payments" page that gave no rows: it shows the account's name and address (lib/amazonPaymentsCapture.ts).
   'amazon_payments_last_miss',
-  // The brokerage link: its key and what it last read (lib/budget/taxBrokers.ts), and the tax form with pay and sales.
+  // The brokerage links: their keys and what they last read (lib/budget/taxBrokers.ts), and the tax form with pay and sales.
   'budget.snaptrade',
+  'budget.plaid',
   'budget.tax.2027',
 ]);
 

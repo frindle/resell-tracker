@@ -1,10 +1,9 @@
 // Read-only SnapTrade client for a Personal API key (docs.snaptrade.com/docs/request-signatures). It only ever sends GETs: no trading call exists here.
 import crypto from 'node:crypto';
 import { laDay } from '../books/dates.ts';
+import type { AccountRead, LinkKey } from './taxBrokers.ts';
 import type { Trade } from './taxGains.ts';
 
-export type SnapKey = { clientId: string; consumerKey: string };
-export type SnapAccount = { id: string; name: string; type: string };
 export class SnapTradeError extends Error { constructor(message: string) { super(message); this.name = 'SnapTradeError'; } }
 
 const BASE = 'https://api.snaptrade.com';
@@ -13,7 +12,7 @@ const BASE = 'https://api.snaptrade.com';
 export const signature = (consumerKey: string, path: string, query: string) =>
   crypto.createHmac('sha256', consumerKey).update(JSON.stringify({ content: null, path, query })).digest('base64');
 
-async function get(key: SnapKey, path: string, params: Record<string, string> = {}): Promise<Record<string, unknown>> {
+async function get(key: LinkKey, path: string, params: Record<string, string> = {}): Promise<Record<string, unknown>> {
   const query = new URLSearchParams({ ...params, clientId: key.clientId, timestamp: String(Math.floor(Date.now() / 1000)) }).toString();
   const r = await fetch(`${BASE}${path}?${query}`, { headers: { Signature: signature(key.consumerKey, path, query) }, signal: AbortSignal.timeout(30_000) })
     .catch(() => { throw new SnapTradeError('SnapTrade did not answer. Try again in a few minutes.'); });
@@ -29,12 +28,15 @@ const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const num = (v: unknown) => { const n = Number(v ?? 0); return Number.isFinite(n) ? n : 0; };
 const inst = (v: unknown) => { const i = (v ?? {}) as Record<string, unknown>; return { kind: str(i.kind) || null, symbol: str(i.symbol) || str(i.id) || null }; };
 
-export async function listAccounts(key: SnapKey): Promise<SnapAccount[]> {
-  return rows((await get(key, '/accounts/all')).results).filter(a => a.kind === 'investment' && a.is_paper !== true && str(a.id))
+export async function readSnapTrade(key: LinkKey): Promise<AccountRead[]> {
+  const accounts = rows((await get(key, '/accounts/all')).results).filter(a => a.kind === 'investment' && a.is_paper !== true && str(a.id))
     .map(a => ({ id: str(a.id), name: [str(a.display_name) || 'Account', str(a.masked_account_number).slice(-4)].filter(Boolean).join(' '), type: str(a.raw_type) }));
+  const out: AccountRead[] = [];
+  for (const a of accounts) out.push({ ...a, trades: await listTrades(key, a.id), held: await listHeld(key, a.id) });
+  return out;
 }
 
-export async function listHeld(key: SnapKey, accountId: string): Promise<Map<string, number>> {
+async function listHeld(key: LinkKey, accountId: string): Promise<Map<string, number>> {
   const held = new Map<string, number>();
   for (const p of rows((await get(key, `/accounts/${encodeURIComponent(accountId)}/positions/all`)).results)) {
     const { symbol } = inst(p.instrument);
@@ -43,7 +45,7 @@ export async function listHeld(key: SnapKey, accountId: string): Promise<Map<str
   return held;
 }
 
-export async function listTrades(key: SnapKey, accountId: string): Promise<Trade[]> {
+async function listTrades(key: LinkKey, accountId: string): Promise<Trade[]> {
   const out: Trade[] = [];
   for (let offset = 0; ;) {
     const page = await get(key, `/accounts/${encodeURIComponent(accountId)}/transactions`, { offset: String(offset), limit: '1000' }), data = rows(page.data);

@@ -5,6 +5,7 @@ import { api } from '@/app/books/ui';
 import { parseCsvText } from '@/lib/budget/csv';
 import { readClosedLots } from '@/lib/budget/taxSales';
 import type { FilingStatus, TaxInput } from '@/lib/budget/tax';
+import type { Source } from '@/lib/budget/taxBrokers';
 import type { TaxView as View } from '@/lib/budget/taxService';
 import type { ViewProps } from '@/lib/budget/types';
 import { dollars, LINK, PANEL, plural, PRIMARY, QUIET, shortDay, toCents } from './look';
@@ -34,56 +35,100 @@ function Box({ label, value, set, hint, type = 'text' }: { label: string; value:
 }
 
 const BROKERS = '/api/budget/tax/brokers';
+const SOURCE: Record<Source, { name: string; how: string; secret: string }> = {
+  snaptrade: { name: 'SnapTrade', how: 'Connect your brokerages at SnapTrade, then paste your Personal API key here.', secret: 'Consumer key' },
+  plaid: { name: 'Plaid', how: 'For brokerages SnapTrade does not have. Paste your Plaid client ID and Production secret, then sign in to each brokerage here.', secret: 'Production secret' },
+};
+const SHOWN = 10;
 
-/** Linked brokerages: read once a day when this tab is opened, and counted without typing anything. */
-function Brokers({ view, today, onView }: { view: View; today: string; onView: (v: View) => void }) {
+type PlaidWindow = { Plaid?: { create: (o: { token: string; onSuccess: (publicToken: string, meta: { institution?: { name?: string } | null }) => void; onExit: () => void }) => { open: () => void } } };
+/** Plaid's own sign-in window. It has to come from their site, so it is only loaded when someone chooses to sign in. */
+function plaidScript(): Promise<void> {
+  if ((window as PlaidWindow).Plaid) return Promise.resolve();
+  return new Promise((ok, bad) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
+    s.onload = () => ok(); s.onerror = () => { s.remove(); bad(new Error('script')); };
+    document.head.append(s);
+  });
+}
+
+/** One link: read once a day when this tab is opened, and counted without typing anything. */
+function Brokers({ source, view, today, onView }: { source: Source; view: View; today: string; onView: (v: View) => void }) {
   const [id, setId] = useState('');
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const b = view.brokers, stale = !!b && b.asOf < today;
+  const b = view.brokers.find(x => x.source === source), about = SOURCE[source], stale = !!b && b.asOf < today;
 
-  async function run(method: 'POST' | 'PATCH' | 'DELETE', body?: unknown) {
+  async function run(method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', body: object = {}, url = BROKERS) {
     setBusy(true);
-    const r = await api<View>(BROKERS, method, body);
+    const r = await api<View>(url, method, method === 'DELETE' ? undefined : { source, ...body });
     setBusy(false);
     if (!r.ok) return setErr(r.data.error ?? 'That did not work. Try again.');
     setErr(''); setId(''); setSecret(''); onView(r.data);
   }
-  useEffect(() => { if (stale) void run('POST', {}); }, [stale]); // eslint-disable-line react-hooks/exhaustive-deps -- once per day, not per render
+  useEffect(() => { if (stale) void run('POST'); }, [stale]); // eslint-disable-line react-hooks/exhaustive-deps -- once per day, not per render
+
+  async function signIn(login?: string) {
+    setBusy(true); setErr('');
+    const r = await api<{ linkToken: string }>(`${BROKERS}/plaid`, 'POST', { login });
+    const ready = r.ok && await plaidScript().then(() => true, () => false);
+    setBusy(false);
+    if (!r.ok || !ready) return setErr(r.data.error ?? 'The Plaid window could not load. Turn off any blocker for this page and try again.');
+    (window as PlaidWindow).Plaid!.create({
+      token: r.data.linkToken, onExit: () => {},
+      onSuccess: (publicToken, meta) => void run('PUT', login ? {} : { publicToken, name: meta.institution?.name ?? '' }, `${BROKERS}/plaid`),
+    }).open();
+  }
 
   const unsure = b?.accounts.filter(a => a.taxable).flatMap(a => a.unsure.map(u => ({ ...u, account: a.name }))) ?? [];
   return (
     <section className={`space-y-4 ${PANEL}`}>
-      <h2 className="text-base font-semibold text-white">Linked brokerages</h2>
+      <h2 className="text-base font-semibold text-white">Linked through {about.name}</h2>
       {!b && (
         <form className="grid gap-3 sm:grid-cols-2" onSubmit={e => { e.preventDefault(); if (id.trim() && secret.trim()) void run('POST', { clientId: id, consumerKey: secret }); }}>
-          <p className="text-sm text-gray-300 sm:col-span-2">Connect your brokerages at SnapTrade, then paste your Personal API key here. It is stored encrypted and only used to read.</p>
+          <p className="text-sm text-gray-300 sm:col-span-2">{about.how} The key is stored encrypted and only used to read.</p>
           <label className="block text-sm text-gray-300">Client ID<input value={id} onChange={e => setId(e.target.value)} autoComplete="off" className="input mt-1 min-h-11" /></label>
-          <label className="block text-sm text-gray-300">Consumer key<input type="password" value={secret} onChange={e => setSecret(e.target.value)} autoComplete="off" className="input mt-1 min-h-11" /></label>
+          <label className="block text-sm text-gray-300">{about.secret}<input type="password" value={secret} onChange={e => setSecret(e.target.value)} autoComplete="off" className="input mt-1 min-h-11" /></label>
           <button disabled={busy || !id.trim() || !secret.trim()} className={`justify-self-start ${PRIMARY}`}>{busy ? 'Linking...' : 'Link'}</button>
         </form>
       )}
       {b && (
         <>
           <p className="text-sm text-gray-300">{busy ? 'Reading your accounts...' : `Last read ${shortDay(b.asOf, today)}.`} These {view.year} figures are already in the estimate, so do not add them again below.</p>
-          {!b.accounts.length && <p className="text-sm text-gray-300">SnapTrade has no investment accounts yet. Connect one there, then choose Read again.</p>}
+          {!b.accounts.length && <p className="text-sm text-gray-300">No investment accounts yet. {source === 'plaid' ? 'Add a brokerage to start.' : 'Connect one at SnapTrade, then choose Read again.'}</p>}
           {b.accounts.map(a => (
-            <label key={a.id} className="flex min-h-11 items-start gap-3 border-t border-gray-800 pt-3 text-sm text-gray-300">
-              <input type="checkbox" checked={a.taxable} disabled={busy} onChange={e => run('PATCH', { id: a.id, taxable: e.target.checked })} className="mt-0.5 size-5" />
-              <span><span className="text-white">{a.name}</span><br />{a.taxable ? `Short-term ${dollars(a.shortCents)}, long-term ${dollars(a.longCents)}, dividends ${dollars(a.dividendsCents)}, interest ${dollars(a.interestCents)}` : 'Not counted. Leave retirement accounts unticked.'}</span>
-            </label>
+            <div key={a.id} className="space-y-1 border-t border-gray-800 pt-3 text-sm text-gray-300">
+              <label className="flex min-h-11 items-start gap-3">
+                <input type="checkbox" checked={a.taxable} disabled={busy} onChange={e => run('PATCH', { id: a.id, taxable: e.target.checked })} className="mt-0.5 size-5" />
+                <span><span className="text-white">{a.name}</span><br />{a.taxable ? `Short-term ${dollars(a.shortCents)}, long-term ${dollars(a.longCents)}, dividends ${dollars(a.dividendsCents)}, interest ${dollars(a.interestCents)}` : 'Not counted. Leave retirement accounts unticked.'}</span>
+              </label>
+              {a.taxable && (
+                <label className="flex min-h-11 items-center gap-3 pl-8">
+                  <input type="checkbox" checked={!!a.lowestTax} disabled={busy} onChange={e => run('PATCH', { id: a.id, lowestTax: e.target.checked })} className="size-5" />
+                  Sells the shares with the lowest tax first
+                </label>
+              )}
+            </div>
           ))}
           {unsure.length > 0 && (
             <div className="border-t border-gray-800 pt-3 text-sm text-gray-300">
-              <p className="text-amber-300">{plural(unsure.length, 'sale')} not counted, because what you paid is not certain. Add the gain from your brokerage below.</p>
-              <ul className="mt-2 space-y-1">{unsure.map((u, n) => <li key={n}>{shortDay(u.day, today)}: {u.symbol}, {dollars(u.proceedsCents)}, {u.account}</li>)}</ul>
+              <p className="text-amber-300">{plural(unsure.length, 'sale')} not counted, because what you paid is not certain. Add the gain below, or untick the account and upload its closed lots file instead.</p>
+              <ul className="mt-2 space-y-1">{unsure.slice(0, SHOWN).map((u, n) => <li key={n}>{shortDay(u.day, today)}: {u.symbol}, {dollars(u.proceedsCents)}, {u.account}</li>)}</ul>
+              {unsure.length > SHOWN && <p className="mt-1">And {unsure.length - SHOWN} more.</p>}
             </div>
           )}
-          <p className="text-xs text-gray-400">Gains assume the oldest shares are sold first and leave out wash sales. Dividends are taxed here at the full rate, so the estimate can be a little high.</p>
+          <p className="text-xs text-gray-400">Gains assume the oldest shares are sold first unless you tick the box, and leave out wash sales. Dividends are taxed here at the full rate, so the estimate can be a little high.</p>
+          {source === 'plaid' && (
+            <ul className="space-y-1 border-t border-gray-800 pt-3 text-sm text-gray-300">
+              {b.logins.map(l => <li key={l.id} className="flex flex-wrap items-center gap-x-4">{l.name}<button disabled={busy} onClick={() => signIn(l.id)} className={`${LINK} min-h-11`}>Sign in again</button></li>)}
+              <li><button disabled={busy} onClick={() => signIn()} className={PRIMARY}>Add a brokerage</button> <span className="text-xs text-gray-400">Plaid&apos;s free plan allows 10 logins in all.</span></li>
+            </ul>
+          )}
           <div className="flex gap-4">
-            <button disabled={busy} onClick={() => run('POST', {})} className={QUIET}>Read again</button>
-            <button disabled={busy} onClick={() => run('DELETE')} className={`${LINK} min-h-11`}>Unlink</button>
+            <button disabled={busy} onClick={() => run('POST')} className={QUIET}>Read again</button>
+            <button disabled={busy} onClick={() => { if (source === 'snaptrade' || confirm('Unlink Plaid? Its logins are used up for good, so adding them again counts toward the 10.')) void run('DELETE', {}, `${BROKERS}?source=${source}`); }} className={`${LINK} min-h-11`}>Unlink</button>
           </div>
         </>
       )}
@@ -185,7 +230,8 @@ export default function TaxView({ today, tick }: ViewProps) {
         <button onClick={() => put({ pay: [...f.pay, { name: '', date: today, wages: '', withheld: '', state: '' }] })} className={QUIET}>Add a job</button>
       </section>
 
-      <Brokers view={view} today={today} onView={setView} />
+      <Brokers source="snaptrade" view={view} today={today} onView={setView} />
+      <Brokers source="plaid" view={view} today={today} onView={setView} />
 
       <section className={`space-y-4 ${PANEL}`}>
         <h2 className="text-base font-semibold text-white">Other investment sales</h2>
