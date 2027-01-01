@@ -115,7 +115,7 @@ export function MonthPick({ month, months, onPick }: { month: string; months: st
 }
 
 /** What the page hands to every view that can change something. Each change can be undone from the bar at the bottom. */
-export type AssignBody = { txnIds?: number[]; key?: string; categoryId: number | null; always?: boolean; parts?: { categoryId: number; amountCents: number | null; hidden: boolean }[] };
+export type AssignBody = { txnIds?: number[]; key?: string; categoryId: number | null; always?: boolean; parts?: { categoryId: number; amountCents: number | null; hidden: boolean; date: string }[] };
 export type Tools = {
   cats: CategoryRow[];
   /** Saves a category choice. Returns the error in plain words, or null when it worked. */

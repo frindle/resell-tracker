@@ -14,6 +14,7 @@ execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 
 
 const { prisma, upsertSetting } = await import('../db.ts');
 const { listTxns, getMonthPayload } = await import('./monthService.ts');
+const { setPrefs } = await import('./prefs.ts');
 const { assignAndPlace, undoAssignAndPlace } = await import('./toBooks.ts');
 const { markPersonal, postDarkbloomCost } = await import('../books/bank/service.ts');
 
@@ -97,4 +98,21 @@ test('the part of a charge that Books gives to an order is shown', async () => {
   for (const [kind, refId, amountCents] of [['order_charge', 1, 4000], ['personal', 0, 1000]] as const) await prisma.bankMatch.create({ data: { userId: u, txnId: x.id, kind, refId, amountCents } });
   await prisma.bankTransaction.update({ where: { id: x.id }, data: { matchStatus: 'matched' } });
   assert.deepEqual((await all(u)).map(r => [r.countedCents, r.businessCents]), [[-1000, 4000]]);
+});
+
+test('two parts in one category count in their own months, and undo puts them together again', async () => {
+  const { u, a, pets } = await setup();
+  const x = await txn(u, a.id, '2026-12-09', -10875);
+  const r = await assignAndPlace(u, { txnIds: [x.id], categoryId: null, parts: [{ categoryId: pets.id, amountCents: 7725 }, { categoryId: pets.id, amountCents: 3150, date: '2026-11-20' }] });
+  const spent = async (m: string) => (await getMonthPayload(u, m)).spendCents;
+  assert.deepEqual([await spent('2026-12'), await spent('2026-11')], [7725, 3150]);
+  const parts = async (m: string) => (await listTxns(u, { month: m, hidden: true })).map(t => t.parts.map(p => [p.cents, p.date]));
+  const both = [[-7725, '2026-12-09'], [-3150, '2026-11-20']];
+  assert.deepEqual([await parts('2026-12'), await parts('2026-11')], [[both], [both]], 'either month lists the whole split');
+  await setPrefs(u, { start: '2026-12-01' });
+  assert.deepEqual([await spent('2026-12'), await spent('2026-11')], [7725, 0], 'a part before the first day is not counted');
+  await assert.rejects(assignAndPlace(u, { txnIds: [x.id], categoryId: null, parts: [{ categoryId: pets.id, amountCents: 7725, date: '2026-11-02' }, { categoryId: pets.id, amountCents: null, date: '2026-11-20' }] }), /one part has to count/);
+  await assert.rejects(assignAndPlace(u, { txnIds: [x.id], categoryId: null, parts: [{ categoryId: pets.id, amountCents: 7725, date: '2026-13-02' }, { categoryId: pets.id, amountCents: null }] }), /date is not valid/);
+  await undoAssignAndPlace(u, r.undo);
+  assert.deepEqual(await parts('2026-12'), [[[-10875, '2026-12-09']]]);
 });

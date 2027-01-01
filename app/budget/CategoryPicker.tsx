@@ -21,12 +21,12 @@ export function CategoryOptions({ cats }: { cats: CategoryRow[] }) {
   ));
 }
 
-type SplitOf = { txnId: number; cents: number; parts: { categoryId: number | null; cents: number; hidden?: boolean }[] };
+type SplitOf = { txnId: number; cents: number; date: string; parts: { categoryId: number | null; cents: number; hidden?: boolean; date: string }[] };
 
-/** Two to four parts of one charge. The last part can stay empty to take the rest. A hidden part counts nowhere. */
-export function SplitForm({ txnId, cents, parts: now, tools, onDone, onBack }: SplitOf & { tools: Tools; onDone: () => void; onBack: () => void }) {
-  const blank = { cat: String(now[0]?.categoryId ?? ''), amount: '', hidden: false };
-  const [parts, setParts] = useState(now.length > 1 ? now.map(p => ({ cat: String(p.categoryId ?? ''), amount: (Math.abs(p.cents) / 100).toFixed(2), hidden: p.hidden ?? false })) : [blank, blank]);
+/** Two to four parts of one charge. The last part can stay empty to take the rest. A hidden part counts nowhere, and each part counts on its own day. */
+export function SplitForm({ txnId, cents, date, parts: now, tools, onDone, onBack }: SplitOf & { tools: Tools; onDone: () => void; onBack: () => void }) {
+  const blank = { cat: String(now[0]?.categoryId ?? ''), amount: '', hidden: false, date };
+  const [parts, setParts] = useState(now.length > 1 ? now.map(p => ({ cat: String(p.categoryId ?? ''), amount: (Math.abs(p.cents) / 100).toFixed(2), hidden: p.hidden ?? false, date: p.date })) : [blank, blank]);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const cats = usable(tools.cats, cents < 0);
@@ -38,23 +38,24 @@ export function SplitForm({ txnId, cents, parts: now, tools, onDone, onBack }: S
     const bad = parts.some((p, i) => !p.cat || (p.amount.trim() === '' ? i < parts.length - 1 : !(Number(p.amount) > 0)));
     if (bad) return setErr('Pick a category and an amount for every part. Only the last part can be left empty to take the rest.');
     setBusy(true);
-    const e = await tools.assign({ txnIds: [txnId], categoryId: null, parts: parts.map(p => ({ categoryId: Number(p.cat), amountCents: p.amount.trim() ? Math.round(Number(p.amount) * 100) : null, hidden: p.hidden })) });
+    const e = await tools.assign({ txnIds: [txnId], categoryId: null, parts: parts.map(p => ({ categoryId: Number(p.cat), amountCents: p.amount.trim() ? Math.round(Number(p.amount) * 100) : null, hidden: p.hidden, date: p.date || date })) });
     setBusy(false);
     if (e) setErr(e); else onDone();
   }
 
   return (
     <form className="space-y-3 p-4" onSubmit={e => { e.preventDefault(); save(); }}>
-      <p className="text-sm text-gray-300">Split {money(Math.abs(cents))} into parts. A hidden part counts nowhere in your budget.</p>
+      <p className="text-sm text-gray-300">Split {money(Math.abs(cents))} into parts. Each part counts in the month of its date, and a hidden part counts nowhere.</p>
       {parts.map((p, i) => (
-        <div key={i} className="flex gap-2">
-          <select aria-label={`Category for part ${i + 1}`} className="input min-h-11 min-w-0 flex-1" value={p.cat} onChange={e => set(i, { cat: e.target.value })}>
+        <fieldset key={i} className="flex flex-wrap gap-2 border-t border-gray-800 pt-3">
+          <select aria-label={`Category for part ${i + 1}`} className="input min-h-11 min-w-0 flex-[1_1_60%]" value={p.cat} onChange={e => set(i, { cat: e.target.value })}>
             <option value="">Category</option>
             <CategoryOptions cats={cats} />
           </select>
           <div className="w-24 shrink-0"><input aria-label={`Amount for part ${i + 1}`} inputMode="decimal" placeholder={i === parts.length - 1 && rest > 0 ? (rest / 100).toFixed(2) : '0.00'} className="input min-h-11" value={p.amount} onChange={e => set(i, { amount: e.target.value })} /></div>
-          <label className="flex min-h-11 shrink-0 items-center gap-2 text-sm text-gray-300"><input type="checkbox" aria-label={`Hide part ${i + 1}`} checked={p.hidden} onChange={e => set(i, { hidden: e.target.checked })} className="size-5 accent-blue-500" />Hide</label>
-        </div>
+          <input type="date" aria-label={`Date for part ${i + 1}`} className="input min-h-11 min-w-0 flex-1" value={p.date} onChange={e => set(i, { date: e.target.value })} />
+          <label className="flex min-h-11 w-24 shrink-0 items-center gap-2 text-sm text-gray-300"><input type="checkbox" aria-label={`Hide part ${i + 1}`} checked={p.hidden} onChange={e => set(i, { hidden: e.target.checked })} className="size-5 accent-blue-500" />Hide</label>
+        </fieldset>
       ))}
       {rest < 0 && <p className="text-sm text-amber-300">The parts add up to {money(-rest)} more than the charge.</p>}
       {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
@@ -78,7 +79,7 @@ export function CategoryPicker({ anchor, title, value, moneyOut, storeKey, split
   const ref = useRef<HTMLDialogElement>(null);
   const [q, setQ] = useState('');
   const [always, setAlways] = useState(false);
-  const [splitting, setSplitting] = useState(false);
+  const [splitting, setSplitting] = useState((split?.parts.length ?? 0) > 1);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [place] = useState(() => {
@@ -158,10 +159,10 @@ export function CategoryPicker({ anchor, title, value, moneyOut, storeKey, split
   );
 }
 
-/** The category of one charge, as a button that opens the picker. */
-export function CategoryChip({ row, tools }: { row: { txnId: number; key: string; desc: string; countedCents: number; inBooks: boolean; parts: SplitOf['parts'] }; tools: Tools }) {
+/** The category of one charge, or of one part of it, as a button that opens the picker (the split, for a charge that has one). */
+export function CategoryChip({ row, part, tools }: { row: { txnId: number; key: string; date: string; desc: string; countedCents: number; inBooks: boolean; parts: SplitOf['parts'] }; part?: SplitOf['parts'][number] | null; tools: Tools }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const ids = [...new Set(row.parts.map(p => p.categoryId))], n = row.parts.length;
+  const shown = part ? [part] : row.parts, ids = [...new Set(shown.map(p => p.categoryId))], n = shown.length;
   const cat = ids.length === 1 ? tools.cats.find(c => c.id === ids[0]) ?? null : null;
   const label = ids.length > 1 ? `Split in ${n}` : `${cat?.name ?? 'No category'}${n > 1 ? `, split in ${n}` : ''}`;
   if (row.inBooks) return <span title="Set in Books" className="inline-flex min-h-11 max-w-full items-center gap-2 px-2 text-sm text-gray-300 sm:min-h-9"><CatIcon cat={cat} small /><span className="truncate">{label}, set in Books</span></span>;
@@ -173,7 +174,7 @@ export function CategoryChip({ row, tools }: { row: { txnId: number; key: string
         <span className="truncate">{label}</span>
       </button>
       {anchor && (
-        <CategoryPicker anchor={anchor} title={row.desc} value={cat?.id ?? null} moneyOut={row.countedCents < 0} storeKey={row.key} split={{ txnId: row.txnId, cents: row.countedCents, parts: row.parts }} tools={tools}
+        <CategoryPicker anchor={anchor} title={row.desc} value={cat?.id ?? null} moneyOut={row.countedCents < 0} storeKey={row.key} split={{ txnId: row.txnId, cents: row.countedCents, date: row.date, parts: row.parts }} tools={tools}
           choose={(categoryId, always) => tools.assign(always ? { txnIds: [row.txnId], key: row.key, categoryId, always } : { txnIds: [row.txnId], categoryId })}
           onClose={() => setAnchor(null)} />
       )}

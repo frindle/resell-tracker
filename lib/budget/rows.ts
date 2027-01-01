@@ -32,20 +32,21 @@ export function budgetRows(txns: TxnIn[], personalLinks: { txnId: number; amount
 }
 
 /** Cut a counted amount over a row's assignments. Explicit parts first (ascending id, clipped), the null part takes the rest, a leftover is uncategorised. The cents always sum to countedCents. */
-export function splitAssign(countedCents: number, parts: { id: number; categoryId: number; amountCents: number | null; hidden?: boolean }[]): { categoryId: number | null; cents: number; hidden?: boolean }[] {
+export function splitAssign(countedCents: number, parts: { id: number; categoryId: number; amountCents: number | null; hidden?: boolean; date?: string | null }[]): { categoryId: number | null; cents: number; hidden?: boolean; date?: string }[] {
   if (!parts.length) return [{ categoryId: null, cents: countedCents }];
   const sign = Math.sign(countedCents);
   let remaining = Math.abs(countedCents);
-  const out: { categoryId: number | null; cents: number; hidden?: boolean }[] = [];
+  const out: { categoryId: number | null; cents: number; hidden?: boolean; date?: string }[] = [];
+  const extra = (p: { hidden?: boolean; date?: string | null } | undefined) => ({ ...(p?.hidden ? { hidden: true } : {}), ...(p?.date ? { date: p.date } : {}) });
   const sorted = [...parts].sort((a, b) => a.id - b.id);
   for (const p of sorted) {
     if (p.amountCents == null) continue;
     const take = Math.min(p.amountCents, remaining);
     remaining -= take;
-    if (take > 0) out.push({ categoryId: p.categoryId, cents: sign * take, ...(p.hidden ? { hidden: true } : {}) });
+    if (take > 0) out.push({ categoryId: p.categoryId, cents: sign * take, ...extra(p) });
   }
   const rest = sorted.find(p => p.amountCents == null);
-  if (remaining > 0) out.push({ categoryId: rest ? rest.categoryId : null, cents: sign * remaining, ...(rest?.hidden ? { hidden: true } : {}) });
+  if (remaining > 0) out.push({ categoryId: rest ? rest.categoryId : null, cents: sign * remaining, ...extra(rest) });
   return out;
 }
 
@@ -57,7 +58,7 @@ export function sliceRows(rows: BudgetRow[], assigns: AssignIn[]): Slice[] {
     const mine = byTxn.get(r.txnId) ?? [];
     const src = new Map(mine.map(a => [a.categoryId, a.source]));
     for (const s of splitAssign(r.countedCents, mine)) {
-      out.push({ txnId: r.txnId, accountId: r.accountId, date: r.date, key: r.key, desc: r.desc, categoryId: s.categoryId, cents: s.cents, source: s.categoryId == null ? null : src.get(s.categoryId) ?? null, ...(s.hidden ? { hidden: true } : {}) });
+      out.push({ txnId: r.txnId, accountId: r.accountId, date: s.date ?? r.date, key: r.key, desc: r.desc, categoryId: s.categoryId, cents: s.cents, source: s.categoryId == null ? null : src.get(s.categoryId) ?? null, ...(s.hidden ? { hidden: true } : {}) });
     }
   }
   return out;

@@ -1842,6 +1842,7 @@ model BudgetTxn {
   amountCents Int?
   source      String          // user | rule | origin | auto   (user is never overwritten by rule/origin/auto; auto = decision 21)
   hidden      Boolean         @default(false)  // a part of a split that counts nowhere in the budget
+  date        String?         // YYYY-MM-DD a part of a split counts on; null = the charge's own day
   createdAt   DateTime        @default(now())
 
   @@index([txnId])
