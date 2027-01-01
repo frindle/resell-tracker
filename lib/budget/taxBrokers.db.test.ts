@@ -21,6 +21,7 @@ const { maskSettings } = await import('../settingsMask.ts');
 const { POST, PATCH, PUT, DELETE } = await import('../../app/api/budget/tax/brokers/route.ts');
 const plaid = await import('../../app/api/budget/tax/brokers/plaid/route.ts');
 const mcp = await import('../../app/api/budget/tax/brokers/mcp/route.ts');
+const mcpBack = await import('../../app/api/budget/tax/brokers/mcp/back/route.ts');
 const realFetch = globalThis.fetch;
 after(async () => { globalThis.fetch = realFetch; await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -207,6 +208,8 @@ test('Plaid: a login survives a failed first read, and the message says what to 
 
 test('a brokerage\'s own connection: sign in there, come back, and every renewed token is saved before it is used', async () => {
   const u = await user(), post = (body: unknown, origin = 'https://app.example.com') => mcp.POST(new Request('http://internal.invalid/x', { method: 'POST', headers: { origin }, body: JSON.stringify(body) }) as never);
+  const LOCAL = 'http://10.0.0.5:3000', plain = await post({ url: 'https://broker.example.com/mcp' }, LOCAL);
+  assert.match((await plain.json()).error, /https address/);
   const back = (q: string) => mcp.GET(new Request(`http://internal.invalid/x?${q}`) as never);
   for (const url of ['http://broker.example.com/mcp', 'https://localhost/mcp', 'https://10.0.0.1/mcp', 'https://nas.local/mcp', 'x']) assert.equal((await post({ url })).status, 502, url);
   assert.equal((await post({})).status, 400, 'nothing to sign in to again');
@@ -219,6 +222,16 @@ test('a brokerage\'s own connection: sign in there, come back, and every renewed
   const done = await back(`state=${q.get('state')}&code=good`);
   assert.deepEqual([done.status, done.headers.get('location')], [303, '/budget#taxes']);
   assert.equal((await back(`state=${q.get('state')}&code=good`)).status, 400, 'a code works once');
+
+  // From the local http address: back through the https one learned above, then home, where the session is.
+  const go2 = new URL((await (await post({}, LOCAL)).json()).go).searchParams, hop = (s: string) => mcpBack.GET(new Request(`http://internal.invalid/x?state=${s}&code=good&next=https://evil.example.com`) as never);
+  assert.equal(go2.get('redirect_uri'), 'https://app.example.com/api/budget/tax/brokers/mcp/back');
+  signIn.challenge = go2.get('code_challenge')!;
+  assert.deepEqual([(await hop('other')).status, (await hop('')).status], [400, 400]);
+  const home = new URL((await hop(go2.get('state')!)).headers.get('location')!);
+  assert.equal(home.href, `${LOCAL}/api/budget/tax/brokers/mcp?state=${go2.get('state')}&code=good`);
+  assert.equal((await back(home.search.slice(1))).status, 303);
+  assert.equal((await hop(go2.get('state')!)).status, 400, 'nothing waits any more');
 
   // The made-up tokens last a minute, so each request below renews first. A lost refresh token would fail the second one.
   for (let n = 0; n < 2; n++) assert.deepEqual(await (await mcp.PUT()).json(), { offers: [{ name: 'lots', description: 'Open lots' }] });

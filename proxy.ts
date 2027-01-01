@@ -16,7 +16,8 @@ const PUBLIC = ['/login', '/api/auth', '/api/sidecar', '/api/upload'];
 // /api/users itself (list for the login page and extension, first-run create) is open here and checks its own
 // auth; /api/users/<id> (rename, delete) is not public and its handler requires a signed-in user.
 // /api/email/ping (the mailbox worker's "new mail" call) checks its own bearer; see lib/emailPing.ts.
-const PUBLIC_EXACT = ['/api/users', '/api/email/ping'];
+// .../mcp/back only hands a brokerage sign-in on to the address it was started from, where the session is checked.
+const PUBLIC_EXACT = ['/api/users', '/api/email/ping', '/api/budget/tax/brokers/mcp/back'];
 const EXTENSION_ALLOWED = [
   '/api/import',
   '/api/users',

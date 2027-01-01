@@ -9,7 +9,7 @@ export async function POST(req: NextRequest) {
   return withBudget(async userId => {
     const b = (await req.json().catch(() => null)) ?? {}, origin = req.headers.get('origin');
     if (!origin || (b.url !== undefined && typeof b.url !== 'string')) throw new BudgetError(400, 'enter the connection address');
-    return Response.json({ go: await startMcp(userId, b.url?.trim(), `${origin}/api/budget/tax/brokers/mcp`) });
+    return Response.json({ go: await startMcp(userId, b.url?.trim(), origin) });
   });
 }
 
