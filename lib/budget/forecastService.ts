@@ -9,7 +9,7 @@ import { loadSlices } from './load.ts';
 import { getPrefs } from './prefs.ts';
 import type { ForecastPayload } from './types.ts';
 
-/** Each card's charges, newest first. Business = Books matched it to something that is not personal, or its budget category is not counted. */
+/** Each card's charges, newest first. Business = Books matched it to something that is not personal, or no part of it counts in the budget. */
 async function cardCharges(userId: number, accountIds: number[]): Promise<Map<number, { cents: number; business: boolean }[]>> {
   const out = new Map<number, { cents: number; business: boolean }[]>();
   if (!accountIds.length || !(await booksEnabled(userId))) return out;
@@ -19,7 +19,8 @@ async function cardCharges(userId: number, accountIds: number[]): Promise<Map<nu
   });
   const { slices, categories } = await loadSlices(userId, { history: true, hidden: true });
   const aside = new Set(categories.filter(c => c.kind === 'excluded').map(c => c.id));
-  const setAside = new Set(slices.filter(s => s.categoryId != null && aside.has(s.categoryId)).map(s => s.txnId));
+  const counts = new Set(slices.filter(s => s.categoryId == null || !aside.has(s.categoryId)).map(s => s.txnId)); // a part set aside is still on the card
+  const setAside = new Set(slices.filter(s => !counts.has(s.txnId)).map(s => s.txnId));
   for (const t of txns) {
     const kinds = t.links.map(l => l.kind);
     if (kinds.includes('reversal_pair')) continue; // charged and given back, so nothing is owed for it

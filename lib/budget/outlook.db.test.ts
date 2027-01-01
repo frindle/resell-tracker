@@ -20,6 +20,8 @@ const { getNetWorth } = await import('./networthService.ts');
 const { listGoals, createGoal, updateGoal, deleteGoal } = await import('./goalsService.ts');
 const { listAccounts, patchAccount } = await import('./accountsService.ts');
 const { getPrefs } = await import('./prefs.ts');
+const { assignTxns } = await import('./assign.ts');
+const { getMonthPayload } = await import('./monthService.ts');
 const accountsRoute = await import('../../app/api/budget/accounts/route.ts');
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
@@ -147,4 +149,10 @@ test('forecast: business charges on a card are not yours to pay, newest charges 
   }
   const f = await getForecast(u, 30, TODAY);
   assert.deepEqual([f.cardsOwedCents, f.cardsBusinessCents], [8000, 12000]);
+  // Part of the newest one is hidden from the budget, but the card still wants all of it.
+  const cat = (name: string, kind: string) => prisma.budgetCategory.create({ data: { userId: u, groupName: 'Test', name, kind } });
+  const pets = await cat('Pets', 'spending'), hidden = await cat('Hidden part', 'excluded'), newest = await prisma.bankTransaction.findFirstOrThrow({ where: { userId: u, postedDate: '2026-12-20' } });
+  await assignTxns(u, { txnIds: [newest.id], categoryId: null, parts: [{ categoryId: hidden.id, amountCents: 2000 }, { categoryId: pets.id, amountCents: null }] });
+  assert.equal((await getForecast(u, 30, TODAY)).cardsOwedCents, 8000);
+  assert.equal((await getMonthPayload(u, '2026-12')).categories.find(c => c.id === pets.id)!.spentCents, 3000, 'only the rest counts');
 });
