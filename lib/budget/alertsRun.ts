@@ -40,7 +40,7 @@ export async function planBudgetAlertsRun(userId: number, now: Date): Promise<Al
 
   let unusual: { txnId: number; amountCents: number; medianCents: number }[] = [];
   if (prefs.alerts.unusual) {
-    const { slices, categories } = await loadSlices(userId);
+    const { slices, categories } = await loadSlices(userId, { history: true });
     unusual = unusualCharges(slices, new Set(categories.filter(c => c.kind === 'spending').map(c => c.id)), today);
   }
 

@@ -22,7 +22,7 @@ export function CategoryOptions({ cats }: { cats: CategoryRow[] }) {
 }
 
 /** Two to four parts of one charge. The last part can stay empty to take the rest. */
-function SplitForm({ txnId, cents, tools, onDone, onBack }: { txnId: number; cents: number; tools: Tools; onDone: () => void; onBack: () => void }) {
+export function SplitForm({ txnId, cents, tools, onDone, onBack }: { txnId: number; cents: number; tools: Tools; onDone: () => void; onBack: () => void }) {
   const [parts, setParts] = useState([{ cat: '', amount: '' }, { cat: '', amount: '' }]);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);

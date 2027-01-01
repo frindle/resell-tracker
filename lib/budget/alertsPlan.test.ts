@@ -6,7 +6,7 @@ import type { BudgetPrefs, Slice } from './types.ts';
 
 const prefs = (alerts: Partial<BudgetPrefs['alerts']> = {}): BudgetPrefs => ({
   alerts: { over: true, near: false, unusual: false, priceRise: true, billShort: true, ...alerts },
-  skipAccounts: [], flipAccounts: [], forecastVariable: true, forecastCards: true, autoSort: true,
+  skipAccounts: [], flipAccounts: [], forecastVariable: true, forecastCards: true, autoSort: true, start: null, halfStores: [],
 });
 const NOON = new Date('2026-12-15T20:00:00Z'); // 12:00 in LA
 const base = (o: Partial<AlertInput> = {}): AlertInput => ({

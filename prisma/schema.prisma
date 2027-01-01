@@ -1341,6 +1341,7 @@ model BankTransaction {
   updatedAt        DateTime    @updatedAt
   links            BankMatch[]
   budgetTxns       BudgetTxn[]
+  budgetEdit       BudgetEdit?
 
   @@unique([bankAccountId, providerTxnId])
   @@index([userId, postedDate])
@@ -1844,6 +1845,18 @@ model BudgetTxn {
 
   @@unique([txnId, categoryId])
   @@index([userId, categoryId])
+}
+
+/// What the user changed on one charge, for the budget only: the bank row itself, which Books match on, stays as the bank sent it.
+model BudgetEdit {
+  txnId    Int             @id
+  txn      BankTransaction @relation(fields: [txnId], references: [id], onDelete: Cascade)
+  userId   Int
+  note     String?
+  date     String?         // 'YYYY-MM-DD', null = the bank's date
+  half     Boolean?        // someone else pays half; null = as the store is set (prefs.halfStores)
+  reviewed Boolean         @default(false)
+  @@index([userId])
 }
 
 model BudgetStoreRule {

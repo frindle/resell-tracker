@@ -86,7 +86,7 @@ export async function updateCategory(userId: number, id: number, b: { name?: str
   if (b.kind !== undefined) {
     const kind = kindOf(b.kind);
     // An income category takes money in only, so it cannot adopt a charge it already holds.
-    if (kind === 'income' && cur.kind !== 'income' && (await loadSlices(userId)).slices.some(s => s.categoryId === id && s.cents <= 0)) throw new BudgetError(409, 'it holds charges, so it cannot become income');
+    if (kind === 'income' && cur.kind !== 'income' && (await loadSlices(userId, { history: true })).slices.some(s => s.categoryId === id && s.cents <= 0)) throw new BudgetError(409, 'it holds charges, so it cannot become income');
     data.kind = kind;
   }
   for (const v of [b.archived, b.rolloverOn]) if (v !== undefined && typeof v !== 'boolean') throw new BudgetError(400, 'archived and rolloverOn must be true or false');

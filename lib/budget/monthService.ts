@@ -5,8 +5,9 @@ import { firstDayOf, lastDayOfMonth, laDay, monthOf, MONTH_RE } from '../books/d
 import { BudgetError } from './api.ts';
 import { getBills } from './billsService.ts';
 import { ensureSeed } from './categories.ts';
-import { loadSlices } from './load.ts';
+import { inChunks, loadSlices } from './load.ts';
 import { monthSummary, suggestLimits } from './month.ts';
+import { getPrefs } from './prefs.ts';
 import { resellMemo } from './resell.ts';
 import { trends, type TrendsPayload } from './trends.ts';
 import { yearPlan, type YearPayload } from './year.ts';
@@ -33,14 +34,20 @@ export async function listTxns(userId: number, q: { month?: string; categoryId?:
   const names = new Map(categories.map(c => [c.id, c.name]));
   const parts = new Map<number, Slice[]>();
   for (const s of slices) parts.set(s.txnId, [...(parts.get(s.txnId) ?? []), s]);
-  return rows
+  const found = rows
     .filter(r => (q.key == null || r.key === q.key)
       && (q.categoryId == null && !q.uncategorised
         || parts.get(r.txnId)?.some(s => (q.categoryId != null && s.categoryId === q.categoryId) || (q.uncategorised && s.categoryId == null))))
     .sort((a, b) => b.date.localeCompare(a.date) || b.txnId - a.txnId)
-    .slice(0, 500)
+    .slice(0, 500);
+  // Books keeps the order behind a personal charge as the link's refId (0 when there is none).
+  const links = await inChunks(found.map(r => r.txnId), ids => prisma.bankMatch.findMany({ where: { userId, kind: 'personal', refId: { gt: 0 }, txnId: { in: ids } }, select: { txnId: true, refId: true } }));
+  const bought = new Map((await inChunks([...new Set(links.map(l => l.refId))], ids => prisma.order.findMany({ where: { userId, id: { in: ids } }, select: { id: true, itemDescription: true } }))).map(o => [o.id, o.itemDescription]));
+  const items = new Map(links.map(l => [l.txnId, bought.get(l.refId) || null]));
+  const { halfStores } = await getPrefs(userId);
+  return found
     .map(r => ({
-      txnId: r.txnId, key: r.key, date: r.date, desc: r.desc, accountName: meta.accountNames[r.accountId] ?? '', amountCents: r.amountCents, countedCents: r.countedCents,
+      txnId: r.txnId, key: r.key, date: r.date, bankDate: r.bankDate, desc: r.desc, items: items.get(r.txnId) ?? null, note: r.note, reviewed: r.reviewed, half: r.half, halfStore: halfStores.includes(r.key), accountName: meta.accountNames[r.accountId] ?? '', amountCents: r.amountCents, countedCents: r.countedCents,
       parts: (parts.get(r.txnId) ?? []).map(s => ({ categoryId: s.categoryId, categoryName: s.categoryId == null ? null : names.get(s.categoryId) ?? null, cents: s.cents, source: s.source })),
     }));
 }

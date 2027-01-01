@@ -4,6 +4,7 @@ import { prisma } from '../db';
 export async function resetBudget(userId: number): Promise<void> {
   await prisma.$transaction([
     prisma.budgetTxn.deleteMany({ where: { userId } }),
+    prisma.budgetEdit.deleteMany({ where: { userId } }),
     prisma.budgetStoreRule.deleteMany({ where: { userId } }),
     prisma.budgetLimit.deleteMany({ where: { userId } }),
     prisma.budgetBill.deleteMany({ where: { userId } }),
