@@ -14,7 +14,7 @@ export async function editTxns(userId: number, b: EditBody): Promise<{ changed: 
   const ids = [...new Set(idList(b.txnIds, 5000, 'txnIds'))];
   if (!ids.length) throw new BudgetError(400, 'nothing to change');
   for (const k of ['reviewed', 'hidden', 'half', 'halfStore'] as const) if (b[k] !== undefined && typeof b[k] !== 'boolean') throw new BudgetError(400, `${k} must be on or off`);
-  const before = (await loadSlices(userId, { hidden: true })).rows;
+  const before = (await loadSlices(userId, { hidden: true, open: true })).rows;
   const byId = new Map(before.map(r => [r.txnId, r]));
   if (ids.some(id => !byId.has(id))) throw new BudgetError(404, 'not found');
 
@@ -65,7 +65,7 @@ export async function editTxns(userId: number, b: EditBody): Promise<{ changed: 
 
 /** A split has fixed amounts that add up to the counted amount. When that amount changed, its parts keep their proportions. */
 async function fitParts(userId: number, was: Map<number, number>) {
-  const now = new Map((await loadSlices(userId, { hidden: true })).rows.filter(r => was.has(r.txnId) && was.get(r.txnId) !== Math.abs(r.countedCents)).map(r => [r.txnId, Math.abs(r.countedCents)]));
+  const now = new Map((await loadSlices(userId, { hidden: true, open: true })).rows.filter(r => was.has(r.txnId) && was.get(r.txnId) !== Math.abs(r.countedCents)).map(r => [r.txnId, Math.abs(r.countedCents)]));
   const parts = await inChunks([...now.keys()], ids => prisma.budgetTxn.findMany({ where: { userId, txnId: { in: ids } }, orderBy: { id: 'asc' } }));
   await prisma.$transaction(async tx => {
     for (const [txnId, total] of now) {

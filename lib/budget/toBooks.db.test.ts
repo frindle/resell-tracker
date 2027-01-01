@@ -1,0 +1,100 @@
+// A category chosen in the budget also marks the charge in Books, against a real SQLite file. All data is made up.
+// Run with `npm run test:budget-db`.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const dir = mkdtempSync(path.join(tmpdir(), 'budget-to-books-db-'));
+process.env.DATABASE_URL = `file:${path.join(dir, 'test.db')}`;
+process.env.EXTENSION_DATA_KEY = 'cd'.repeat(32); // made-up 64-hex key
+execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 'pipe' });
+
+const { prisma, upsertSetting } = await import('../db.ts');
+const { listTxns, getMonthPayload } = await import('./monthService.ts');
+const { assignAndPlace, undoAssignAndPlace } = await import('./toBooks.ts');
+const { markPersonal, postDarkbloomCost } = await import('../books/bank/service.ts');
+
+after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
+
+let n = 0;
+const user = async () => {
+  const id = (await prisma.user.create({ data: { name: `user${n++}` } })).id;
+  await upsertSetting(id, 'budget.enabled', 'true');
+  return id;
+};
+const account = (userId: number) => prisma.bankAccount.create({ data: { userId, provider: 'ofx', providerAccountId: `p${n++}`, name: `Test Account ${n}`, kind: 'bank' } });
+const txn = (userId: number, bankAccountId: number, postedDate: string, amountCents: number, description = 'ACME CAFE 1234') =>
+  prisma.bankTransaction.create({ data: { userId, bankAccountId, providerTxnId: `t${n++}`, postedDate, amountCents, description, source: 'ofx' } });
+const category = (userId: number, name: string, kind = 'spending') => prisma.budgetCategory.create({ data: { userId, groupName: 'Test', name, kind } });
+
+// A bank account the books track, so a Darkbloom mark is accepted on it.
+const mapped = async (u: number) => {
+  const la = await prisma.ledgerAccount.create({ data: { userId: u, code: `t${n++}`, name: 'Test bank', type: 'asset' } });
+  return prisma.bankAccount.create({ data: { userId: u, provider: 'ofx', providerAccountId: `p${n++}`, name: 'Test Bank', kind: 'bank', ledgerAccountId: la.id } });
+};
+const links = async (txnId: number) => (await prisma.bankMatch.findMany({ where: { txnId } })).map(l => l.kind);
+const setup = async () => {
+  const u = await user(), a = await mapped(u);
+  await upsertSetting(u, 'accounting.enabled', 'true');
+  const cats = { pets: await category(u, 'Pets'), transfer: await category(u, 'Transfer', 'excluded'), buy: await category(u, 'AI purchases', 'excluded'), pay: await category(u, 'AI payments', 'excluded') };
+  return { u, a, ...cats };
+};
+const all = (u: number) => listTxns(u, { month: '2026-12', hidden: true });
+
+test('a charge Books has not placed is listed but not counted, until a category marks it personal there', async () => {
+  const { u, a, pets, transfer } = await setup();
+  const x = await txn(u, a.id, '2026-12-09', -5000), same = await txn(u, a.id, '2026-12-10', -700);
+  assert.deepEqual((await all(u)).map(r => [r.txnId, r.open]), [[same.id, true], [x.id, true]]);
+  assert.equal((await getMonthPayload(u, '2026-12')).spendCents, 0);
+
+  const r = await assignAndPlace(u, { txnIds: [x.id], key: (await all(u))[1].key, categoryId: pets.id, always: true });
+  assert.deepEqual([r.changed, r.books.personal, await links(x.id), await links(same.id)], [1, 1, ['personal'], []], 'the store rule leaves other unplaced charges alone');
+  assert.equal((await getMonthPayload(u, '2026-12')).spendCents, 5000);
+  await undoAssignAndPlace(u, r.undo);
+  assert.deepEqual([await links(x.id), (await getMonthPayload(u, '2026-12')).spendCents], [[], 0]);
+
+  const t = await assignAndPlace(u, { txnIds: [x.id], categoryId: transfer.id });
+  assert.deepEqual([t.books.personal, t.books.note, await links(x.id)], [0, 'Books still needs its match.', []]);
+});
+
+test('AI payments on money in is a payout in Books, and undo puts a personal one back', async () => {
+  const { u, a, pay } = await setup();
+  const x = await txn(u, a.id, '2026-12-09', 9000), own = await txn(u, a.id, '2026-12-10', 4000);
+  await markPersonal(u, [own.id]);
+  const r = await assignAndPlace(u, { txnIds: [x.id, own.id], categoryId: pay.id });
+  assert.deepEqual([r.books.payouts, await links(x.id), await links(own.id)], [2, ['darkbloom'], ['darkbloom']]);
+  await undoAssignAndPlace(u, r.undo);
+  assert.deepEqual([await links(x.id), await links(own.id)], [[], ['personal']]);
+
+  const off = await account(u), y = await txn(u, off.id, '2026-12-11', 800);
+  const no = await assignAndPlace(u, { txnIds: [y.id], categoryId: pay.id });
+  assert.match(no.books.note!, /not in your books/);
+  assert.deepEqual([no.changed, no.books.payouts, await links(y.id)], [1, 0, []], 'the budget label stands');
+});
+
+test('an AI purchase asks for what Books needs, and Books then replaces the personal mark', async () => {
+  const { u, a, buy } = await setup();
+  const x = await txn(u, a.id, '2026-12-09', -5000), y = await txn(u, a.id, '2026-12-10', -700);
+  await markPersonal(u, [x.id]);
+  const r = await assignAndPlace(u, { txnIds: [x.id], categoryId: buy.id });
+  assert.deepEqual(r.books.ask, { txnId: x.id, postedDate: '2026-12-09', amountCents: -5000, orderId: null, personal: true });
+  const two = await assignAndPlace(u, { txnIds: [x.id, y.id], categoryId: buy.id });
+  assert.match(two.books.note!, /one charge at a time/);
+
+  const entry = { id: 7, date: '2026-12-09', amount_cents: 5000 };
+  const ledger = { url: 'https://ledger.example.test', token: 'fake', fetch: async () => ({ status: 200, ok: true, text: async () => JSON.stringify({ entries: [entry] }) }), files: { read: async () => null, write: async () => undefined } };
+  await postDarkbloomCost(u, x.id, { mode: 'link', entryId: 7 }, ledger as never);
+  assert.deepEqual(await links(x.id), ['darkbloom_cost']);
+  assert.deepEqual((await all(u)).find(t => t.txnId === x.id)?.inBooks, true);
+});
+
+test('the part of a charge that Books gives to an order is shown', async () => {
+  const { u, a } = await setup();
+  const x = await txn(u, a.id, '2026-12-09', -5000);
+  for (const [kind, refId, amountCents] of [['order_charge', 1, 4000], ['personal', 0, 1000]] as const) await prisma.bankMatch.create({ data: { userId: u, txnId: x.id, kind, refId, amountCents } });
+  await prisma.bankTransaction.update({ where: { id: x.id }, data: { matchStatus: 'matched' } });
+  assert.deepEqual((await all(u)).map(r => [r.countedCents, r.businessCents]), [[-1000, 4000]]);
+});

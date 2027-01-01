@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
 import { api, money } from '@/app/books/ui';
 import { pace } from '@/lib/budget/month';
 import { prevMonth } from '@/lib/budget/dates';
@@ -44,7 +43,7 @@ function headline(d: MonthPayload, limited: MonthCat[]): string {
   return d.leftCents >= 0 ? `${dollars(d.leftCents)} left this month.` : `${dollars(-d.leftCents)} more spent than taken in this month.`;
 }
 
-export default function MonthView({ today, tick, bump, data, tools, go }: ViewProps & { data: MonthPayload; tools: Tools; go: (tab: 'review' | 'setup') => void }) {
+export default function MonthView({ today, tick, bump, data, tools, go }: ViewProps & { data: MonthPayload; tools: Tools; go: (tab: 'review' | 'setup' | 'transactions') => void }) {
   const [open, setOpen] = useState('');
   const [editing, setEditing] = useState(false);
   const [suggest, setSuggest] = useState<Suggestion[] | null>(null);
@@ -165,7 +164,7 @@ export default function MonthView({ today, tick, bump, data, tools, go }: ViewPr
           <section aria-label="Needs you" className="rounded-xl border border-gray-800 p-2">
             {un.outCount > 0 && todo(`${plural(un.outCount, 'charge')} ${un.outCount === 1 ? 'needs' : 'need'} a category`, () => go('review'))}
             {un.inCount > 0 && todo(`${plural(un.inCount, 'deposit')} (${dollars(un.inCents)}) ${un.inCount === 1 ? 'needs' : 'need'} a category`, () => go('review'))}
-            {!!data.unreviewed && <Link href="/books/bank" className={`flex min-h-11 items-center px-2 ${LINK}`}>{plural(data.unreviewed, 'charge')} still {data.unreviewed === 1 ? 'needs' : 'need'} sorting in Bank feed</Link>}
+            {!!data.unreviewed && todo(`${plural(data.unreviewed, 'charge')} not counted until ${data.unreviewed === 1 ? 'it has' : 'they have'} a category`, () => go('transactions'))}
           </section>
         )}
       </div>

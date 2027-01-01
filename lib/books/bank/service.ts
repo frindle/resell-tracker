@@ -947,6 +947,12 @@ function depositParts(raw: unknown, orderIds: number[]): DepositPart[] {
 }
 
 /** Re-run the reconcile (orders, costs, bank rows) when bank posting is on. Inside the caller's lock. */
+/** A row whose one link is a Personal mark with no order: it can be marked as business without an undo first (writeLinks replaces the mark). */
+async function plainPersonal(userId: number, txnId: number) {
+  const links = await prisma.bankMatch.findMany({ where: { userId, txnId }, select: { kind: true, refId: true } });
+  return links.length === 1 && links[0].kind === 'personal' && links[0].refId === 0;
+}
+
 async function postAfterChange(userId: number) {
   if (await bankPostingEnabled(userId)) await reconcileInner(userId, new Date());
 }
@@ -1015,7 +1021,7 @@ export async function applyMatchAction(userId: number, txnId: number, act: Match
       if (!open(t)) throw new HttpError(409, 'this transaction is already linked; undo it first');
       await splitRow(userId, t, act.parts);
     } else if (isMove(act.action)) {
-      if (!open(t)) throw new HttpError(409, 'this transaction is already linked; undo it first');
+      if (!open(t) && !(await plainPersonal(userId, t.id))) throw new HttpError(409, 'this transaction is already linked; undo it first');
       const why = moveRefusal(act.action, t.amountCents, isMapped(t.account));
       if (why) throw new HttpError(why.status, why.error);
       await writeLinks(t.id, userId, [{ txnId: t.id, kind: act.action, refId: 0, amountCents: abs }], 'matched');
@@ -1464,6 +1470,8 @@ export async function writeLinks(txnId: number, userId: number, links: Link[], s
   }
   void txnId;
   await prisma.$transaction([
+    // the links always cover the whole row, so a plain Personal mark it still has is replaced
+    prisma.bankMatch.deleteMany({ where: { userId, txnId: { in: rows.map(r => r.id) }, kind: 'personal', refId: 0 } }),
     ...links.map(l => prisma.bankMatch.create({ data: { userId, txnId: l.txnId, kind: l.kind, refId: l.refId, amountCents: l.amountCents, note: l.note ?? note ?? null, matchedBy } })),
     ...rows.map(r => prisma.bankTransaction.update({ where: { id: r.id }, data: { matchStatus: status, suggestion: null } })),
   ]);
@@ -1917,7 +1925,7 @@ export async function postDarkbloomCost(userId: number, txnId: number, req: Dark
   return exclusive(userId, async () => {
     const t = await prisma.bankTransaction.findFirst({ where: { id: txnId, userId }, include: { account: { select: { id: true, creditCardId: true, ledgerAccountId: true } } } });
     if (!t) throw new HttpError(404, 'not found');
-    if (!(t.matchStatus === 'unmatched' || t.matchStatus === 'suggested')) throw new HttpError(409, 'this transaction is already linked; undo it first');
+    if (!(t.matchStatus === 'unmatched' || t.matchStatus === 'suggested') && !(await plainPersonal(userId, t.id))) throw new HttpError(409, 'this transaction is already linked; undo it first');
     const why = moveRefusal('darkbloom_cost', t.amountCents, isMapped(t.account));
     if (why) throw new HttpError(why.status, why.error);
     let sg: { kind?: string; orderIds?: number[] } | null = null;
@@ -1930,6 +1938,7 @@ export async function postDarkbloomCost(userId: number, txnId: number, req: Dark
       await prisma.bankTransaction.update({ where: { id: t.id }, data });
       try { await writeLinks(t.id, userId, [{ txnId: t.id, kind: 'darkbloom_cost', refId: 0, amountCents: abs, note: 'Darkbloom cost' }], 'matched'); }
       catch (e) { await releaseEntry(t.id, d).catch(() => undefined); throw e; }
+      await postAfterChange(userId);
     };
 
     if (req.mode === 'link') {

@@ -11,14 +11,22 @@ const CHUNK = 500;
 // shortcut: a charge that is part personal shows only its personal part, upgrade if Darkbloom purchases get split.
 const FROM_BOOKS: Record<string, string> = { darkbloom_cost: 'ai purchases', darkbloom_cost_refund: 'ai purchases', darkbloom: 'ai payments' };
 
+const hasName = (c: { name: string; aliases: string[] }, name: string) => c.name.toLowerCase() === name || c.aliases.includes(name);
+
+/** The not-counted category a Books mark is listed under, if the user has one. */
+export async function categoryOfBooks(userId: number, kind: 'darkbloom' | 'darkbloom_cost'): Promise<number | null> {
+  const cats = await prisma.budgetCategory.findMany({ where: { userId, kind: 'excluded', archivedAt: null }, orderBy: [{ sort: 'asc' }, { id: 'asc' }] });
+  return cats.find(c => hasName({ name: c.name, aliases: parseAliases(c.aliases) }, FROM_BOOKS[kind]))?.id ?? null;
+}
+
 export async function inChunks<T, R>(ids: T[], fn: (part: T[]) => Promise<R[]>): Promise<R[]> {
   const out: R[] = [];
   for (let i = 0; i < ids.length; i += CHUNK) out.push(...(await fn(ids.slice(i, i + CHUNK))));
   return out;
 }
 
-/** Charges before the budget's start date are left out, except with `history`: finding monthly bills needs the older ones. Charges and parts the user hid are left out, except with `hidden`. */
-export async function loadSlices(userId: number, opts: { from?: string; to?: string; history?: boolean; hidden?: boolean } = {}): Promise<{ rows: BudgetRow[]; slices: Slice[]; categories: CategoryRow[]; limits: LimitRow[]; meta: LoadMeta }> {
+/** Charges before the budget's start date are left out, except with `history`: finding monthly bills needs the older ones. Charges and parts the user hid are left out, except with `hidden`. Charges Books has not placed count nowhere; `open` lists them, flagged. */
+export async function loadSlices(userId: number, opts: { from?: string; to?: string; history?: boolean; hidden?: boolean; open?: boolean } = {}): Promise<{ rows: BudgetRow[]; slices: Slice[]; categories: CategoryRow[]; limits: LimitRow[]; meta: LoadMeta }> {
   const mode = (await booksEnabled(userId)) ? 'links' : 'all';
   const prefs = await getPrefs(userId);
   const accounts = (await prisma.bankAccount.findMany({ where: { userId, hidden: false }, select: { id: true, name: true, kind: true } }))
@@ -42,14 +50,17 @@ export async function loadSlices(userId: number, opts: { from?: string; to?: str
   const categories: CategoryRow[] = (await prisma.budgetCategory.findMany({ where: { userId }, orderBy: [{ sort: 'asc' }, { id: 'asc' }] })).map(c => ({
     id: c.id, groupName: c.groupName, name: c.name, kind: c.kind as CatKind, sort: c.sort, rolloverFrom: start && c.rolloverFrom && c.rolloverFrom < monthOf(start) ? monthOf(start) : c.rolloverFrom, archived: c.archivedAt != null, aliases: parseAliases(c.aliases),
   }));
-  const named = (name: string | undefined) => categories.find(c => name && c.kind === 'excluded' && !c.archived && (c.name.toLowerCase() === name || c.aliases.includes(name)))?.id;
+  const named = (name: string | undefined) => categories.find(c => name && c.kind === 'excluded' && !c.archived && hasName(c, name))?.id;
   // A personal charge whose order was later marked as a Darkbloom purchase is one too.
   const orderIds = [...new Set(links.filter(l => l.kind === 'personal' && l.refId > 0).map(l => l.refId))];
   const darkbloom = new Set((await inChunks(orderIds, ids => prisma.order.findMany({ where: { userId, id: { in: ids }, darkbloomCategory: { not: null } }, select: { id: true } }))).map(o => o.id));
   const personal = links.filter(l => l.kind === 'personal' && !darkbloom.has(l.refId)), own = new Set(personal.map(l => l.txnId));
   const booksCats = new Map(links.filter(l => !own.has(l.txnId)).flatMap(l => { const id = named(FROM_BOOKS[l.kind === 'personal' ? 'darkbloom_cost' : l.kind]); return id == null ? [] : [[l.txnId, id] as const]; }));
-  const rows = budgetRows(txns, [...personal, ...links.filter(l => booksCats.has(l.txnId))], mode, edits, new Set(prefs.halfStores), booksCats)
-    .filter(r => (!from || r.date >= from) && (!opts.to || r.date <= opts.to) && (opts.hidden || !r.hidden));
+  const open = new Set(mode === 'links' && opts.open ? txns.filter(t => t.matchStatus === 'unmatched' || t.matchStatus === 'suggested').map(t => t.id) : []);
+  const unplaced = txns.filter(t => open.has(t.id)).map(t => ({ txnId: t.id, amountCents: Math.abs(t.amountCents) }));
+  const rows = budgetRows(txns, [...personal, ...links.filter(l => booksCats.has(l.txnId)), ...unplaced], mode, edits, new Set(prefs.halfStores), booksCats)
+    .filter(r => (!from || r.date >= from) && (!opts.to || r.date <= opts.to) && (opts.hidden || !r.hidden))
+    .map(r => (open.has(r.txnId) ? { ...r, open: true } : r));
 
   const assignRows = await inChunks(rows.map(r => r.txnId), part => prisma.budgetTxn.findMany({ where: { userId, txnId: { in: part } }, orderBy: { id: 'asc' } }));
   const assigns: AssignIn[] = assignRows.filter(a => !booksCats.has(a.txnId)).map(a => ({ id: a.id, txnId: a.txnId, categoryId: a.categoryId, amountCents: a.amountCents, source: a.source as Source, hidden: a.hidden }));
