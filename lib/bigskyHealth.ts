@@ -1,5 +1,5 @@
 import { prisma, getSetting, upsertSetting } from './db';
-import { bigSkyCookieValid } from './bigsky';
+import { bigSkyCookieValid, renewBigSkySession } from './bigsky';
 import { logApiError } from './apiErrorLog';
 import { tryBigSkyAutoLogin } from './bigskyAutoLogin';
 import { gated } from './primaryFlag.ts';
@@ -24,13 +24,16 @@ async function checkOneUser(userId: number | null): Promise<void> {
   const cookie = cookieRow?.value?.trim();
   if (!cookie) return; // not configured — nothing to check
 
-  const expiresRow = await getSetting(userId, 'bigsky_session_expires');
-  const expiresAt = expiresRow?.value ? Date.parse(expiresRow.value) : NaN;
-
-  // Live validity check is the source of truth (a session can die before its
-  // cookie expiry). Only skip it if the cookie is already past a known expiry.
-  const expired = !isNaN(expiresAt) && expiresAt <= Date.now();
-  const alive = expired ? false : await bigSkyCookieValid(cookie, userId);
+  // The live check is the source of truth: a session can die before its stored
+  // expiry, and a cookie pasted in Settings still has the old one's expiry.
+  const alive = await bigSkyCookieValid(cookie, userId);
+  const renewed = alive ? await renewBigSkySession(cookie, userId).catch(() => null) : null;
+  if (renewed) {
+    await upsertSetting(userId, 'bigsky_cookie', renewed.cookie);
+    await upsertSetting(userId, 'bigsky_session_expires', renewed.expiresAt);
+  }
+  const expires = renewed?.expiresAt ?? (await getSetting(userId, 'bigsky_session_expires'))?.value;
+  const expiresAt = expires ? Date.parse(expires) : NaN;
 
   const today = localDateStr();
   const flaggedRow = await getSetting(userId, 'bigsky_needs_login');
@@ -48,7 +51,7 @@ async function checkOneUser(userId: number | null): Promise<void> {
       group: 'BigSky',
       endpoint: '/api/auth/session',
       status: 401,
-      context: 'BigSky session invalid — re-login in Settings → BigSky to keep tracking submission working.',
+      context: 'BigSky session invalid — sign in at bigskybuyers.com in the browser with the extension to keep tracking submission working.',
     });
     return;
   }
@@ -65,7 +68,7 @@ async function checkOneUser(userId: number | null): Promise<void> {
       userId,
       group: 'BigSky',
       endpoint: '/api/auth/session',
-      context: `BigSky session expires in ~${days} day(s) — re-login in Settings → BigSky soon.`,
+      context: `BigSky session expires in ~${days} day(s) — sign in at bigskybuyers.com in the browser with the extension.`,
     });
   }
 }

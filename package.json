@@ -22,7 +22,7 @@
     "test:bloom-payment-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/bloomPayment.db.test.ts",
     "test:bg-claims-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/bgClaims.db.test.ts",
     "test:bg-returns-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/bgReturnsRun.db.test.ts",
-    "test:bigsky-track-link-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/bigskyTrackingLinkRun.db.test.ts",
+    "test:bigsky-track-link-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/route-register.mjs --test lib/bigskyTrackingLinkRun.db.test.ts lib/bigskyHealth.db.test.ts",
     "test:walmart-short-count-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/walmartShortCount.db.test.ts",
     "test:commitment-match-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/commitmentMatchRun.db.test.ts lib/bgCommitmentSync.db.test.ts",
     "test:store-card-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/storeCardConsolidate.db.test.ts",
