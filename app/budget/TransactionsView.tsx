@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api, money } from '@/app/books/ui';
+import { periodDays, type Period } from '@/lib/budget/period';
 import type { TxnListRow, ViewProps } from '@/lib/budget/types';
 import { CategoryChip, CategoryOptions, CategoryPicker } from './CategoryPicker';
 import ChargeEditor from './ChargeEditor';
@@ -10,11 +11,14 @@ import { FOCUS, LINK, monthName, plural, PRIMARY, QUIET, type Tools } from './lo
 /** What a charge counts for: a hidden part is left out. */
 const own = (r: TxnListRow) => r.parts.reduce((s, p) => s + (p.hidden ? 0 : p.cents), 0);
 type Part = TxnListRow['parts'][number];
-const dayName = (d: string, today: string) => d === today ? 'Today' : new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
+const STEP = 200;
+const dayName = (d: string, today: string) => d === today ? 'Today' : new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: d.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric', timeZone: 'UTC' });
 
-/** Every charge of the month: find it, filter it, open it to change its store, day, note or share, or change many at once. */
-export default function TransactionsView({ month, today, tick, bump, tools }: ViewProps & { tools: Tools }) {
-  const [got, setGot] = useState<{ month: string; rows: TxnListRow[] } | null>(null);
+/** Every charge of the chosen days: find it, filter it, open it to change its store, day, note or share, or change many at once. */
+export default function TransactionsView({ period, today, tick, bump, tools }: Omit<ViewProps, 'month'> & { period: Period; tools: Tools }) {
+  const { from, to } = periodDays(period, today);
+  const [got, setGot] = useState<{ from: string; to: string; rows: TxnListRow[] } | null>(null);
+  const [many, setMany] = useState(STEP);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('');       // '' all, 'none' without a category, else a category id
@@ -28,18 +32,18 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
 
   useEffect(() => {
     let live = true;
-    api<{ rows: TxnListRow[] }>(`/api/budget/txns?month=${month}&hidden=1`).then(r => {
+    api<{ rows: TxnListRow[] }>(`/api/budget/txns?from=${from}&to=${to}&hidden=1`).then(r => {
       if (!live) return;
-      if (r.ok) { setGot({ month, rows: r.data.rows }); setErr(''); } else setErr(r.data.error ?? 'Could not load the charges.');
+      if (r.ok) { setGot({ from, to, rows: r.data.rows }); setErr(''); } else setErr(r.data.error ?? 'Could not load the charges.');
     });
     return () => { live = false; };
-  }, [month, tick]);
+  }, [from, to, tick]);
 
   const rows = got?.rows ?? [];
   const want = q.trim().toLowerCase();
   const amount = want.replace(/[$,]/g, '');
-  // The parts of a charge that count in this month and fit the category filter.
-  const here = (r: TxnListRow) => r.parts.filter(p => p.date.startsWith(got!.month) && (!cat || (cat === 'none' ? p.categoryId == null : p.categoryId === Number(cat))));
+  // The parts of a charge that count in these days and fit the category filter.
+  const here = (r: TxnListRow) => r.parts.filter(p => p.date >= got!.from && p.date <= got!.to && (!cat || (cat === 'none' ? p.categoryId == null : p.categoryId === Number(cat))));
   const shown = rows.filter(r =>
     (!want || `${r.desc} ${r.bankDesc} ${r.items ?? ''} ${r.note ?? ''}`.toLowerCase().includes(want) || (/^\d+(\.\d*)?$/.test(amount) && [r.countedCents, ...r.parts.map(p => p.cents)].some(c => (Math.abs(c) / 100).toFixed(2).startsWith(amount))))
     && here(r).length > 0
@@ -47,13 +51,14 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
     && (!rev || (rev === 'hidden' ? r.hidden || here(r).some(p => p.hidden) : !r.hidden && r.reviewed === (rev === 'yes')))
     && (!dir || (dir === 'out' ? r.countedCents < 0 : r.countedCents > 0)));
   // Only rows on screen can be changed, so a filter never leaves hidden rows selected.
-  const chosen = shown.filter(r => picked.has(r.txnId));
-  useEffect(() => { if (all.current) all.current.indeterminate = chosen.length > 0 && chosen.length < shown.length; });
+  const seen = shown.slice(0, many);
+  const chosen = seen.filter(r => picked.has(r.txnId));
+  useEffect(() => { if (all.current) all.current.indeterminate = chosen.length > 0 && chosen.length < seen.length; });
 
   if (!got) return err ? <p role="alert" className="text-sm text-red-400">{err} <button onClick={bump} className={`min-h-11 ${LINK}`}>Try again</button></p> : <p className="text-sm text-gray-400">Loading charges...</p>;
   // A split charge is one line for each part, on the part's own day.
   const days = new Map<string, { r: TxnListRow; part: Part | null; key: string }[]>();
-  for (const r of shown) for (const [i, p] of here(r).entries()) days.set(p.date, [...(days.get(p.date) ?? []), { r, part: r.parts.length > 1 ? p : null, key: `${r.txnId}-${i}` }]);
+  for (const r of seen) for (const [i, p] of here(r).entries()) days.set(p.date, [...(days.get(p.date) ?? []), { r, part: r.parts.length > 1 ? p : null, key: `${r.txnId}-${i}` }]);
   const flip = (id: number) => setPicked(s => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n; });
   const filtered = !!(want || cat || account || dir || rev);
   const clear = () => { setQ(''); setCat(''); setAccount(''); setDir(''); setRev(''); };
@@ -71,7 +76,7 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
   const box = 'size-5 accent-blue-500';
 
   return (
-    <section className={`space-y-4 ${got.month !== month ? 'opacity-50' : ''}`}>
+    <section className={`space-y-4 ${got.from !== from || got.to !== to ? 'opacity-50' : ''}`}>
       {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-[minmax(0,1fr)_12rem_12rem_9rem_10rem]">
         <input type="search" aria-label="Search charges" placeholder="Search a store, item, note or amount" value={q} onChange={e => setQ(e.target.value)} className="input col-span-2 min-h-11 lg:col-span-1" />
@@ -86,7 +91,7 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
 
       <div className="sticky top-0 z-10 flex min-h-14 flex-wrap items-center gap-x-4 gap-y-1 border-b border-gray-800 bg-gray-950 px-2 pb-2 sm:px-3 sm:pb-0">
         <label className="flex min-h-11 items-center gap-3 text-sm text-gray-300">
-          <input ref={all} type="checkbox" disabled={!shown.length} checked={shown.length > 0 && chosen.length === shown.length} onChange={() => setPicked(new Set(chosen.length === shown.length ? [] : shown.map(r => r.txnId)))} className={box} />
+          <input ref={all} type="checkbox" disabled={!seen.length} checked={seen.length > 0 && chosen.length === seen.length} onChange={() => setPicked(new Set(chosen.length === seen.length ? [] : seen.map(r => r.txnId)))} className={box} />
           {chosen.length ? `${chosen.length} selected` : plural(shown.length, 'charge')}
         </label>
         {chosen.length ? (
@@ -126,8 +131,9 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
           </ul>
         </section>
       ))}
-      {!shown.length && <p className="py-8 text-center text-sm text-gray-400">{filtered ? 'No charge matches these filters.' : `No charges in ${monthName(month)}.`}</p>}
-      {rows.length === 500 && <p className="text-sm text-gray-400">Showing the newest 500 charges of the month.</p>}
+      {!shown.length && <p className="py-8 text-center text-sm text-gray-400">{filtered ? 'No charge matches these filters.' : 'No charges in these days.'}</p>}
+      {shown.length > many && <button onClick={() => setMany(many + STEP)} className={QUIET}>Show {Math.min(STEP, shown.length - many)} more of {shown.length}</button>}
+      {rows.length === 5000 && <p className="text-sm text-gray-400">Only the newest 5,000 charges are listed.</p>}
       {open && <ChargeEditor row={open} today={today} tools={tools} onSaved={bump} onClose={() => setOpen(null)} />}
       {anchor && chosen.length > 0 && (
         <CategoryPicker anchor={anchor} title={plural(chosen.length, 'charge')} moneyOut={chosen.some(r => r.countedCents < 0)} tools={tools} onClose={() => setAnchor(null)}

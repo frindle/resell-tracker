@@ -1,3 +1,4 @@
+import { PERIODS, type Period } from '@/lib/budget/period';
 import type { Cadence, CategoryRow, CatKind } from '@/lib/budget/types';
 
 export const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400';
@@ -111,6 +112,16 @@ export function MonthPick({ month, months, onPick }: { month: string; months: st
       </select>
       {step(at + 1, 'Month after', 'm9 6 6 6-6 6')}
     </div>
+  );
+}
+
+/** The days the Transactions tab lists: a usual stretch, or any one month. */
+export function PeriodPick({ period, months, onPick }: { period: Period; months: string[]; onPick: (p: Period) => void }) {
+  return (
+    <select aria-label="Days to show" value={period} onChange={e => onPick(e.target.value)} className={`min-h-11 rounded-md bg-gray-950 px-1 text-base font-medium text-white hover:bg-gray-800 ${FOCUS}`}>
+      {PERIODS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+      <optgroup label="One month">{[...months].reverse().map(m => <option key={m} value={m}>{monthName(m)}</option>)}</optgroup>
+    </select>
   );
 }
 
