@@ -5,7 +5,7 @@ import { withKeyedLock } from '../keyedLock';
 import { laDay } from '../books/dates.ts';
 import { isRealDay } from '../books/commission.ts';
 import { BudgetError } from './api.ts';
-import { begin, fieldList, finish, listTools, McpError, renew, revoke, type McpAuth, type McpPending, type McpTool } from './mcp.ts';
+import { begin, fieldList, finish, listTools, McpError, ownGains, renew, revoke, type McpAuth, type McpPending, type McpTool } from './mcp.ts';
 import { exchange, linkToken, PlaidError, readPlaid, removeLogin } from './plaid.ts';
 import { readSnapTrade, SnapTradeError } from './snaptrade.ts';
 import { gainsOf, lotState, startPositions, type Gains, type Lot, type Mark, type Position, type Trade } from './taxGains.ts';
@@ -70,7 +70,14 @@ function positionsOf(rows: readonly LotRow[]): Map<string, Position> {
 
 /** All or nothing: a half-read link would quietly lower the estimate. */
 async function read(userId: number, source: Source, s: Stored): Promise<void> {
-  const today = laDay(new Date()), found = source === 'plaid' ? await readPlaid(s, s.logins ?? [], today) : source === 'mcp' ? [] : await readSnapTrade(s);
+  const today = laDay(new Date()), taxable = (id: string, kind: string) => s.accounts.find(x => x.id === id)?.taxable ?? !RETIREMENT.test(kind.replace(/_/g, ' '));
+  if (source === 'mcp') {
+    const mcp = await renew(s.mcp!);
+    if (mcp !== s.mcp) await store(userId, source, { ...s, mcp }); // the old token is dead now, whatever the read below does
+    const own = (await ownGains(mcp, `${TAX_YEAR}-01-01`, today)) ?? [];
+    return store(userId, source, { ...s, mcp, asOf: today, accounts: own.map(a => ({ ...a, taxable: taxable(a.id, a.name), interestCents: 0, unsure: [] })) });
+  }
+  const found = source === 'plaid' ? await readPlaid(s, s.logins ?? [], today) : await readSnapTrade(s);
   const starts = { ...s.starts };
   const accounts = found.map((a): BrokerAccount => {
     const kept = starts[a.id] && new Map(starts[a.id].map(([symbol, units, cost, lots]): [string, Position] => [symbol, { units, cost, ...(lots && { lots: lots.map(([day, n, each]): Lot => ({ day, units: n, each })) }) }]));
@@ -79,7 +86,7 @@ async function read(userId: number, source: Source, s: Stored): Promise<void> {
     const marks: Mark[] = [...(start ? [{ day: `${TAX_YEAR - 1}-12-31`, held: start, whole: true }] : []), ...lists.map(l => ({ day: l.day, held: positionsOf(l.rows) }))];
     const before = gainsOf(a.trades, a.held, TAX_YEAR - 1), sales = a.trades.filter(t => t.type === 'SELL' && t.day.startsWith(`${TAX_YEAR - 1}-`)).length;
     return {
-      id: a.id, name: a.name, taxable: s.accounts.find(x => x.id === a.id)?.taxable ?? !RETIREMENT.test(`${a.type} ${a.name}`.replace(/_/g, ' ')), ...gainsOf(a.trades, a.held, TAX_YEAR, marks),
+      id: a.id, name: a.name, taxable: taxable(a.id, `${a.type} ${a.name}`), ...gainsOf(a.trades, a.held, TAX_YEAR, marks),
       lastYear: { shortCents: before.shortCents, longCents: before.longCents, sales, unsure: before.unsure.length, withCost: [...a.held.values()].filter(p => p.cost != null).length },
       lots: { ...lotState(a.trades, a.held, marks), lists: lists.map(l => ({ day: l.day, count: l.rows.length })) },
     };

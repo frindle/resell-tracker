@@ -53,8 +53,9 @@ function plaidAnswer(route: string, body: Row): Response {
   return Response.json({ investment_transactions: moves.slice(offset, offset + count), total_investment_transactions: moves.length, securities });
 }
 // A made-up brokerage with its own connection.
+let figures: unknown = null, asked: { query: string; variables: unknown } | null = null;
 let signIn: { challenge: string; codes: number; refresh: string; lastForm: URLSearchParams | null };
-beforeEach(() => { signIn = { challenge: '', codes: 0, refresh: 'made-up-refresh-1', lastForm: null }; });
+beforeEach(() => { figures = asked = null; signIn = { challenge: '', codes: 0, refresh: 'made-up-refresh-1', lastForm: null }; });
 function mcpAnswer(u: URL, init?: { headers?: Record<string, string>; body?: unknown }): Response {
   const site = 'https://broker.example.com';
   if (u.pathname === '/.well-known/oauth-protected-resource/mcp') return Response.json({ resource: `${site}/mcp`, authorization_servers: [site] });
@@ -70,7 +71,9 @@ function mcpAnswer(u: URL, init?: { headers?: Record<string, string>; body?: unk
   }
   if (init?.headers?.Authorization !== `Bearer made-up-access-${signIn.codes}`) return new Response('no', { status: 401 });
   const m = JSON.parse(String(init.body)), answer = (result: unknown) => JSON.stringify({ jsonrpc: '2.0', id: m.id, result });
+  if (m.method === 'tools/list' && figures) return new Response(answer({ tools: [{ name: 'retrieve_made_up_account_data', inputSchema: { properties: { query: {} } } }] }));
   if (m.method === 'tools/list') return new Response(`event: message\ndata: ${answer({ tools: [{ name: 'lots', description: 'Open lots', _meta: {} }, { name: 'get_data_options', inputSchema: { properties: {} } }, { name: 'one_schema', inputSchema: { properties: { account: {} } } }] })}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } });
+  if (m.method === 'tools/call' && m.params.name === 'retrieve_made_up_account_data') { asked = m.params.arguments; return new Response(answer({ content: [{ type: 'text', text: JSON.stringify(figures) }] })); }
   if (m.method === 'tools/call' && m.params.name === 'get_data_options') return new Response(answer({ content: [{ type: 'text', text: '{"lot":["made_up_cost"]}' }] }));
   return new Response('{}', { status: 404 });
 }
@@ -257,4 +260,29 @@ test('the daily read takes each link once a day, and one that fails does not sto
   ctx.mock.method(console, 'error', () => {});
   await syncAllBrokers();
   assert.deepEqual([(await taxView(first)).brokers[0].asOf, (await taxView(second)).brokers[0].asOf], ['2027-02-03', '2027-02-04']);
+});
+
+test('a brokerage that works out its own gains: its figures after wash sales are used, and a partial answer changes nothing', async () => {
+  const u = await user(), from = (await (await mcp.POST(new Request('http://internal.invalid/x', { method: 'POST', headers: { origin: 'https://app.example.com' }, body: '{"url":"https://broker.example.com/mcp"}' }) as never)).json()).go, q = new URL(from).searchParams;
+  signIn.challenge = q.get('code_challenge')!;
+  await mcp.GET(new Request(`http://internal.invalid/x?state=${q.get('state')}&code=good`) as never);
+  const lots = { shortTermGains: '100.10', shortTermAllowedLosses: '300.40', longTermGains: '50.00', longTermAllowedLosses: '0' };
+  const paid = { qualifiedAmount: '10.00', nonQualifiedAmount: '2.00', paymentInLieuAmount: '0', moneyMarketAmount: '3.05', unclassifiedAmount: '1.00' };
+  const two = [{ id: 'a', externalClearingAccountId: '1111', realizedLotsSummary: lots, dividendSummary: paid }, { id: 'b', externalClearingAccountId: '2222', realizedLotsSummary: null, dividendSummary: null }];
+  const seen = async () => (await taxView(u)).brokers[0].accounts.map(a => [a.id, a.name, a.taxable, a.shortCents, a.longCents, a.dividendsCents]);
+  const want = [['a', 'broker.example.com ...1111', true, -20030, 5000, 1605], ['b', 'broker.example.com ...2222', true, 0, 0, 0]];
+  figures = { data: { user: { clearingAccounts: two } } };
+  assert.equal((await POST(req({ source: 'mcp' }))).status, 200);
+  assert.deepEqual(await seen(), want);
+  assert.match(JSON.stringify(asked!.variables), /^\{"from":"\d{4}-01-01","to":"\d{4}-\d\d-\d\d"\}$/);
+
+  for (const bad of [{ data: { user: { clearingAccounts: [two[1]] } }, errors: [{ message: 'made up' }] }, { data: { user: null } }, { user: { clearingAccounts: [{ ...two[0], realizedLotsSummary: { ...lots, shortTermGains: null } }] } }]) {
+    figures = bad;
+    assert.equal((await POST(req({ source: 'mcp' }))).status, 502);
+    assert.deepEqual(await seen(), want, 'the last good figures stay');
+  }
+  assert.equal((await PATCH(req({ source: 'mcp', id: 'a', taxable: false }))).status, 200);
+  figures = { user: { clearingAccounts: two } };
+  assert.equal((await POST(req({ source: 'mcp' }))).status, 200, 'the token was renewed and saved each time, also when the read failed');
+  assert.deepEqual((await seen()).map(a => a[2]), [false, true], 'a choice made by hand stays');
 });

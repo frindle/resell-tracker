@@ -165,7 +165,7 @@ function Brokers({ source, view, today, onView }: { source: Source; view: View; 
       {b && (
         <>
           <p className="text-sm text-gray-300">{busy || (stale && !err) ? 'Reading your accounts...' : `Last read ${shortDay(b.asOf, today)}.`} These {view.year} figures are already in the estimate, so do not add them again below.</p>
-          {!b.accounts.length && <p className="text-sm text-gray-300">No investment accounts yet. {source === 'plaid' ? 'Add a brokerage to start.' : source === 'mcp' ? 'The sign-in works, but this page cannot read this brokerage yet. It needs to know how the brokerage names its fields: choose Show field names.' : 'Connect one at SnapTrade, then choose Read again.'}</p>}
+          {!b.accounts.length && <p className="text-sm text-gray-300">No investment accounts yet. {source === 'plaid' ? 'Add a brokerage to start.' : source === 'mcp' ? 'The sign-in works. Choose Read again. If nothing shows up, this page does not know how this brokerage names its fields: choose Show field names.' : 'Connect one at SnapTrade, then choose Read again.'}</p>}
           {b.accounts.map(a => (
             <div key={a.id} className="border-t border-gray-800 pt-3">
               <label className="flex min-h-11 items-start gap-3 text-sm text-gray-300">
@@ -182,7 +182,7 @@ function Brokers({ source, view, today, onView }: { source: Source; view: View; 
               {unsure.length > SHOWN && <p className="mt-1">And {unsure.length - SHOWN} more.</p>}
             </div>
           )}
-          <p className="text-xs text-gray-400">Gains come from your tax lots and from what your brokerage says the shares you still hold cost, so it does not matter which ones it sells. Dividends are taxed here at the full rate, so the estimate can be a little high.</p>
+          <p className="text-xs text-gray-400">{source === 'mcp' ? 'Gains are your brokerage\'s own figures, after wash sales inside each account. Interest and fund gain payouts are not in them, so add those below.' : 'Gains come from your tax lots and from what your brokerage says the shares you still hold cost, so it does not matter which ones it sells.'} Dividends are taxed here at the full rate, so the estimate can be a little high.</p>
           {source === 'plaid' && (
             <ul className="space-y-1 border-t border-gray-800 pt-3 text-sm text-gray-300">
               {b.logins.map(l => <li key={l.id} className="flex flex-wrap items-center gap-x-4">{l.name}<button disabled={busy} onClick={() => signIn(l.id)} className={`${LINK} min-h-11`}>Sign in again</button></li>)}
@@ -194,7 +194,7 @@ function Brokers({ source, view, today, onView }: { source: Source; view: View; 
             {source === 'mcp' && <button disabled={busy} onClick={() => void describe()} className={QUIET}>Show field names</button>}
             {source === 'mcp' && <button disabled={busy} onClick={() => void signInThere()} className={QUIET}>Sign in again</button>}
             <button disabled={busy} onClick={() => run('POST')} className={QUIET}>Read again</button>
-            <button disabled={busy} onClick={() => { if (confirm(`Unlink ${about.name}? What your shares cost at the start of the year and any tax lots you added are forgotten, so this year's gains may not work out again.${source === 'plaid' ? ' Adding the logins again counts toward the 10.' : ''}`)) void run('DELETE', {}, `${BROKERS}?source=${source}`); }} className={`${LINK} min-h-11`}>Unlink</button>
+            <button disabled={busy} onClick={() => { if (confirm(`Unlink ${about.name}? ${source === 'mcp' ? '' : "What your shares cost at the start of the year and any tax lots you added are forgotten, so this year's gains may not work out again."}${source === 'plaid' ? ' Adding the logins again counts toward the 10.' : ''}`)) void run('DELETE', {}, `${BROKERS}?source=${source}`); }} className={`${LINK} min-h-11`}>Unlink</button>
           </div>
         </>
       )}

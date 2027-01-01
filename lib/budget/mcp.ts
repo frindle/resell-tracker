@@ -87,6 +87,36 @@ export async function listTools(a: McpAuth): Promise<McpTool[]> {
 export async function fieldList(a: McpAuth, t: McpTool): Promise<unknown> {
   const input = (t.inputSchema as { properties?: object } | undefined)?.properties ?? {};
   if (!/_(options|schema)$/.test(t.name) || Object.keys(input).length) return undefined;
-  const text = ((await rpc(a, 'tools/call', { name: t.name, arguments: {} })).content as { text?: string }[] | undefined)?.map(c => c.text ?? '').join('\n') ?? '';
+  const text = await call(a, t.name, {});
   return parse(text) ?? text;
+}
+async function call(a: McpAuth, name: string, args: Json): Promise<string> {
+  return ((await rpc(a, 'tools/call', { name, arguments: args })).content as { text?: string }[] | undefined)?.map(c => c.text ?? '').join('\n') ?? '';
+}
+
+/** One account's year as the brokerage itself works it out. */
+export type OwnGains = { id: string; name: string; shortCents: number; longCents: number; dividendsCents: number };
+const OWN_GAINS = `query($from: Date!, $to: Date!) { user { clearingAccounts { id externalClearingAccountId
+  realizedLotsSummary(input: { fromDate: $from, toDate: $to }) { shortTermGains longTermGains shortTermAllowedLosses longTermAllowedLosses }
+  dividendSummary(input: { fromDate: $from, toDate: $to }) { qualifiedAmount nonQualifiedAmount paymentInLieuAmount moneyMarketAmount unclassifiedAmount }
+} } }`;
+/** Null when this brokerage has no query tool. All or nothing: an answer with any error in it is refused, because a missing account would quietly lower the estimate. */
+export async function ownGains(a: McpAuth, from: string, to: string): Promise<OwnGains[] | null> {
+  const tool = (await listTools(a)).find(t => /^retrieve_\w+_account_data$/.test(t.name));
+  if (!tool) return null;
+  const said = parse(await call(a, tool.name, { query: OWN_GAINS, variables: { from, to } })), user = ((said?.data ?? said) as Json | null)?.user as Json | null | undefined;
+  const errors = said?.errors as { message?: string }[] | undefined;
+  if (errors?.length || !user) throw new McpError(`The brokerage did not give this year's figures. ${String(errors?.[0]?.message ?? '').slice(0, 200)}`.trim());
+  // Null means there were none. Anything else has to be a number.
+  const sum = (o: unknown, plus: string[], minus: string[] = []) => {
+    if (o == null) return 0;
+    const at = (k: string) => { const v = (o as Json)[k], n = Number(v); if (v == null || v === '' || !Number.isFinite(n)) throw new McpError("The brokerage did not give this year's figures in a form this page can read."); return n; };
+    return Math.round((plus.reduce((s, k) => s + at(k), 0) - minus.reduce((s, k) => s + at(k), 0)) * 100);
+  };
+  return ((user.clearingAccounts ?? []) as Json[]).map(c => ({
+    id: String(c.id), name: `${new URL(a.url).hostname} ...${String(c.externalClearingAccountId).slice(-4)}`,
+    // Allowed losses are what is left after wash sales inside that account.
+    shortCents: sum(c.realizedLotsSummary, ['shortTermGains'], ['shortTermAllowedLosses']), longCents: sum(c.realizedLotsSummary, ['longTermGains'], ['longTermAllowedLosses']),
+    dividendsCents: sum(c.dividendSummary, ['qualifiedAmount', 'nonQualifiedAmount', 'paymentInLieuAmount', 'moneyMarketAmount', 'unclassifiedAmount']),
+  }));
 }
