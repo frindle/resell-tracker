@@ -107,6 +107,9 @@ function Calendar({ bills, today }: { bills: Bill[]; today: string }) {
         })}
         {tail > 0 && <span className="bg-gray-950" style={{ gridColumn: `span ${tail}` }} />}
       </div>
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-400">
+        {[['bg-gray-500', 'Paid'], ['bg-blue-400', 'Still due'], ['bg-emerald-400', 'Money coming in']].map(([c, text]) => <span key={text} className="inline-flex items-center gap-1.5"><span aria-hidden className={`size-2 rounded-full ${c}`} />{text}</span>)}
+      </p>
       {open && (
         <ul aria-live="polite" className={PANEL}>
           <li className="pb-1 text-sm text-gray-400">{shortDay(day, today)}</li>
