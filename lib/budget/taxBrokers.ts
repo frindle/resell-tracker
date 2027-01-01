@@ -3,10 +3,12 @@ import { prisma, getSetting, upsertSetting } from '../db';
 import { hasEncryptionKey } from '../secrets';
 import { withKeyedLock } from '../keyedLock';
 import { laDay } from '../books/dates.ts';
+import { isRealDay } from '../books/commission.ts';
 import { BudgetError } from './api.ts';
 import { exchange, linkToken, PlaidError, readPlaid, removeLogin } from './plaid.ts';
 import { readSnapTrade, SnapTradeError } from './snaptrade.ts';
-import { gainsOf, startPositions, type Gains, type Position, type Trade } from './taxGains.ts';
+import { gainsOf, lotState, startPositions, type Gains, type Lot, type Mark, type Position, type Trade } from './taxGains.ts';
+import type { LotRow } from './taxSales.ts';
 import { TAX_YEAR } from './tax.ts';
 
 export type Source = 'snaptrade' | 'plaid';
@@ -16,9 +18,11 @@ export type LinkKey = { clientId: string; consumerKey: string };
 export type Login = { id: string; token: string; name: string };
 /** One account as read, before the sums. */
 export type AccountRead = { id: string; name: string; type: string; trades: Trade[]; held: Map<string, Position> };
-export type BrokerAccount = Gains & { id: string; name: string; /** Sales in a retirement account are not taxed. */ taxable: boolean; /** The same sums for the year before, to hold against the broker's own tax form. `unsure` is how many sales had no certain cost. Not part of any estimate. */ lastYear?: { shortCents: number; longCents: number; sales: number; unsure: number; positions: number; withCost: number; withLots: number } };
+export type BrokerAccount = Gains & { id: string; name: string; /** Sales in a retirement account are not taxed. */ taxable: boolean; /** The same sums for the year before, to hold against the broker's own tax form. `unsure` is how many sales had no certain cost. Not part of any estimate. */ lastYear?: { shortCents: number; longCents: number; sales: number; unsure: number; withCost: number };
+  /** `known`: positions whose tax lots are known. `lists`: lots added by hand. `off`: symbols in those lists that do not match the broker. */ lots?: { positions: number; known: number; off: string[]; lists: { day: string; count: number }[] } };
 export type BrokerLink = { source: Source; asOf: string; accounts: BrokerAccount[]; logins: { id: string; name: string }[] };
-type Stored = LinkKey & { asOf: string; accounts: BrokerAccount[]; logins?: Login[]; /** What each account held when the year began, by account id. It cannot be read again later, so only Unlink removes it. */ starts?: Record<string, [symbol: string, units: number, cost: number | null][]> };
+type Stored = LinkKey & { asOf: string; accounts: BrokerAccount[]; logins?: Login[]; /** What each account held when the year began, by account id. It cannot be read again later, so only Unlink removes it. */ starts?: Record<string, [symbol: string, units: number, cost: number | null, lots?: [day: string, units: number, each: number][]][]>;
+  /** Tax lots added by hand, by account id: what was held when `day` ended. */ lists?: Record<string, { day: string; rows: LotRow[] }[]> };
 /** The year's first trading day. Until then the start can still be corrected by a late figure. */
 const SETTLED = `${TAX_YEAR}-01-04`;
 
@@ -53,18 +57,29 @@ const locked = <T>(userId: number, source: Source, fn: () => Promise<T>): Promis
   }
 });
 
+function positionsOf(rows: readonly LotRow[]): Map<string, Position> {
+  const held = new Map<string, Position & { lots: Lot[] }>();
+  for (const [symbol, day, units, cost] of rows) {
+    const p = held.get(symbol) ?? { units: 0, cost: 0, lots: [] };
+    held.set(symbol, { units: p.units + units, cost: p.cost! + cost, lots: [...p.lots, { day, units, each: cost / units }] });
+  }
+  return held;
+}
+
 /** All or nothing: a half-read link would quietly lower the estimate. */
 async function read(userId: number, source: Source, s: Stored): Promise<void> {
   const today = laDay(new Date()), found = source === 'plaid' ? await readPlaid(s, s.logins ?? [], today) : await readSnapTrade(s);
   const starts = { ...s.starts };
   const accounts = found.map((a): BrokerAccount => {
-    const kept = starts[a.id] && new Map(starts[a.id].map(([symbol, units, cost]): [string, Position] => [symbol, { units, cost }]));
-    const start = startPositions(kept ?? null, a.held, a.trades, TAX_YEAR, today, SETTLED);
-    if (start) starts[a.id] = [...start].map(([symbol, p]) => [symbol, p.units, p.cost]);
-    const before = gainsOf(a.trades, a.held, TAX_YEAR - 1), sales = a.trades.filter(t => t.type === 'SELL' && t.day.startsWith(`${TAX_YEAR - 1}-`)).length, held = [...a.held.values()];
+    const kept = starts[a.id] && new Map(starts[a.id].map(([symbol, units, cost, lots]): [string, Position] => [symbol, { units, cost, ...(lots && { lots: lots.map(([day, n, each]): Lot => ({ day, units: n, each })) }) }]));
+    const start = startPositions(kept ?? null, a.held, a.trades, TAX_YEAR, today, SETTLED), lists = s.lists?.[a.id] ?? [];
+    if (start) starts[a.id] = [...start].map(([symbol, p]) => [symbol, p.units, p.cost, p.lots?.map(l => [l.day, l.units, l.each])]);
+    const marks: Mark[] = [...(start ? [{ day: `${TAX_YEAR - 1}-12-31`, held: start, whole: true }] : []), ...lists.map(l => ({ day: l.day, held: positionsOf(l.rows) }))];
+    const before = gainsOf(a.trades, a.held, TAX_YEAR - 1), sales = a.trades.filter(t => t.type === 'SELL' && t.day.startsWith(`${TAX_YEAR - 1}-`)).length;
     return {
-      id: a.id, name: a.name, taxable: s.accounts.find(x => x.id === a.id)?.taxable ?? !RETIREMENT.test(`${a.type} ${a.name}`.replace(/_/g, ' ')), ...gainsOf(a.trades, a.held, TAX_YEAR, start),
-      lastYear: { shortCents: before.shortCents, longCents: before.longCents, sales, unsure: before.unsure.length, positions: held.length, withCost: held.filter(p => p.cost != null).length, withLots: held.filter(p => p.lots).length },
+      id: a.id, name: a.name, taxable: s.accounts.find(x => x.id === a.id)?.taxable ?? !RETIREMENT.test(`${a.type} ${a.name}`.replace(/_/g, ' ')), ...gainsOf(a.trades, a.held, TAX_YEAR, marks),
+      lastYear: { shortCents: before.shortCents, longCents: before.longCents, sales, unsure: before.unsure.length, withCost: [...a.held.values()].filter(p => p.cost != null).length },
+      lots: { ...lotState(a.trades, a.held, marks), lists: lists.map(l => ({ day: l.day, count: l.rows.length })) },
     };
   });
   await store(userId, source, { ...s, asOf: today, accounts, starts });
@@ -83,6 +98,21 @@ export const setTaxable = (userId: number, source: Source, id: unknown, taxable:
   if (!s || !a || typeof taxable !== 'boolean') throw new BudgetError(400, 'choose one of the linked accounts');
   a.taxable = taxable;
   await store(userId, source, s);
+});
+
+/** Tax lots typed or uploaded for one account, as held when `day` ended. A symbol in `rows` replaces what that day had for it; no rows at all removes the day. */
+export const saveLots = (userId: number, source: Source, id: unknown, day: unknown, rows: unknown): Promise<void> => locked(userId, source, async () => {
+  const s = await need(userId, source), today = laDay(new Date());
+  if (typeof id !== 'string' || !s.accounts.some(a => a.id === id)) throw new BudgetError(400, 'choose one of the linked accounts');
+  if (!isRealDay(day) || day > today) throw new BudgetError(400, 'the date cannot be after today');
+  const ok = (r: unknown): r is LotRow => Array.isArray(r) && r.length === 4 && typeof r[0] === 'string' && /^\S{1,30}$/.test(r[0]) && isRealDay(r[1]) && r[1] <= day && Number.isFinite(r[2]) && r[2] > 0 && Number.isFinite(r[3]) && r[3] >= 0;
+  if (!Array.isArray(rows) || rows.length > 20_000 || !rows.every(ok)) throw new BudgetError(400, 'each lot needs a symbol, a purchase date no later than the date above, the shares and the cost');
+  const old = s.lists?.[id] ?? [], named = new Set(rows.map(r => r[0]));
+  const now = rows.length ? [...(old.find(l => l.day === day)?.rows ?? []).filter(r => !named.has(r[0])), ...rows] : [];
+  const lists = [...old.filter(l => l.day !== day), ...(now.length ? [{ day, rows: now }] : [])].sort((a, b) => a.day.localeCompare(b.day));
+  const next = { ...s, lists: { ...s.lists, [id]: lists } };
+  await store(userId, source, next); // first, so a failed read does not lose what was typed
+  await read(userId, source, next);
 });
 
 export const plaidLinkToken = (userId: number, loginId?: string): Promise<string> => locked(userId, 'plaid', async () => {

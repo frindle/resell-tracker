@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { BudgetError, withBudget } from '@/lib/budget/api';
-import { setTaxable, sourceOf, syncBrokers, unlinkBrokers } from '@/lib/budget/taxBrokers';
+import { saveLots, setTaxable, sourceOf, syncBrokers, unlinkBrokers } from '@/lib/budget/taxBrokers';
 import { taxView } from '@/lib/budget/taxService';
 
 export const dynamic = 'force-dynamic';
@@ -21,6 +21,15 @@ export async function PATCH(req: NextRequest) {
   return withBudget(async userId => {
     const b = (await req.json().catch(() => null)) ?? {};
     await setTaxable(userId, sourceOf(b.source), b.id, b.taxable);
+    return Response.json(await taxView(userId));
+  });
+}
+
+/** Body { source, id, day, rows: [symbol, bought, shares, cost][] }: the tax lots one account held when `day` ended. No rows removes that day's list. */
+export async function PUT(req: NextRequest) {
+  return withBudget(async userId => {
+    const b = (await req.json().catch(() => null)) ?? {};
+    await saveLots(userId, sourceOf(b.source), b.id, b.day, b.rows);
     return Response.json(await taxView(userId));
   });
 }

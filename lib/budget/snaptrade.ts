@@ -1,8 +1,7 @@
 // Read-only SnapTrade client for a Personal API key (docs.snaptrade.com/docs/request-signatures). It only ever sends GETs: no trading call exists here.
 import crypto from 'node:crypto';
-import { laDay } from '../books/dates.ts';
 import type { AccountRead, LinkKey } from './taxBrokers.ts';
-import { addHeld, type Position, type Trade } from './taxGains.ts';
+import { addHeld, readLots, tradeDay, type Position, type Trade } from './taxGains.ts';
 
 export class SnapTradeError extends Error { constructor(message: string) { super(message); this.name = 'SnapTradeError'; } }
 
@@ -40,7 +39,7 @@ async function listHeld(key: LinkKey, accountId: string): Promise<Map<string, Po
   const held = new Map<string, Position>();
   for (const p of rows((await get(key, `/accounts/${encodeURIComponent(accountId)}/positions/all`)).results)) {
     const { symbol } = inst(p.instrument);
-    if (symbol) addHeld(held, symbol, num(p.units), p.cost_basis == null ? null : num(p.units) * num(p.cost_basis), Array.isArray(p.tax_lots) ? p.tax_lots.length : 0); // theirs is per share
+    if (symbol) addHeld(held, symbol, num(p.units), p.cost_basis == null ? null : num(p.units) * num(p.cost_basis), readLots(p.tax_lots, num(p.units))); // theirs is per share
   }
   return held;
 }
@@ -50,12 +49,12 @@ async function listTrades(key: LinkKey, accountId: string): Promise<Trade[]> {
   for (let offset = 0; ;) {
     const page = await get(key, `/accounts/${encodeURIComponent(accountId)}/transactions`, { offset: String(offset), limit: '1000' }), data = rows(page.data);
     for (const t of data) {
-      const date = str(t.date), at = new Date(date);
-      if (Number.isNaN(at.getTime())) throw new SnapTradeError('SnapTrade sent a trade without a date.');
+      const day = tradeDay(t.date);
+      if (!day) throw new SnapTradeError('SnapTrade sent a trade without a date.');
       const priced = t.priced_in as Record<string, unknown> | null;
       out.push({
         type: str(t.type), ...inst(t.instrument), units: num(t.units), amount: num(t.amount),
-        day: /T00:00:00(\.0+)?Z?$/.test(date) ? date.slice(0, 10) : laDay(at), // midnight means the broker gave only a date
+        day,
         usd: !priced || [priced.code, priced.symbol].includes('USD'),
       });
     }

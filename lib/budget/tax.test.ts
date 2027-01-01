@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EMPTY_TAX, estimateTax, yearPart, type TaxInput } from './tax.ts';
-import { readClosedLots } from './taxSales.ts';
+import { readClosedLots, readOpenLots } from './taxSales.ts';
 import { parseCsvText } from './csv.ts';
 
 const END = '2027-12-31';
@@ -78,4 +78,13 @@ test('a disallowed wash sale loss is added back once', () => {
   assert.equal(lots(row('-100'))!.shortCents, -4_000);
   assert.equal(lots(row('-40'))!.shortCents, -4_000);
   assert.equal(lots('Date,Description,Amount\n03/01/2027,Coffee,5\n'), null, 'not a closed lots file');
+});
+
+test('open lots: typed lines, a brokerage file, and lines that cannot be trusted', () => {
+  const read = (s: string) => readOpenLots(parseCsvText(s));
+  assert.deepEqual(read('abc, 3/14/2025, 10, $1500.00\n\nBRK.B\t').rows, [['ABC', '2025-03-14', 10, 1500]]);
+  assert.deepEqual(read('ABC, 2025-03-14, 10, 1,500'), { rows: [], unread: 1 }, 'a comma inside a number');
+  assert.deepEqual(read('My lots\nSymbol,Date Acquired,Quantity,Price,Cost/Share,Market Value,Cost Basis,Gain/Loss\nABC,03/14/2025,10,200,150,2000,"$1,500.00",500\nTotal,,,,,,,500'), { rows: [['ABC', '2025-03-14', 10, 1500]], unread: 1 });
+  assert.deepEqual(read('Ticker,Shares,Purchase Date,Cost per share\nABC,0.5,2025-03-14,150').rows, [['ABC', '2025-03-14', 0.5, 75]]);
+  assert.deepEqual(read('ABC, soon, 10, 5\nABC, 2025-03-14, -1, 5\nABC, 2025-03-14, 1,'), { rows: [], unread: 3 });
 });
