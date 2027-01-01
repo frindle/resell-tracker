@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { BooksShell } from '../books/ui';
 
 type Entry = {
   id: number; kind: string; postedAt: string; interestCents: number; feeCents: number;
@@ -319,15 +320,12 @@ export default function LoansPage() {
   }, []);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Loans</h1>
-        <p className="text-gray-400 text-sm mt-1">Interest and fees come off reselling profit on the date they post. Borrowed money is not income and paying it back is not a cost. Bookkeeping estimates, not tax advice.</p>
-      </div>
+    <BooksShell title="Loans">
+      <p className="text-gray-400 text-sm">Interest and fees come off reselling profit on the date they post. Borrowed money is not income and paying it back is not a cost. Bookkeeping estimates, not tax advice.</p>
       <LoanForm cards={cards} onDone={load} />
       {loans === null && <p className="text-gray-500 text-sm">Loading…</p>}
       {loans?.length === 0 && <p className="text-gray-500 text-sm">No loans yet.</p>}
       {loans?.map(l => <LoanCard key={l.id} loan={l} cards={cards} reload={load} />)}
-    </div>
+    </BooksShell>
   );
 }

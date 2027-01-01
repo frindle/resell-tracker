@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { BooksShell } from '../books/ui';
 import { REASON_LABEL, usd, type MoneyCell, type MoneyItem, type MoneyReason, type MoneyReport } from '@/lib/moneyMissing';
 
 type Item = MoneyItem & { orderNumber: string | null };
@@ -55,14 +56,11 @@ export default function MoneyMissingPage() {
   }
   const close = (as: Closed['closedAs']) => post('/api/money-missing/close', { keys: chosen.map(i => i.key), as });
 
-  if (!data) return <p className={error ? 'text-red-400' : 'text-gray-500'}>{error || 'Checking every order…'}</p>;
+  if (!data) return <BooksShell title="Money missing"><p className={error ? 'text-red-400' : 'text-gray-500'}>{error || 'Checking every order…'}</p></BooksShell>;
   const { report } = data;
   return (
-    <div className="space-y-8">
-      <header>
-        <h1 className="text-2xl font-bold">Money missing</h1>
-        <p className="mt-1 text-gray-400 text-sm max-w-2xl">Everything still owed to you, over all your orders. An item leaves when it is paid, or when you mark it settled or written off.</p>
-      </header>
+    <BooksShell title="Money missing">
+      <p className="text-gray-400 text-sm max-w-2xl">Everything still owed to you, over all your orders. An item leaves when it is paid, or when you mark it settled or written off.</p>
       {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
       {data.failed.length > 0 && <p role="alert" className="rounded-md border border-amber-800 bg-amber-950/40 px-3 py-2 text-sm text-amber-200">Some checks could not run, so the list may be short: {data.failed.join(', ')}.</p>}
 
@@ -156,6 +154,6 @@ export default function MoneyMissingPage() {
           <p className="w-full text-xs text-gray-500">This only takes them off this list. Orders and books stay as they are, and nothing is sent to anyone.</p>
         </div>
       )}
-    </div>
+    </BooksShell>
   );
 }

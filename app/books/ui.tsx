@@ -22,10 +22,12 @@ export async function api<T = unknown>(url: string, method = 'GET', body?: unkno
 
 const TABS = [
   { href: '/books', label: 'Overview' },
+  { href: '/money', label: 'Money missing' },
   { href: '/books/darkbloom', label: 'Darkbloom' },
   { href: '/books/bank', label: 'Bank feed' },
   { href: '/books/costs', label: 'Costs' },
   { href: '/books/commissions', label: 'Commissions' },
+  { href: '/loans', label: 'Loans' },
   { href: '/books/reconcile', label: 'Reconcile' },
   { href: '/books/reports', label: 'Reports' },
 ];
