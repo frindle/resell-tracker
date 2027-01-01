@@ -5,7 +5,7 @@ import { withKeyedLock } from '../keyedLock';
 import { laDay } from '../books/dates.ts';
 import { isRealDay } from '../books/commission.ts';
 import { BudgetError } from './api.ts';
-import { begin, finish, listTools, McpError, renew, revoke, type McpAuth, type McpPending, type McpTool } from './mcp.ts';
+import { begin, fieldList, finish, listTools, McpError, renew, revoke, type McpAuth, type McpPending, type McpTool } from './mcp.ts';
 import { exchange, linkToken, PlaidError, readPlaid, removeLogin } from './plaid.ts';
 import { readSnapTrade, SnapTradeError } from './snaptrade.ts';
 import { gainsOf, lotState, startPositions, type Gains, type Lot, type Mark, type Position, type Trade } from './taxGains.ts';
@@ -176,10 +176,10 @@ export const finishMcp = (userId: number, state: string | null, code: string | n
   await store(userId, 'mcp', { asOf: '', accounts: [], ...old, clientId: auth.clientId, consumerKey: '', mcp: auth });
 });
 /** The brokerage's own description of what it can answer: names and field lists, no account data. */
-export const describeMcp = (userId: number): Promise<McpTool[]> => locked(userId, 'mcp', async () => {
+export const describeMcp = (userId: number): Promise<(McpTool & { fields?: unknown })[]> => locked(userId, 'mcp', async () => {
   const s = await need(userId, 'mcp'), auth = await renew(s.mcp!);
   if (auth !== s.mcp) await store(userId, 'mcp', { ...s, mcp: auth });
-  return (await listTools(auth)).map(({ name, description, inputSchema, outputSchema }) => ({ name, description, inputSchema, outputSchema }));
+  return Promise.all((await listTools(auth)).map(async t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, outputSchema: t.outputSchema, fields: await fieldList(auth, t) })));
 });
 
 /** Forgets the key and the figures, and for Plaid also ends its access to each login. */

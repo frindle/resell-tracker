@@ -70,7 +70,8 @@ function mcpAnswer(u: URL, init?: { headers?: Record<string, string>; body?: unk
   }
   if (init?.headers?.Authorization !== `Bearer made-up-access-${signIn.codes}`) return new Response('no', { status: 401 });
   const m = JSON.parse(String(init.body)), answer = (result: unknown) => JSON.stringify({ jsonrpc: '2.0', id: m.id, result });
-  if (m.method === 'tools/list') return new Response(`event: message\ndata: ${answer({ tools: [{ name: 'lots', description: 'Open lots', _meta: {} }] })}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } });
+  if (m.method === 'tools/list') return new Response(`event: message\ndata: ${answer({ tools: [{ name: 'lots', description: 'Open lots', _meta: {} }, { name: 'get_data_options', inputSchema: { properties: {} } }, { name: 'one_schema', inputSchema: { properties: { account: {} } } }] })}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } });
+  if (m.method === 'tools/call' && m.params.name === 'get_data_options') return new Response(answer({ content: [{ type: 'text', text: '{"lot":["made_up_cost"]}' }] }));
   return new Response('{}', { status: 404 });
 }
 globalThis.fetch = (async (input: unknown, init?: { headers?: Record<string, string>; method?: string; body?: string }) => {
@@ -234,7 +235,7 @@ test('a brokerage\'s own connection: sign in there, come back, and every renewed
   assert.equal((await hop(go2.get('state')!)).status, 400, 'nothing waits any more');
 
   // The made-up tokens last a minute, so each request below renews first. A lost refresh token would fail the second one.
-  for (let n = 0; n < 2; n++) assert.deepEqual(await (await mcp.PUT()).json(), { offers: [{ name: 'lots', description: 'Open lots' }] });
+  for (let n = 0; n < 2; n++) assert.deepEqual(await (await mcp.PUT()).json(), { offers: [{ name: 'lots', description: 'Open lots' }, { name: 'get_data_options', inputSchema: { properties: {} }, fields: { lot: ['made_up_cost'] } }, { name: 'one_schema', inputSchema: { properties: { account: {} } } }] }, 'only the tool that lists fields and takes no input is called');
   const text = JSON.stringify(await taxView(u)) + JSON.stringify(maskSettings(await prisma.setting.findMany({ where: { userId: u } })));
   assert.ok(!/made-up-(access|refresh)/.test(text), 'no token on the page');
   signIn.refresh = 'gone';
