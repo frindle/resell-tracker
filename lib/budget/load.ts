@@ -25,7 +25,7 @@ export async function inChunks<T, R>(ids: T[], fn: (part: T[]) => Promise<R[]>):
   return out;
 }
 
-/** Charges before the budget's start date are left out, except with `history`: finding monthly bills needs the older ones. Charges and parts the user hid are left out, except with `hidden`. Charges Books has not placed count nowhere; `open` lists them, flagged. */
+/** Charges before the budget's start date are left out, except with `history`: finding monthly bills needs the older ones. Charges and parts the user hid, and parts on a day out of range, are left out, except with `hidden`. Charges Books has not placed count nowhere; `open` lists them, flagged. */
 export async function loadSlices(userId: number, opts: { from?: string; to?: string; history?: boolean; hidden?: boolean; open?: boolean } = {}): Promise<{ rows: BudgetRow[]; slices: Slice[]; categories: CategoryRow[]; limits: LimitRow[]; meta: LoadMeta }> {
   const mode = (await booksEnabled(userId)) ? 'links' : 'all';
   const prefs = await getPrefs(userId);
@@ -37,8 +37,9 @@ export async function loadSlices(userId: number, opts: { from?: string; to?: str
   const start = opts.history ? null : prefs.start;
   const from = [opts.from, start].filter(d => d != null).sort().pop();
   const edits = new Map((await prisma.budgetEdit.findMany({ where: { userId } })).map(e => [e.txnId, e]));
-  // A charge the user moved to another day is read whatever the bank's date is, then held to the range by its new day.
-  const moved = [...edits.values()].filter(e => e.date).map(e => e.txnId);
+  // A charge or a part of it that the user moved to another day is read whatever the bank's date is, then held to the range by its new day.
+  const partDays = await prisma.budgetTxn.findMany({ where: { userId, date: { not: null } }, select: { txnId: true } });
+  const moved = [...[...edits.values()].filter(e => e.date), ...partDays].map(e => e.txnId);
   const range = { ...(from ? { gte: from } : {}), ...(opts.to ? { lte: opts.to } : {}) };
   const txns = await prisma.bankTransaction.findMany({
     where: { ...onAccounts, pending: false, ...(from || opts.to ? { OR: [{ postedDate: range }, { id: { in: moved } }] } : {}) },
@@ -58,13 +59,16 @@ export async function loadSlices(userId: number, opts: { from?: string; to?: str
   const booksCats = new Map(links.filter(l => !own.has(l.txnId)).flatMap(l => { const id = named(FROM_BOOKS[l.kind === 'personal' ? 'darkbloom_cost' : l.kind]); return id == null ? [] : [[l.txnId, id] as const]; }));
   const open = new Set(mode === 'links' && opts.open ? txns.filter(t => t.matchStatus === 'unmatched' || t.matchStatus === 'suggested').map(t => t.id) : []);
   const unplaced = txns.filter(t => open.has(t.id)).map(t => ({ txnId: t.id, amountCents: Math.abs(t.amountCents) }));
-  const rows = budgetRows(txns, [...personal, ...links.filter(l => booksCats.has(l.txnId)), ...unplaced], mode, edits, new Set(prefs.halfStores), booksCats)
-    .filter(r => (!from || r.date >= from) && (!opts.to || r.date <= opts.to) && (opts.hidden || !r.hidden))
+  const found = budgetRows(txns, [...personal, ...links.filter(l => booksCats.has(l.txnId)), ...unplaced], mode, edits, new Set(prefs.halfStores), booksCats)
+    .filter(r => opts.hidden || !r.hidden)
     .map(r => (open.has(r.txnId) ? { ...r, open: true } : r));
 
-  const assignRows = await inChunks(rows.map(r => r.txnId), part => prisma.budgetTxn.findMany({ where: { userId, txnId: { in: part } }, orderBy: { id: 'asc' } }));
-  const assigns: AssignIn[] = assignRows.filter(a => !booksCats.has(a.txnId)).map(a => ({ id: a.id, txnId: a.txnId, categoryId: a.categoryId, amountCents: a.amountCents, source: a.source as Source, hidden: a.hidden }));
-  for (const r of rows) if (r.booksCat != null) assigns.push({ id: 0, txnId: r.txnId, categoryId: r.booksCat, amountCents: null, source: 'rule' });
+  const assignRows = await inChunks(found.map(r => r.txnId), part => prisma.budgetTxn.findMany({ where: { userId, txnId: { in: part } }, orderBy: { id: 'asc' } }));
+  const assigns: AssignIn[] = assignRows.filter(a => !booksCats.has(a.txnId)).map(a => ({ id: a.id, txnId: a.txnId, categoryId: a.categoryId, amountCents: a.amountCents, source: a.source as Source, hidden: a.hidden, date: a.date }));
+  for (const r of found) if (r.booksCat != null) assigns.push({ id: 0, txnId: r.txnId, categoryId: r.booksCat, amountCents: null, source: 'rule' });
+  const inRange = (s: Slice) => (!from || s.date >= from) && (!opts.to || s.date <= opts.to);
+  const cut = sliceRows(found, assigns), here = new Set(cut.filter(inRange).map(s => s.txnId));
+  const rows = found.filter(r => here.has(r.txnId)), slices = cut.filter(s => here.has(s.txnId) && (opts.hidden || (!s.hidden && inRange(s))));
 
   const limits: LimitRow[] = (await prisma.budgetLimit.findMany({ where: { userId } })).map(l => ({ categoryId: l.categoryId, month: l.month, limitCents: l.limitCents }));
 
@@ -72,10 +76,10 @@ export async function loadSlices(userId: number, opts: { from?: string; to?: str
   const unreviewedCount = mode === 'links'
     ? await prisma.bankTransaction.count({ where: { ...onAccounts, pending: false, matchStatus: { in: ['unmatched', 'suggested'] }, ...(start ? { postedDate: { gte: start } } : {}) } })
     : null;
-  const firstDate = rows.reduce<string | null>((m, r) => (m == null || r.date < m ? r.date : m), null);
+  const firstDate = slices.filter(inRange).reduce<string | null>((m, s) => (m == null || s.date < m ? s.date : m), null);
 
   return {
-    rows, slices: sliceRows(rows, assigns).filter(s => opts.hidden || !s.hidden), categories, limits,
+    rows, slices, categories, limits,
     meta: { mode, pendingCount: pending._count._all, pendingCents: pending._sum.amountCents ?? 0, unreviewedCount, firstDate, accountNames: Object.fromEntries(accounts.map(a => [a.id, a.name])) },
   };
 }

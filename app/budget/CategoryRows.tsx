@@ -24,7 +24,8 @@ export function Charges({ query, categoryId, ctx }: { query: string; categoryId:
   const [again, setAgain] = useState(0);
   useEffect(() => {
     let live = true;
-    api<{ rows: TxnListRow[] }>(`/api/budget/txns?${query}`).then(r => {
+    // hidden=1 brings every part along, so a split opened from here never loses one
+    api<{ rows: TxnListRow[] }>(`/api/budget/txns?${query}&hidden=1`).then(r => {
       if (!live) return;
       if (r.ok) { setRows(r.data.rows); setErr(''); } else setErr(r.data.error ?? 'Could not load the charges.');
     });
@@ -32,19 +33,21 @@ export function Charges({ query, categoryId, ctx }: { query: string; categoryId:
   }, [query, ctx.tick, again]);
   if (err) return <p role="alert" className="text-sm text-red-400">{err} <button onClick={() => setAgain(a => a + 1)} className={`min-h-11 ${LINK}`}>Try again</button></p>;
   if (!rows) return <p className="text-sm text-gray-400">Loading charges...</p>;
-  if (!rows.length) return <p className="text-sm text-gray-400">No charges here.</p>;
+  const month = new URLSearchParams(query).get('month') ?? '';
+  const list = rows.filter(r => !r.open && !r.hidden).map(r => ({ r, here: r.parts.filter(p => p.categoryId === categoryId && !p.hidden && p.date.startsWith(month)) })).filter(x => x.here.length);
+  if (!list.length) return <p className="text-sm text-gray-400">No charges here.</p>;
   return (
     <ul className="divide-y divide-gray-800">
-      {rows.map(r => {
-        const cents = r.parts.filter(p => p.categoryId === categoryId).reduce((s, p) => s + p.cents, 0);
+      {list.map(({ r, here }) => {
+        const cents = here.reduce((s, p) => s + p.cents, 0), date = here[0].date;
         return (
           <li key={r.txnId} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-2 sm:grid-cols-[4rem_minmax(0,1fr)_11rem_6rem]">
-            <span className="hidden text-sm tabular-nums text-gray-400 sm:block">{shortDay(r.date, ctx.today)}</span>
+            <span className="hidden text-sm tabular-nums text-gray-400 sm:block">{shortDay(date, ctx.today)}</span>
             <span className="min-w-0 text-sm text-gray-100">
               <span className="block truncate" title={r.desc}>{r.desc}</span>
               {r.items && <span className="block truncate text-xs text-gray-300" title={r.items}>{r.items}</span>}
               {r.note && <span className="block truncate text-xs text-amber-200" title={r.note}>{r.note}</span>}
-              <span className="block truncate text-xs text-gray-400"><span className="sm:hidden">{shortDay(r.date, ctx.today)}, </span>{r.accountName}{Math.abs(r.amountCents) > Math.abs(r.countedCents) && `, your part of ${money(Math.abs(r.amountCents))}`}</span>
+              <span className="block truncate text-xs text-gray-400"><span className="sm:hidden">{shortDay(date, ctx.today)}, </span>{r.accountName}{Math.abs(r.amountCents) > Math.abs(r.countedCents) && `, your part of ${money(Math.abs(r.amountCents))}`}</span>
             </span>
             <span className={`text-right text-sm tabular-nums sm:order-last ${cents > 0 ? 'text-emerald-300' : 'text-gray-100'}`}>{cents > 0 ? '+' : ''}{money(Math.abs(cents))}</span>
             <span className="col-span-2 min-w-0 sm:col-span-1"><CategoryChip row={r} tools={ctx.tools} /></span>

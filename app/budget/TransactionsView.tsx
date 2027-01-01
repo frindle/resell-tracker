@@ -9,6 +9,7 @@ import { FOCUS, LINK, monthName, plural, PRIMARY, QUIET, type Tools } from './lo
 
 /** What a charge counts for: a hidden part is left out. */
 const own = (r: TxnListRow) => r.parts.reduce((s, p) => s + (p.hidden ? 0 : p.cents), 0);
+type Part = TxnListRow['parts'][number];
 const dayName = (d: string, today: string) => d === today ? 'Today' : new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
 
 /** Every charge of the month: find it, filter it, open it to change its store, day, note or share, or change many at once. */
@@ -37,9 +38,11 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
   const rows = got?.rows ?? [];
   const want = q.trim().toLowerCase();
   const amount = want.replace(/[$,]/g, '');
+  // The parts of a charge that count in this month and fit the category filter.
+  const here = (r: TxnListRow) => r.parts.filter(p => p.date.startsWith(got!.month) && (!cat || (cat === 'none' ? p.categoryId == null : p.categoryId === Number(cat))));
   const shown = rows.filter(r =>
-    (!want || `${r.desc} ${r.bankDesc} ${r.items ?? ''} ${r.note ?? ''}`.toLowerCase().includes(want) || (/^\d+(\.\d*)?$/.test(amount) && (Math.abs(r.countedCents) / 100).toFixed(2).startsWith(amount)))
-    && (!cat || r.parts.some(p => (cat === 'none' ? p.categoryId == null : p.categoryId === Number(cat))))
+    (!want || `${r.desc} ${r.bankDesc} ${r.items ?? ''} ${r.note ?? ''}`.toLowerCase().includes(want) || (/^\d+(\.\d*)?$/.test(amount) && [r.countedCents, ...r.parts.map(p => p.cents)].some(c => (Math.abs(c) / 100).toFixed(2).startsWith(amount))))
+    && here(r).length > 0
     && (!account || r.accountName === account)
     && r.hidden === (rev === 'hidden')
     && (!rev || r.hidden || r.reviewed === (rev === 'yes'))
@@ -49,8 +52,9 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
   useEffect(() => { if (all.current) all.current.indeterminate = chosen.length > 0 && chosen.length < shown.length; });
 
   if (!got) return err ? <p role="alert" className="text-sm text-red-400">{err} <button onClick={bump} className={`min-h-11 ${LINK}`}>Try again</button></p> : <p className="text-sm text-gray-400">Loading charges...</p>;
-  const days = new Map<string, TxnListRow[]>();
-  for (const r of shown) days.set(r.date, [...(days.get(r.date) ?? []), r]);
+  // A split charge is one line for each part, on the part's own day.
+  const days = new Map<string, { r: TxnListRow; part: Part | null; key: string }[]>();
+  for (const r of shown) for (const [i, p] of here(r).entries()) days.set(p.date, [...(days.get(p.date) ?? []), { r, part: r.parts.length > 1 ? p : null, key: `${r.txnId}-${i}` }]);
   const flip = (id: number) => setPicked(s => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n; });
   const filtered = !!(want || cat || account || dir || rev);
   const clear = () => { setQ(''); setCat(''); setAccount(''); setDir(''); setRev(''); };
@@ -63,7 +67,7 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
   const accounts = [...new Set(rows.map(r => r.accountName))].sort();
   // Transfers, card payments and business are listed but stay out of the totals, as on the Month tab.
   const aside = new Set<number | null>(tools.cats.filter(c => c.kind === 'excluded').map(c => c.id));
-  const parts = shown.flatMap(r => r.parts), counted = shown.filter(r => !r.open).flatMap(r => r.parts).filter(p => !p.hidden && !aside.has(p.categoryId));
+  const parts = shown.flatMap(here), counted = shown.filter(r => !r.open).flatMap(here).filter(p => !p.hidden && !aside.has(p.categoryId));
   const sum = (sign: number) => counted.reduce((s, p) => s + Math.max(0, sign * p.cents), 0);
   const box = 'size-5 accent-blue-500';
 
@@ -101,23 +105,23 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
         )}
       </div>
 
-      {[...days].map(([d, list]) => (
+      {[...days].sort(([a], [b]) => b.localeCompare(a)).map(([d, list]) => (
         <section key={d}>
           <h2 className="px-2 pb-1 text-sm text-gray-400 sm:px-3">{dayName(d, today)}</h2>
           <ul className="divide-y divide-gray-900">
-            {list.map(r => (
-              <li key={r.txnId} className={`grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-2 py-2 sm:px-3 md:grid-cols-[auto_minmax(0,1fr)_14rem_7rem] ${picked.has(r.txnId) ? 'bg-blue-950/40' : ''}`}>
+            {list.map(({ r, part, key }) => (
+              <li key={key} className={`grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-2 py-2 sm:px-3 md:grid-cols-[auto_minmax(0,1fr)_14rem_7rem] ${picked.has(r.txnId) ? 'bg-blue-950/40' : ''}`}>
                 <label className="grid size-11 -translate-x-3 place-items-center sm:size-9 sm:-translate-x-2"><input type="checkbox" aria-label={`Select ${r.desc}, ${money(Math.abs(r.countedCents))}`} checked={picked.has(r.txnId)} onChange={() => flip(r.txnId)} className={box} /></label>
                 <span className="-ml-3 min-w-0">
                   <button aria-haspopup="dialog" onClick={() => setOpen(r)} title={r.desc} className={`block max-w-full truncate text-left text-base text-gray-100 hover:underline ${FOCUS}`}>{r.desc}</button>
                   {r.items && <span className="block truncate text-sm text-gray-300" title={r.items}>{r.items}</span>}
                   {r.open && <span className="block text-sm text-gray-400">{r.parts.some(p => p.categoryId != null) ? 'Not matched in Books yet' : 'Not counted until it has a category'}</span>}
                   {r.note && <span className="block truncate text-sm text-amber-200" title={r.note}>{r.note}</span>}
-                  {(r.reviewed || Math.abs(r.amountCents) > Math.abs(own(r))) && <span className="block truncate text-sm text-gray-400">{[Math.abs(r.amountCents) > Math.abs(own(r)) && `Your part of ${money(Math.abs(r.amountCents))}`, r.businessCents > 0 && `${money(r.businessCents)} is business in Books`, r.reviewed && 'Reviewed'].filter(Boolean).join(', ')}</span>}
+                  {(part || r.reviewed || Math.abs(r.amountCents) > Math.abs(own(r))) && <span className="block truncate text-sm text-gray-400">{[part?.hidden && 'Hidden', part ? `Part of ${money(Math.abs(r.amountCents))}` : Math.abs(r.amountCents) > Math.abs(own(r)) && `Your part of ${money(Math.abs(r.amountCents))}`, ...(part ? r.parts.filter(p => p.date.slice(0, 7) !== part.date.slice(0, 7)).map(p => `${money(Math.abs(p.cents))} in ${monthName(p.date.slice(0, 7))}`) : []), r.businessCents > 0 && `${money(r.businessCents)} is business in Books`, r.reviewed && 'Reviewed'].filter(Boolean).join(', ')}</span>}
                   <span className="hidden truncate text-sm text-gray-400 md:block">{r.accountName}</span>
                 </span>
-                <span className={`text-right text-base tabular-nums md:order-last ${r.countedCents > 0 ? 'text-emerald-300' : 'text-gray-100'}`}>{r.countedCents > 0 ? '+' : ''}{money(Math.abs(own(r)))}</span>
-                <span className="col-span-2 col-start-2 -ml-3 flex min-w-0 items-center gap-3 md:col-span-1 md:col-start-auto md:ml-0"><CategoryChip row={r} tools={tools} /><span className="truncate text-sm text-gray-400 md:hidden">{r.accountName}</span></span>
+                <span className={`text-right text-base tabular-nums md:order-last ${part?.hidden ? 'text-gray-400' : r.countedCents > 0 ? 'text-emerald-300' : 'text-gray-100'}`}>{r.countedCents > 0 ? '+' : ''}{money(Math.abs(part?.cents ?? own(r)))}</span>
+                <span className="col-span-2 col-start-2 -ml-3 flex min-w-0 items-center gap-3 md:col-span-1 md:col-start-auto md:ml-0"><CategoryChip row={r} part={part} tools={tools} /><span className="truncate text-sm text-gray-400 md:hidden">{r.accountName}</span></span>
               </li>
             ))}
           </ul>

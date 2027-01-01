@@ -4,13 +4,19 @@ import { BudgetError } from './api.ts';
 import { loadSlices } from './load.ts';
 import { checkParts } from './parts.ts';
 import { getPrefs, setPrefs } from './prefs.ts';
+import { isRealDay } from '../books/commission.ts';
 import { fits } from './rows.ts';
 import { idList, str } from './validate.ts';
 import type { AssignResult, CatKind, Slice, Source, UndoToken } from './types.ts';
 
 const SOURCES: Source[] = ['user', 'rule', 'origin', 'auto'];
 const CHUNK = 500;
-type Part = { categoryId: number; amountCents: number | null; hidden?: boolean };
+type Part = { categoryId: number; amountCents: number | null; hidden?: boolean; date?: string | null };
+const dayOrNull = (v: unknown): string | null => {
+  if (v == null) return null;
+  if (typeof v !== 'string' || !isRealDay(v)) throw new BudgetError(400, 'date is not valid');
+  return v;
+};
 
 const chunks = <T>(a: T[]): T[][] => Array.from({ length: Math.ceil(a.length / CHUNK) }, (_, i) => a.slice(i * CHUNK, (i + 1) * CHUNK));
 const posInt = (v: unknown, field: string): number => {
@@ -40,7 +46,7 @@ export async function assignTxns(userId: number, i: { txnIds?: number[]; key?: s
   if (i.parts !== undefined && (categoryId !== null || always)) throw new BudgetError(400, 'a split takes parts, not a category');
   if (always && (categoryId === null || key === undefined)) throw new BudgetError(400, 'always needs a category and a store');
   if (i.parts !== undefined && !Array.isArray(i.parts)) throw new BudgetError(400, 'parts must be a list');
-  const parts = i.parts === undefined ? null : i.parts.map(p => ({ categoryId: posInt(p?.categoryId, 'part category'), amountCents: p.amountCents ?? null, hidden: p.hidden === true }));
+  const parts = i.parts === undefined ? null : i.parts.map(p => ({ categoryId: posInt(p?.categoryId, 'part category'), amountCents: p.amountCents ?? null, hidden: p.hidden === true, date: dayOrNull(p.date) }));
   if (parts && (txnIds.length !== 1 || key !== undefined)) throw new BudgetError(400, 'a split needs exactly one charge');
   const single = txnIds.length === 1 && key === undefined;
 
@@ -56,6 +62,9 @@ export async function assignTxns(userId: number, i: { txnIds?: number[]; key?: s
   if (parts) {
     const err = checkParts(Math.abs(counted.get(txnIds[0])!), parts);
     if (err) throw new BudgetError(400, err);
+    const own = rows.find(r => r.txnId === txnIds[0])!.date, { start } = await getPrefs(userId);
+    for (const p of parts) if (p.date === own) p.date = null; // follows the charge when its day is changed
+    if (start && parts.every(p => (p.date ?? own) < start)) throw new BudgetError(400, `your budget starts on ${start}, so one part has to count on or after that day`);
   }
   const fresh = new Set(unassigned(slices).filter(s => s.key === key && !unplaced.has(s.txnId)).map(s => s.txnId));
   const bulk = [...fresh].filter(id => !txnIds.includes(id));
@@ -71,7 +80,7 @@ export async function assignTxns(userId: number, i: { txnIds?: number[]; key?: s
   const before = new Map<number, UndoToken['entries'][number]['parts']>(ok.map(id => [id, []]));
   for (const part of chunks(ok)) {
     for (const b of await prisma.budgetTxn.findMany({ where: { userId, txnId: { in: part } }, orderBy: { id: 'asc' } })) {
-      before.get(b.txnId)!.push({ categoryId: b.categoryId, amountCents: b.amountCents, source: b.source as Source, hidden: b.hidden });
+      before.get(b.txnId)!.push({ categoryId: b.categoryId, amountCents: b.amountCents, source: b.source as Source, hidden: b.hidden, date: b.date });
     }
   }
   const rule = always ? await prisma.budgetStoreRule.findFirst({ where: { userId, key } }) : null;
@@ -80,7 +89,7 @@ export async function assignTxns(userId: number, i: { txnIds?: number[]; key?: s
   await prisma.$transaction(async tx => {
     for (const part of chunks(ok)) {
       await tx.budgetTxn.deleteMany({ where: { userId, txnId: { in: part } } });
-      await tx.budgetTxn.createMany({ data: part.flatMap(txnId => next.map(p => ({ userId, txnId, categoryId: p.categoryId, amountCents: p.amountCents, source: 'user', hidden: p.hidden }))) });
+      await tx.budgetTxn.createMany({ data: part.flatMap(txnId => next.map(p => ({ userId, txnId, categoryId: p.categoryId, amountCents: p.amountCents, source: 'user', hidden: p.hidden, date: p.date }))) });
       // Sorting a charge by hand is looking at it; taking its category away asks for another look.
       const reviewed = next.length > 0, have = new Set((await tx.budgetEdit.findMany({ where: { txnId: { in: part } }, select: { txnId: true } })).map(e => e.txnId));
       await tx.budgetEdit.updateMany({ where: { txnId: { in: part } }, data: { reviewed } });
@@ -105,7 +114,7 @@ export async function undoAssign(userId: number, token: UndoToken): Promise<{ re
   for (const e of token.entries) {
     posInt(e?.txnId, 'txnId');
     if (!Array.isArray(e.parts) || e.parts.length > 20) throw bad();
-    for (const p of e.parts) if (!Number.isInteger(p?.categoryId) || !(p.amountCents === null || (Number.isInteger(p.amountCents) && p.amountCents > 0)) || !SOURCES.includes(p.source)) throw bad();
+    for (const p of e.parts) if (!Number.isInteger(p?.categoryId) || !(p.amountCents === null || (Number.isInteger(p.amountCents) && p.amountCents > 0)) || !SOURCES.includes(p.source)) throw bad(); else dayOrNull(p.date);
   }
   const rule = token.rule;
   if (rule) { str(rule.key, 200, 'key'); if (rule.before && (!Number.isInteger(rule.before.categoryId) || !['user', 'origin'].includes(rule.before.source))) throw bad(); }
@@ -121,7 +130,7 @@ export async function undoAssign(userId: number, token: UndoToken): Promise<{ re
     for (const e of token.entries) {
       await tx.budgetTxn.deleteMany({ where: { userId, txnId: e.txnId } });
       if (!e.parts.length) await tx.budgetEdit.updateMany({ where: { userId, txnId: e.txnId }, data: { reviewed: false } });
-      else await tx.budgetTxn.createMany({ data: e.parts.map(p => ({ userId, txnId: e.txnId, categoryId: p.categoryId, amountCents: p.amountCents, source: p.source, hidden: p.hidden === true })) });
+      else await tx.budgetTxn.createMany({ data: e.parts.map(p => ({ userId, txnId: e.txnId, categoryId: p.categoryId, amountCents: p.amountCents, source: p.source, hidden: p.hidden === true, date: p.date ?? null })) });
     }
     if (rule) {
       if (rule.before) await tx.budgetStoreRule.upsert({ where: { userId_key: { userId, key: rule.key } }, create: { userId, key: rule.key, categoryId: rule.before.categoryId, source: rule.before.source }, update: { categoryId: rule.before.categoryId, source: rule.before.source } });
