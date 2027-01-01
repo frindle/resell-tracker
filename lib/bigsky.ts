@@ -163,15 +163,15 @@ async function persistRefreshedCookie(userId: number | null, oldCookie: string, 
 // Asks for the session the way a signed-in browser does on every page. BigSky's
 // login library extends the session when this is called, so a live session keeps
 // going and no new sign-in code is needed. Null when the session is over.
-export async function renewBigSkySession(cookie: string, userId: number | null): Promise<{ cookie: string; expiresAt: string } | null> {
+export async function renewBigSkySession(cookie: string, userId: number | null): Promise<{ cookie: string; expiresAt: string; email?: string } | null> {
   const res = await loggedFetch({ group: 'BigSky', userId }, `${BASE}/api/auth/get-session`, {
     headers: { Accept: 'application/json', Cookie: cookie },
   });
   if (!res.ok) return null;
-  const data = await res.json().catch(() => null) as { session?: { expiresAt?: string } } | null;
+  const data = await res.json().catch(() => null) as { session?: { expiresAt?: string }; user?: { email?: string } } | null;
   const at = Date.parse(data?.session?.expiresAt ?? '');
   if (isNaN(at)) return null;
-  return { cookie: refreshCookie(cookie, res)?.cookie ?? cookie, expiresAt: new Date(at).toISOString() };
+  return { cookie: refreshCookie(cookie, res)?.cookie ?? cookie, expiresAt: new Date(at).toISOString(), email: data?.user?.email };
 }
 
 export async function bigSkyCookieValid(cookie: string, userId?: number | null): Promise<boolean> {

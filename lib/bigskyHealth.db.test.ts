@@ -12,6 +12,7 @@ execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 
 
 const { prisma, getSetting, upsertSetting } = await import('./db.ts');
 const { checkBigSkySessions } = await import('./bigskyHealth.ts');
+const { GET, POST } = await import('../app/api/bigsky/session/route.ts');
 
 const realFetch = globalThis.fetch;
 after(async () => { globalThis.fetch = realFetch; await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
@@ -20,12 +21,12 @@ const DAY = 86_400_000;
 const inDays = (n: number) => new Date(Date.now() + n * DAY).toISOString();
 const asked: string[] = [];
 /** BigSky: reads work; get-session gives `session`, with a new cookie when it was extended. */
-function bigsky(session: { expiresAt: string } | null, setCookie?: string) {
+function bigsky(session: { expiresAt: string } | null, setCookie?: string, email?: string) {
   asked.length = 0;
   globalThis.fetch = (async (url: string | URL | Request) => {
     const u = String(url instanceof Request ? url.url : url);
     asked.push(u);
-    if (u.includes('/api/auth/get-session')) return new Response(JSON.stringify(session && { session }), { headers: setCookie ? { 'set-cookie': setCookie } : {} });
+    if (u.includes('/api/auth/get-session')) return new Response(JSON.stringify(session && { session, user: { email } }), { headers: setCookie ? { 'set-cookie': setCookie } : {} });
     return new Response(JSON.stringify([{ result: { data: null } }]));
   }) as typeof fetch;
 }
@@ -62,4 +63,31 @@ test('a session BigSky does not extend still warns', async () => {
   bigsky(null);
   await checkBigSkySessions();
   assert.equal(await warnings(), 1);
+});
+
+test('the extension hands over a session: only when needed, checked with BigSky, for the same account', async () => {
+  const id = (await prisma.user.create({ data: { name: 'handover' } })).id;
+  (globalThis as { __testCookies?: Record<string, string> }).__testCookies = { resell_uid: String(id) };
+  const url = 'http://internal.invalid/api/bigsky/session';
+  const state = async () => (await (await GET(new Request(url))).json()).state;
+  const post = (cookie: unknown) => POST(new Request(url, { method: 'POST', body: JSON.stringify({ cookie }) }));
+  const saved = async () => (await getSetting(id, 'bigsky_cookie'))?.value;
+  await upsertSetting(id, 'bigsky_email', 'Me@example.com');
+  assert.equal(await state(), 'needed');
+
+  bigsky({ expiresAt: inDays(10) }, undefined, 'other@example.com');
+  assert.equal((await post('session_token=x')).status, 400, 'another account');
+  bigsky(null);
+  assert.equal((await post('session_token=x')).status, 400, 'a dead session');
+  for (const bad of [undefined, '', 'theme=dark', 'session_token=a\r\nX: 1']) assert.equal((await post(bad)).status, 400);
+  assert.equal(await saved(), undefined);
+
+  bigsky({ expiresAt: inDays(10) }, undefined, 'me@example.com');
+  const res = await post('session_token=good');
+  assert.equal(res.status, 200);
+  assert.ok(!(await res.text()).includes('good'), 'the cookie is never sent back');
+  assert.equal(await saved(), 'session_token=good');
+  assert.equal(await state(), 'ok');
+  await upsertSetting(id, 'bigsky_session_expires', inDays(2));
+  assert.equal(await state(), 'needed');
 });

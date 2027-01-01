@@ -51,7 +51,7 @@ async function checkOneUser(userId: number | null): Promise<void> {
       group: 'BigSky',
       endpoint: '/api/auth/session',
       status: 401,
-      context: 'BigSky session invalid — sign in at bigskybuyers.com, then paste its cookie in Settings → BigSky → Advanced to keep tracking submission working.',
+      context: 'BigSky session invalid — sign in at bigskybuyers.com in the browser with the extension to keep tracking submission working.',
     });
     return;
   }
@@ -68,7 +68,7 @@ async function checkOneUser(userId: number | null): Promise<void> {
       userId,
       group: 'BigSky',
       endpoint: '/api/auth/session',
-      context: `BigSky session expires in ~${days} day(s) — sign in at bigskybuyers.com, then paste its cookie in Settings → BigSky → Advanced.`,
+      context: `BigSky session expires in ~${days} day(s) — sign in at bigskybuyers.com in the browser with the extension.`,
     });
   }
 }
