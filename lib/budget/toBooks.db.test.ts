@@ -18,7 +18,7 @@ const { setPrefs } = await import('./prefs.ts');
 const { loadSlices } = await import('./load.ts');
 const { assignAndPlace, undoAssignAndPlace } = await import('./toBooks.ts');
 const { applyStoreRules } = await import('./applyRules.ts');
-const { markPersonal, postDarkbloomCost } = await import('../books/bank/service.ts');
+const { applyMatchAction, markPersonal, postDarkbloomCost } = await import('../books/bank/service.ts');
 
 after(async () => { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -174,7 +174,49 @@ test('a transfer Books matched to a credit card shows as a card payment, and try
   const cat = new Map((await all(u)).map(r => [r.txnId, r.parts[0].categoryId]));
   assert.deepEqual([...paid, ...moved].map(id => cat.get(id)), [payments.id, payments.id, moves.id, moves.id]);
 
-  await assert.rejects(assignAndPlace(u, { txnIds: paid, categoryId: moves.id }), /Books already sorts these charges/);
+  await assert.rejects(assignAndPlace(u, { txnIds: paid, categoryId: pets.id }), /Books already sorts these charges/);
   const r = await assignAndPlace(u, { txnIds: [...paid, vet.id], categoryId: pets.id });
   assert.deepEqual([r.changed, r.fromBooks, r.skipped], [1, 2, 0]);
+});
+
+test('a charge Books matched can be changed in the budget: the label alone for transfers, the match too for anything else, and undo puts it back', async () => {
+  const { u, a, pets } = await setup();
+  const payments = await category(u, 'Card payments', 'excluded'), moves = await category(u, 'Transfers', 'excluded'), buy = await category(u, 'Reselling purchase', 'excluded');
+  const other = await account(u);
+  const pair = async (cents: number) => {
+    const x = await txn(u, a.id, '2026-12-28', -cents, 'ACH OUT'), y = await txn(u, other.id, '2026-12-28', cents, 'RECEIVED');
+    await prisma.bankMatch.createMany({ data: [{ userId: u, txnId: x.id, kind: 'transfer', refId: y.id, amountCents: cents }, { userId: u, txnId: y.id, kind: 'transfer', refId: x.id, amountCents: cents }] });
+    await prisma.bankTransaction.updateMany({ where: { id: { in: [x.id, y.id] } }, data: { matchStatus: 'matched' } });
+    return [x.id, y.id];
+  };
+  const cat = async (id: number) => (await all(u)).find(r => r.txnId === id)!.parts[0].categoryId;
+  const [p1, p2] = await pair(20000), [q1, q2] = await pair(31000);
+
+  const label = await assignAndPlace(u, { txnIds: [p1, p2, q1], categoryId: payments.id });
+  assert.deepEqual([label.changed, label.fromBooks, label.books.note, await cat(p1), await cat(p2), await cat(q2)], [3, 0, null, payments.id, payments.id, moves.id]);
+  assert.deepEqual([await links(p1), await links(p2)], [['transfer'], ['transfer']], 'the match in Books stands');
+  await undoAssignAndPlace(u, label.undo);
+  assert.equal(await cat(p1), moves.id);
+
+  const mine = await assignAndPlace(u, { txnIds: [p1], categoryId: pets.id });
+  assert.match(mine.books.note!, /no longer has it as a transfer/);
+  assert.deepEqual([await links(p1), await links(p2), (await getMonthPayload(u, '2026-12')).spendCents], [['personal'], [], 20000]);
+  await undoAssignAndPlace(u, mine.undo);
+  assert.deepEqual([await links(p1), await links(p2), await cat(p1), (await getMonthPayload(u, '2026-12')).spendCents], [['transfer'], ['transfer'], moves.id, 0]);
+
+  const o = await prisma.order.create({ data: { userId: u, platform: 'Made Up Shop', orderNumber: `M${n++}`, orderDate: new Date('2026-12-01T20:00:00Z'), cost: 60, itemDescription: 'Made up lamp' } });
+  const charge = (await txn(u, a.id, '2026-12-09', -6000)).id;
+  await applyMatchAction(u, charge, { action: 'link', orderId: o.id });
+  assert.equal(await cat(charge), buy.id);
+  const own = await assignAndPlace(u, { txnIds: [charge], categoryId: pets.id });
+  assert.deepEqual([await links(charge), await cat(charge)], [['personal'], pets.id]);
+  const sold = await assignAndPlace(u, { txnIds: [charge], categoryId: buy.id });
+  assert.deepEqual([await links(charge), await cat(charge)], [[], buy.id], 'Books asks for its order again');
+  await undoAssignAndPlace(u, sold.undo);
+  assert.deepEqual([await links(charge), await cat(charge)], [['personal'], pets.id]);
+  await undoAssignAndPlace(u, own.undo);
+  assert.deepEqual([await links(charge), await cat(charge)], [['order_charge'], buy.id]);
+
+  const bulk = await assignAndPlace(u, { txnIds: [charge, (await txn(u, a.id, '2026-12-10', -700)).id], categoryId: pets.id });
+  assert.deepEqual([bulk.changed, bulk.fromBooks, await links(charge)], [1, 1, ['order_charge']], 'several at once never lose a match');
 });

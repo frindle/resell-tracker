@@ -59,7 +59,9 @@ export type ReviewGroup = {
   paidCents: number;                              // the whole of the money-out charges: more than outCents when Books matched part of them to orders
 };
 export type ReviewPayload = { groups: ReviewGroup[]; totalGroups: number; uncategorisedOutCents: number; uncategorisedInCents: number; hintTxnIds: number[] };
-export type UndoToken = { entries: { txnId: number; parts: { categoryId: number; amountCents: number | null; source: Source; hidden?: boolean; date?: string | null }[] }[]; rule: { key: string; before: { categoryId: number; source: 'user' | 'origin' } | null } | null; /** what the choice changed in Books */ books?: { id: number; was: 'open' | 'personal' }[] };
+export type UndoToken = { entries: { txnId: number; parts: { categoryId: number; amountCents: number | null; source: Source; hidden?: boolean; date?: string | null }[] }[]; rule: { key: string; before: { categoryId: number; source: 'user' | 'origin' } | null } | null; /** what the choice changed in Books */ books?: { id: number; was: BooksWas }[] };
+/** What Books had before: nothing, Personal, or a match that can be made again from its kind and refId. */
+export type BooksWas = 'open' | 'personal' | { kind: string; refId: number };
 /** What a category choice did in Books. ask: an AI purchase that still needs its receipt or order there. */
 export type BooksPlaced = { personal: number; payouts: number; ask: BooksAsk | null; note: string | null };
 export type BooksAsk = { txnId: number; postedDate: string; amountCents: number; orderId: number | null; personal: boolean };

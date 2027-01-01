@@ -165,16 +165,15 @@ export function CategoryChip({ row, part, tools }: { row: { txnId: number; key: 
   const shown = part ? [part] : row.parts, ids = [...new Set(shown.map(p => p.categoryId))], n = shown.length;
   const cat = ids.length === 1 ? tools.cats.find(c => c.id === ids[0]) ?? null : null;
   const label = ids.length > 1 ? `Split in ${n}` : `${cat?.name ?? 'No category'}${n > 1 ? `, split in ${n}` : ''}`;
-  if (row.inBooks) return <span title="Set in Books" className="inline-flex min-h-11 max-w-full items-center gap-2 px-2 text-sm text-gray-300 sm:min-h-9"><CatIcon cat={cat} small /><span className="truncate">{label}, set in Books</span></span>;
   return (
     <>
-      <button aria-haspopup="dialog" aria-label={`${label}. Change the category of ${row.desc}`} onClick={e => setAnchor(e.currentTarget)}
+      <button title={row.inBooks ? 'Matched in Books. A change here changes it there too.' : undefined} aria-haspopup="dialog" aria-label={`${label}. Change the category of ${row.desc}`} onClick={e => setAnchor(e.currentTarget)}
         className={`inline-flex min-h-11 max-w-full items-center gap-2 rounded-md border px-2 text-sm hover:border-gray-500 hover:bg-gray-800 sm:min-h-9 ${ids.length === 1 && !cat ? 'border-dashed border-gray-600 text-white' : 'border-gray-800 text-gray-200'} ${FOCUS}`}>
         <CatIcon cat={cat} small />
         <span className="truncate">{label}</span>
       </button>
       {anchor && (
-        <CategoryPicker anchor={anchor} title={row.desc} value={cat?.id ?? null} moneyOut={row.countedCents < 0} storeKey={row.key} split={{ txnId: row.txnId, cents: row.countedCents, date: row.date, parts: row.parts }} tools={tools}
+        <CategoryPicker anchor={anchor} title={row.desc} value={cat?.id ?? null} moneyOut={row.countedCents < 0} storeKey={row.key} split={row.inBooks ? undefined : { txnId: row.txnId, cents: row.countedCents, date: row.date, parts: row.parts }} tools={tools}
           choose={(categoryId, always) => tools.assign(always ? { txnIds: [row.txnId], key: row.key, categoryId, always } : { txnIds: [row.txnId], categoryId })}
           onClose={() => setAnchor(null)} />
       )}

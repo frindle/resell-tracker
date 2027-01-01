@@ -19,6 +19,9 @@ const BUSINESS: Record<string, string> = {
 };
 
 const hasName = (c: { name: string; aliases: string[] }, name: string) => c.name.toLowerCase() === name || c.aliases.includes(name);
+/** Transfers and card payments: to Books both are money moving between your own accounts, so which of the two a charge shows as is the budget's to say. */
+export const isMove = (c: { kind: string; name: string; aliases: string[] }) => c.kind === 'excluded' && (hasName(c, 'transfers') || hasName(c, 'card payments'));
+export const isSelling = (c: { kind: string; name: string; aliases: string[] }) => c.kind === 'excluded' && (hasName(c, 'reselling purchase') || hasName(c, 'reselling payment'));
 
 /** The not-counted category a Books mark is listed under, if the user has one. */
 export async function categoryOfBooks(userId: number, kind: 'darkbloom' | 'darkbloom_cost'): Promise<number | null> {
@@ -77,8 +80,11 @@ export async function loadSlices(userId: number, opts: { from?: string; to?: str
     .map(r => (open.has(r.txnId) ? { ...r, open: true, suggested: suggestedBy.get(r.txnId) } : r));
 
   const assignRows = await inChunks(found.map(r => r.txnId), part => prisma.budgetTxn.findMany({ where: { userId, txnId: { in: part } }, orderBy: { id: 'asc' } }));
-  const assigns: AssignIn[] = assignRows.filter(a => !booksCats.has(a.txnId)).map(a => ({ id: a.id, txnId: a.txnId, categoryId: a.categoryId, amountCents: a.amountCents, source: a.source as Source, hidden: a.hidden, date: a.date }));
-  for (const r of found) if (r.booksCat != null) assigns.push({ id: 0, txnId: r.txnId, categoryId: r.booksCat, amountCents: null, source: 'rule' });
+  const moveCats = new Set(categories.filter(isMove).map(c => c.id));
+  const relabelled = new Set(assignRows.filter(a => a.source === 'user' && moveCats.has(booksCats.get(a.txnId)!) && moveCats.has(a.categoryId)).map(a => a.txnId));
+  for (const a of assignRows) if (!moveCats.has(a.categoryId)) relabelled.delete(a.txnId); // an older split with real spending in it
+  const assigns: AssignIn[] = assignRows.filter(a => !booksCats.has(a.txnId) || relabelled.has(a.txnId)).map(a => ({ id: a.id, txnId: a.txnId, categoryId: a.categoryId, amountCents: a.amountCents, source: a.source as Source, hidden: a.hidden, date: a.date }));
+  for (const r of found) if (r.booksCat != null && !relabelled.has(r.txnId)) assigns.push({ id: 0, txnId: r.txnId, categoryId: r.booksCat, amountCents: null, source: 'rule' });
   const inRange = (s: Slice) => (!from || s.date >= from) && (!opts.to || s.date <= opts.to);
   const cut = sliceRows(found, assigns), here = new Set(cut.filter(inRange).map(s => s.txnId));
   const rows = found.filter(r => here.has(r.txnId)), slices = cut.filter(s => here.has(s.txnId) && (opts.hidden || (!s.hidden && inRange(s))));
@@ -103,6 +109,6 @@ function parseSuggestion(raw: string | null): BudgetRow['suggested'] {
   try { const v = JSON.parse(raw ?? 'null'); return typeof v?.kind === 'string' ? v : null; } catch { return null; }
 }
 
-function parseAliases(raw: string): string[] {
+export function parseAliases(raw: string): string[] {
   try { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; }
 }
