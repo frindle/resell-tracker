@@ -102,7 +102,7 @@ export async function syncAllBrokers(): Promise<void> {
   for (const { userId, key } of await prisma.setting.findMany({ where: { key: { in: SOURCES.map(s => `budget.${s}`) } }, select: { userId: true, key: true } })) {
     const source = key.slice('budget.'.length) as Source;
     if (userId == null || ((await load(userId, source))?.asOf ?? today) >= today) continue;
-    await syncBrokers(userId, source).catch(e => console.error(`[budget] daily ${source} read:`, e instanceof BudgetError ? e.message : 'error'));
+    await syncBrokers(userId, source).catch(e => console.error('[budget] daily read:', source, e instanceof BudgetError ? e.message : 'error'));
   }
 }
 
