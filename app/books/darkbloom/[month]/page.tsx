@@ -52,7 +52,7 @@ export default function BloomInvoicePage({ params }: { params: Promise<{ month: 
     <div className="space-y-4">
       <style>{`@media print { body { background: #fff !important; } nav, header, .no-print { display: none !important; } .invoice { color: #000 !important; background: #fff !important; border: 0 !important; } .invoice * { color: #000 !important; border-color: #999 !important; } }`}</style>
       <div className="no-print flex flex-wrap gap-3 items-center">
-        <a href="/bloom" className="text-sm text-blue-400 hover:underline">All invoices</a>
+        <a href="/books/darkbloom" className="text-sm text-blue-400 hover:underline">All invoices</a>
         {copies.map(c => (
           <button key={c.copy} onClick={() => setCopy(c.copy)} aria-pressed={copy === c.copy}
             className={`text-sm px-3 py-1.5 rounded-md ${copy === c.copy ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-200 hover:bg-gray-700'}`}>

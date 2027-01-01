@@ -66,6 +66,6 @@ test('not configured fails closed, and keys are fetched once and cached', async 
 });
 
 test('only Bloom paths use this gate', () => {
-  for (const p of ['/bloom', '/bloom/2030-01', '/api/bloom/invoices', '/api/bloom/invoices/sync']) assert.equal(isBloomPath(p), true, p);
-  for (const p of ['/', '/bloomberg', '/api/bloomx', '/analytics', '/api/books/tally']) assert.equal(isBloomPath(p), false, p);
+  for (const p of ['/api/bloom', '/api/bloom/invoices', '/api/bloom/invoices/sync']) assert.equal(isBloomPath(p), true, p);
+  for (const p of ['/', '/books/darkbloom', '/books/darkbloom/2030-01', '/api/bloomx', '/analytics', '/api/books/tally']) assert.equal(isBloomPath(p), false, p);
 });

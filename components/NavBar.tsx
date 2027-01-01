@@ -31,8 +31,8 @@ function navItems(booksOn: boolean, unreadErrors: number): NavItem[] {
     BUYERS,
     { href: '/cards', label: 'Cards' },
     { href: '/loans', label: 'Loans' },
-    { href: '/bloom', label: 'Bloom' },
-    ...(booksOn ? [{ href: '/books', label: 'Books' }] : []),
+    // Books holds both businesses; with Books off, its Darkbloom page still works.
+    booksOn ? { href: '/books', label: 'Books' } : { href: '/books/darkbloom', label: 'Darkbloom' },
     { href: '/budget', label: 'Budget' },
     { href: unreadErrors > 0 ? '/api-errors' : '/sync-history', label: 'Activity' },
   ];

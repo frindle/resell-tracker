@@ -22,6 +22,7 @@ export async function api<T = unknown>(url: string, method = 'GET', body?: unkno
 
 const TABS = [
   { href: '/books', label: 'Overview' },
+  { href: '/books/darkbloom', label: 'Darkbloom' },
   { href: '/books/bank', label: 'Bank feed' },
   { href: '/books/costs', label: 'Costs' },
   { href: '/books/commissions', label: 'Commissions' },

@@ -351,7 +351,7 @@ export default function AnalyticsPage() {
               <div className="rounded-lg border border-gray-800 overflow-hidden">
                 <div className="px-4 py-2 bg-gray-900 flex items-baseline justify-between gap-2">
                   <p className="text-gray-300 text-sm font-medium">All side hustles</p>
-                  <a href="/bloom" className="text-xs text-blue-400 hover:underline">Bloom invoices</a>
+                  <a href="/books/darkbloom" className="text-xs text-blue-400 hover:underline">Darkbloom invoices</a>
                 </div>
                 <table className="w-full text-sm">
                   <thead className="text-gray-400 text-xs uppercase">
