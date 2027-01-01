@@ -34,13 +34,16 @@ export default function ChargeEditor({ row, today, tools, onSaved, onClose }: { 
   useEffect(() => {
     if (!canRepeat) return;
     let gone = false;
-    api<BillsPayload>('/api/budget/bills').then(r => {
+    // The tracker is away for under a minute when it updates itself: keep trying while the window is open.
+    const read = (): Promise<void> => api<BillsPayload>('/api/budget/bills').then(r => {
       if (gone) return;
-      if (!r.ok) return setErr('Could not read your bills, so Repeats cannot be changed now.');
+      if (!r.ok) { setErr('Could not read your bills yet, so Repeats is off. Trying again.'); setTimeout(() => { if (!gone) read(); }, 4000); return; }
+      setErr('');
       const keys = [billKey(row.key, row.countedCents), `${row.key}|${row.countedCents < 0 ? 'out' : 'in'}`];
       const b = r.data.bills.find(x => x.status === 'confirmed' && keys.includes(x.key)) ?? null;
       setBill(b); setRepeats(b?.cadence ?? '');
     });
+    read();
     return () => { gone = true; };
   }, [canRepeat, row.key, row.countedCents]);
 

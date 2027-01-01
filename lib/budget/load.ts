@@ -64,7 +64,11 @@ export async function loadSlices(userId: number, opts: { from?: string; to?: str
   const orderIds = [...new Set(links.filter(l => l.kind === 'personal' && l.refId > 0).map(l => l.refId))];
   const darkbloom = new Set((await inChunks(orderIds, ids => prisma.order.findMany({ where: { userId, id: { in: ids }, darkbloomCategory: { not: null } }, select: { id: true } }))).map(o => o.id));
   const personal = links.filter(l => l.kind === 'personal' && !darkbloom.has(l.refId)), own = new Set(personal.map(l => l.txnId));
-  const booksCats = new Map(links.filter(l => !own.has(l.txnId)).flatMap(l => { const id = named(marks[l.kind === 'personal' ? 'darkbloom_cost' : l.kind]); return id == null ? [] : [[l.txnId, id] as const]; }));
+  // A transfer that lands on a credit card is a card payment, on both of its rows.
+  const moves = links.filter(l => l.kind === 'transfer');
+  const onCard = new Set((await inChunks([...new Set(moves.flatMap(l => [l.txnId, l.refId]))], ids => prisma.bankTransaction.findMany({ where: { userId, id: { in: ids }, amountCents: { gt: 0 }, account: { kind: 'credit' } }, select: { id: true } }))).map(t => t.id));
+  const markOf = (l: (typeof links)[number]) => (l.kind === 'personal' ? 'darkbloom_cost' : l.kind === 'transfer' && (onCard.has(l.txnId) || onCard.has(l.refId)) ? 'card_payment' : l.kind);
+  const booksCats = new Map(links.filter(l => !own.has(l.txnId)).flatMap(l => { const id = named(marks[markOf(l)]) ?? named(marks[l.kind]); return id == null ? [] : [[l.txnId, id] as const]; }));
   const open = new Set(mode === 'links' && opts.open ? txns.filter(t => t.matchStatus === 'unmatched' || t.matchStatus === 'suggested').map(t => t.id) : []);
   const suggestedBy = new Map(txns.filter(t => open.has(t.id)).map(t => [t.id, parseSuggestion(t.suggestion)]));
   const unplaced = txns.filter(t => open.has(t.id)).map(t => ({ txnId: t.id, amountCents: Math.abs(t.amountCents) }));

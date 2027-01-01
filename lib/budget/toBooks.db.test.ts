@@ -160,3 +160,21 @@ test('card payments Books has not placed are labelled after a sync and stop wait
   const m = await getMonthPayload(u, '2026-12');
   assert.deepEqual([m.unreviewed, m.spendCents, await links(out.id)], [2, 0, []], 'Books still asks for its own match');
 });
+
+test('a transfer Books matched to a credit card shows as a card payment, and trying to change it says why it stays', async () => {
+  const { u, a, pets } = await setup();
+  const payments = await category(u, 'Card payments', 'excluded'), moves = await category(u, 'Transfers', 'excluded');
+  const other = await account(u), card = await prisma.bankAccount.create({ data: { userId: u, provider: 'ofx', providerAccountId: `p${n++}`, name: 'Test Card', kind: 'credit' } });
+  const pair = async (to: number, cents: number) => {
+    const x = await txn(u, a.id, '2026-12-28', -cents, 'ACH OUT'), y = await txn(u, to, '2026-12-28', cents, 'RECEIVED');
+    await prisma.bankMatch.createMany({ data: [{ userId: u, txnId: x.id, kind: 'transfer', refId: y.id, amountCents: cents }, { userId: u, txnId: y.id, kind: 'transfer', refId: x.id, amountCents: cents }] });
+    return [x.id, y.id];
+  };
+  const paid = await pair(card.id, 350000), moved = await pair(other.id, 20000), vet = await txn(u, a.id, '2026-12-29', -65352, 'ACME VET');
+  const cat = new Map((await all(u)).map(r => [r.txnId, r.parts[0].categoryId]));
+  assert.deepEqual([...paid, ...moved].map(id => cat.get(id)), [payments.id, payments.id, moves.id, moves.id]);
+
+  await assert.rejects(assignAndPlace(u, { txnIds: paid, categoryId: moves.id }), /Books already sorts these charges/);
+  const r = await assignAndPlace(u, { txnIds: [...paid, vet.id], categoryId: pets.id });
+  assert.deepEqual([r.changed, r.fromBooks, r.skipped], [1, 2, 0]);
+});
