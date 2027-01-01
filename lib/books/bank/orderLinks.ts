@@ -36,9 +36,9 @@ export function linkSide(kind: string): 'charged' | 'refunded' | 'paid' | 'cashb
 }
 
 export type HistoryLink = { kind: string; label: string; cents: number; note: string | null; by: string | null; returnId: number | null };
-export type HistoryRow = { txnId: number; postedDate: string; account: string; description: string; txnCents: number; pending: boolean; links: HistoryLink[] };
+export type HistoryRow = { txnId: number; postedDate: string; account: string; description: string; txnCents: number; pending: boolean; links: HistoryLink[]; /** the whole row is this order's charge, so it can be undone here */ undoable: boolean };
 export type SuggestedRow = { txnId: number; postedDate: string; account: string; description: string; txnCents: number; pending: boolean; kind: string };
-export type OrderBankHistory = { linked: HistoryRow[]; suggested: SuggestedRow[]; totals: Record<'charged' | 'refunded' | 'paid' | 'cashback', number> };
+export type OrderBankHistory = { linked: HistoryRow[]; suggested: SuggestedRow[]; /** open charges near the order, the closest amount first */ candidates: Omit<SuggestedRow, 'kind'>[]; totals: Record<'charged' | 'refunded' | 'paid' | 'cashback', number> };
 
 /** Sums of the links by what they mean for the order, in cents. */
 export function historyTotals(rows: HistoryRow[]): OrderBankHistory['totals'] {
