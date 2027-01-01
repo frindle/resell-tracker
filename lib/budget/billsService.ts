@@ -14,7 +14,7 @@ type BillIn = { label?: string; amountCents?: number; cadence?: Cadence; nextDat
 
 /** Slices as recurring rows: a slice in an excluded category is dropped by detectRecurring, an uncategorised one counts. */
 export async function recurringRows(userId: number) {
-  const { slices, categories } = await loadSlices(userId);
+  const { slices, categories } = await loadSlices(userId, { history: true });
   const kinds = new Map<number, CatKind>(categories.map(c => [c.id, c.kind]));
   return oneRowPerTxn(slices.map(s => ({ txnId: s.txnId, date: s.date, key: s.key, cents: s.cents, categoryKind: s.categoryId == null ? null : kinds.get(s.categoryId) ?? null })));
 }

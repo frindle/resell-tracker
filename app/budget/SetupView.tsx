@@ -9,6 +9,7 @@ import RulesPanel from './RulesPanel';
 import ImportPanel from './ImportPanel';
 import AccountsPanel from './AccountsPanel';
 import AlertsPanel from './AlertsPanel';
+import StartPanel from './StartPanel';
 
 export default function SetupView({ status, bump, onChange }: ViewProps & { status: StatusPayload; onChange: () => void }) {
   const [msg, setMsg] = useState('');
@@ -39,6 +40,7 @@ export default function SetupView({ status, bump, onChange }: ViewProps & { stat
     <div className="max-w-3xl space-y-2">
       {section('Bank connection', status.connected ? `Connected, last sync ${status.lastSyncAt ? syncWhen(status.lastSyncAt) : 'not yet'}` : 'Not connected', !status.connected, <FeedPanel status={status} onChange={onChange} />)}
       {section('Accounts that count', sum.accounts, status.connected && status.accountCount === 0, <AccountsPanel onSummary={onSummary} />)}
+      {section('First day', sum.start, false, <StartPanel onSummary={onSummary} bump={bump} />)}
       {section('Import', 'Optional, from a file', false, <ImportPanel />)}
       {section('Categories', sum.categories, !status.seeded, <CategoriesPanel onSummary={onSummary} />)}
       {section('Store rules', sum.rules, false, <RulesPanel onSummary={onSummary} />)}

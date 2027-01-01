@@ -6,8 +6,8 @@ export type Cadence = 'weekly' | 'biweekly' | 'semimonthly' | 'monthly' | 'quart
 export type CategoryRow = { id: number; groupName: string; name: string; kind: CatKind; sort: number; rolloverFrom: string | null; archived: boolean; aliases: string[] };
 export type LimitRow = { categoryId: number; month: string; limitCents: number };   // month '' = standing
 
-/** One counted bank row. amountCents = full signed row amount; countedCents = signed personal part (links) or the whole amount (all). */
-export type BudgetRow = { txnId: number; accountId: number; date: string; desc: string; key: string; amountCents: number; countedCents: number };
+/** One counted bank row. amountCents = full signed row amount; countedCents = signed personal part (links) or the whole amount (all), halved when someone else pays half. date is the user's when they changed it, bankDate the bank's. */
+export type BudgetRow = { txnId: number; accountId: number; date: string; bankDate: string; half: boolean; note: string | null; reviewed: boolean; desc: string; key: string; amountCents: number; countedCents: number };
 export type AssignIn = { id: number; txnId: number; categoryId: number; amountCents: number | null; source: Source };
 /** A piece of a counted row: categoryId null = uncategorised. cents signed, sums to countedCents per txn. */
 export type Slice = { txnId: number; accountId: number; date: string; key: string; desc: string; categoryId: number | null; cents: number; source: Source | null };
@@ -45,7 +45,8 @@ export type MonthPayload = MonthCore & {
   unreviewed: number | null;                      // books-on rows not yet marked (links mode), null in 'all'
   reselling: { profitCents: number; drawsCents: number; contributionsCents: number; byBusiness: { business: string; profitCents: number }[] } | null;  // books on only, never added to totals
 };
-export type TxnListRow = { txnId: number; key: string; date: string; desc: string; accountName: string; amountCents: number; countedCents: number; parts: { categoryId: number | null; categoryName: string | null; cents: number; source: Source | null }[] };
+/** items = what was bought, when Books matched the charge to an order. halfStore = the whole store is set to half. */
+export type TxnListRow = { txnId: number; key: string; date: string; bankDate: string; desc: string; items: string | null; note: string | null; reviewed: boolean; half: boolean; halfStore: boolean; accountName: string; amountCents: number; countedCents: number; parts: { categoryId: number | null; categoryName: string | null; cents: number; source: Source | null }[] };
 
 export type ReviewGroup = {
   key: string; sample: string; count: number; outCents: number; inCents: number; firstDate: string; lastDate: string;
@@ -119,6 +120,8 @@ export type BudgetPrefs = {
   skipAccounts: number[]; flipAccounts: number[];
   forecastVariable: boolean; forecastCards: boolean;
   autoSort: boolean;
+  start: string | null;     // 'YYYY-MM-DD': charges before it are left out of the budget
+  halfStores: string[];     // store keys someone else pays half of
 };
 /** keys = every told-key the text covers. text carries counts and fixed words only, never a name or an amount [R2]. */
 export type AlertMessage = { title: string; text: string; keys: string[] };
