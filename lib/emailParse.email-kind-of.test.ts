@@ -93,3 +93,8 @@ test("GUARD: emailKind: unrecognized subjects remain other", async () => {
 if (process.argv[1]?.endsWith('emailParse.email-kind-of.test.ts')) {
   console.log('Direct execution: use `node --experimental-strip-types --test emailParse.email-kind-of.test.ts`');
 }
+
+test('a cancelled return, or its pickup, is not a cancelled order (#741)', () => {
+  for (const s of ['Return pickup canceled', 'Your return has been cancelled', 'Fwd: Return request canceled']) assert.equal(emailKind(s), 'other', s);
+  for (const s of ['Canceled: items from your order', 'Your order was canceled and a return is not needed']) assert.equal(emailKind(s), 'cancelled', s);
+});

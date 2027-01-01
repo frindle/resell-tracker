@@ -257,6 +257,8 @@ function subjectHead(subject: string): string {
 function emailKindOf(head: string): EmailKind {
   // Amazon's "Shipping address updated: <item>": the item title never decides the kind (it may say "Return" or "Cancel").
   if (/^shipping address updated\b/.test(head)) return 'address-updated';
+  // Walmart's "Return pickup canceled": the return's pickup, not the order.
+  if (/^(?:your )?return (?:pick-?up |request |label )?(?:(?:was|has been|is) )?cancel+ed\b/.test(head)) return 'other';
   if (/\bcancel(?:l?ed|l?ations?|s)?\b/.test(head)) return 'cancelled';
   // Walmart's pickup notices ("Return pickup confirmation: ...", "Reminder: Your return will be picked up tomorrow")
   // are about a return in progress, not a refund. The label email path (walmartReturnLabel) reads them on its own.
