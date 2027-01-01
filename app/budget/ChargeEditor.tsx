@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api, money } from '@/app/books/ui';
+import { addCadence, billKey } from '@/lib/budget/recurring';
 import { isBroadKey } from '@/lib/budget/storeKey';
-import type { TxnListRow } from '@/lib/budget/types';
+import type { Bill, BillsPayload, Cadence, TxnListRow } from '@/lib/budget/types';
 import { SplitForm } from './CategoryPicker';
-import { LINK, PRIMARY, QUIET, shortDay, toCents, type Tools } from './look';
+import { CAD, LINK, PRIMARY, QUIET, shortDay, toCents, type Tools } from './look';
 
 const CHECK = 'mt-0.5 size-5 accent-blue-500';
 const typed = (c: number | null) => c == null ? '' : (c / 100).toFixed(2);
@@ -22,10 +23,26 @@ export default function ChargeEditor({ row, today, tools, onSaved, onClose }: { 
   const [covered, setCovered] = useState(typed(row.coveredCents));
   const [reviewed, setReviewed] = useState(row.reviewed);
   const [hidden, setHidden] = useState(row.hidden);
+  const [bill, setBill] = useState<Bill | null>();   // undefined until the bills are read
+  const [repeats, setRepeats] = useState<Cadence | ''>('');
   const [splitting, setSplitting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); }, []);
+  // Business charges are not bills of yours, and an uncounted one would put money in the outlook that the budget leaves out.
+  const canRepeat = !row.inBooks && !row.open && !row.hidden && row.countedCents !== 0 && row.parts.some(p => tools.cats.find(c => c.id === p.categoryId)?.kind !== 'excluded');
+  useEffect(() => {
+    if (!canRepeat) return;
+    let gone = false;
+    api<BillsPayload>('/api/budget/bills').then(r => {
+      if (gone) return;
+      if (!r.ok) return setErr('Could not read your bills, so Repeats cannot be changed now.');
+      const keys = [billKey(row.key, row.countedCents), `${row.key}|${row.countedCents < 0 ? 'out' : 'in'}`];
+      const b = r.data.bills.find(x => x.status === 'confirmed' && keys.includes(x.key)) ?? null;
+      setBill(b); setRepeats(b?.cadence ?? '');
+    });
+    return () => { gone = true; };
+  }, [canRepeat, row.key, row.countedCents]);
 
   const all = Math.abs(row.amountCents), sharedCents = toCents(shared), coveredCents = toCents(covered);
   const left = sharedCents === undefined || coveredCents === undefined ? -1 : Math.min(sharedCents ?? all, all) - (coveredCents ?? 0);
@@ -39,8 +56,15 @@ export default function ChargeEditor({ row, today, tools, onSaved, onClose }: { 
       ...(half ? { shared: sharedCents, covered: coveredCents } : {}),
       ...(half !== row.half || store !== row.halfStore ? { half, halfStore: store } : {}),
     });
+    if (!r.ok) { setBusy(false); return setErr(r.data.error ?? 'Could not save. Try again.'); }
+    if (bill !== undefined && repeats !== (bill?.cadence ?? '')) {
+      const counted = half ? Math.sign(row.amountCents) * (all - Math.floor(left / 2)) : row.half ? row.amountCents : row.countedCents;
+      const b = await api('/api/budget/bills', 'PATCH', repeats
+        ? { key: bill?.key ?? billKey(row.key, counted), action: 'confirm', label: (name.trim() || row.bankDesc).slice(0, 60), cadence: repeats, nextDate: addCadence(date, repeats), categoryId: row.parts.length === 1 ? row.parts[0].categoryId : null }
+        : { key: bill!.key, action: 'dismiss' });
+      if (!b.ok) { setBusy(false); return setErr(`The charge is saved, but not whether it repeats. ${b.data.error ?? 'Try again.'}`); }
+    }
     setBusy(false);
-    if (!r.ok) return setErr(r.data.error ?? 'Could not save. Try again.');
     onSaved(); onClose();
   }
 
@@ -65,6 +89,15 @@ export default function ChargeEditor({ row, today, tools, onSaved, onClose }: { 
           <label className="block text-sm text-gray-300">Note
             <textarea rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} className="input mt-1" />
           </label>
+          {canRepeat && (
+            <label className="block text-sm text-gray-300">Repeats
+              <select value={repeats} disabled={bill === undefined} onChange={e => setRepeats(e.target.value as Cadence | '')} className="input mt-1 min-h-11">
+                <option value="">Does not repeat</option>
+                {Object.entries(CAD).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+              {repeats && <span className="mt-1 block text-gray-400">Shows in Bills and in the outlook. The amount follows its charges.</span>}
+            </label>
+          )}
           <div className="space-y-3 text-sm">
             {!row.inBooks && <label className="flex items-start gap-3"><input type="checkbox" checked={half} onChange={e => setHalf(e.target.checked)} className={CHECK} /><span>{row.amountCents > 0 ? 'Half of this is someone else\'s.' : 'Someone else pays half.'} Only your half counts.</span></label>}
             {half && row.amountCents < 0 && (

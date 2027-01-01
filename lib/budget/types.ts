@@ -96,8 +96,8 @@ export type ImportResponse = { dryRun: boolean; plan: Omit<ImportPlan, 'matches'
 
 // ---- bills / forecast / net worth / goals ----
 export type Series = { key: string; storeKey: string; dir: 'out' | 'in'; cadence: Cadence; amountCents: number; variable: boolean; lastDate: string; nextDate: string; count: number; priceChange: { fromCents: number; toCents: number } | null; state: 'active' | 'missed' | 'stopped' };
-export type Bill = Series & { status: 'suggested' | 'confirmed' | 'manual'; label: string; categoryId: number | null };
-export type BillDecision = { key: string; status: 'confirmed' | 'dismissed' | 'manual'; label: string | null; amountCents: number | null; cadence: Cadence | null; nextDate: string | null; categoryId: number | null };
+export type Bill = Series & { status: 'suggested' | 'confirmed' | 'manual'; label: string; categoryId: number | null; /** what it was last charged */ paidCents?: number; /** expected amount by calendar month (January first), for a bill that changes through the year */ months?: number[]; /** the year of amounts typed by hand, always positive */ typedMonths?: (number | null)[] };
+export type BillDecision = { key: string; status: 'confirmed' | 'dismissed' | 'manual'; label: string | null; amountCents: number | null; cadence: Cadence | null; nextDate: string | null; categoryId: number | null; months?: (number | null)[] | null };
 export type BillsPayload = { bills: Bill[]; dismissedCount: number; monthsOfData: number };
 export type ForecastDay = { date: string; balanceCents: number; inCents: number; outCents: number; variableCents: number };
 export type ForecastPayload = {

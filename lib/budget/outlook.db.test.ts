@@ -53,6 +53,18 @@ test('bills: manual bill, edit through confirm, delete, foreign key 404', async 
   assert.equal(await status(deleteManualBill(u, b.key)), 404);
 });
 
+test('bills: a year of typed amounts is saved, used by month, cleared, and checked', async () => {
+  const u = await user(), other = await user();
+  const months = Array(12).fill(null); months[6] = 31000;
+  const b = await addManualBill(u, { label: 'Power', amountCents: -12000, cadence: 'monthly', nextDate: '2027-07-02', months });
+  const mine = async () => (await getBills(u, '2027-06-20')).bills.find(x => x.key === b.key)!;
+  assert.deepEqual([(await mine()).amountCents, (await mine()).months?.[0]], [-31000, -12000]);
+  for (const bad of [[1], Array(12).fill(0), Array(12).fill('5')]) assert.equal(await status(decideBill(u, b.key, { action: 'confirm', months: bad as never })), 400);
+  await decideBill(u, b.key, { action: 'confirm', months: Array(12).fill(null) });
+  assert.deepEqual([(await mine()).amountCents, (await mine()).months], [-12000, undefined]);
+  await deleteManualBill(u, b.key);
+});
+
 test('forecast: starts from bank balances and lists a manual bill on its day', async () => {
   const u = await user();
   await account(u, 'bank', { balanceCents: 100000, balanceDate: TODAY });

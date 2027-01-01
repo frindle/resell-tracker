@@ -1,4 +1,4 @@
-import type { CategoryRow, CatKind } from '@/lib/budget/types';
+import type { Cadence, CategoryRow, CatKind } from '@/lib/budget/types';
 
 export const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400';
 export const PRIMARY = `min-h-11 rounded-md bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50 ${FOCUS}`;
@@ -116,6 +116,8 @@ export function MonthPick({ month, months, onPick }: { month: string; months: st
 
 /** What the page hands to every view that can change something. Each change can be undone from the bar at the bottom. */
 export type AssignBody = { txnIds?: number[]; key?: string; categoryId: number | null; always?: boolean; parts?: { categoryId: number; amountCents: number | null; hidden: boolean; date: string }[] };
+export const CAD: Record<Cadence, string> = { weekly: 'Weekly', biweekly: 'Every two weeks', semimonthly: 'Twice a month', monthly: 'Monthly', quarterly: 'Every three months', yearly: 'Yearly' };
+
 export type Tools = {
   cats: CategoryRow[];
   /** Saves a category choice. Returns the error in plain words, or null when it worked. */

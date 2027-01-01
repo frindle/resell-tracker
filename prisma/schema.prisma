@@ -1888,6 +1888,7 @@ model BudgetBill {
   amountCents Int?    // signed expected amount (negative = bill)
   cadence     String? // weekly | biweekly | semimonthly | monthly | quarterly | yearly
   nextDate    String? // 'YYYY-MM-DD'
+  months      String? // JSON: a year of amounts typed by hand, 12 positive cents or null, January first
   categoryId  Int?
 
   @@unique([userId, key])

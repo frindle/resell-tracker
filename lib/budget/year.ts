@@ -2,7 +2,7 @@
 import { monthOf } from '../books/dates.ts';
 import { addMonthsClamped } from './dates.ts';
 import { suggestLimits } from './month.ts';
-import { occurrences } from './recurring.ts';
+import { amountOn, occurrences } from './recurring.ts';
 import type { Bill, CategoryRow, LimitRow, Slice } from './types.ts';
 
 /** `billCents` is what is still due from Bills. Limits are only given for months that can still change. */
@@ -54,7 +54,7 @@ export function yearPlan(i: { slices: Slice[]; categories: CategoryRow[]; limits
     if (pay) payKnown = true;
     const id = pay ? INCOME : kind.get(cat) === 'spending' ? cat : NONE;
     const to = b.cadence === 'yearly' || b.cadence === 'quarterly' ? rare : often;
-    for (const d of occurrences(b, today, `${year}-12-31`)) to.set(`${id}|${monthOf(d)}`, (to.get(`${id}|${monthOf(d)}`) ?? 0) + Math.abs(b.amountCents));
+    for (const d of occurrences(b, today, `${year}-12-31`)) to.set(`${id}|${monthOf(d)}`, (to.get(`${id}|${monthOf(d)}`) ?? 0) + Math.abs(amountOn(b, d)));
   }
 
   const cell = (c: CategoryRow, m: string): YearCell | null => {

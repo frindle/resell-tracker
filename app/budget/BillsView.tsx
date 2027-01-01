@@ -7,12 +7,12 @@ import { daysInMonth, monthsBetween } from '@/lib/budget/dates';
 import { billsByDay } from '@/lib/budget/recurring';
 import type { Bill, BillsPayload, Cadence, CategoryRow, ViewProps } from '@/lib/budget/types';
 import { CategoryOptions, usable } from './CategoryPicker';
-import { CatIcon, dollars, FOCUS, LINK, MonthPick, monthOnly, PANEL, plural, PRIMARY, QUIET, shortDay, toCents, type Tools } from './look';
+import { CAD, CatIcon, dollars, FOCUS, LINK, MonthPick, monthOnly, PANEL, plural, PRIMARY, QUIET, shortDay, toCents, type Tools } from './look';
 
-const CAD: Record<Cadence, string> = { weekly: 'Weekly', biweekly: 'Every two weeks', semimonthly: 'Twice a month', monthly: 'Monthly', quarterly: 'Every three months', yearly: 'Yearly' };
 /** Months between charges, for the cadences where a monthly share helps. */
 const EVERY: Partial<Record<Cadence, number>> = { quarterly: 3, yearly: 12 };
 const CADENCES = Object.keys(CAD) as Cadence[];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const API = '/api/budget/bills';
 const amountText = (b: Bill) => `${b.variable ? 'about ' : ''}${b.amountCents < 0 ? '' : '+'}${money(Math.abs(b.amountCents))}`;
 
@@ -21,6 +21,7 @@ type Act = (text: string, method: string, body: unknown, undo?: { method: string
 
 function BillForm({ start, was, cats, act, onClose }: { start: Draft; was?: Bill; cats: CategoryRow[]; act: Act; onClose: () => void }) {
   const [d, setD] = useState(start);
+  const [year, setYear] = useState(() => Array.from({ length: 12 }, (_, i) => was?.typedMonths?.[i] ? (was.typedMonths[i]! / 100).toFixed(2) : ''));
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   async function save() {
@@ -28,11 +29,14 @@ function BillForm({ start, was, cats, act, onClose }: { start: Draft; was?: Bill
     if (!cents) return setErr('Enter an amount above zero, like 12.50.');
     const amountCents = d.out ? -cents : cents;
     const categoryId = Number(d.cat) || null;
+    const months = year.map(toCents);
+    if (months.some(c => c === undefined || c === 0)) return setErr('Check the amounts by month. Leave a month empty if you do not know it.');
+    const sent = { months: EVERY[d.cadence] || d.cadence === 'monthly' ? months : null };
     setBusy(true);
     // A date sent for a detected bill pins it (rolled forward, shown active), so send only what changed.
     const e = was
-      ? await act(`Saved ${d.label}.`, 'PATCH', { key: was.key, action: 'confirm', amountCents, ...(d.label !== was.label && { label: d.label }), ...(d.cadence !== was.cadence && { cadence: d.cadence }), ...(d.nextDate !== was.nextDate && { nextDate: d.nextDate }), ...(d.cat !== start.cat && { categoryId }) }, was.status === 'suggested' ? { method: 'PATCH', body: { key: was.key, action: 'restore' } } : undefined)
-      : await act(`Added ${d.label}.`, 'POST', { label: d.label, amountCents, cadence: d.cadence, nextDate: d.nextDate, categoryId });
+      ? await act(`Saved ${d.label}.`, 'PATCH', { key: was.key, action: 'confirm', ...sent, ...(amountCents !== was.amountCents && { amountCents }), ...(d.label !== was.label && { label: d.label }), ...(d.cadence !== was.cadence && { cadence: d.cadence }), ...(d.nextDate !== was.nextDate && { nextDate: d.nextDate }), ...(d.cat !== start.cat && { categoryId }) }, was.status === 'suggested' ? { method: 'PATCH', body: { key: was.key, action: 'restore' } } : undefined)
+      : await act(`Added ${d.label}.`, 'POST', { label: d.label, amountCents, cadence: d.cadence, nextDate: d.nextDate, categoryId, ...sent });
     setBusy(false);
     if (e) setErr(e); else onClose();
   }
@@ -48,6 +52,15 @@ function BillForm({ start, was, cats, act, onClose }: { start: Draft; was?: Bill
         <label className={field}>Next date<input type="date" required value={d.nextDate} onChange={e => setD({ ...d, nextDate: e.target.value })} className={input} /></label>
         <label className={field}>Category<select value={d.cat} onChange={e => setD({ ...d, cat: e.target.value })} className={input}><option value="">{was?.count ? 'Same as its charges' : 'No category'}</option><CategoryOptions cats={usable(cats, d.out)} /></select></label>
       </div>
+      {(d.cadence === 'monthly' || EVERY[d.cadence]) && (
+        <details open={!!was?.variable || !!was?.typedMonths}>
+          <summary className={`min-h-11 cursor-pointer py-2 text-sm text-gray-300 ${FOCUS}`}>Amounts by month, for power, water and gas</summary>
+          <p className="pb-2 text-sm text-gray-400">Copy them from your last 12 bills. Your own charges replace these once they are a year old.</p>
+          <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
+            {year.map((v, i) => <label key={i} className={field}>{MONTHS[i]}<input inputMode="decimal" value={v} onChange={e => setYear(year.map((x, n) => n === i ? e.target.value : x))} className={input} /></label>)}
+          </div>
+        </details>
+      )}
       {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
       <div className="flex gap-3"><button disabled={busy} className={PRIMARY}>Save</button><button type="button" onClick={onClose} className={QUIET}>Cancel</button></div>
     </form>
@@ -173,6 +186,8 @@ export default function BillsView({ today, tick, bump, tools }: ViewProps & { to
           <p className="truncate text-base text-white">{nice(b.label)}</p>
           <p className="text-sm text-gray-400">{b.state === 'missed' ? `Was due ${shortDay(b.nextDate, today)}` : shortDay(b.nextDate, today)}, {CAD[b.cadence].toLowerCase()}{EVERY[b.cadence] ? `, about ${dollars(Math.abs(b.amountCents) / EVERY[b.cadence]!)} a month` : ''}</p>
           {price(b)}
+          {b.months ? <p className="text-sm text-gray-400">{dollars(Math.min(...b.months.map(Math.abs)))} to {dollars(Math.max(...b.months.map(Math.abs)))} through the year</p>
+            : b.variable && b.cadence === 'monthly' && <p className="text-sm text-gray-400">Goes up and down. Choose Change to add amounts by month.</p>}
         </div>
         <span className={`text-base tabular-nums ${b.amountCents > 0 ? 'text-emerald-300' : 'text-white'}`}>{amountText(b)}</span>
       </div>
@@ -227,7 +242,7 @@ export default function BillsView({ today, tick, bump, tools }: ViewProps & { to
               <ul className="divide-y divide-gray-900">{l.map(line)}</ul>
             </section>
           ))}
-          <p className="text-sm text-gray-400">Found from {plural(data.monthsOfData, 'month')} of history. Add quarterly and yearly bills by hand.</p>
+          <p className="text-sm text-gray-400">Found from {plural(data.monthsOfData, 'month')} of history. Add quarterly and yearly bills by hand, or open a charge in Transactions and set Repeats.</p>
           {data.dismissedCount > 0 && !dismissed && <button onClick={showDismissed} className={`min-h-11 ${LINK}`}>Show {data.dismissedCount} you said no to</button>}
           {problem('dismissed')}
           {dismissed && (

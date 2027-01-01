@@ -1,7 +1,7 @@
 // Day-by-day cash line from confirmed bills, with an optional average for everything else.
 import { addDays } from '../books/dates.ts';
 import { diffDays } from './dates.ts';
-import { occurrences } from './recurring.ts';
+import { amountOn, occurrences } from './recurring.ts';
 import type { Bill, CatKind, ForecastDay } from './types.ts';
 
 const CARD_PAYMENT = /payment|pymt|autopay/;
@@ -25,7 +25,7 @@ export function buildForecast(i: { today: string; days: 30 | 60; startCents: num
   const cardPay = (b: Bill) => i.includeCards && i.cardsOwedCents > 0 && b.status === 'suggested' && CARD_PAYMENT.test(b.storeKey);
   const counted = i.bills.filter(b => (b.status !== 'suggested' || (b.amountCents < 0 && b.state === 'active')) && !cardPay(b));
   const billsDue = counted
-    .flatMap(b => occurrences(b, i.today, end).map(date => ({ date, key: b.key, label: b.label, amountCents: b.amountCents })))
+    .flatMap(b => occurrences(b, i.today, end).map(date => ({ date, key: b.key, label: b.label, amountCents: amountOn(b, date) })))
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const variableCents = i.includeVariable ? i.dailyVariableCents : 0;
   let balance = i.startCents - (i.includeCards ? i.cardsOwedCents : 0);

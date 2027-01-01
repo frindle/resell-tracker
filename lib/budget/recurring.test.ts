@@ -1,7 +1,7 @@
 // recurring.ts, on made-up rows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addCadence, billsByDay, detectRecurring, mergeBills, occurrences, oneRowPerTxn, realDay } from './recurring.ts';
+import { addCadence, billKey, billsByDay, detectRecurring, amountOn, chargesByBill, mergeBills, occurrences, oneRowPerTxn, realDay } from './recurring.ts';
 import type { Bill, BillDecision, CatKind } from './types.ts';
 
 let id = 0;
@@ -118,4 +118,43 @@ test('mergeBills: a stored decision with an impossible date is skipped, not thro
   assert.deepEqual(mergeBills([], [dec({ key: 'm:0a1b2c3d', status: 'manual', amountCents: -100, cadence: 'weekly', nextDate: '0001-01-01' })], '2026-12-07').bills, []);
   assert.equal(realDay('2026-02-30'), false);
   assert.equal(realDay('2026-12-07'), true);
+});
+
+test('a bill marked on one charge shows before it is detected, gives way to the detected series, and drops once charges stop', () => {
+  const one = rows('gymco', [-4500], ['2026-12-10']);
+  const key = billKey('gymco', -4500);
+  const d = [dec({ key, status: 'confirmed', label: 'Gym', cadence: 'monthly', nextDate: '2027-01-10' })];
+  const at = (r: typeof one, today: string) => mergeBills(detectRecurring({ rows: r, today }), d, today, chargesByBill(r)).bills;
+  const [b] = at(one, '2026-12-31');
+  assert.deepEqual([b.status, b.amountCents, b.nextDate, b.lastDate, b.count, b.cadence, b.months], ['confirmed', -4500, '2027-01-10', '2026-12-10', 1, 'monthly', undefined]);
+  assert.equal(at(one, '2027-02-10').length, 1);
+  assert.equal(at(one, '2027-02-11').length, 0);
+  // charged two days early: January is paid, so February is next
+  assert.equal(at(rows('gymco', [-4500], ['2026-12-10', '2027-01-08']), '2027-01-09')[0].nextDate, '2027-02-10');
+  const three = rows('gymco', [-4500], ['2026-12-10', '2027-01-10', '2027-02-10']);
+  assert.deepEqual(at(three, '2027-02-12').map(x => [x.key, x.status, x.count]), [[key, 'confirmed', 3]]);
+  assert.equal(at(one.map(r => ({ ...r, categoryKind: 'excluded' as const })), '2026-12-31').length, 0);
+});
+
+test('a bill that changes with the season costs what the same month cost a year before, then what was typed, then the usual', () => {
+  // power: high in summer, so too uneven to be detected by itself
+  const year = [90, 85, 80, 95, 150, 260, 310, 300, 240, 130, 90, 95].map(x => -x * 100);
+  const dates = year.map((_, i) => `2026-${String(i + 1).padStart(2, '0')}-${i % 2 ? '03' : '01'}`);
+  const key = billKey('powerco', -1);
+  const mark = (more: Partial<BillDecision> = {}) => [dec({ key, status: 'confirmed', label: 'Power', cadence: 'monthly', nextDate: '2027-01-02', ...more })];
+  const today = '2026-12-31';
+  const at = (r: ReturnType<typeof rows>, d: BillDecision[]) => mergeBills(detectRecurring({ rows: r, today }), d, today, chargesByBill(r)).bills[0];
+  const full = rows('powerco', year, dates);
+  const b = at(full, mark());
+  assert.deepEqual(b.months, year);
+  assert.deepEqual([b.amountCents, amountOn(b, '2027-07-02'), b.paidCents], [-9000, -31000, -9500]);
+  assert.deepEqual(billsByDay([b], '2027-06', today).get('2027-06-02')?.[0].bill.amountCents, -26000);
+  // four months known: July is the typed amount, March the usual one
+  const recent = full.slice(8), typed: (number | null)[] = Array(12).fill(null); typed[6] = 29900; typed[9] = 1;
+  const c = at(recent, mark({ months: typed }));
+  assert.deepEqual([c.months![6], c.months![2], c.months![9]], [-29900, -9500, -13000]);
+  // an amount typed for the whole bill stands, and a steady bill ignores last year
+  assert.equal(at(full, mark({ amountCents: -20000 })).months, undefined);
+  const steady = rows('streamo', [-1000, ...Array(12).fill(-1050)], ['2025-12-05', ...year.map((_, i) => `2026-${String(i + 1).padStart(2, '0')}-05`)]);
+  assert.equal(mergeBills(detectRecurring({ rows: steady, today }), [], today, chargesByBill(steady)).bills[0].months, undefined);
 });
