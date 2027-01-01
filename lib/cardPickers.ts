@@ -11,6 +11,11 @@ export async function listPickerCards(userId: number | null, keepId?: number | n
   });
 }
 
+/** The closed cards, for the Cards page's own list. */
+export async function closedCards(userId: number | null) {
+  return prisma.creditCard.findMany({ where: { userId, retiredAt: { not: null } }, select: { id: true, name: true, last4: true, retiredAt: true }, orderBy: { name: 'asc' } });
+}
+
 /** The bank page's card picker (and the card-tie picker): active cards only. */
 export async function bankPickerCards(userId: number) {
   return prisma.creditCard.findMany({ where: { userId, retiredAt: null }, select: { id: true, name: true, last4: true } });

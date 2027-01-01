@@ -187,7 +187,7 @@ export function latestItems(items: readonly HandItem[]): Map<string, HandItem> {
  * The opening form's first figures: this record's balances, with a figure added by hand winning. `ref` maps a bank row's key to its
  * card or ledger account (null = not in the books). `check` names every amount the record did not know or was not sure of.
  */
-export function openingFigures(p: YearEndPayload, items: readonly HandItem[], ref: (key: string) => string | number | null): { input: OpeningInput; check: string[] } {
+export function openingFigures(p: YearEndPayload, items: readonly HandItem[], ref: (key: string) => string | number | null, closed: ReadonlySet<string> = new Set()): { input: OpeningInput; check: string[] } {
   const hand = latestItems(items), cents = new Map(p.balances.map(b => [b.key, b.cents]));
   for (const [k, h] of hand) cents.set(k, h.amountCents);
   const sums = new Map<string | number, number>();
@@ -205,7 +205,7 @@ export function openingFigures(p: YearEndPayload, items: readonly HandItem[], re
       darkbloomCents: cents.get('darkbloom') ?? 0,
       undepositedCents: hand.get('undeposited')?.amountCents ?? p.totals.undeposited,
     },
-    check: p.unread.filter(u => u.amount && /^((bank|card|loan):\d+|darkbloom|undeposited)$/.test(u.key) && !hand.has(u.key)).map(u => `${u.label}: ${u.why.replace(' as a negative number', '')}`),
+    check: p.unread.filter(u => u.amount && !closed.has(u.key) && /^((bank|card|loan):\d+|darkbloom|undeposited)$/.test(u.key) && !hand.has(u.key)).map(u => `${u.label}: ${u.why.replace(' as a negative number', '')}`),
   };
 }
 

@@ -17,6 +17,7 @@ const { prisma } = await import('../../db.ts');
 const svc = await import('./service.ts');
 const { loadOrderBankHistory } = await import('./orderHistory.ts');
 const { runWithBooks } = await import('../api.ts');
+const { addDays, laDay } = await import('../dates.ts');
 const { upsertSetting } = await import('../../db.ts');
 
 type Resp = { status: number; ok: boolean; text(): Promise<string> };
@@ -804,6 +805,45 @@ test('a closed account keeps its history; later rows are held out of matching; l
   assert.equal((await prisma.bankAccount.findUniqueOrThrow({ where: { id: mapped.id } })).closedOn, null);
   await svc.runMatching(u3);
   assert.equal((await prisma.bankTransaction.findUniqueOrThrow({ where: { id: after.id } })).matchStatus, 'matched'); // reopened: reviewed again
+});
+
+test('a card closes and reopens with its bank account, from either side; its rows and orders stay', async () => {
+  const { mapped, row } = await setup3();
+  const card = await prisma.creditCard.create({ data: { userId: u3, name: 'Made-up closed card' } });
+  await prisma.bankAccount.update({ where: { id: mapped.id }, data: { creditCardId: card.id } });
+  await row(mapped.id, 'cc1', -700, '2027-02-20');
+  const state = async () => [(await prisma.creditCard.findUniqueOrThrow({ where: { id: card.id } })).retiredAt != null, (await prisma.bankAccount.findUniqueOrThrow({ where: { id: mapped.id } })).closedOn != null];
+  const shut = await svc.setAccountClosed(u3, mapped.id, '2027-02-25');
+  assert.deepEqual([shut.kept, shut.from, shut.to, await state()], [1, '2027-02-20', '2027-02-20', [true, true]]);
+  await svc.setCardClosed(u3, card.id, false);
+  assert.deepEqual(await state(), [false, false]);
+  await svc.setCardClosed(u3, card.id, true); // the last saved row may be later than today here: the close day is the later of the two
+  assert.deepEqual(await state(), [true, true]);
+  assert.equal(await prisma.bankTransaction.count({ where: { bankAccountId: mapped.id } }), 1);
+  await assert.rejects(svc.setCardClosed(u1, card.id, true), /not found/);
+  const bare = await prisma.creditCard.create({ data: { userId: u3, name: 'Made-up card with no feed' } });
+  await svc.setCardClosed(u3, bare.id, true);
+  assert.ok((await prisma.creditCard.findUniqueOrThrow({ where: { id: bare.id } })).retiredAt);
+});
+
+test('an account marked Personal sorts itself after a week, and a person\'s payment links to the order they pay for', async () => {
+  const { mapped, unmapped, row } = await setup3();
+  const ago = (n: number) => addDays(laDay(new Date()), -n), at = async (id: number) => { const t = await prisma.bankTransaction.findUniqueOrThrow({ where: { id }, include: { links: true } }); return [t.matchStatus, ...t.links.map(l => `${l.kind}:${l.refId}:${l.matchedBy}`)]; };
+  const order = (salePrice: number, paidBy: string, more = {}) => prisma.order.create({ data: { userId: u3, platform: 'Made Up Mint', orderDate: new Date(`${ago(30)}T20:00:00Z`), cost: 20, salePrice, paidBy, ...more } });
+  const pay = async (id: string, cents: number, who: string, day = ago(20)) => { const t = await row(mapped.id, id, cents, day); await prisma.bankTransaction.update({ where: { id: t.id }, data: { description: `ZELLE FROM ${who} DOE` } }); return t.id; };
+  const one = await order(698, 'Pat'), twinA = await order(55, 'Pat'), twinB = await order(55, 'Pat'), early = await order(77, 'Pat'), marked = await order(45, 'Pat', { bgPaidAmount: 45, bgPaidAt: new Date(`${ago(19)}T20:00:00Z`) });
+  const exact = await pay('pp1', 69800, 'PAT'), other = await pay('pp2', 69800, 'PATRICIA'), twin = await pay('pp3', 5500, 'PAT'), before = await pay('pp4', 7700, 'PAT', ago(40)), late = await pay('pp5', 4500, 'PAT');
+  const old = (await row(mapped.id, 'pp6', -1234, ago(20))).id, fresh = (await row(mapped.id, 'pp7', -1235, ago(2))).id, elsewhere = (await row(unmapped.id, 'pp8', -1236, ago(20))).id;
+  await svc.runMatching(u3);
+  assert.deepEqual(await at(exact), ['matched', `payout:${one.id}:auto:person`]);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: one.id } })).bgPaidAmount, 698);
+  assert.deepEqual(await at(late), ['matched', `payout:${marked.id}:auto:person`], 'an order already marked paid takes its deposit');
+  for (const id of [other, twin, before, old]) assert.equal((await prisma.bankMatch.count({ where: { txnId: id } })), 0, `${id} is left alone`);
+  for (const o of [twinA, twinB, early]) assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).bgPaidAmount, null);
+  await svc.updateAccountAndBusiness(u3, mapped.id, { personal: true });
+  assert.deepEqual(await at(old), ['matched', 'personal:0:auto:account']);
+  for (const id of [fresh, elsewhere]) assert.deepEqual(await at(id), ['unmatched']);
+  assert.deepEqual(await at(exact), ['matched', `payout:${one.id}:auto:person`]);
 });
 
 test('a linked pending row re-issued under a new id keeps its links: rekeyed in place, or moved to a posted row stored earlier', async () => {

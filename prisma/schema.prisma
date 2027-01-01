@@ -137,7 +137,7 @@ model CreditCard {
   rewardsRate         Float?
   excludeShippingFromCashback Boolean @default(false) // the card's cashback is figured on cost without shipping (the Costco Executive reward is Order.memberReward, not a card)
   basePointsPerDollar Float?
-  retiredAt           DateTime? // set = folded into another record: kept for history, out of pickers and matching
+  retiredAt           DateTime? // set = closed, or folded into another record: kept for history, out of pickers and matching
   spendYearType       String  @default("calendar")  // "calendar" | "cardmember"
   spendYearResetMMDD  String?  // e.g. "03/15" — only used when spendYearType = "cardmember"
   merchantRates       CardMerchantRate[]
@@ -1302,6 +1302,7 @@ model BankAccount {
   balanceDate       String?           // 'YYYY-MM-DD'
   hidden            Boolean           @default(false) // out of the lists, review and matching; only for an account that is not in the books
   interestMode      String?           // business | personal | ask: where this account's interest rows go; null = decided from earlier rows and the mapping (bank/interest.ts)
+  personal          Boolean           @default(false) // a mapped account for private money: what no order, transfer or payment claims within a week links as Personal by itself
   closedOn          String?           // 'YYYY-MM-DD': the bank closed it. History, links and postings stay; checks skip later months; rows after it are flagged
   createdAt         DateTime          @default(now())
   transactions      BankTransaction[]

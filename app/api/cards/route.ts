@@ -2,13 +2,14 @@ import { reportRouteFailure } from '@/lib/escalationFailures';
 import { prisma } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { NextRequest } from 'next/server';
-import { listPickerCards } from '@/lib/cardPickers';
+import { closedCards, listPickerCards } from '@/lib/cardPickers';
 import { setCurrentRate } from '@/lib/cardRateStore';
 import { cardSpends } from '@/lib/cardSpendDb';
 
 export async function GET(req: Request) {
   try {
   const userId = await getSessionUserId();
+  if (new URL(req.url).searchParams.has('closed')) return Response.json(await closedCards(userId));
   // An order still on a retired card keeps it in its own picker (?include=<card id>), shown as retired.
   const keep = parseInt(new URL(req.url).searchParams.get('include') ?? '');
   const cards = await listPickerCards(userId, keep);

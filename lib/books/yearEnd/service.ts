@@ -187,7 +187,9 @@ export async function openingFromSnapshot(userId: number, goLive: string) {
   const s = await newestSnapshot(userId, dayBefore(goLive));
   if (!s) return null;
   const refs = new Map((await prisma.bankAccount.findMany({ where: { userId }, select: { id: true, creditCardId: true, ledgerAccountId: true } })).map(a => [`bank:${a.id}`, accountRef(a)]));
-  return { asOf: s.asOf, ...openingFigures(s.payload, s.items, k => refs.get(k) ?? null) };
+  // A card closed since then has nothing to check.
+  const closed = new Set((await prisma.creditCard.findMany({ where: { userId, retiredAt: { not: null } }, select: { id: true } })).map(c => `card:${c.id}`));
+  return { asOf: s.asOf, ...openingFigures(s.payload, s.items, k => refs.get(k) ?? null, closed) };
 }
 
 export async function addItem(userId: number, snapshotId: number, b: { key?: unknown; label?: unknown; amountCents?: unknown; date?: unknown; note?: unknown }): Promise<HandItem> {
