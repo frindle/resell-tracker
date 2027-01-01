@@ -205,7 +205,7 @@ export function openingFigures(p: YearEndPayload, items: readonly HandItem[], re
       darkbloomCents: cents.get('darkbloom') ?? 0,
       undepositedCents: hand.get('undeposited')?.amountCents ?? p.totals.undeposited,
     },
-    check: p.unread.filter(u => u.amount && u.key !== 'other' && u.key !== 'count' && !hand.has(u.key)).map(u => `${u.label}: ${u.why}`),
+    check: p.unread.filter(u => u.amount && /^((bank|card|loan):\d+|darkbloom|undeposited)$/.test(u.key) && !hand.has(u.key)).map(u => `${u.label}: ${u.why.replace(' as a negative number', '')}`),
   };
 }
 
