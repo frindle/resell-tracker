@@ -199,3 +199,21 @@ test('half on a bill and half on its insurance payment leave half of the rest', 
   for (const t of [bill, paid]) { await assign(u, t.id, c.id); as(u); await patch({ txnIds: [t.id], half: true }); }
   assert.equal((await getMonthPayload(u, '2026-12')).spendCents, 5000);
 });
+
+test('only part of a charge is shared, and only what insurance left of it is halved', async () => {
+  const u = await user(), a = await account(u), c = await category(u, 'Pets');
+  const bill = await txn(u, a.id, '2026-12-09', -30000, 'ANIMAL CLINIC'), paid = await txn(u, a.id, '2026-12-20', 10000, 'PET INSURER');
+  for (const t of [bill, paid]) await assign(u, t.id, c.id);
+  as(u);
+  // 125 is the user's own, 175 is shared, insurance paid 100 of that: 75 is left, half of it is theirs.
+  assert.equal((await patch({ txnIds: [bill.id], half: true, shared: 17500, covered: 10000 })).status, 200);
+  const r = (await one(u, bill.id))!;
+  assert.deepEqual([r.countedCents, r.sharedCents, r.coveredCents, r.parts[0].cents], [-26250, 17500, 10000, -26250]);
+  assert.equal((await getMonthPayload(u, '2026-12')).spendCents, 16250);
+  for (const bad of [{ shared: 30001 }, { shared: 0 }, { covered: 17501 }, { covered: -1 }, { shared: 1.5 }]) assert.equal((await patch({ txnIds: [bill.id], ...bad })).status, 400);
+  await patch({ txnIds: [bill.id], shared: null });
+  assert.equal((await one(u, bill.id))!.countedCents, -20000, 'all of it is shared again');
+  await patch({ txnIds: [bill.id], half: false });
+  const off = (await one(u, bill.id))!;
+  assert.deepEqual([off.countedCents, off.sharedCents, off.coveredCents], [-30000, null, null]);
+});

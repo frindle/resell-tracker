@@ -5,9 +5,10 @@ import { api, money } from '@/app/books/ui';
 import { isBroadKey } from '@/lib/budget/storeKey';
 import type { TxnListRow } from '@/lib/budget/types';
 import { SplitForm } from './CategoryPicker';
-import { LINK, PRIMARY, QUIET, shortDay, type Tools } from './look';
+import { LINK, PRIMARY, QUIET, shortDay, toCents, type Tools } from './look';
 
 const CHECK = 'mt-0.5 size-5 accent-blue-500';
+const typed = (c: number | null) => c == null ? '' : (c / 100).toFixed(2);
 
 /** Store name, date, note, half and reviewed of one charge. They change the budget only, never the bank's row. */
 export default function ChargeEditor({ row, today, tools, onSaved, onClose }: { row: TxnListRow; today: string; tools: Tools; onSaved: () => void; onClose: () => void }) {
@@ -17,6 +18,8 @@ export default function ChargeEditor({ row, today, tools, onSaved, onClose }: { 
   const [note, setNote] = useState(row.note ?? '');
   const [half, setHalf] = useState(row.half);
   const [halfStore, setHalfStore] = useState(row.halfStore);
+  const [shared, setShared] = useState(typed(row.sharedCents));
+  const [covered, setCovered] = useState(typed(row.coveredCents));
   const [reviewed, setReviewed] = useState(row.reviewed);
   const [hidden, setHidden] = useState(row.hidden);
   const [splitting, setSplitting] = useState(false);
@@ -24,11 +27,16 @@ export default function ChargeEditor({ row, today, tools, onSaved, onClose }: { 
   const [err, setErr] = useState('');
   useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); }, []);
 
+  const all = Math.abs(row.amountCents), sharedCents = toCents(shared), coveredCents = toCents(covered);
+  const left = sharedCents === undefined || coveredCents === undefined ? -1 : Math.min(sharedCents ?? all, all) - (coveredCents ?? 0);
+
   async function save() {
+    if (half && left < 0) return setErr('Check the shared amounts. What was paid back cannot be more than the shared part.');
     setBusy(true);
     const store = half && halfStore;
     const r = await api('/api/budget/txns', 'PATCH', {
       txnIds: [row.txnId], reviewed, hidden, name, note, date: date || null,
+      ...(half ? { shared: sharedCents, covered: coveredCents } : {}),
       ...(half !== row.half || store !== row.halfStore ? { half, halfStore: store } : {}),
     });
     setBusy(false);
@@ -59,6 +67,20 @@ export default function ChargeEditor({ row, today, tools, onSaved, onClose }: { 
           </label>
           <div className="space-y-3 text-sm">
             {!row.inBooks && <label className="flex items-start gap-3"><input type="checkbox" checked={half} onChange={e => setHalf(e.target.checked)} className={CHECK} /><span>{row.amountCents > 0 ? 'Half of this is someone else\'s.' : 'Someone else pays half.'} Only your half counts.</span></label>}
+            {half && row.amountCents < 0 && (
+              <div className="ml-8 space-y-2">
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block text-gray-300">Shared part
+                    <input inputMode="decimal" value={shared} placeholder={typed(all)} onChange={e => setShared(e.target.value)} className="input mt-1 min-h-11" />
+                  </label>
+                  <label className="block text-gray-300">Insurance paid back
+                    <input inputMode="decimal" value={covered} placeholder="0.00" onChange={e => setCovered(e.target.value)} className="input mt-1 min-h-11" />
+                  </label>
+                </div>
+                {left >= 0 && <p className="text-gray-300">They pay {money(Math.floor(left / 2))}. This charge counts as {money(all - Math.floor(left / 2))}.</p>}
+                {!!coveredCents && <p className="text-gray-400">Leave the insurance payment itself whole. It counts in full as money back.</p>}
+              </div>
+            )}
             {half && (
               <label className="ml-8 flex items-start gap-3"><input type="checkbox" checked={halfStore} onChange={e => setHalfStore(e.target.checked)} className={CHECK} />
                 <span>Do this for every charge from this store

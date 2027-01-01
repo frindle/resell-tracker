@@ -3,7 +3,7 @@ import type { AssignIn, BudgetRow, CatKind, Mode, Slice } from './types.ts';
 import { storeKey } from './storeKey.ts';
 
 export type TxnIn = { id: number; bankAccountId: number; postedDate: string; amountCents: number; description: string; pending: boolean; matchStatus: string };
-export type EditIn = { name: string | null; note: string | null; date: string | null; half: boolean | null; reviewed: boolean; hidden: boolean };
+export type EditIn = { name: string | null; note: string | null; date: string | null; half: boolean | null; sharedCents: number | null; coveredCents: number | null; reviewed: boolean; hidden: boolean };
 
 export function budgetRows(txns: TxnIn[], personalLinks: { txnId: number; amountCents: number }[], mode: Mode, edits: ReadonlyMap<number, EditIn> = new Map(), halfStores: ReadonlySet<string> = new Set(), booksCats: ReadonlyMap<number, number> = new Map()): BudgetRow[] {
   const personal = new Map<number, number>();
@@ -21,9 +21,11 @@ export function budgetRows(txns: TxnIn[], personalLinks: { txnId: number; amount
       counted = t.amountCents;
     }
     const e = edits.get(t.id), desc = e?.name ?? t.description, key = storeKey(desc), booksCat = booksCats.get(t.id) ?? null, half = booksCat == null && (e?.half ?? halfStores.has(key));
+    // Half of what is left of the shared part is theirs. An odd cent stays with the user.
+    const abs = Math.abs(counted), theirs = half ? Math.max(0, Math.floor((Math.min(e?.sharedCents ?? abs, abs) - (e?.coveredCents ?? 0)) / 2)) : 0;
     out.push({
       txnId: t.id, accountId: t.bankAccountId, date: e?.date ?? t.postedDate, bankDate: t.postedDate, desc, bankDesc: t.description, key, amountCents: t.amountCents,
-      countedCents: half ? Math.sign(counted) * Math.round(Math.abs(counted) / 2) : counted, half, note: e?.note ?? null, reviewed: booksCat != null || (e?.reviewed ?? false), hidden: e?.hidden ?? false, booksCat,
+      countedCents: Math.sign(counted) * (abs - theirs), half, sharedCents: half ? e?.sharedCents ?? null : null, coveredCents: half ? e?.coveredCents ?? null : null, note: e?.note ?? null, reviewed: booksCat != null || (e?.reviewed ?? false), hidden: e?.hidden ?? false, booksCat,
     });
   }
   return out;
