@@ -1,6 +1,6 @@
 // Read-only Plaid client for investment accounts (plaid.com/docs/api/products/investments). Only the calls below exist: sign in, read, remove.
 import type { AccountRead, LinkKey, Login } from './taxBrokers.ts';
-import type { Trade } from './taxGains.ts';
+import { addHeld, type Position, type Trade } from './taxGains.ts';
 
 /** `code` is Plaid's own, for the few a person can act on. */
 export class PlaidError extends Error { code: string; constructor(message: string, code = '') { super(message); this.name = 'PlaidError'; this.code = code; } }
@@ -78,8 +78,8 @@ async function readLogin(key: LinkKey, login: Login, today: string): Promise<Acc
   const isCash = (id: unknown) => { const s = securities.get(str(id)); return s?.is_cash_equivalent === true || s?.type === 'cash'; };
 
   return rows(held.accounts).filter(a => a.type === 'investment').map(a => {
-    const units = new Map<string, number>();
-    for (const h of rows(held.holdings)) { const s = symbolOf(h.security_id); if (h.account_id === a.account_id && s) units.set(s, (units.get(s) ?? 0) + num(h.quantity)); }
+    const positions = new Map<string, Position>();
+    for (const h of rows(held.holdings)) { const s = symbolOf(h.security_id); if (h.account_id === a.account_id && s) addHeld(positions, s, num(h.quantity), typeof h.cost_basis === 'number' ? h.cost_basis : null, Array.isArray(h.tax_lots) ? h.tax_lots.length : 0); }
     const trades = moves.filter(t => t.account_id === a.account_id).map((t): Trade => {
       if (!/^\d{4}-\d\d-\d\d$/.test(str(t.date))) throw new PlaidError('Plaid sent a trade without a date.');
       const type = typeOf(str(t.type), str(t.subtype));
@@ -89,6 +89,6 @@ async function readLogin(key: LinkKey, login: Login, today: string): Promise<Acc
         kind: securities.get(str(t.security_id))?.type === 'derivative' ? 'option' : null, units: num(t.quantity), amount: -num(t.amount), usd: str(t.iso_currency_code) === 'USD', // Plaid shows money in as negative
       };
     });
-    return { id: str(a.account_id), name: [login.name, str(a.name), str(a.mask)].filter(Boolean).join(' '), type: str(a.subtype), trades, held: units };
+    return { id: str(a.account_id), name: [login.name, str(a.name), str(a.mask)].filter(Boolean).join(' '), type: str(a.subtype), trades, held: positions };
   });
 }

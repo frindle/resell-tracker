@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { BudgetError, withBudget } from '@/lib/budget/api';
-import { setAccount, sourceOf, syncBrokers, unlinkBrokers } from '@/lib/budget/taxBrokers';
+import { setTaxable, sourceOf, syncBrokers, unlinkBrokers } from '@/lib/budget/taxBrokers';
 import { taxView } from '@/lib/budget/taxService';
 
 export const dynamic = 'force-dynamic';
@@ -16,11 +16,11 @@ export async function POST(req: NextRequest) {
   });
 }
 
-/** Body { source, id, taxable } or { source, id, lowestTax }: whether one account's sales count, and which shares it sells first. */
+/** Body { source, id, taxable }: whether one account's sales count. */
 export async function PATCH(req: NextRequest) {
   return withBudget(async userId => {
     const b = (await req.json().catch(() => null)) ?? {};
-    await setAccount(userId, sourceOf(b.source), b.id, b);
+    await setTaxable(userId, sourceOf(b.source), b.id, b.taxable);
     return Response.json(await taxView(userId));
   });
 }

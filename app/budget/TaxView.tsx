@@ -104,18 +104,10 @@ function Brokers({ source, view, today, onView }: { source: Source; view: View; 
           <p className="text-sm text-gray-300">{busy || (stale && !err) ? 'Reading your accounts...' : `Last read ${shortDay(b.asOf, today)}.`} These {view.year} figures are already in the estimate, so do not add them again below.</p>
           {!b.accounts.length && <p className="text-sm text-gray-300">No investment accounts yet. {source === 'plaid' ? 'Add a brokerage to start.' : 'Connect one at SnapTrade, then choose Read again.'}</p>}
           {b.accounts.map(a => (
-            <div key={a.id} className="space-y-1 border-t border-gray-800 pt-3 text-sm text-gray-300">
-              <label className="flex min-h-11 items-start gap-3">
-                <input type="checkbox" checked={a.taxable} disabled={busy} onChange={e => run('PATCH', { id: a.id, taxable: e.target.checked })} className="mt-0.5 size-5" />
-                <span><span className="text-white">{a.name}</span><br />{a.taxable ? `Short-term ${dollars(a.shortCents)}, long-term ${dollars(a.longCents)}, dividends ${dollars(a.dividendsCents)}, interest ${dollars(a.interestCents)}` : 'Not counted. Leave retirement accounts unticked.'}</span>
-              </label>
-              {a.taxable && (
-                <label className="flex min-h-11 items-center gap-3 pl-8">
-                  <input type="checkbox" checked={!!a.lowestTax} disabled={busy} onChange={e => run('PATCH', { id: a.id, lowestTax: e.target.checked })} className="size-5" />
-                  Sells the shares with the lowest tax first
-                </label>
-              )}
-            </div>
+            <label key={a.id} className="flex min-h-11 items-start gap-3 border-t border-gray-800 pt-3 text-sm text-gray-300">
+              <input type="checkbox" checked={a.taxable} disabled={busy} onChange={e => run('PATCH', { id: a.id, taxable: e.target.checked })} className="mt-0.5 size-5" />
+              <span><span className="text-white">{a.name}</span><br />{a.taxable ? `Short-term ${dollars(a.shortCents)}, long-term ${dollars(a.longCents)}, dividends ${dollars(a.dividendsCents)}, interest ${dollars(a.interestCents)}` : 'Not counted. Leave retirement accounts unticked.'}</span>
+            </label>
           ))}
           {unsure.length > 0 && (
             <div className="border-t border-gray-800 pt-3 text-sm text-gray-300">
@@ -124,7 +116,7 @@ function Brokers({ source, view, today, onView }: { source: Source; view: View; 
               {unsure.length > SHOWN && <p className="mt-1">And {unsure.length - SHOWN} more.</p>}
             </div>
           )}
-          <p className="text-xs text-gray-400">Gains assume the oldest shares are sold first unless you tick the box, and leave out wash sales. Dividends are taxed here at the full rate, so the estimate can be a little high.</p>
+          <p className="text-xs text-gray-400">Gains use what your brokerage says the shares you still hold cost, so it does not matter which ones it sells. Dividends are taxed here at the full rate, so the estimate can be a little high.</p>
           {source === 'plaid' && (
             <ul className="space-y-1 border-t border-gray-800 pt-3 text-sm text-gray-300">
               {b.logins.map(l => <li key={l.id} className="flex flex-wrap items-center gap-x-4">{l.name}<button disabled={busy} onClick={() => signIn(l.id)} className={`${LINK} min-h-11`}>Sign in again</button></li>)}
@@ -133,7 +125,7 @@ function Brokers({ source, view, today, onView }: { source: Source; view: View; 
           )}
           <div className="flex gap-4">
             <button disabled={busy} onClick={() => run('POST')} className={QUIET}>Read again</button>
-            <button disabled={busy} onClick={() => { if (source === 'snaptrade' || confirm('Unlink Plaid? Its logins are used up for good, so adding them again counts toward the 10.')) void run('DELETE', {}, `${BROKERS}?source=${source}`); }} className={`${LINK} min-h-11`}>Unlink</button>
+            <button disabled={busy} onClick={() => { if (confirm(`Unlink ${about.name}? What your shares cost at the start of the year is forgotten, so this year's gains may not work out again.${source === 'plaid' ? ' Adding the logins again counts toward the 10.' : ''}`)) void run('DELETE', {}, `${BROKERS}?source=${source}`); }} className={`${LINK} min-h-11`}>Unlink</button>
           </div>
         </>
       )}

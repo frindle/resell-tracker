@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import { laDay } from '../books/dates.ts';
 import type { AccountRead, LinkKey } from './taxBrokers.ts';
-import type { Trade } from './taxGains.ts';
+import { addHeld, type Position, type Trade } from './taxGains.ts';
 
 export class SnapTradeError extends Error { constructor(message: string) { super(message); this.name = 'SnapTradeError'; } }
 
@@ -36,11 +36,11 @@ export async function readSnapTrade(key: LinkKey): Promise<AccountRead[]> {
   return out;
 }
 
-async function listHeld(key: LinkKey, accountId: string): Promise<Map<string, number>> {
-  const held = new Map<string, number>();
+async function listHeld(key: LinkKey, accountId: string): Promise<Map<string, Position>> {
+  const held = new Map<string, Position>();
   for (const p of rows((await get(key, `/accounts/${encodeURIComponent(accountId)}/positions/all`)).results)) {
     const { symbol } = inst(p.instrument);
-    if (symbol) held.set(symbol, (held.get(symbol) ?? 0) + num(p.units));
+    if (symbol) addHeld(held, symbol, num(p.units), p.cost_basis == null ? null : num(p.units) * num(p.cost_basis), Array.isArray(p.tax_lots) ? p.tax_lots.length : 0); // theirs is per share
   }
   return held;
 }
