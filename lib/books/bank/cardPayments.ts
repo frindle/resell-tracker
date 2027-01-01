@@ -58,11 +58,11 @@ export function cardSideOfPayments(credits: CpRow[], linked: CpLinked[], account
 /** lowercase, digits removed, non-letter runs to one space, trimmed */
 export const normDesc = (s: string) => s.toLowerCase().replace(/[0-9]/g, '').replace(/[^a-z]+/g, ' ').trim();
 
-const CREDIT_PAY_WORDS = new Set(['payment', 'payments', 'pymt', 'pmt', 'autopay', 'epay', 'epayment', 'ach', 'transfer', 'xfer']);
+const CREDIT_PAY_WORDS = new Set(['payments', 'pymt', 'pmt', 'autopay', 'epay', 'ach', 'transfer', 'xfer']);
 /** A card credit's description reads as a payment onto the card (an issuer's payment text, or a payment/transfer/ACH word, or "thank you"), not a merchant refund. */
 export function saysCardCreditPayment(description: string): boolean {
   const f = normDesc(description);
-  return f.includes('thank you') || f.split(' ').some(w => CREDIT_PAY_WORDS.has(w));
+  return f.includes('thank you') || f.split(' ').some(w => CREDIT_PAY_WORDS.has(w) || w.endsWith('payment'));
 }
 
 /**
