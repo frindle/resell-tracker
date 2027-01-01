@@ -1,14 +1,15 @@
-// A note, another day, "someone else pays half" and "reviewed" on budget charges. Never touches the bank row or the books.
+// The right store name, a note, another day, "someone else pays half" and "reviewed" on budget charges. Never touches the bank row or the books.
 import { prisma } from '../db';
 import { isRealDay } from '../books/commission.ts';
 import { BudgetError } from './api.ts';
 import { inChunks, loadSlices } from './load.ts';
 import { getPrefs, setPrefs } from './prefs.ts';
+import { storeKey } from './storeKey.ts';
 import { idList } from './validate.ts';
 
-export type EditBody = { txnIds?: number[]; reviewed?: boolean; note?: string | null; date?: string | null; half?: boolean; halfStore?: boolean };
+export type EditBody = { txnIds?: number[]; reviewed?: boolean; name?: string | null; note?: string | null; date?: string | null; half?: boolean; halfStore?: boolean };
 
-/** `reviewed` takes many charges; the rest one. date null = the bank's day again. halfStore sets or clears half for the whole store. */
+/** `reviewed` takes many charges; the rest one. date or name null = the bank's again. halfStore sets or clears half for the whole store. */
 export async function editTxns(userId: number, b: EditBody): Promise<{ changed: number }> {
   const ids = [...new Set(idList(b.txnIds, 5000, 'txnIds'))];
   if (!ids.length) throw new BudgetError(400, 'nothing to change');
@@ -17,11 +18,18 @@ export async function editTxns(userId: number, b: EditBody): Promise<{ changed: 
   const byId = new Map(before.map(r => [r.txnId, r]));
   if (ids.some(id => !byId.has(id))) throw new BudgetError(404, 'not found');
 
-  const data: { reviewed?: boolean; note?: string | null; date?: string | null; half?: boolean | null } = {};
+  const data: { reviewed?: boolean; name?: string | null; note?: string | null; date?: string | null; half?: boolean | null } = {};
   if (b.reviewed !== undefined) data.reviewed = b.reviewed;
-  if (b.note !== undefined || b.date !== undefined || b.half !== undefined || b.halfStore !== undefined) {
+  if (b.name !== undefined || b.note !== undefined || b.date !== undefined || b.half !== undefined || b.halfStore !== undefined) {
     if (ids.length !== 1) throw new BudgetError(400, 'change one charge at a time');
     const row = byId.get(ids[0])!, prefs = await getPrefs(userId);
+    let key = row.key;
+    if (b.name !== undefined) {
+      if (b.name !== null && (typeof b.name !== 'string' || b.name.trim().length > 100)) throw new BudgetError(400, 'a store name can hold 100 characters');
+      const name = b.name?.trim() || null;
+      data.name = name === row.bankDesc ? null : name;
+      key = storeKey(data.name ?? row.bankDesc); // rules and half follow the right store
+    }
     if (b.note !== undefined) {
       if (b.note !== null && (typeof b.note !== 'string' || b.note.length > 500)) throw new BudgetError(400, 'a note can hold 500 characters');
       data.note = b.note?.trim() || null;
@@ -32,8 +40,8 @@ export async function editTxns(userId: number, b: EditBody): Promise<{ changed: 
       data.date = b.date === row.bankDate ? null : b.date;
     }
     if (b.half !== undefined || b.halfStore !== undefined) {
-      const was = prefs.halfStores.includes(row.key), store = b.halfStore ?? was, half = b.half ?? row.half;
-      if (store !== was) await setPrefs(userId, { halfStores: store ? [...prefs.halfStores, row.key] : prefs.halfStores.filter(k => k !== row.key) });
+      const was = prefs.halfStores.includes(key), store = b.halfStore ?? was, half = b.half ?? row.half;
+      if (store !== was) await setPrefs(userId, { halfStores: store ? [...prefs.halfStores, key] : prefs.halfStores.filter(k => k !== key) });
       data.half = half === store ? null : half;
     }
   }
@@ -41,7 +49,7 @@ export async function editTxns(userId: number, b: EditBody): Promise<{ changed: 
   await prisma.$transaction(async tx => {
     for (const txnId of ids) await tx.budgetEdit.upsert({ where: { txnId }, create: { userId, txnId, ...data }, update: data });
   });
-  if (b.half !== undefined || b.halfStore !== undefined) await fitParts(userId, new Map(before.map(r => [r.txnId, Math.abs(r.countedCents)])));
+  if (b.name !== undefined || b.half !== undefined || b.halfStore !== undefined) await fitParts(userId, new Map(before.map(r => [r.txnId, Math.abs(r.countedCents)])));
   return { changed: ids.length };
 }
 

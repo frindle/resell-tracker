@@ -1852,6 +1852,7 @@ model BudgetEdit {
   txnId    Int             @id
   txn      BankTransaction @relation(fields: [txnId], references: [id], onDelete: Cascade)
   userId   Int
+  name     String?         // the right store name, null = the bank's text
   note     String?
   date     String?         // 'YYYY-MM-DD', null = the bank's date
   half     Boolean?        // someone else pays half; null = as the store is set (prefs.halfStores)

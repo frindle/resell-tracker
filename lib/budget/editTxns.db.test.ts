@@ -1,4 +1,4 @@
-// Notes, own dates, half shares, reviewed marks and the budget's first day, against a real SQLite file. All data is made up.
+// Store names, notes, own dates, half shares, reviewed marks and the budget's first day, against a real SQLite file. All data is made up.
 // Run with `npm run test:budget-db`.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -125,4 +125,21 @@ test('a charge Books matched to an order says what was bought', async () => {
   const x = await txn(u, a.id, '2026-12-10', -1250), y = await txn(u, a.id, '2026-12-11', -900);
   for (const [t, refId] of [[x, o.id], [y, 0]] as const) await prisma.bankMatch.create({ data: { userId: u, txnId: t.id, kind: 'personal', refId, amountCents: -t.amountCents } });
   assert.deepEqual((await list(u)).map(r => r.items), [null, 'Desk lamp']);
+});
+
+test('a corrected store name is used everywhere in the budget, and the bank row keeps its own', async () => {
+  const u = await user(), a = await account(u);
+  const x = await txn(u, a.id, '2026-12-09', -10000, 'PET INSURER GROCERY AUCTION HOUSE'), y = await txn(u, a.id, '2026-12-10', -2000, 'AUCTION HOUSE');
+  as(u);
+  await patch({ txnIds: [y.id], half: true, halfStore: true });
+  assert.equal((await patch({ txnIds: [x.id], name: ' Auction House ' })).status, 200);
+  const r = (await one(u, x.id))!;
+  assert.deepEqual([r.desc, r.bankDesc, r.key], ['Auction House', 'PET INSURER GROCERY AUCTION HOUSE', (await one(u, y.id))!.key]);
+  assert.equal(r.countedCents, -5000, 'it follows the half setting of its real store');
+  assert.equal((await prisma.bankTransaction.findUniqueOrThrow({ where: { id: x.id } })).description, 'PET INSURER GROCERY AUCTION HOUSE');
+  await patch({ txnIds: [x.id], name: '' });
+  assert.equal((await one(u, x.id))!.desc, 'PET INSURER GROCERY AUCTION HOUSE');
+  assert.equal((await one(u, x.id))!.countedCents, -10000);
+  assert.equal((await patch({ txnIds: [x.id, y.id], name: 'Both' })).status, 400);
+  assert.equal((await patch({ txnIds: [x.id], name: 'x'.repeat(101) })).status, 400);
 });
