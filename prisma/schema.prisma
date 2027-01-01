@@ -1857,6 +1857,7 @@ model BudgetEdit {
   date     String?         // 'YYYY-MM-DD', null = the bank's date
   half     Boolean?        // someone else pays half; null = as the store is set (prefs.halfStores)
   reviewed Boolean         @default(false)
+  hidden   Boolean         @default(false)  // left out of the whole budget
   @@index([userId])
 }
 
