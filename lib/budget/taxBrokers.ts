@@ -6,7 +6,7 @@ import { laDay } from '../books/dates.ts';
 import { BudgetError } from './api.ts';
 import { exchange, linkToken, PlaidError, readPlaid, removeLogin } from './plaid.ts';
 import { readSnapTrade, SnapTradeError } from './snaptrade.ts';
-import { gainsOf, type Gains, type Trade } from './taxGains.ts';
+import { gainsOf, startPositions, type Gains, type Position, type Trade } from './taxGains.ts';
 import { TAX_YEAR } from './tax.ts';
 
 export type Source = 'snaptrade' | 'plaid';
@@ -15,10 +15,12 @@ export type LinkKey = { clientId: string; consumerKey: string };
 /** One Plaid sign-in. Plaid's free plan allows 10 ever, so a token is saved before anything else can fail. */
 export type Login = { id: string; token: string; name: string };
 /** One account as read, before the sums. */
-export type AccountRead = { id: string; name: string; type: string; trades: Trade[]; held: Map<string, number> };
-export type BrokerAccount = Gains & { id: string; name: string; /** Sales in a retirement account are not taxed. */ taxable: boolean; /** The broker sells the shares with the lowest tax first, not the oldest. */ lowestTax?: boolean };
+export type AccountRead = { id: string; name: string; type: string; trades: Trade[]; held: Map<string, Position> };
+export type BrokerAccount = Gains & { id: string; name: string; /** Sales in a retirement account are not taxed. */ taxable: boolean; /** The same sums for the year before, to hold against the broker's own tax form. `unsure` is how many sales had no certain cost. Not part of any estimate. */ lastYear?: { shortCents: number; longCents: number; sales: number; unsure: number; positions: number; withCost: number; withLots: number } };
 export type BrokerLink = { source: Source; asOf: string; accounts: BrokerAccount[]; logins: { id: string; name: string }[] };
-type Stored = LinkKey & { asOf: string; accounts: BrokerAccount[]; logins?: Login[] };
+type Stored = LinkKey & { asOf: string; accounts: BrokerAccount[]; logins?: Login[]; /** What each account held when the year began, by account id. It cannot be read again later, so only Unlink removes it. */ starts?: Record<string, [symbol: string, units: number, cost: number | null][]> };
+/** The year's first trading day. Until then the start can still be corrected by a late figure. */
+const SETTLED = `${TAX_YEAR}-01-04`;
 
 const SOURCES: Source[] = ['snaptrade', 'plaid'];
 export const sourceOf = (v: unknown): Source => { const s = SOURCES.find(x => x === (v ?? 'snaptrade')); if (!s) throw new BudgetError(400, 'unknown brokerage link'); return s; };
@@ -54,11 +56,18 @@ const locked = <T>(userId: number, source: Source, fn: () => Promise<T>): Promis
 /** All or nothing: a half-read link would quietly lower the estimate. */
 async function read(userId: number, source: Source, s: Stored): Promise<void> {
   const today = laDay(new Date()), found = source === 'plaid' ? await readPlaid(s, s.logins ?? [], today) : await readSnapTrade(s);
+  const starts = { ...s.starts };
   const accounts = found.map((a): BrokerAccount => {
-    const old = s.accounts.find(x => x.id === a.id), lowestTax = old?.lowestTax === true;
-    return { id: a.id, name: a.name, taxable: old?.taxable ?? !RETIREMENT.test(`${a.type} ${a.name}`.replace(/_/g, ' ')), lowestTax, ...gainsOf(a.trades, a.held, TAX_YEAR, lowestTax) };
+    const kept = starts[a.id] && new Map(starts[a.id].map(([symbol, units, cost]): [string, Position] => [symbol, { units, cost }]));
+    const start = startPositions(kept ?? null, a.held, a.trades, TAX_YEAR, today, SETTLED);
+    if (start) starts[a.id] = [...start].map(([symbol, p]) => [symbol, p.units, p.cost]);
+    const before = gainsOf(a.trades, a.held, TAX_YEAR - 1), sales = a.trades.filter(t => t.type === 'SELL' && t.day.startsWith(`${TAX_YEAR - 1}-`)).length, held = [...a.held.values()];
+    return {
+      id: a.id, name: a.name, taxable: s.accounts.find(x => x.id === a.id)?.taxable ?? !RETIREMENT.test(`${a.type} ${a.name}`.replace(/_/g, ' ')), ...gainsOf(a.trades, a.held, TAX_YEAR, start),
+      lastYear: { shortCents: before.shortCents, longCents: before.longCents, sales, unsure: before.unsure.length, positions: held.length, withCost: held.filter(p => p.cost != null).length, withLots: held.filter(p => p.lots).length },
+    };
   });
-  await store(userId, source, { ...s, asOf: today, accounts });
+  await store(userId, source, { ...s, asOf: today, accounts, starts });
 }
 
 /** Reads every linked account again. With `key` it replaces the stored key, but only after that key has worked. */
@@ -69,13 +78,11 @@ export const syncBrokers = (userId: number, source: Source, key?: LinkKey): Prom
   await read(userId, source, { asOf: '', accounts: [], ...old, ...key } as Stored);
 });
 
-export const setAccount = (userId: number, source: Source, id: unknown, change: { taxable?: unknown; lowestTax?: unknown }): Promise<void> => locked(userId, source, async () => {
+export const setTaxable = (userId: number, source: Source, id: unknown, taxable: unknown): Promise<void> => locked(userId, source, async () => {
   const s = await load(userId, source), a = s?.accounts.find(x => x.id === id);
-  if (!s || !a || (typeof change.taxable !== 'boolean' && typeof change.lowestTax !== 'boolean')) throw new BudgetError(400, 'choose one of the linked accounts');
-  if (typeof change.taxable === 'boolean') a.taxable = change.taxable;
-  if (typeof change.lowestTax !== 'boolean') return store(userId, source, s);
-  a.lowestTax = change.lowestTax; // the trades are not kept, so the sums need a new read
-  await read(userId, source, s);
+  if (!s || !a || typeof taxable !== 'boolean') throw new BudgetError(400, 'choose one of the linked accounts');
+  a.taxable = taxable;
+  await store(userId, source, s);
 });
 
 export const plaidLinkToken = (userId: number, loginId?: string): Promise<string> => locked(userId, 'plaid', async () => {

@@ -26,12 +26,12 @@ const KEY = { clientId: 'made-up-client', consumerKey: 'made-up-secret' };
 const abc = { kind: 'stock', id: '1', symbol: 'ABC' };
 const trade = (type: string, date: string, units: string, amount: string) => ({ type, date, units, amount, instrument: abc, priced_in: { kind: 'cash', code: 'USD' } });
 type Row = Record<string, unknown>;
-let accounts: Row[], trades: Record<string, Row[]>, pageSize: number, fail: number | null, calls: string[];
+let accounts: Row[], trades: Record<string, Row[]>, positions: Row[], pageSize: number, fail: number | null, calls: string[];
 beforeEach(() => {
   accounts = [{ kind: 'investment', id: 'a1', display_name: 'Individual', masked_account_number: '****1111', raw_type: 'Margin' }, { kind: 'investment', id: 'a2', display_name: 'Mine', masked_account_number: '****2222', raw_type: 'TRADITIONAL_IRA' },
     { kind: 'deposit', id: 'a3', display_name: 'Checking' }, { kind: 'investment', id: 'a4', is_paper: true }];
   const both = [trade('SELL', '2027-02-02T00:00:00Z', '-1', '150'), trade('BUY', '2027-01-06T01:30:00Z', '1', '-100')];
-  trades = { a1: both, a2: both }; pageSize = 1000; fail = null; calls = [];
+  trades = { a1: both, a2: both }; positions = []; pageSize = 1000; fail = null; calls = [];
 });
 // A made-up Plaid: money in is negative, and pages hold 500.
 let moves: Row[], held: Row[], plaidCalls: [string, Row][], refuse: string | null;
@@ -60,7 +60,7 @@ globalThis.fetch = (async (input: unknown, init?: { headers?: Record<string, str
   if (u.searchParams.get('clientId') !== KEY.clientId || init?.headers?.Signature !== want) return new Response('{}', { status: 401 });
   if (u.pathname === '/accounts/all') return Response.json({ results: accounts });
   const [, , id, what] = u.pathname.split('/');
-  if (what === 'positions') return Response.json({ results: [] });
+  if (what === 'positions') return Response.json({ results: positions });
   const from = Number(u.searchParams.get('offset'));
   return Response.json({ data: trades[id].slice(from, from + pageSize), pagination: { offset: from, limit: pageSize, total: trades[id].length } });
 }) as typeof fetch;
@@ -113,22 +113,36 @@ test('a wrong key, a half key or a failed read changes nothing', async () => {
   assert.equal((await PATCH(req({ id: 'a1', taxable: false }))).status, 400, 'another user has no such account');
 });
 
-test('Plaid: a login is added, read page by page, and its sums follow the chosen order of sale', async () => {
+test('the cost at the start of the year is kept, so a later sale works out without its purchase', async ctx => {
+  ctx.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-02T20:00:00Z') });
+  const u = await user(), row = (units: string, cost_basis: string) => ({ instrument: abc, units, cost_basis });
+  const seen = async (r: Response) => { const text = await r.text(); assert.ok(!text.includes('starts')); return (JSON.parse(text).brokers[0].accounts as Row[]).map(a => [a.shortCents, a.longCents, (a.unsure as Row[]).length]); };
+  trades = { a1: [], a2: [] }; positions = [row('10', '20')]; // $20 each, $200 in all
+  assert.deepEqual(await seen(await POST(req(KEY))), [[0, 0, 0], [0, 0, 0]]);
+  assert.equal((await PATCH(req({ id: 'a2', taxable: true }))).status, 200, 'a changed choice keeps it too');
+  ctx.mock.timers.setTime(Date.parse('2027-02-03T20:00:00Z'));
+  trades.a1 = [trade('SELL', '2027-02-02T00:00:00Z', '-4', '200')]; trades.a2 = trades.a1; positions = [row('6', '25')]; // $150 left, so $50 was sold for $200
+  assert.deepEqual(await seen(await POST(req({}))), [[0, 15_000, 0], [0, 15_000, 0]]);
+});
+
+test('Plaid: a login is added, read page by page, and its sums follow the cost the broker reports', async () => {
   const u = await user(), send = { source: 'plaid' };
   assert.equal((await POST(req({ ...send, clientId: 'pc', consumerKey: 'wrong' }))).status, 502);
   assert.equal((await POST(req({ ...send, clientId: 'pc', consumerKey: 'made-up-plaid-secret' }))).status, 200);
   assert.deepEqual(await (await plaid.POST(req({}))).json(), { linkToken: 'link-1' });
   assert.deepEqual(plaidCalls.at(-1)![1].products, ['investments']);
-  // Bought at $100 and $140, one sold at $120: oldest first gains $20, lowest tax first loses $20.
+  // Bought at $100 and $140, one sold at $120: a gain of $20 if the one left cost $140, a loss of $20 if it cost $100.
   moves = [move('sell', 'sell', '2027-02-01', -1, -120), move('buy', 'buy', '2027-01-04', 1, 100), move('buy', 'buy', '2027-01-05', 1, 140), move('cash', 'qualified dividend', '2027-01-06', 0, -3),
-    move('cash', 'deposit', '2027-01-06', 0, -900, null), move('sell', 'sell', '2027-01-07', -50, -50, 's2'), ...Array.from({ length: 600 }, () => move('fee', 'management fee', '2026-05-05', 0, 1))];
-  held = [{ account_id: 'p1', security_id: 's1', quantity: 1 }];
+    move('buy', 'buy', '2026-03-01', 1, 10), move('sell', 'sell', '2026-04-01', -1, -15), move('cash', 'deposit', '2027-01-06', 0, -900, null), move('sell', 'sell', '2027-01-07', -50, -50, 's2'), ...Array.from({ length: 600 }, () => move('fee', 'management fee', '2026-05-05', 0, 1))];
+  held = [{ account_id: 'p1', security_id: 's1', quantity: 1, cost_basis: 140, tax_lots: [{ quantity: 1 }] }];
   const r = await plaid.PUT(req({ publicToken: 'pub', name: 'Somewhere' })), body = await r.text();
   assert.equal(r.status, 200);
   const sums = (v: Row) => { const a = (v.brokers as { accounts: Row[] }[])[0].accounts; return a.map(x => [x.name, x.shortCents, x.longCents, x.dividendsCents, x.unsure]); };
   assert.deepEqual(sums(JSON.parse(body)), [['Somewhere Index 3333', 2_000, 0, 300, []]]);
+  assert.deepEqual(JSON.parse(body).brokers[0].accounts[0].lastYear, { shortCents: 500, longCents: 0, sales: 1, unsure: 0, positions: 1, withCost: 1, withLots: 1 });
   assert.ok(!/made-up-(access-token|plaid-secret)/.test(body), 'no key or token on the page');
-  assert.deepEqual(sums(await (await PATCH(req({ ...send, id: 'p1', lowestTax: true }))).json()), [['Somewhere Index 3333', -2_000, 0, 300, []]]);
+  held[0].cost_basis = 100;
+  assert.deepEqual(sums(await (await POST(req(send))).json()), [['Somewhere Index 3333', -2_000, 0, 300, []]]);
 
   await plaid.POST(req({ login: 'item-pub' }));
   assert.deepEqual([plaidCalls.at(-1)![1].access_token, plaidCalls.at(-1)![1].products], ['made-up-access-token', undefined], 'a repair does not use up a login');
