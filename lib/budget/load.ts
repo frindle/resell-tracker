@@ -17,7 +17,7 @@ export async function inChunks<T, R>(ids: T[], fn: (part: T[]) => Promise<R[]>):
   return out;
 }
 
-/** Charges before the budget's start date are left out, except with `history`: finding monthly bills needs the older ones. Charges the user hid are left out, except with `hidden`. */
+/** Charges before the budget's start date are left out, except with `history`: finding monthly bills needs the older ones. Charges and parts the user hid are left out, except with `hidden`. */
 export async function loadSlices(userId: number, opts: { from?: string; to?: string; history?: boolean; hidden?: boolean } = {}): Promise<{ rows: BudgetRow[]; slices: Slice[]; categories: CategoryRow[]; limits: LimitRow[]; meta: LoadMeta }> {
   const mode = (await booksEnabled(userId)) ? 'links' : 'all';
   const prefs = await getPrefs(userId);
@@ -52,7 +52,7 @@ export async function loadSlices(userId: number, opts: { from?: string; to?: str
     .filter(r => (!from || r.date >= from) && (!opts.to || r.date <= opts.to) && (opts.hidden || !r.hidden));
 
   const assignRows = await inChunks(rows.map(r => r.txnId), part => prisma.budgetTxn.findMany({ where: { userId, txnId: { in: part } }, orderBy: { id: 'asc' } }));
-  const assigns: AssignIn[] = assignRows.filter(a => !booksCats.has(a.txnId)).map(a => ({ id: a.id, txnId: a.txnId, categoryId: a.categoryId, amountCents: a.amountCents, source: a.source as Source }));
+  const assigns: AssignIn[] = assignRows.filter(a => !booksCats.has(a.txnId)).map(a => ({ id: a.id, txnId: a.txnId, categoryId: a.categoryId, amountCents: a.amountCents, source: a.source as Source, hidden: a.hidden }));
   for (const r of rows) if (r.booksCat != null) assigns.push({ id: 0, txnId: r.txnId, categoryId: r.booksCat, amountCents: null, source: 'rule' });
 
   const limits: LimitRow[] = (await prisma.budgetLimit.findMany({ where: { userId } })).map(l => ({ categoryId: l.categoryId, month: l.month, limitCents: l.limitCents }));
@@ -64,7 +64,7 @@ export async function loadSlices(userId: number, opts: { from?: string; to?: str
   const firstDate = rows.reduce<string | null>((m, r) => (m == null || r.date < m ? r.date : m), null);
 
   return {
-    rows, slices: sliceRows(rows, assigns), categories, limits,
+    rows, slices: sliceRows(rows, assigns).filter(s => opts.hidden || !s.hidden), categories, limits,
     meta: { mode, pendingCount: pending._count._all, pendingCents: pending._sum.amountCents ?? 0, unreviewedCount, firstDate, accountNames: Object.fromEntries(accounts.map(a => [a.id, a.name])) },
   };
 }

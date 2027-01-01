@@ -7,6 +7,8 @@ import { CategoryChip, CategoryOptions, CategoryPicker } from './CategoryPicker'
 import ChargeEditor from './ChargeEditor';
 import { FOCUS, LINK, monthName, plural, PRIMARY, QUIET, type Tools } from './look';
 
+/** What a charge counts for: a hidden part is left out. */
+const own = (r: TxnListRow) => r.parts.reduce((s, p) => s + (p.hidden ? 0 : p.cents), 0);
 const dayName = (d: string, today: string) => d === today ? 'Today' : new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
 
 /** Every charge of the month: find it, filter it, open it to change its store, day, note or share, or change many at once. */
@@ -61,7 +63,7 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
   const accounts = [...new Set(rows.map(r => r.accountName))].sort();
   // Transfers, card payments and business are listed but stay out of the totals, as on the Month tab.
   const aside = new Set<number | null>(tools.cats.filter(c => c.kind === 'excluded').map(c => c.id));
-  const parts = shown.flatMap(r => r.parts), counted = parts.filter(p => !aside.has(p.categoryId));
+  const parts = shown.flatMap(r => r.parts), counted = parts.filter(p => !p.hidden && !aside.has(p.categoryId));
   const sum = (sign: number) => counted.reduce((s, p) => s + Math.max(0, sign * p.cents), 0);
   const box = 'size-5 accent-blue-500';
 
@@ -110,10 +112,10 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
                   <button aria-haspopup="dialog" onClick={() => setOpen(r)} title={r.desc} className={`block max-w-full truncate text-left text-base text-gray-100 hover:underline ${FOCUS}`}>{r.desc}</button>
                   {r.items && <span className="block truncate text-sm text-gray-300" title={r.items}>{r.items}</span>}
                   {r.note && <span className="block truncate text-sm text-amber-200" title={r.note}>{r.note}</span>}
-                  {(r.reviewed || Math.abs(r.amountCents) > Math.abs(r.countedCents)) && <span className="block truncate text-sm text-gray-400">{[Math.abs(r.amountCents) > Math.abs(r.countedCents) && `Your part of ${money(Math.abs(r.amountCents))}`, r.reviewed && 'Reviewed'].filter(Boolean).join(', ')}</span>}
+                  {(r.reviewed || Math.abs(r.amountCents) > Math.abs(own(r))) && <span className="block truncate text-sm text-gray-400">{[Math.abs(r.amountCents) > Math.abs(own(r)) && `Your part of ${money(Math.abs(r.amountCents))}`, r.reviewed && 'Reviewed'].filter(Boolean).join(', ')}</span>}
                   <span className="hidden truncate text-sm text-gray-400 md:block">{r.accountName}</span>
                 </span>
-                <span className={`text-right text-base tabular-nums md:order-last ${r.countedCents > 0 ? 'text-emerald-300' : 'text-gray-100'}`}>{r.countedCents > 0 ? '+' : ''}{money(Math.abs(r.countedCents))}</span>
+                <span className={`text-right text-base tabular-nums md:order-last ${r.countedCents > 0 ? 'text-emerald-300' : 'text-gray-100'}`}>{r.countedCents > 0 ? '+' : ''}{money(Math.abs(own(r)))}</span>
                 <span className="col-span-2 col-start-2 -ml-3 flex min-w-0 items-center gap-3 md:col-span-1 md:col-start-auto md:ml-0"><CategoryChip row={r} tools={tools} /><span className="truncate text-sm text-gray-400 md:hidden">{r.accountName}</span></span>
               </li>
             ))}

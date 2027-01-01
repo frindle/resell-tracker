@@ -180,7 +180,7 @@ test('pending row: not assignable; the posted row takes the store rule on the ne
   assert.deepEqual(await sliceOf(u, posted.id), [[fuel, -900, 'user']]);
 });
 
-test('merge: parts of one row combine, rules and limits move, kinds must match, the source is archived', async () => {
+test('merge: parts of one row keep their amounts, rules and limits move, kinds must match, the source is archived', async () => {
   const u = await user();
   await cats.ensureSeed(u);
   const a = await account(u);
@@ -198,9 +198,9 @@ test('merge: parts of one row combine, rules and limits move, kinds must match, 
   await assert.rejects(cats.mergeCategories(u, from.id, income.id), { status: 400 });
   await assert.rejects(cats.mergeCategories(u, from.id, from.id), { status: 400 });
   assert.deepEqual(await cats.mergeCategories(u, from.id, to.id), { moved: 3 });
-  const left = (id: number) => prisma.budgetTxn.findMany({ where: { userId: u, txnId: id }, select: { categoryId: true, amountCents: true } });
-  assert.deepEqual(await left(t1.id), [{ categoryId: to.id, amountCents: null }]);
-  assert.deepEqual(await left(t2.id), [{ categoryId: to.id, amountCents: 1500 }]);
+  const left = (id: number) => prisma.budgetTxn.findMany({ where: { userId: u, txnId: id }, select: { categoryId: true, amountCents: true }, orderBy: { id: 'asc' } });
+  assert.deepEqual(await left(t1.id), [{ categoryId: to.id, amountCents: 1000 }, { categoryId: to.id, amountCents: null }]);
+  assert.deepEqual(await left(t2.id), [{ categoryId: to.id, amountCents: 1000 }, { categoryId: to.id, amountCents: 500 }]);
   assert.deepEqual(await left(t3.id), [{ categoryId: to.id, amountCents: null }]);
   assert.deepEqual((await prisma.budgetLimit.findMany({ where: { categoryId: to.id }, orderBy: { month: 'asc' } })).map(l => [l.month, l.limitCents]), [['', 999], ['2026-11', 200]]);
   assert.equal((await prisma.budgetStoreRule.findFirstOrThrow({ where: { userId: u, key: 'cafe a' } })).categoryId, to.id);

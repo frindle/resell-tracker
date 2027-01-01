@@ -7,9 +7,9 @@ import { getPrefs, setPrefs } from './prefs.ts';
 import { storeKey } from './storeKey.ts';
 import { idList } from './validate.ts';
 
-export type EditBody = { txnIds?: number[]; reviewed?: boolean; hidden?: boolean; name?: string | null; note?: string | null; date?: string | null; half?: boolean; halfStore?: boolean };
+export type EditBody = { txnIds?: number[]; reviewed?: boolean; hidden?: boolean; name?: string | null; note?: string | null; date?: string | null; half?: boolean; halfStore?: boolean; shared?: number | null; covered?: number | null };
 
-/** `reviewed` and `hidden` take many charges; the rest one. date or name null = the bank's again. halfStore sets or clears half for the whole store. */
+/** `reviewed` and `hidden` take many charges; the rest one. date or name null = the bank's again. halfStore sets or clears half for the whole store. shared and covered (cents) go with half on one charge. */
 export async function editTxns(userId: number, b: EditBody): Promise<{ changed: number }> {
   const ids = [...new Set(idList(b.txnIds, 5000, 'txnIds'))];
   if (!ids.length) throw new BudgetError(400, 'nothing to change');
@@ -18,10 +18,10 @@ export async function editTxns(userId: number, b: EditBody): Promise<{ changed: 
   const byId = new Map(before.map(r => [r.txnId, r]));
   if (ids.some(id => !byId.has(id))) throw new BudgetError(404, 'not found');
 
-  const data: { reviewed?: boolean; hidden?: boolean; name?: string | null; note?: string | null; date?: string | null; half?: boolean | null } = {};
+  const data: { reviewed?: boolean; hidden?: boolean; name?: string | null; note?: string | null; date?: string | null; half?: boolean | null; sharedCents?: number | null; coveredCents?: number | null } = {};
   if (b.reviewed !== undefined) data.reviewed = b.reviewed;
   if (b.hidden !== undefined) data.hidden = b.hidden;
-  if (b.name !== undefined || b.note !== undefined || b.date !== undefined || b.half !== undefined || b.halfStore !== undefined) {
+  if (['name', 'note', 'date', 'half', 'halfStore', 'shared', 'covered'].some(k => b[k as keyof EditBody] !== undefined)) {
     if (ids.length !== 1) throw new BudgetError(400, 'change one charge at a time');
     const row = byId.get(ids[0])!, prefs = await getPrefs(userId);
     let key = row.key;
@@ -40,8 +40,17 @@ export async function editTxns(userId: number, b: EditBody): Promise<{ changed: 
       if (b.date && prefs.start && b.date < prefs.start) throw new BudgetError(400, `your budget starts on ${prefs.start}, so the date cannot be before that`);
       data.date = b.date === row.bankDate ? null : b.date;
     }
+    const half = b.half ?? row.half;
+    if (!half) { data.sharedCents = null; data.coveredCents = null; }
+    else if (b.shared !== undefined || b.covered !== undefined) {
+      const all = Math.abs(row.amountCents), shared = b.shared === undefined ? row.sharedCents : b.shared, covered = b.covered === undefined ? row.coveredCents : b.covered;
+      if (shared != null && !(Number.isInteger(shared) && shared > 0 && shared <= all)) throw new BudgetError(400, 'the shared part must be more than zero and not more than the charge');
+      if (covered != null && !(Number.isInteger(covered) && covered >= 0 && covered <= (shared ?? all))) throw new BudgetError(400, 'what was paid back cannot be more than the shared part');
+      data.sharedCents = shared === all ? null : shared;
+      data.coveredCents = covered || null;
+    }
     if (b.half !== undefined || b.halfStore !== undefined) {
-      const was = prefs.halfStores.includes(key), store = b.halfStore ?? was, half = b.half ?? row.half;
+      const was = prefs.halfStores.includes(key), store = b.halfStore ?? was;
       if (store !== was) await setPrefs(userId, { halfStores: store ? [...prefs.halfStores, key] : prefs.halfStores.filter(k => k !== key) });
       data.half = half === store ? null : half;
     }
@@ -50,7 +59,7 @@ export async function editTxns(userId: number, b: EditBody): Promise<{ changed: 
   await prisma.$transaction(async tx => {
     for (const txnId of ids) await tx.budgetEdit.upsert({ where: { txnId }, create: { userId, txnId, ...data }, update: data });
   });
-  if (b.name !== undefined || b.half !== undefined || b.halfStore !== undefined) await fitParts(userId, new Map(before.map(r => [r.txnId, Math.abs(r.countedCents)])));
+  await fitParts(userId, new Map(before.map(r => [r.txnId, Math.abs(r.countedCents)])));
   return { changed: ids.length };
 }
 
