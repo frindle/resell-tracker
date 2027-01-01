@@ -83,3 +83,10 @@ export async function listTools(a: McpAuth): Promise<McpTool[]> {
   }
   return out;
 }
+/** Some servers keep their field list behind a tool that takes no input. Goes by the tool's name, because any other tool may answer with account data. */
+export async function fieldList(a: McpAuth, t: McpTool): Promise<unknown> {
+  const input = (t.inputSchema as { properties?: object } | undefined)?.properties ?? {};
+  if (!/_(options|schema)$/.test(t.name) || Object.keys(input).length) return undefined;
+  const text = ((await rpc(a, 'tools/call', { name: t.name, arguments: {} })).content as { text?: string }[] | undefined)?.map(c => c.text ?? '').join('\n') ?? '';
+  return parse(text) ?? text;
+}
