@@ -33,6 +33,65 @@ function Box({ label, value, set, hint, type = 'text' }: { label: string; value:
   );
 }
 
+const BROKERS = '/api/budget/tax/brokers';
+
+/** Linked brokerages: read once a day when this tab is opened, and counted without typing anything. */
+function Brokers({ view, today, onView }: { view: View; today: string; onView: (v: View) => void }) {
+  const [id, setId] = useState('');
+  const [secret, setSecret] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const b = view.brokers, stale = !!b && b.asOf < today;
+
+  async function run(method: 'POST' | 'PATCH' | 'DELETE', body?: unknown) {
+    setBusy(true);
+    const r = await api<View>(BROKERS, method, body);
+    setBusy(false);
+    if (!r.ok) return setErr(r.data.error ?? 'That did not work. Try again.');
+    setErr(''); setId(''); setSecret(''); onView(r.data);
+  }
+  useEffect(() => { if (stale) void run('POST', {}); }, [stale]); // eslint-disable-line react-hooks/exhaustive-deps -- once per day, not per render
+
+  const unsure = b?.accounts.filter(a => a.taxable).flatMap(a => a.unsure.map(u => ({ ...u, account: a.name }))) ?? [];
+  return (
+    <section className={`space-y-4 ${PANEL}`}>
+      <h2 className="text-base font-semibold text-white">Linked brokerages</h2>
+      {!b && (
+        <form className="grid gap-3 sm:grid-cols-2" onSubmit={e => { e.preventDefault(); if (id.trim() && secret.trim()) void run('POST', { clientId: id, consumerKey: secret }); }}>
+          <p className="text-sm text-gray-300 sm:col-span-2">Connect your brokerages at SnapTrade, then paste your Personal API key here. It is stored encrypted and only used to read.</p>
+          <label className="block text-sm text-gray-300">Client ID<input value={id} onChange={e => setId(e.target.value)} autoComplete="off" className="input mt-1 min-h-11" /></label>
+          <label className="block text-sm text-gray-300">Consumer key<input type="password" value={secret} onChange={e => setSecret(e.target.value)} autoComplete="off" className="input mt-1 min-h-11" /></label>
+          <button disabled={busy || !id.trim() || !secret.trim()} className={`justify-self-start ${PRIMARY}`}>{busy ? 'Linking...' : 'Link'}</button>
+        </form>
+      )}
+      {b && (
+        <>
+          <p className="text-sm text-gray-300">{busy ? 'Reading your accounts...' : `Last read ${shortDay(b.asOf, today)}.`} These {view.year} figures are already in the estimate, so do not add them again below.</p>
+          {!b.accounts.length && <p className="text-sm text-gray-300">SnapTrade has no investment accounts yet. Connect one there, then choose Read again.</p>}
+          {b.accounts.map(a => (
+            <label key={a.id} className="flex min-h-11 items-start gap-3 border-t border-gray-800 pt-3 text-sm text-gray-300">
+              <input type="checkbox" checked={a.taxable} disabled={busy} onChange={e => run('PATCH', { id: a.id, taxable: e.target.checked })} className="mt-0.5 size-5" />
+              <span><span className="text-white">{a.name}</span><br />{a.taxable ? `Short-term ${dollars(a.shortCents)}, long-term ${dollars(a.longCents)}, dividends ${dollars(a.dividendsCents)}, interest ${dollars(a.interestCents)}` : 'Not counted. Leave retirement accounts unticked.'}</span>
+            </label>
+          ))}
+          {unsure.length > 0 && (
+            <div className="border-t border-gray-800 pt-3 text-sm text-gray-300">
+              <p className="text-amber-300">{plural(unsure.length, 'sale')} not counted, because what you paid is not certain. Add the gain from your brokerage below.</p>
+              <ul className="mt-2 space-y-1">{unsure.map((u, n) => <li key={n}>{shortDay(u.day, today)}: {u.symbol}, {dollars(u.proceedsCents)}, {u.account}</li>)}</ul>
+            </div>
+          )}
+          <p className="text-xs text-gray-400">Gains assume the oldest shares are sold first and leave out wash sales. Dividends are taxed here at the full rate, so the estimate can be a little high.</p>
+          <div className="flex gap-4">
+            <button disabled={busy} onClick={() => run('POST', {})} className={QUIET}>Read again</button>
+            <button disabled={busy} onClick={() => run('DELETE')} className={`${LINK} min-h-11`}>Unlink</button>
+          </div>
+        </>
+      )}
+      {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
+    </section>
+  );
+}
+
 export default function TaxView({ today, tick }: ViewProps) {
   const [view, setView] = useState<View | null>(null);
   const [f, setF] = useState<Form | null>(null);
@@ -126,9 +185,11 @@ export default function TaxView({ today, tick }: ViewProps) {
         <button onClick={() => put({ pay: [...f.pay, { name: '', date: today, wages: '', withheld: '', state: '' }] })} className={QUIET}>Add a job</button>
       </section>
 
+      <Brokers view={view} today={today} onView={setView} />
+
       <section className={`space-y-4 ${PANEL}`}>
-        <h2 className="text-base font-semibold text-white">Investment sales</h2>
-        <p className="text-sm text-gray-300">One line per brokerage, {view.year} sales only. Upload its closed lots or realized gains file, or type the totals. The file is read here and not kept.</p>
+        <h2 className="text-base font-semibold text-white">Other investment sales</h2>
+        <p className="text-sm text-gray-300">For brokerages that are not linked, {view.year} sales only, one line each. Upload its closed lots or realized gains file, or type the totals. The file is read here and not kept.</p>
         {f.sales.map((s, n) => (
           <div key={n} className="grid gap-3 border-t border-gray-800 pt-4 sm:grid-cols-3">
             <Box label="Brokerage" value={s.name} set={v => putSale(n, { name: v })} />
