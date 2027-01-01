@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { laDay } from '@/lib/books/dates';
 import { addMonthsClamped, monthsBetween } from '@/lib/budget/dates';
 import type { Period } from '@/lib/budget/period';
@@ -34,6 +35,7 @@ const TABS = [
 type TabKey = (typeof TABS)[number]['key'];
 
 export default function BudgetPage() {
+  const router = useRouter();
   const [status, setStatus] = useState<StatusPayload | null>(null);
   const [tab, setTab] = useState<TabKey>('month');
   const [tick, setTick] = useState(0);
@@ -93,7 +95,7 @@ export default function BudgetPage() {
 
   async function turnOn() {
     const r = await api<StatusPayload>('/api/budget/status', 'POST', { enabled: true });
-    if (r.ok) { setStatus(r.data); setErr(''); } else setErr(r.data.error ?? 'Could not turn on Budget. Try again in a moment.');
+    if (r.ok) { setStatus(r.data); setErr(''); router.refresh(); } else setErr(r.data.error ?? 'Could not turn on Budget. Try again in a moment.');
   }
 
   if (!status) {

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { BooksShell } from '../ui';
 
 type Pay = { month: string; status: string; payoutCents: number; allocatedCents: number; dueCents: number; sentDate: string | null };
 type Req = { requestedAt: string; cents: number; source: string; status: string; sentDate: string | null; refundedAt: string | null };
@@ -38,7 +39,8 @@ export default function BloomPage() {
     if (w.ok) setPower((await w.json()).months);
     setLoading(false);
   }, []);
-  useEffect(() => { load().catch(() => setLoading(false)); }, [load]);
+  // State is set in the .then callback, not synchronously in the effect (react-hooks/set-state-in-effect).
+  useEffect(() => { Promise.resolve().then(load).catch(() => setLoading(false)); }, [load]);
 
   async function sync() {
     setBusy(true); setMsg('');
@@ -52,11 +54,8 @@ export default function BloomPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Bloom Ledger invoices</h1>
-        <p className="text-gray-400 text-sm mt-1">One mock invoice per month of Darkbloom earnings, counted as side-hustle income in Analytics. They arrive from Bloom Ledger by themselves each day (and post to Books at the same time); on the 1st the month that just ended is added once Bloom Ledger calls it final. Net = earnings minus Darkbloom fees, power, depreciation and any lease.</p>
-      </div>
+    <BooksShell title="Darkbloom">
+      <p className="text-gray-400 text-sm">One mock invoice per month of Darkbloom earnings, counted as side-hustle income in Analytics. They arrive from Bloom Ledger by themselves each day (and post to Books at the same time); on the 1st the month that just ended is added once Bloom Ledger calls it final. Net = earnings minus Darkbloom fees, power, depreciation and any lease.</p>
       <div className="flex flex-wrap items-center gap-3">
         <button onClick={sync} disabled={busy || !configured}
           className="text-sm px-3 py-1.5 rounded-md bg-blue-600 text-white disabled:opacity-50">{busy ? 'Syncing…' : 'Sync from Bloom Ledger'}</button>
@@ -90,7 +89,7 @@ export default function BloomPage() {
                   <td className="px-4 py-2 text-right text-gray-300">{pay[r.month] ? money(pay[r.month].allocatedCents) : ''}</td>
                   <td className="px-4 py-2 text-right text-gray-300">{pay[r.month] ? money(pay[r.month].dueCents) : ''}</td>
                   <td className="px-4 py-2 text-gray-300">{pay[r.month] ? STATUS[pay[r.month].status] ?? pay[r.month].status : ''}</td>
-                  <td className="px-4 py-2"><a className="text-blue-400 hover:underline" href={`/bloom/${r.month}`}>View invoice</a></td>
+                  <td className="px-4 py-2"><a className="text-blue-400 hover:underline" href={`/books/darkbloom/${r.month}`}>View invoice</a></td>
                 </tr>
               ))}
             </tbody>
@@ -131,6 +130,6 @@ export default function BloomPage() {
           </table>
         </div>
       )}
-    </div>
+    </BooksShell>
   );
 }

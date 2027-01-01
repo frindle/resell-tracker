@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { formatReconcileSummary, type ReconcileSummaryInput } from '@/lib/books/reconcileSummary';
 import { laDay } from '@/lib/books/dates';
 import { MonthColumns, SERIES } from '@/components/charts';
@@ -13,6 +14,7 @@ type Entry = { id: number; date: string; memo: string; source: string; reversedA
 type Tally = { configured: boolean; months: { month: string; postedEntryId: number | null; withdrawableCents: number | null; notComputed: { machine: string | null; column: string }[] }[] };
 
 export default function BooksPage() {
+  const router = useRouter();
   const [status, setStatus] = useState<Status | null>(null);
   const [trial, setTrial] = useState<Trial | null>(null);
   const [pnl, setPnl] = useState<Pnl>([]);
@@ -59,7 +61,7 @@ export default function BooksPage() {
   }
   async function toggle(enabled: boolean) {
     const r = await api('/api/books/status', 'POST', enabled ? { enabled, goLive } : { enabled });
-    if (r.ok) setMsg(null); else say(r.data.error ?? 'Could not change books. Try again.', true);
+    if (r.ok) { setMsg(null); router.refresh(); } else say(r.data.error ?? 'Could not change books. Try again.', true);
     setTick(n => n + 1);
   }
 

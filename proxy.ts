@@ -103,7 +103,7 @@ export default function middleware(req: NextRequest): NextResponse | Promise<Nex
     return withCors(NextResponse.next(), origin || '*');
   }
 
-  // Bloom (pages and /api/bloom/*) has its own gate instead of the sign-in cookie: open on the LAN, Cloudflare Access
+  // /api/bloom/* has its own gate instead of the sign-in cookie: open on the LAN, Cloudflare Access
   // (a verified JWT) through the domain. See lib/bloomAccess.ts.
   if (isBloomPath(pathname)) {
     return bloomAccess(req.headers).then(a => {

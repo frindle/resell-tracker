@@ -22,18 +22,16 @@ const BUYERS: NavGroup = {
   ],
 };
 
-function navItems(booksOn: boolean, unreadErrors: number): NavItem[] {
+function navItems(booksOn: boolean, budgetOn: boolean, unreadErrors: number): NavItem[] {
   return [
     { href: '/analytics', label: 'Analytics' },
     { href: '/buy-today', label: 'Buy today' },
     { href: '/orders', label: 'Orders' },
-    { href: '/money', label: 'Money missing' },
     BUYERS,
     { href: '/cards', label: 'Cards' },
-    { href: '/loans', label: 'Loans' },
-    { href: '/bloom', label: 'Bloom' },
-    ...(booksOn ? [{ href: '/books', label: 'Books' }] : []),
-    { href: '/budget', label: 'Budget' },
+    // Money missing is a tab inside Books; someone without Books still needs it for their orders.
+    booksOn ? { href: '/books', label: 'Books' } : { href: '/money', label: 'Money missing' },
+    ...(budgetOn ? [{ href: '/budget', label: 'Budget' }] : []),
     { href: unreadErrors > 0 ? '/api-errors' : '/sync-history', label: 'Activity' },
   ];
 }
@@ -43,6 +41,8 @@ const isGroup = (i: NavItem): i is NavGroup => 'items' in i;
 function isActive(pathname: string | null, href: string) {
   if (!pathname) return false;
   if (href === '/orders') return pathname === '/orders' || (pathname.startsWith('/orders/') && pathname !== '/orders/new');
+  // Money missing and Loans are tabs inside Books.
+  if (href === '/books' && (pathname === '/money' || pathname === '/loans')) return true;
   return pathname === href || pathname.startsWith(href + '/');
 }
 
@@ -168,12 +168,10 @@ function Badge({ count }: { count: number }) {
   );
 }
 
-export default function NavBar({ version, userName }: { version: string; userName?: string }) {
+export default function NavBar({ version, userName, booksOn, budgetOn }: { version: string; userName?: string; booksOn: boolean; budgetOn: boolean }) {
   const [open, setOpen] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState<string | null>(null);
   const [unreadErrors, setUnreadErrors] = useState(0);
-  // "Books" only shows once Setting accounting.enabled is on.
-  const [booksOn, setBooksOn] = useState(false);
   const router = useRouter();
 
   // Re-check on every page navigation, not just on mount: the NavBar lives
@@ -187,10 +185,6 @@ export default function NavBar({ version, userName }: { version: string; userNam
     }).catch(() => {});
   }, [pathname]);
 
-  useEffect(() => {
-    fetch('/api/books/status').then(r => (r.ok ? r.json() : null)).then(d => setBooksOn(!!d?.enabled)).catch(() => {});
-  }, [pathname]);
-
   // Poll the unread API-error count every 60s so a recent failure
   // surfaces as a badge in the nav. Cheap query (indexed count).
   useEffect(() => {
@@ -202,7 +196,7 @@ export default function NavBar({ version, userName }: { version: string; userNam
     return () => clearInterval(id);
   }, []);
 
-  const items = navItems(booksOn, unreadErrors);
+  const items = navItems(booksOn, budgetOn, unreadErrors);
 
   async function handleSwitch() {
     await fetch('/api/auth/logout', { method: 'POST' });

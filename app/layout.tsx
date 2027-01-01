@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import { Geist } from 'next/font/google';
 import './globals.css';
 import { getSessionUser } from '@/lib/auth';
+import { booksEnabled } from '@/lib/books/service';
+import { budgetAccess } from '@/lib/budget/access';
 import NavBar from '@/components/NavBar';
 import FirefoxInputGuard from '@/components/FirefoxInputGuard';
 import SyncStatusIndicator from '@/components/SyncStatusIndicator';
@@ -17,12 +19,13 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const user = await getSessionUser();
+  const [booksOn, budgetOn] = user ? await Promise.all([booksEnabled(user.id), budgetAccess(user.id)]) : [false, false];
 
   return (
     <html lang="en" className={`${geist.variable} h-full`}>
-      <body className="min-h-full bg-gray-950 text-gray-100 antialiased">
+      <body data-books={booksOn ? 'on' : 'off'} className="min-h-full bg-gray-950 text-gray-100 antialiased">
         <FirefoxInputGuard />
-        <NavBar version={version} userName={user?.name} />
+        <NavBar version={version} userName={user?.name} booksOn={booksOn} budgetOn={budgetOn} />
         {user && <AlertHealthBanner />}
         <main className="mx-auto max-w-7xl px-4 py-6 md:py-8">{children}</main>
         {/* Renders nothing unless a sync is queued, running, or finished in

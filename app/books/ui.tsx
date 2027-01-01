@@ -22,9 +22,12 @@ export async function api<T = unknown>(url: string, method = 'GET', body?: unkno
 
 const TABS = [
   { href: '/books', label: 'Overview' },
+  { href: '/money', label: 'Money missing' },
+  { href: '/books/darkbloom', label: 'Darkbloom' },
   { href: '/books/bank', label: 'Bank feed' },
   { href: '/books/costs', label: 'Costs' },
   { href: '/books/commissions', label: 'Commissions' },
+  { href: '/loans', label: 'Loans' },
   { href: '/books/reconcile', label: 'Reconcile' },
   { href: '/books/reports', label: 'Reports' },
 ];
@@ -46,7 +49,8 @@ export function BooksShell({ title, children }: { title: string; children: React
   return (
     <div className="max-w-6xl mx-auto px-4 py-6 space-y-5">
       <h1 className="text-xl font-semibold text-white">{title}</h1>
-      <nav aria-label="Books" className="space-y-2 text-sm">
+      {/* Money missing also opens for someone with Books off (app/layout.tsx sets data-books): no Books tabs then. */}
+      <nav aria-label="Books" className="space-y-2 text-sm in-data-[books=off]:hidden">
         <div className="flex flex-wrap gap-2">{TABS.map(tab)}</div>
         <details open={inSetup}>
           <summary className="w-fit cursor-pointer rounded-md px-1 py-3 text-gray-300 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-400">Setup and year end</summary>

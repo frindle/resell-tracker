@@ -13,6 +13,10 @@ const nextConfig: NextConfig = {
   // proxy.ts matches every route, and Next buffers request bodies behind a proxy up to this size
   // (default 10 MB, then it silently truncates). Uploads allow 25 MB (lib/uploadSniff.ts) plus multipart overhead.
   experimental: { proxyClientMaxBodySize: '30mb' },
+  // Darkbloom's pages moved into Books.
+  async redirects() {
+    return [{ source: '/bloom/:path*', destination: '/books/darkbloom/:path*', permanent: false }];
+  },
   async headers() {
     return [
       {

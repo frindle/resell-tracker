@@ -1,4 +1,4 @@
-// Who may open the Bloom pages and /api/bloom/*.
+// Who may open /api/bloom/*.
 //   - Opened on the LAN by IP: no login of any kind.
 //   - Opened through the public domain: Cloudflare Access is the gate. Its JWT (Cf-Access-Jwt-Assertion) is verified here
 //     against the team's published keys, issuer and audience, the same checks plex-automation's app_auth.py makes.
@@ -101,4 +101,4 @@ export async function bloomAccess(headers: Headers, env: Env = process.env, f: t
   return v.ok ? { ok: true, via: 'access' } : v;
 }
 
-export const isBloomPath = (p: string) => p === '/bloom' || p.startsWith('/bloom/') || p === '/api/bloom' || p.startsWith('/api/bloom/');
+export const isBloomPath = (p: string) => p === '/api/bloom' || p.startsWith('/api/bloom/');
