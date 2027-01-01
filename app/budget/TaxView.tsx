@@ -3,9 +3,9 @@
 import { useEffect, useState } from 'react';
 import { api } from '@/app/books/ui';
 import { parseCsvText } from '@/lib/budget/csv';
-import { readClosedLots } from '@/lib/budget/taxSales';
+import { readClosedLots, readOpenLots } from '@/lib/budget/taxSales';
 import type { FilingStatus, TaxInput } from '@/lib/budget/tax';
-import type { Source } from '@/lib/budget/taxBrokers';
+import type { BrokerAccount, Source } from '@/lib/budget/taxBrokers';
 import type { TaxView as View } from '@/lib/budget/taxService';
 import type { ViewProps } from '@/lib/budget/types';
 import { dollars, LINK, PANEL, plural, PRIMARY, QUIET, shortDay, toCents } from './look';
@@ -53,6 +53,45 @@ function plaidScript(): Promise<void> {
   });
 }
 
+/** The tax lots of one account: what the brokerage sent, and a place to add the rest. */
+function Lots({ a, today, busy, save }: { a: BrokerAccount; today: string; busy: boolean; save: (day: string, rows: unknown[]) => Promise<boolean> }) {
+  const [day, setDay] = useState(today);
+  const [list, setList] = useState('');
+  const [note, setNote] = useState('');
+  if (!a.lots) return null;
+  const { positions, known, off, lists } = a.lots;
+  async function add() {
+    const { rows, unread } = readOpenLots(parseCsvText(list));
+    if (!rows.length || unread) return setNote(`${rows.length ? `${plural(unread, 'line')} could not be read` : 'No lots found'}. Each line needs a symbol, purchase date, shares and total cost, with no comma inside a number. Nothing was saved.`);
+    if (await save(day, rows)) { setList(''); setNote(`${plural(rows.length, 'lot')} saved.`); } else setNote('Not saved. The reason is at the end of this section.');
+  }
+  return (
+    <details className="ml-8 text-sm text-gray-300">
+      <summary className="min-h-11 cursor-pointer py-3">Tax lots: known for {known} of {plural(positions, 'position')}{off.length > 0 && <span className="text-amber-300">, {off.length} not matching</span>}</summary>
+      <div className="space-y-3 pb-3">
+        {off.length > 0 && <p className="text-amber-300">These lots do not add up to the shares or cost your brokerage reports, so they are not used: {off.slice(0, SHOWN).join(', ')}{off.length > SHOWN && ` and ${off.length - SHOWN} more`}. Check the date, shares and cost.</p>}
+        {lists.length > 0 && (
+          <ul>{lists.map(l => (
+            <li key={l.day} className="flex flex-wrap items-center gap-x-4">{plural(l.count, 'lot')} added for {shortDay(l.day, today)}
+              <button disabled={busy} onClick={() => { if (confirm(`Remove the lots added for ${shortDay(l.day, today)}?`)) void save(l.day, []); }} className={`${LINK} min-h-11`}>Remove</button>
+            </li>
+          ))}</ul>
+        )}
+        <Box type="date" label="Lots held at the end of" value={day} set={setDay} />
+        <label className="block">Lots, one per line: symbol, purchase date, shares, total cost
+          <textarea value={list} onChange={e => setList(e.target.value)} rows={5} placeholder="ABC, 2025-03-14, 10, 1500.00" className="input mt-1 font-mono" />
+        </label>
+        <label className="block">Or pick your brokerage&apos;s lots file (CSV)
+          <input type="file" accept=".csv,text/csv,text/plain" onChange={async e => { const file = e.target.files?.[0]; if (file) setList(await file.text()); }} className="mt-1 block min-h-11 py-2" />
+        </label>
+        <p className="text-xs text-gray-400">Saving a symbol again for the same date replaces its lots. Other symbols stay.</p>
+        <button disabled={busy || !list.trim() || !day} onClick={() => void add()} className={PRIMARY}>Save lots</button>
+        {note && <p role="status">{note}</p>}
+      </div>
+    </details>
+  );
+}
+
 /** One link: read once a day when this tab is opened, and counted without typing anything. */
 function Brokers({ source, view, today, onView }: { source: Source; view: View; today: string; onView: (v: View) => void }) {
   const [id, setId] = useState('');
@@ -65,8 +104,9 @@ function Brokers({ source, view, today, onView }: { source: Source; view: View; 
     setBusy(true);
     const r = await api<View>(url, method, method === 'DELETE' ? undefined : { source, ...body });
     setBusy(false);
-    if (!r.ok) return setErr(r.data.error ?? 'That did not work. Try again.');
+    if (!r.ok) { setErr(r.data.error ?? 'That did not work. Try again.'); return false; }
     setErr(''); setId(''); setSecret(''); onView(r.data);
+    return true;
   }
   useEffect(() => {
     if (!stale) return;
@@ -104,19 +144,22 @@ function Brokers({ source, view, today, onView }: { source: Source; view: View; 
           <p className="text-sm text-gray-300">{busy || (stale && !err) ? 'Reading your accounts...' : `Last read ${shortDay(b.asOf, today)}.`} These {view.year} figures are already in the estimate, so do not add them again below.</p>
           {!b.accounts.length && <p className="text-sm text-gray-300">No investment accounts yet. {source === 'plaid' ? 'Add a brokerage to start.' : 'Connect one at SnapTrade, then choose Read again.'}</p>}
           {b.accounts.map(a => (
-            <label key={a.id} className="flex min-h-11 items-start gap-3 border-t border-gray-800 pt-3 text-sm text-gray-300">
-              <input type="checkbox" checked={a.taxable} disabled={busy} onChange={e => run('PATCH', { id: a.id, taxable: e.target.checked })} className="mt-0.5 size-5" />
-              <span><span className="text-white">{a.name}</span><br />{a.taxable ? `Short-term ${dollars(a.shortCents)}, long-term ${dollars(a.longCents)}, dividends ${dollars(a.dividendsCents)}, interest ${dollars(a.interestCents)}` : 'Not counted. Leave retirement accounts unticked.'}</span>
-            </label>
+            <div key={a.id} className="border-t border-gray-800 pt-3">
+              <label className="flex min-h-11 items-start gap-3 text-sm text-gray-300">
+                <input type="checkbox" checked={a.taxable} disabled={busy} onChange={e => run('PATCH', { id: a.id, taxable: e.target.checked })} className="mt-0.5 size-5" />
+                <span><span className="text-white">{a.name}</span><br />{a.taxable ? `Short-term ${dollars(a.shortCents)}, long-term ${dollars(a.longCents)}, dividends ${dollars(a.dividendsCents)}, interest ${dollars(a.interestCents)}` : 'Not counted. Leave retirement accounts unticked.'}</span>
+              </label>
+              {a.taxable && <Lots a={a} today={today} busy={busy} save={(day, rows) => run('PUT', { id: a.id, day, rows })} />}
+            </div>
           ))}
           {unsure.length > 0 && (
             <div className="border-t border-gray-800 pt-3 text-sm text-gray-300">
-              <p className="text-amber-300">{plural(unsure.length, 'sale')} not counted, because what you paid is not certain. Add the gain below, or untick the account and upload its closed lots file instead.</p>
+              <p className="text-amber-300">{plural(unsure.length, 'sale')} not counted, because what you paid is not certain. Add the tax lots above, or add the gain below.</p>
               <ul className="mt-2 space-y-1">{unsure.slice(0, SHOWN).map((u, n) => <li key={n}>{shortDay(u.day, today)}: {u.symbol}, {dollars(u.proceedsCents)}, {u.account}</li>)}</ul>
               {unsure.length > SHOWN && <p className="mt-1">And {unsure.length - SHOWN} more.</p>}
             </div>
           )}
-          <p className="text-xs text-gray-400">Gains use what your brokerage says the shares you still hold cost, so it does not matter which ones it sells. Dividends are taxed here at the full rate, so the estimate can be a little high.</p>
+          <p className="text-xs text-gray-400">Gains come from your tax lots and from what your brokerage says the shares you still hold cost, so it does not matter which ones it sells. Dividends are taxed here at the full rate, so the estimate can be a little high.</p>
           {source === 'plaid' && (
             <ul className="space-y-1 border-t border-gray-800 pt-3 text-sm text-gray-300">
               {b.logins.map(l => <li key={l.id} className="flex flex-wrap items-center gap-x-4">{l.name}<button disabled={busy} onClick={() => signIn(l.id)} className={`${LINK} min-h-11`}>Sign in again</button></li>)}
@@ -125,7 +168,7 @@ function Brokers({ source, view, today, onView }: { source: Source; view: View; 
           )}
           <div className="flex gap-4">
             <button disabled={busy} onClick={() => run('POST')} className={QUIET}>Read again</button>
-            <button disabled={busy} onClick={() => { if (confirm(`Unlink ${about.name}? What your shares cost at the start of the year is forgotten, so this year's gains may not work out again.${source === 'plaid' ? ' Adding the logins again counts toward the 10.' : ''}`)) void run('DELETE', {}, `${BROKERS}?source=${source}`); }} className={`${LINK} min-h-11`}>Unlink</button>
+            <button disabled={busy} onClick={() => { if (confirm(`Unlink ${about.name}? What your shares cost at the start of the year and any tax lots you added are forgotten, so this year's gains may not work out again.${source === 'plaid' ? ' Adding the logins again counts toward the 10.' : ''}`)) void run('DELETE', {}, `${BROKERS}?source=${source}`); }} className={`${LINK} min-h-11`}>Unlink</button>
           </div>
         </>
       )}

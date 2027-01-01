@@ -43,3 +43,23 @@ export function readClosedLots(table: readonly (readonly string[])[], year: numb
   }
   return out;
 }
+
+/** One tax lot as typed or uploaded: `cost` is what the whole lot cost. */
+export type LotRow = [symbol: string, bought: string, shares: number, cost: number];
+
+/** Reads open tax lots. With a header row the columns are found by their words; without one they are symbol, purchase date, shares, total cost. */
+export function readOpenLots(table: readonly (readonly string[])[]): { rows: LotRow[]; unread: number } {
+  const SYMBOL = /symbol|ticker/i, BOUGHT = /date|acquired|opened|purchased/i, SHARES = /quantity|shares|units|^qty/i, PER = /per|\/|price|average|avg/i;
+  const at = table.findIndex(r => find(r, SYMBOL) >= 0 && find(r, BOUGHT, /sold|clos/i) >= 0), head = at < 0 ? ['symbol', 'date', 'shares', 'cost'] : table[at];
+  const col = { symbol: find(head, SYMBOL), bought: find(head, BOUGHT, /sold|clos/i), shares: find(head, SHARES, PER), cost: find(head, /cost/i, PER), each: find(head, /(cost|price|basis).*(per|share|unit)|(per|unit|average|avg).*(cost|price)|purchase price/i) };
+  const number = (s: string | undefined) => { const n = (s ?? '').replace(/[$,\s]/g, ''); return /^\d*\.?\d+$|^\d+\.$/.test(n) ? Number(n) : null; };
+  const rows: LotRow[] = []; let unread = 0;
+  for (const r of table.slice(at + 1)) {
+    if (!r.some(c => c.trim())) continue;
+    const symbol = (r[col.symbol] ?? '').trim().toUpperCase(), bought = parseDate(r[col.bought] ?? '', 'mdy'), shares = number(r[col.shares]), each = number(r[col.each]);
+    const cost = number(r[col.cost]) ?? (each != null && shares != null ? Math.round(each * shares * 1e4) / 1e4 : null);
+    // a cell too many is most likely a cost typed as 1,500, which would be read as 1
+    if (symbol && bought && shares && cost != null && !r.slice(head.length).some(c => c.trim())) rows.push([symbol, bought, shares, cost]); else unread++;
+  }
+  return { rows, unread };
+}

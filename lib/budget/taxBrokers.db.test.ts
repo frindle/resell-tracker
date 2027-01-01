@@ -17,7 +17,7 @@ const { prisma, upsertSetting } = await import('../db.ts');
 const { taxView, saveTaxInput } = await import('./taxService.ts');
 const { EMPTY_TAX } = await import('./tax.ts');
 const { maskSettings } = await import('../settingsMask.ts');
-const { POST, PATCH, DELETE } = await import('../../app/api/budget/tax/brokers/route.ts');
+const { POST, PATCH, PUT, DELETE } = await import('../../app/api/budget/tax/brokers/route.ts');
 const plaid = await import('../../app/api/budget/tax/brokers/plaid/route.ts');
 const realFetch = globalThis.fetch;
 after(async () => { globalThis.fetch = realFetch; await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
@@ -125,6 +125,24 @@ test('the cost at the start of the year is kept, so a later sale works out witho
   assert.deepEqual(await seen(await POST(req({}))), [[0, 15_000, 0], [0, 15_000, 0]]);
 });
 
+test('tax lots added by hand are kept, used, and can be removed', async ctx => {
+  ctx.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-02-03T20:00:00Z') });
+  const u = await user(), send = { id: 'a1', day: '2026-12-31' };
+  trades = { a1: [trade('SELL', '2027-02-02T00:00:00Z', '-4', '200')], a2: [] }; positions = [{ instrument: abc, units: '6', cost_basis: '25' }];
+  const first = async (r: Response) => { assert.equal(r.status, 200); const a = (await r.json()).brokers[0].accounts[0]; return [a.shortCents, a.longCents, a.unsure.length, a.lots]; };
+  assert.deepEqual(await first(await POST(req(KEY))), [0, 0, 1, { positions: 1, known: 0, off: [], lists: [] }], 'linked after the year began');
+  // 4 at $12.50 from 2024 and 6 at $25 from last fall. $150 is left, so the old ones were sold: $150 long.
+  const rows = [['ABC', '2024-05-01', 4, 50], ['ABC', '2026-10-01', 6, 150]];
+  const done = [0, 15_000, 0, { positions: 1, known: 1, off: [], lists: [{ day: '2026-12-31', count: 2 }] }];
+  assert.deepEqual(await first(await PUT(req({ ...send, rows }))), done);
+  assert.deepEqual(await first(await PUT(req({ ...send, rows }))), done, 'the same symbol again replaces it');
+  assert.deepEqual((await first(await PUT(req({ ...send, rows: [['XYZ', '2024-05-01', 1, 1]] })))).slice(2), [0, { positions: 1, known: 1, off: ['XYZ'], lists: [{ day: '2026-12-31', count: 3 }] }]);
+  const before = await stored(u);
+  for (const bad of [{ id: 'nope' }, { day: '2027-02-04' }, { day: 'x' }, { rows: [['ABC', '2027-01-01', 1, 1]] }, { rows: [['ABC', '2024-05-01', 0, 1]] }, { rows: [['ABC', '2024-05-01', 1]] }, { rows: 'x' }]) assert.equal((await PUT(req({ ...send, rows, ...bad }))).status, 400, JSON.stringify(bad));
+  assert.equal(await stored(u), before);
+  assert.deepEqual((await first(await PUT(req({ ...send, rows: [] })))).slice(2), [1, { positions: 1, known: 0, off: [], lists: [] }]);
+});
+
 test('Plaid: a login is added, read page by page, and its sums follow the cost the broker reports', async () => {
   const u = await user(), send = { source: 'plaid' };
   assert.equal((await POST(req({ ...send, clientId: 'pc', consumerKey: 'wrong' }))).status, 502);
@@ -134,12 +152,12 @@ test('Plaid: a login is added, read page by page, and its sums follow the cost t
   // Bought at $100 and $140, one sold at $120: a gain of $20 if the one left cost $140, a loss of $20 if it cost $100.
   moves = [move('sell', 'sell', '2027-02-01', -1, -120), move('buy', 'buy', '2027-01-04', 1, 100), move('buy', 'buy', '2027-01-05', 1, 140), move('cash', 'qualified dividend', '2027-01-06', 0, -3),
     move('buy', 'buy', '2026-03-01', 1, 10), move('sell', 'sell', '2026-04-01', -1, -15), move('cash', 'deposit', '2027-01-06', 0, -900, null), move('sell', 'sell', '2027-01-07', -50, -50, 's2'), ...Array.from({ length: 600 }, () => move('fee', 'management fee', '2026-05-05', 0, 1))];
-  held = [{ account_id: 'p1', security_id: 's1', quantity: 1, cost_basis: 140, tax_lots: [{ quantity: 1 }] }];
+  held = [{ account_id: 'p1', security_id: 's1', quantity: 1, cost_basis: 140, tax_lots: [] }];
   const r = await plaid.PUT(req({ publicToken: 'pub', name: 'Somewhere' })), body = await r.text();
   assert.equal(r.status, 200);
   const sums = (v: Row) => { const a = (v.brokers as { accounts: Row[] }[])[0].accounts; return a.map(x => [x.name, x.shortCents, x.longCents, x.dividendsCents, x.unsure]); };
   assert.deepEqual(sums(JSON.parse(body)), [['Somewhere Index 3333', 2_000, 0, 300, []]]);
-  assert.deepEqual(JSON.parse(body).brokers[0].accounts[0].lastYear, { shortCents: 500, longCents: 0, sales: 1, unsure: 0, positions: 1, withCost: 1, withLots: 1 });
+  assert.deepEqual(JSON.parse(body).brokers[0].accounts[0].lastYear, { shortCents: 500, longCents: 0, sales: 1, unsure: 0, withCost: 1 });
   assert.ok(!/made-up-(access-token|plaid-secret)/.test(body), 'no key or token on the page');
   held[0].cost_basis = 100;
   assert.deepEqual(sums(await (await POST(req(send))).json()), [['Somewhere Index 3333', -2_000, 0, 300, []]]);
