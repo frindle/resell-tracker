@@ -73,7 +73,7 @@ async function rpc(a: McpAuth, method: string, params: Json): Promise<Json> {
   return found.result as Json;
 }
 
-export type McpTool = { name: string; description?: string; inputSchema?: unknown; outputSchema?: unknown; annotations?: unknown };
+export type McpTool = { name: string; description?: string; inputSchema?: unknown; outputSchema?: unknown };
 export async function listTools(a: McpAuth): Promise<McpTool[]> {
   const out: McpTool[] = [];
   for (let cursor: unknown, n = 0; n < 20; n++) {
@@ -82,10 +82,4 @@ export async function listTools(a: McpAuth): Promise<McpTool[]> {
     if (!(cursor = page.nextCursor)) break;
   }
   return out;
-}
-/** What a tool answers, as data. */
-export async function callTool(a: McpAuth, name: string, args: Json): Promise<unknown> {
-  const r = await rpc(a, 'tools/call', { name, arguments: args }), text = ((r.content ?? []) as Json[]).filter(c => c.type === 'text').map(c => String(c.text)).join('\n');
-  if (r.isError) throw new McpError('The brokerage could not answer that request. Try again later.');
-  return r.structuredContent ?? parse(text) ?? text;
 }

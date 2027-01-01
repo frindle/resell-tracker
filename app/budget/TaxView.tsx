@@ -97,6 +97,7 @@ function Lots({ a, today, busy, save }: { a: BrokerAccount; today: string; busy:
 function Brokers({ source, view, today, onView }: { source: Source; view: View; today: string; onView: (v: View) => void }) {
   const [id, setId] = useState('');
   const [secret, setSecret] = useState('');
+  const [offers, setOffers] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const b = view.brokers.find(x => x.source === source), about = SOURCE[source], stale = !!b && b.asOf < today;
@@ -135,6 +136,13 @@ function Brokers({ source, view, today, onView }: { source: Source; view: View; 
     setBusy(false); setErr(r.data.error ?? 'That did not work. Try again.');
   }
 
+  async function describe() {
+    setBusy(true);
+    const r = await api<{ offers: unknown }>(`${BROKERS}/mcp`, 'PUT');
+    setBusy(false);
+    if (r.ok) { setOffers(JSON.stringify(r.data.offers, null, 1)); setErr(''); } else setErr(r.data.error ?? 'That did not work. Try again.');
+  }
+
   const unsure = b?.accounts.filter(a => a.taxable).flatMap(a => a.unsure.map(u => ({ ...u, account: a.name }))) ?? [];
   return (
     <section className={`space-y-4 ${PANEL}`}>
@@ -157,7 +165,7 @@ function Brokers({ source, view, today, onView }: { source: Source; view: View; 
       {b && (
         <>
           <p className="text-sm text-gray-300">{busy || (stale && !err) ? 'Reading your accounts...' : `Last read ${shortDay(b.asOf, today)}.`} These {view.year} figures are already in the estimate, so do not add them again below.</p>
-          {!b.accounts.length && <p className="text-sm text-gray-300">No investment accounts yet. {source === 'plaid' ? 'Add a brokerage to start.' : source === 'mcp' ? 'The sign-in works. Reading the accounts is the next step.' : 'Connect one at SnapTrade, then choose Read again.'}</p>}
+          {!b.accounts.length && <p className="text-sm text-gray-300">No investment accounts yet. {source === 'plaid' ? 'Add a brokerage to start.' : source === 'mcp' ? 'The sign-in works, but this page cannot read this brokerage yet. It needs to know how the brokerage names its fields: choose Show field names.' : 'Connect one at SnapTrade, then choose Read again.'}</p>}
           {b.accounts.map(a => (
             <div key={a.id} className="border-t border-gray-800 pt-3">
               <label className="flex min-h-11 items-start gap-3 text-sm text-gray-300">
@@ -181,7 +189,9 @@ function Brokers({ source, view, today, onView }: { source: Source; view: View; 
               <li><button disabled={busy} onClick={() => signIn()} className={PRIMARY}>Add a brokerage</button> <span className="text-xs text-gray-400">Plaid&apos;s free plan allows 10 logins in all.</span></li>
             </ul>
           )}
-          <div className="flex gap-4">
+          {offers && <label className="block text-sm text-gray-300">How your brokerage describes its data. It should hold no account details, but look before you share it.<textarea readOnly value={offers} rows={8} onFocus={e => e.target.select()} className="input mt-1 font-mono" /></label>}
+          <div className="flex flex-wrap gap-4">
+            {source === 'mcp' && <button disabled={busy} onClick={() => void describe()} className={QUIET}>Show field names</button>}
             {source === 'mcp' && <button disabled={busy} onClick={() => void signInThere()} className={QUIET}>Sign in again</button>}
             <button disabled={busy} onClick={() => run('POST')} className={QUIET}>Read again</button>
             <button disabled={busy} onClick={() => { if (confirm(`Unlink ${about.name}? What your shares cost at the start of the year and any tax lots you added are forgotten, so this year's gains may not work out again.${source === 'plaid' ? ' Adding the logins again counts toward the 10.' : ''}`)) void run('DELETE', {}, `${BROKERS}?source=${source}`); }} className={`${LINK} min-h-11`}>Unlink</button>

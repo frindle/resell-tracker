@@ -69,8 +69,8 @@ function mcpAnswer(u: URL, init?: { headers?: Record<string, string>; body?: unk
   }
   if (init?.headers?.Authorization !== `Bearer made-up-access-${signIn.codes}`) return new Response('no', { status: 401 });
   const m = JSON.parse(String(init.body)), answer = (result: unknown) => JSON.stringify({ jsonrpc: '2.0', id: m.id, result });
-  if (m.method === 'tools/list') return new Response(`event: message\ndata: ${answer({ tools: [{ name: 'lots' }] })}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } });
-  return new Response(answer({ content: [{ type: 'text', text: JSON.stringify({ asked: m.params }) }] }), { headers: { 'Content-Type': 'application/json' } });
+  if (m.method === 'tools/list') return new Response(`event: message\ndata: ${answer({ tools: [{ name: 'lots', description: 'Open lots', _meta: {} }] })}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } });
+  return new Response('{}', { status: 404 });
 }
 globalThis.fetch = (async (input: unknown, init?: { headers?: Record<string, string>; method?: string; body?: string }) => {
   const u = new URL(String(input)), q = u.search.slice(1);
@@ -207,7 +207,7 @@ test('Plaid: a login survives a failed first read, and the message says what to 
 
 test('a brokerage\'s own connection: sign in there, come back, and every renewed token is saved before it is used', async () => {
   const u = await user(), post = (body: unknown, origin = 'https://app.example.com') => mcp.POST(new Request('http://internal.invalid/x', { method: 'POST', headers: { origin }, body: JSON.stringify(body) }) as never);
-  const back = (q: string) => mcp.GET(new Request(`http://internal.invalid/x?${q}`) as never), try_ = (body: unknown) => mcp.PUT(new Request('http://internal.invalid/x', { method: 'PUT', body: JSON.stringify(body) }) as never);
+  const back = (q: string) => mcp.GET(new Request(`http://internal.invalid/x?${q}`) as never);
   for (const url of ['http://broker.example.com/mcp', 'https://localhost/mcp', 'https://10.0.0.1/mcp', 'https://nas.local/mcp', 'x']) assert.equal((await post({ url })).status, 502, url);
   assert.equal((await post({})).status, 400, 'nothing to sign in to again');
 
@@ -221,12 +221,11 @@ test('a brokerage\'s own connection: sign in there, come back, and every renewed
   assert.equal((await back(`state=${q.get('state')}&code=good`)).status, 400, 'a code works once');
 
   // The made-up tokens last a minute, so each request below renews first. A lost refresh token would fail the second one.
-  assert.deepEqual(await (await try_({})).json(), { answer: [{ name: 'lots' }] });
-  assert.deepEqual(await (await try_({ tool: 'lots', args: { year: 2027 } })).json(), { answer: { asked: { name: 'lots', arguments: { year: 2027 } } } });
+  for (let n = 0; n < 2; n++) assert.deepEqual(await (await mcp.PUT()).json(), { offers: [{ name: 'lots', description: 'Open lots' }] });
   const text = JSON.stringify(await taxView(u)) + JSON.stringify(maskSettings(await prisma.setting.findMany({ where: { userId: u } })));
   assert.ok(!/made-up-(access|refresh)/.test(text), 'no token on the page');
   signIn.refresh = 'gone';
-  assert.deepEqual([(await try_({})).status, (await (await try_({})).json()).error], [502, 'The brokerage needs you to sign in again.']);
+  assert.deepEqual([(await mcp.PUT()).status, (await (await mcp.PUT()).json()).error], [502, 'The brokerage needs you to sign in again.']);
   assert.equal((await DELETE(del('mcp'))).status, 200);
   assert.equal(signIn.lastForm?.get('client_id'), 'made-up-app');
   assert.deepEqual((await taxView(u)).brokers, []);

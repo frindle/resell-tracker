@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { BudgetError, withBudget } from '@/lib/budget/api';
-import { finishMcp, startMcp, tryMcp } from '@/lib/budget/taxBrokers';
+import { describeMcp, finishMcp, startMcp } from '@/lib/budget/taxBrokers';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,10 +22,7 @@ export async function GET(req: NextRequest) {
   });
 }
 
-/** Body {} lists what the connection can answer; { tool, args } asks one thing. Read only on the brokerage's side. */
-export async function PUT(req: NextRequest) {
-  return withBudget(async userId => {
-    const b = (await req.json().catch(() => null)) ?? {};
-    return Response.json({ answer: await tryMcp(userId, typeof b.tool === 'string' ? b.tool : undefined, b.args) });
-  });
+/** The brokerage's own description of what it can answer. No account data. */
+export async function PUT() {
+  return withBudget(async userId => Response.json({ offers: await describeMcp(userId) }));
 }
