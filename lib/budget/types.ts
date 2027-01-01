@@ -63,7 +63,7 @@ export type UndoToken = { entries: { txnId: number; parts: { categoryId: number;
 /** What a category choice did in Books. ask: an AI purchase that still needs its receipt or order there. */
 export type BooksPlaced = { personal: number; payouts: number; ask: BooksAsk | null; note: string | null };
 export type BooksAsk = { txnId: number; postedDate: string; amountCents: number; orderId: number | null; personal: boolean };
-export type AssignResult = { /** the changed charges Books has not placed */ open: number[]; changed: number; skipped: number; rule: { key: string; categoryId: number; applied: number } | null; undo: UndoToken };
+export type AssignResult = { /** the changed charges Books has not placed */ open: number[]; changed: number; skipped: number; /** left alone: Books sets their category */ fromBooks: number; rule: { key: string; categoryId: number; applied: number } | null; undo: UndoToken };
 
 // ---- request bodies shared across lanes (frozen; B's MonthView calls C's PATCH) [R12] ----
 export type CategoryPatchIn = { name?: string; groupName?: string; kind?: CatKind; sort?: number; archived?: boolean; rolloverOn?: boolean };   // PATCH /api/budget/categories/[id] -> CategoryRow

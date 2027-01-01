@@ -124,10 +124,10 @@ export default function BudgetPage() {
   async function assign(body: AssignBody): Promise<string | null> {
     const r = await api<AssignResult & { books: BooksPlaced }>('/api/budget/assign', 'POST', body);
     if (!r.ok) return r.data.error ?? 'Could not save. Try again.';
-    const { changed, skipped, rule, undo, books } = r.data;
+    const { changed, skipped, fromBooks, rule, undo, books } = r.data;
     const name = cats.find(c => c.id === body.categoryId)?.name;
     const what = body.parts ? 'Split the charge.' : name ? `${plural(changed, 'charge')} now in ${name}.` : `Removed the category from ${plural(changed, 'charge')}.`;
-    done([what, books.personal > 0 && 'Marked personal in Books.', books.payouts > 0 && 'Marked as a Darkbloom payout in Books.', books.note, rule && 'New charges from this store will follow.', skipped > 0 && `${plural(skipped, 'charge')} did not fit and stayed as they were.`].filter(Boolean).join(' '), async () => {
+    done([what, books.personal > 0 && 'Marked personal in Books.', books.payouts > 0 && 'Marked as a Darkbloom payout in Books.', books.note, rule && 'New charges from this store will follow.', fromBooks > 0 && `${plural(fromBooks, 'charge')} already sorted by Books stayed as ${fromBooks === 1 ? 'it was' : 'they were'}.`, skipped > 0 && `${plural(skipped, 'charge')} did not fit and stayed as they were.`].filter(Boolean).join(' '), async () => {
       const u = await api('/api/budget/assign/undo', 'POST', { undo });
       return u.ok ? null : u.data.error ?? 'Could not undo. Try again.';
     });

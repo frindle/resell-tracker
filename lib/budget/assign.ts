@@ -75,7 +75,8 @@ export async function assignTxns(userId: number, i: { txnIds?: number[]; key?: s
     return (parts ? [...cats.values()] : categoryId == null ? [] : [cats.get(categoryId)!]).every(c => fits(c.kind as CatKind, cents));
   };
   const ok = targets.filter(id => !inBooks.has(id) && fit(id));
-  if (single && ok.length === 0) throw new BudgetError(400, 'income categories need money in');
+  const fromBooks = targets.filter(id => inBooks.has(id)).length;
+  if (txnIds.length && ok.length === 0) throw new BudgetError(400, fromBooks ? 'Books already sorts these charges. Change them there.' : 'income categories need money in');
 
   const before = new Map<number, UndoToken['entries'][number]['parts']>(ok.map(id => [id, []]));
   for (const part of chunks(ok)) {
@@ -99,7 +100,7 @@ export async function assignTxns(userId: number, i: { txnIds?: number[]; key?: s
   });
 
   return {
-    open: ok.filter(id => unplaced.has(id)), changed: ok.length, skipped: targets.length - ok.length,
+    open: ok.filter(id => unplaced.has(id)), changed: ok.length, skipped: targets.length - ok.length - fromBooks, fromBooks,
     rule: always ? { key: key!, categoryId: categoryId!, applied: bulk.filter(id => ok.includes(id)).length } : null,
     undo: {
       entries: ok.map(txnId => ({ txnId, parts: before.get(txnId)! })),
