@@ -1856,6 +1856,8 @@ model BudgetEdit {
   note     String?
   date     String?         // 'YYYY-MM-DD', null = the bank's date
   half     Boolean?        // someone else pays half; null = as the store is set (prefs.halfStores)
+  sharedCents  Int?        // with half: only this much of the charge is shared, null = all of it
+  coveredCents Int?        // with half: paid back on the shared part (insurance), so only the rest is halved
   reviewed Boolean         @default(false)
   hidden   Boolean         @default(false)  // left out of the whole budget
   @@index([userId])
