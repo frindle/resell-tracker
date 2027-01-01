@@ -44,8 +44,7 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
     (!want || `${r.desc} ${r.bankDesc} ${r.items ?? ''} ${r.note ?? ''}`.toLowerCase().includes(want) || (/^\d+(\.\d*)?$/.test(amount) && [r.countedCents, ...r.parts.map(p => p.cents)].some(c => (Math.abs(c) / 100).toFixed(2).startsWith(amount))))
     && here(r).length > 0
     && (!account || r.accountName === account)
-    && r.hidden === (rev === 'hidden')
-    && (!rev || r.hidden || r.reviewed === (rev === 'yes'))
+    && (!rev || (rev === 'hidden' ? r.hidden || here(r).some(p => p.hidden) : !r.hidden && r.reviewed === (rev === 'yes')))
     && (!dir || (dir === 'out' ? r.countedCents < 0 : r.countedCents > 0)));
   // Only rows on screen can be changed, so a filter never leaves hidden rows selected.
   const chosen = shown.filter(r => picked.has(r.txnId));
@@ -58,7 +57,7 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
   const flip = (id: number) => setPicked(s => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n; });
   const filtered = !!(want || cat || account || dir || rev);
   const clear = () => { setQ(''); setCat(''); setAccount(''); setDir(''); setRev(''); };
-  const toReview = chosen.some(r => !r.reviewed);
+  const toReview = chosen.some(r => !r.reviewed), toHide = chosen.some(r => !r.hidden);
   async function mark(change: { reviewed: boolean } | { hidden: boolean }) {
     const r = await api('/api/budget/txns', 'PATCH', { txnIds: chosen.map(c => c.txnId), ...change });
     if (!r.ok) return setErr(r.data.error ?? 'Could not save. Try again.');
@@ -67,7 +66,7 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
   const accounts = [...new Set(rows.map(r => r.accountName))].sort();
   // Transfers, card payments and business are listed but stay out of the totals, as on the Month tab.
   const aside = new Set<number | null>(tools.cats.filter(c => c.kind === 'excluded').map(c => c.id));
-  const parts = shown.flatMap(here), counted = shown.filter(r => !r.open).flatMap(here).filter(p => !p.hidden && !aside.has(p.categoryId));
+  const parts = shown.flatMap(here), counted = shown.filter(r => !r.open && !r.hidden).flatMap(here).filter(p => !p.hidden && !aside.has(p.categoryId));
   const sum = (sign: number) => counted.reduce((s, p) => s + Math.max(0, sign * p.cents), 0);
   const box = 'size-5 accent-blue-500';
 
@@ -94,7 +93,7 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
           <>
             <button aria-haspopup="dialog" onClick={e => setAnchor(e.currentTarget)} className={PRIMARY}>Choose a category</button>
             <button onClick={() => mark({ reviewed: toReview })} className={QUIET}>{toReview ? 'Mark reviewed' : 'Mark not reviewed'}</button>
-            <button onClick={() => mark({ hidden: rev !== 'hidden' })} className={QUIET}>{rev === 'hidden' ? 'Show again' : 'Hide'}</button>
+            <button onClick={() => mark({ hidden: toHide })} className={QUIET}>{toHide ? 'Hide' : 'Stop hiding'}</button>
             <button onClick={() => setPicked(new Set())} className={`min-h-11 ${LINK}`}>Clear selection</button>
           </>
         ) : (
@@ -117,10 +116,10 @@ export default function TransactionsView({ month, today, tick, bump, tools }: Vi
                   {r.items && <span className="block truncate text-sm text-gray-300" title={r.items}>{r.items}</span>}
                   {r.open && <span className="block text-sm text-gray-400">{r.parts.some(p => p.categoryId != null) ? 'Not matched in Books yet' : 'Not counted until it has a category'}</span>}
                   {r.note && <span className="block truncate text-sm text-amber-200" title={r.note}>{r.note}</span>}
-                  {(part || r.reviewed || Math.abs(r.amountCents) > Math.abs(own(r))) && <span className="block truncate text-sm text-gray-400">{[part?.hidden && 'Hidden', part ? `Part of ${money(Math.abs(r.amountCents))}` : Math.abs(r.amountCents) > Math.abs(own(r)) && `Your part of ${money(Math.abs(r.amountCents))}`, ...(part ? r.parts.filter(p => p.date.slice(0, 7) !== part.date.slice(0, 7)).map(p => `${money(Math.abs(p.cents))} in ${monthName(p.date.slice(0, 7))}`) : []), r.businessCents > 0 && `${money(r.businessCents)} is business in Books`, r.reviewed && 'Reviewed'].filter(Boolean).join(', ')}</span>}
+                  {(part || r.hidden || r.reviewed || Math.abs(r.amountCents) > Math.abs(own(r))) && <span className="block truncate text-sm text-gray-400">{[(r.hidden || part?.hidden) && 'Hidden, not counted', part ? `Part of ${money(Math.abs(r.amountCents))}` : Math.abs(r.amountCents) > Math.abs(own(r)) && `Your part of ${money(Math.abs(r.amountCents))}`, ...(part ? r.parts.filter(p => p.date.slice(0, 7) !== part.date.slice(0, 7)).map(p => `${money(Math.abs(p.cents))} in ${monthName(p.date.slice(0, 7))}`) : []), r.businessCents > 0 && `${money(r.businessCents)} is business in Books`, r.reviewed && 'Reviewed'].filter(Boolean).join(', ')}</span>}
                   <span className="hidden truncate text-sm text-gray-400 md:block">{r.accountName}</span>
                 </span>
-                <span className={`text-right text-base tabular-nums md:order-last ${part?.hidden ? 'text-gray-400' : r.countedCents > 0 ? 'text-emerald-300' : 'text-gray-100'}`}>{r.countedCents > 0 ? '+' : ''}{money(Math.abs(part?.cents ?? own(r)))}</span>
+                <span className={`text-right text-base tabular-nums md:order-last ${r.hidden || part?.hidden ? 'text-gray-400' : r.countedCents > 0 ? 'text-emerald-300' : 'text-gray-100'}`}>{r.countedCents > 0 ? '+' : ''}{money(Math.abs(part?.cents ?? own(r)))}</span>
                 <span className="col-span-2 col-start-2 -ml-3 flex min-w-0 items-center gap-3 md:col-span-1 md:col-start-auto md:ml-0"><CategoryChip row={r} part={part} tools={tools} /><span className="truncate text-sm text-gray-400 md:hidden">{r.accountName}</span></span>
               </li>
             ))}
