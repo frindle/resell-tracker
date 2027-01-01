@@ -53,7 +53,7 @@ export async function assignTxns(userId: number, i: { txnIds?: number[]; key?: s
   const cats = await ownCategories(userId, parts ? parts.map(p => p.categoryId) : categoryId == null ? [] : [categoryId]);
   for (const c of cats.values()) if (c.archivedAt) throw new BudgetError(409, 'category is archived');
 
-  const { rows, slices } = await loadSlices(userId, { hidden: true, open: true });
+  const { rows, slices } = await loadSlices(userId, { hidden: true, open: true, business: true });
   const unplaced = new Set(rows.filter(r => r.open).map(r => r.txnId));
   const inBooks = new Set(rows.filter(r => r.booksCat != null).map(r => r.txnId));
   if (single && inBooks.has(txnIds[0])) throw new BudgetError(400, 'Books marks this charge as business. Change it there.');

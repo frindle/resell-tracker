@@ -10,6 +10,13 @@ const CHUNK = 500;
 // What Books marks as Darkbloom is listed in the budget under the not-counted category of this name, when there is one.
 // shortcut: a charge that is part personal shows only its personal part, upgrade if Darkbloom purchases get split.
 const FROM_BOOKS: Record<string, string> = { darkbloom_cost: 'ai purchases', darkbloom_cost_refund: 'ai purchases', darkbloom: 'ai payments' };
+// The rest Books can place, for the lists (`business`): every bank row then shows somewhere. Duplicates stay out.
+const BUSINESS: Record<string, string> = {
+  order_charge: 'reselling purchase', order_refund: 'reselling purchase', order_cancel_refund: 'reselling purchase',
+  payout: 'reselling payment', payout_bonus: 'reselling payment', payout_shortfall: 'reselling payment', cashback: 'reselling payment',
+  darkbloom_topup: 'ai purchases', transfer: 'transfers', reversal_pair: 'transfers', card_payment: 'card payments',
+  cost: 'business', utility: 'business', interest: 'business', cash_back: 'business', commission: 'business',
+};
 
 const hasName = (c: { name: string; aliases: string[] }, name: string) => c.name.toLowerCase() === name || c.aliases.includes(name);
 
@@ -25,8 +32,8 @@ export async function inChunks<T, R>(ids: T[], fn: (part: T[]) => Promise<R[]>):
   return out;
 }
 
-/** Charges before the budget's start date are left out, except with `history`: finding monthly bills needs the older ones. Charges and parts the user hid, and parts on a day out of range, are left out, except with `hidden`. Charges Books has not placed count nowhere; `open` lists them, flagged. */
-export async function loadSlices(userId: number, opts: { from?: string; to?: string; history?: boolean; hidden?: boolean; open?: boolean } = {}): Promise<{ rows: BudgetRow[]; slices: Slice[]; categories: CategoryRow[]; limits: LimitRow[]; meta: LoadMeta }> {
+/** Charges before the budget's start date are left out, except with `history`: finding monthly bills needs the older ones. Charges and parts the user hid, and parts on a day out of range, are left out, except with `hidden`. Charges Books has not placed count nowhere; `open` lists them, flagged. `business` lists what Books matched to orders, payouts and transfers, under the not-counted category for it. */
+export async function loadSlices(userId: number, opts: { from?: string; to?: string; history?: boolean; hidden?: boolean; open?: boolean; business?: boolean } = {}): Promise<{ rows: BudgetRow[]; slices: Slice[]; categories: CategoryRow[]; limits: LimitRow[]; meta: LoadMeta }> {
   const mode = (await booksEnabled(userId)) ? 'links' : 'all';
   const prefs = await getPrefs(userId);
   const accounts = (await prisma.bankAccount.findMany({ where: { userId, hidden: false }, select: { id: true, name: true, kind: true } }))
@@ -45,8 +52,9 @@ export async function loadSlices(userId: number, opts: { from?: string; to?: str
     where: { ...onAccounts, pending: false, ...(from || opts.to ? { OR: [{ postedDate: range }, { id: { in: moved } }] } : {}) },
     select: { id: true, bankAccountId: true, postedDate: true, amountCents: true, description: true, pending: true, matchStatus: true, suggestion: true },
   });
+  const marks = opts.business ? { ...FROM_BOOKS, ...BUSINESS } : FROM_BOOKS;
   const links = mode === 'links'
-    ? await inChunks(txns.map(t => t.id), part => prisma.bankMatch.findMany({ where: { userId, kind: { in: ['personal', ...Object.keys(FROM_BOOKS)] }, txnId: { in: part } }, select: { txnId: true, amountCents: true, kind: true, refId: true } }))
+    ? await inChunks(txns.map(t => t.id), part => prisma.bankMatch.findMany({ where: { userId, kind: { in: ['personal', ...Object.keys(marks)] }, txnId: { in: part } }, select: { txnId: true, amountCents: true, kind: true, refId: true } }))
     : [];
   const categories: CategoryRow[] = (await prisma.budgetCategory.findMany({ where: { userId }, orderBy: [{ sort: 'asc' }, { id: 'asc' }] })).map(c => ({
     id: c.id, groupName: c.groupName, name: c.name, kind: c.kind as CatKind, sort: c.sort, rolloverFrom: start && c.rolloverFrom && c.rolloverFrom < monthOf(start) ? monthOf(start) : c.rolloverFrom, archived: c.archivedAt != null, aliases: parseAliases(c.aliases),
@@ -56,7 +64,7 @@ export async function loadSlices(userId: number, opts: { from?: string; to?: str
   const orderIds = [...new Set(links.filter(l => l.kind === 'personal' && l.refId > 0).map(l => l.refId))];
   const darkbloom = new Set((await inChunks(orderIds, ids => prisma.order.findMany({ where: { userId, id: { in: ids }, darkbloomCategory: { not: null } }, select: { id: true } }))).map(o => o.id));
   const personal = links.filter(l => l.kind === 'personal' && !darkbloom.has(l.refId)), own = new Set(personal.map(l => l.txnId));
-  const booksCats = new Map(links.filter(l => !own.has(l.txnId)).flatMap(l => { const id = named(FROM_BOOKS[l.kind === 'personal' ? 'darkbloom_cost' : l.kind]); return id == null ? [] : [[l.txnId, id] as const]; }));
+  const booksCats = new Map(links.filter(l => !own.has(l.txnId)).flatMap(l => { const id = named(marks[l.kind === 'personal' ? 'darkbloom_cost' : l.kind]); return id == null ? [] : [[l.txnId, id] as const]; }));
   const open = new Set(mode === 'links' && opts.open ? txns.filter(t => t.matchStatus === 'unmatched' || t.matchStatus === 'suggested').map(t => t.id) : []);
   const suggestedBy = new Map(txns.filter(t => open.has(t.id)).map(t => [t.id, parseSuggestion(t.suggestion)]));
   const unplaced = txns.filter(t => open.has(t.id)).map(t => ({ txnId: t.id, amountCents: Math.abs(t.amountCents) }));
