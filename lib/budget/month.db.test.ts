@@ -74,6 +74,12 @@ test('month payload: totals, limit, drill-down rows and the identity left = inco
   assert.deepEqual(await listTxns(u, { month: '2026-10' }), []);
   assert.equal((await (await txnsRoute.GET(req(`/api/budget/txns?month=2026-11&categoryId=${food.id}`))).json()).rows.length, 1);
   assert.equal((await txnsRoute.GET(req('/api/budget/txns'))).status, 400);
+  // The Transactions tab asks for a stretch of days; both ends count.
+  const between = async (from: string, to: string) => (await (await txnsRoute.GET(req(`/api/budget/txns?from=${from}&to=${to}`))).json()).rows.map((r: { date: string }) => r.date);
+  const dates = all.map(r => r.date);
+  assert.deepEqual(await between('2026-10-05', '2027-01-31'), dates);
+  assert.deepEqual(await between(dates[1], dates[0]), dates.slice(0, 2));
+  assert.equal((await txnsRoute.GET(req('/api/budget/txns?from=2026-11-01'))).status, 400);
 });
 
 test('limits: standing, one-month override, delete, audit rows, bad input', async () => {

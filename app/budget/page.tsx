@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { laDay } from '@/lib/books/dates';
 import { addMonthsClamped, monthsBetween } from '@/lib/budget/dates';
+import type { Period } from '@/lib/budget/period';
 import { api } from '@/app/books/ui';
 import type { AssignResult, BooksAsk, BooksPlaced, CategoryRow, MonthPayload, ReviewPayload, StatusPayload } from '@/lib/budget/types';
 import AiPurchase from './AiPurchase';
@@ -17,7 +18,7 @@ import TrendsView from './TrendsView';
 import TransactionsView from './TransactionsView';
 import YearView from './YearView';
 import TaxView from './TaxView';
-import { FOCUS, LINK, MonthPick, PANEL, plural, PRIMARY, QUIET, type AssignBody, type Tools } from './look';
+import { FOCUS, LINK, MonthPick, PANEL, PeriodPick, plural, PRIMARY, QUIET, type AssignBody, type Tools } from './look';
 
 const TABS = [
   { key: 'month', label: 'Month' },
@@ -38,6 +39,7 @@ export default function BudgetPage() {
   const [tick, setTick] = useState(0);
   const today = laDay(new Date());
   const [month, setMonth] = useState(today.slice(0, 7));
+  const [period, setPeriod] = useState<Period>('30d'); // what the Transactions tab lists
   const [err, setErr] = useState('');
   const [cats, setCats] = useState<CategoryRow[]>([]);
   const [data, setData] = useState<MonthPayload | null>(null);
@@ -147,8 +149,9 @@ export default function BudgetPage() {
   const tools: Tools = { cats, assign, done };
   const thisMonth = today.slice(0, 7);
   const first = tab === 'trends' ? addMonthsClamped(`${thisMonth}-01`, -11).slice(0, 7) : data?.firstDataMonth ?? month; // Trends shows 12 months
-  const picker = (tab === 'month' || tab === 'transactions' || tab === 'trends')
-    && <MonthPick month={month} months={monthsBetween(first < thisMonth ? first : thisMonth, thisMonth)} onPick={setMonth} />;
+  const months = monthsBetween(first < thisMonth ? first : thisMonth, thisMonth);
+  const picker = tab === 'transactions' ? <PeriodPick period={period} months={months} onPick={setPeriod} />
+    : (tab === 'month' || tab === 'trends') && <MonthPick month={month} months={months} onPick={setMonth} />;
 
   return (
     <BudgetShell side={picker}>
@@ -163,11 +166,11 @@ export default function BudgetPage() {
       </div>
       {err && <p role="alert" className="text-sm text-red-400">{err} <button onClick={bump} className={`min-h-11 ${LINK}`}>Try again</button></p>}
       {(!status.connected || status.syncError) && tab !== 'setup' && <FeedPanel status={status} onChange={bump} />}
-      {tab === 'month' && (data ? <MonthView {...props} data={data} tools={tools} go={pick} /> : !err && <p className="text-sm text-gray-400">Loading...</p>)}
+      {tab === 'month' && (data ? <MonthView {...props} data={data} tools={tools} go={k => { if (k === 'transactions') setPeriod(month); pick(k); }} /> : !err && <p className="text-sm text-gray-400">Loading...</p>)}
       {tab === 'year' && <YearView {...props} tools={tools} />}
       {tab === 'review' && <ReviewView {...props} month={thisMonth} tools={tools} />}
       {ask && <AiPurchase key={ask.txnId} ask={ask} done={done} onClose={() => setAsk(null)} />}
-      {tab === 'transactions' && <TransactionsView {...props} tools={tools} />}
+      {tab === 'transactions' && <TransactionsView {...props} period={period} tools={tools} />}
       {tab === 'bills' && <BillsView {...props} tools={tools} />}
       {tab === 'outlook' && <OutlookView {...props} />}
       {tab === 'trends' && <TrendsView {...props} />}

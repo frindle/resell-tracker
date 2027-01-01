@@ -28,10 +28,13 @@ export async function getMonthPayload(userId: number, month: string, today: stri
   };
 }
 
-/** One month, or every month when only a store key is given. */
-export async function listTxns(userId: number, q: { month?: string; categoryId?: number; uncategorised?: boolean; key?: string; hidden?: boolean }): Promise<TxnListRow[]> {
+/** shortcut: the Transactions tab gets every charge at once and searches them in the browser; page it on the server past this many. */
+const MAX_LISTED = 5000;
+
+/** One month, a stretch of days, or everything when only a store key is given. */
+export async function listTxns(userId: number, q: { month?: string; from?: string; to?: string; categoryId?: number; uncategorised?: boolean; key?: string; hidden?: boolean }): Promise<TxnListRow[]> {
   if (q.categoryId != null && !(await prisma.budgetCategory.findFirst({ where: { id: q.categoryId, userId }, select: { id: true } }))) throw new BudgetError(404, 'not found');
-  const { rows, slices, categories, meta } = await loadSlices(userId, { ...(q.month ? { from: firstDayOf(q.month), to: lastDayOfMonth(q.month) } : {}), hidden: q.hidden, open: q.hidden, business: q.hidden });
+  const { rows, slices, categories, meta } = await loadSlices(userId, { ...(q.month ? { from: firstDayOf(q.month), to: lastDayOfMonth(q.month) } : { from: q.from, to: q.to }), hidden: q.hidden, open: q.hidden, business: q.hidden });
   const names = new Map(categories.map(c => [c.id, c.name]));
   const parts = new Map<number, Slice[]>();
   for (const s of slices) parts.set(s.txnId, [...(parts.get(s.txnId) ?? []), s]);
@@ -40,7 +43,7 @@ export async function listTxns(userId: number, q: { month?: string; categoryId?:
       && (q.categoryId == null && !q.uncategorised
         || parts.get(r.txnId)?.some(s => (q.categoryId != null && s.categoryId === q.categoryId) || (q.uncategorised && s.categoryId == null))))
     .sort((a, b) => b.date.localeCompare(a.date) || b.txnId - a.txnId)
-    .slice(0, 500);
+    .slice(0, q.from ? MAX_LISTED : 500);
   // Books keeps the order behind a personal charge as the link's refId (0 when there is none).
   const links = await inChunks(found.map(r => r.txnId), ids => prisma.bankMatch.findMany({ where: { userId, kind: { in: ORDER_LINK_KINDS }, txnId: { in: ids } }, select: { txnId: true, refId: true, kind: true, amountCents: true } }));
   const own = new Map<number, number>();
