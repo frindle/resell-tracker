@@ -43,7 +43,7 @@ export async function loadSlices(userId: number, opts: { from?: string; to?: str
   const range = { ...(from ? { gte: from } : {}), ...(opts.to ? { lte: opts.to } : {}) };
   const txns = await prisma.bankTransaction.findMany({
     where: { ...onAccounts, pending: false, ...(from || opts.to ? { OR: [{ postedDate: range }, { id: { in: moved } }] } : {}) },
-    select: { id: true, bankAccountId: true, postedDate: true, amountCents: true, description: true, pending: true, matchStatus: true },
+    select: { id: true, bankAccountId: true, postedDate: true, amountCents: true, description: true, pending: true, matchStatus: true, suggestion: true },
   });
   const links = mode === 'links'
     ? await inChunks(txns.map(t => t.id), part => prisma.bankMatch.findMany({ where: { userId, kind: { in: ['personal', ...Object.keys(FROM_BOOKS)] }, txnId: { in: part } }, select: { txnId: true, amountCents: true, kind: true, refId: true } }))
@@ -58,10 +58,11 @@ export async function loadSlices(userId: number, opts: { from?: string; to?: str
   const personal = links.filter(l => l.kind === 'personal' && !darkbloom.has(l.refId)), own = new Set(personal.map(l => l.txnId));
   const booksCats = new Map(links.filter(l => !own.has(l.txnId)).flatMap(l => { const id = named(FROM_BOOKS[l.kind === 'personal' ? 'darkbloom_cost' : l.kind]); return id == null ? [] : [[l.txnId, id] as const]; }));
   const open = new Set(mode === 'links' && opts.open ? txns.filter(t => t.matchStatus === 'unmatched' || t.matchStatus === 'suggested').map(t => t.id) : []);
+  const suggestedBy = new Map(txns.filter(t => open.has(t.id)).map(t => [t.id, parseSuggestion(t.suggestion)]));
   const unplaced = txns.filter(t => open.has(t.id)).map(t => ({ txnId: t.id, amountCents: Math.abs(t.amountCents) }));
   const found = budgetRows(txns, [...personal, ...links.filter(l => booksCats.has(l.txnId)), ...unplaced], mode, edits, new Set(prefs.halfStores), booksCats)
     .filter(r => opts.hidden || !r.hidden)
-    .map(r => (open.has(r.txnId) ? { ...r, open: true } : r));
+    .map(r => (open.has(r.txnId) ? { ...r, open: true, suggested: suggestedBy.get(r.txnId) } : r));
 
   const assignRows = await inChunks(found.map(r => r.txnId), part => prisma.budgetTxn.findMany({ where: { userId, txnId: { in: part } }, orderBy: { id: 'asc' } }));
   const assigns: AssignIn[] = assignRows.filter(a => !booksCats.has(a.txnId)).map(a => ({ id: a.id, txnId: a.txnId, categoryId: a.categoryId, amountCents: a.amountCents, source: a.source as Source, hidden: a.hidden, date: a.date }));
@@ -73,15 +74,21 @@ export async function loadSlices(userId: number, opts: { from?: string; to?: str
   const limits: LimitRow[] = (await prisma.budgetLimit.findMany({ where: { userId } })).map(l => ({ categoryId: l.categoryId, month: l.month, limitCents: l.limitCents }));
 
   const pending = await prisma.bankTransaction.aggregate({ where: { ...onAccounts, pending: true }, _count: { _all: true }, _sum: { amountCents: true } });
-  const unreviewedCount = mode === 'links'
-    ? await prisma.bankTransaction.count({ where: { ...onAccounts, pending: false, matchStatus: { in: ['unmatched', 'suggested'] }, ...(start ? { postedDate: { gte: start } } : {}) } })
+  const waiting = mode === 'links'
+    ? (await prisma.bankTransaction.findMany({ where: { ...onAccounts, pending: false, matchStatus: { in: ['unmatched', 'suggested'] }, ...(start ? { postedDate: { gte: start } } : {}) }, select: { id: true } })).map(t => t.id)
     : null;
+  const labelled = new Set((await inChunks(waiting ?? [], part => prisma.budgetTxn.findMany({ where: { userId, txnId: { in: part } }, select: { txnId: true } }))).map(a => a.txnId));
+  const unreviewedCount = waiting && waiting.filter(id => !labelled.has(id)).length;
   const firstDate = slices.filter(inRange).reduce<string | null>((m, s) => (m == null || s.date < m ? s.date : m), null);
 
   return {
     rows, slices, categories, limits,
     meta: { mode, pendingCount: pending._count._all, pendingCents: pending._sum.amountCents ?? 0, unreviewedCount, firstDate, accountNames: Object.fromEntries(accounts.map(a => [a.id, a.name])) },
   };
+}
+
+function parseSuggestion(raw: string | null): BudgetRow['suggested'] {
+  try { const v = JSON.parse(raw ?? 'null'); return typeof v?.kind === 'string' ? v : null; } catch { return null; }
 }
 
 function parseAliases(raw: string): string[] {

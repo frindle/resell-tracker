@@ -73,7 +73,7 @@ test('books on: only the personal part of a row counts, a split row included', a
   assert.equal(r.meta.mode, 'links');
   assert.deepEqual(r.rows.map(x => [x.txnId, x.amountCents, x.countedCents]), [[split.id, -10000, -4000], [whole.id, -2500, -2500]]);
   assert.deepEqual(r.slices.map(s => [s.txnId, s.categoryId, s.cents]), [[split.id, c.id, -4000], [whole.id, null, -2500]]);
-  assert.deepEqual([r.meta.pendingCount, r.meta.pendingCents, r.meta.unreviewedCount, r.meta.firstDate], [1, -900, 4, '2026-11-10']);
+  assert.deepEqual([r.meta.pendingCount, r.meta.pendingCents, r.meta.unreviewedCount, r.meta.firstDate], [1, -900, 3, '2026-11-10'], 'a charge with a category is not waiting for one');
   assert.equal((await loadSlices(u, { from: '2026-12-01' })).rows.length, 0);
 });
 

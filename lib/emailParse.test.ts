@@ -926,6 +926,21 @@ test('parseOrderEmail: Target order placed, forwarded with "> " prefixes', () =>
   assert.equal(detectPlatform('Sam <sam@example.com>', 'a target for you'), 'Unknown');
 });
 
+// Synthetic Best Buy order email (fake number and name), as the HTML of a forward reads.
+test('parseOrderEmail: Best Buy order placed, forwarded', () => {
+  const body = ['See inside for details.', 'Sam', 'Order number: BBY01-123456789012', 'View order details', 'Product Details', 'Acme - $100 Gift Card [Digital]',
+    '$85.00', 'Save $15.00', 'Comp. Value $100.00', 'Digital delivery or service details sending to:', 'sam@example.com', 'Model #:', 'ACME 100 DIGITAL.COM', 'Qty:', '1',
+    'Your Order Summary.', 'Subtotal', '$85.00', 'Estimated Sales Tax', '$0.00', 'Total', '$85.00'];
+  const text = ['Best,', 'Sam', '---------- Forwarded message ---------', 'From: Best Buy Notifications <info@emailinfo.bestbuy.com>',
+    'Date: Mon, Dec 7, 2026 at 8:07\u202fPM', 'Subject: Thanks for your order.', 'To: <sam@example.com>', '', ...body].join('\n');
+  const p = parseOrderEmail({ subject: 'Fwd: Thanks for your order.', from: 'Sam <sam@example.com>', text });
+  assert.deepEqual([p.platform, p.kind, p.orderNumber, p.itemDescription, p.cost], ['Best Buy', 'ordered', 'BBY01-123456789012', 'Acme - $100 Gift Card [Digital]', 85]);
+  assert.equal(parseHeaderDate(p.date)?.getDate(), 7);
+  const two = parseOrderEmail({ subject: 'Thanks for your order.', from: 'info@emailinfo.bestbuy.com', text: body.join('\n').replace('Your Order Summary.', 'Widget\n$5.00\nQty: 2\nYour Order Summary.') });
+  assert.equal(two.itemDescription, 'Acme - $100 Gift Card [Digital] (+1 more)');
+  assert.equal(detectPlatform('Best Buy <sam@example.com>', 'best buy'), 'Unknown');
+});
+
 // Synthetic Uber gift-card receipt (fake names, card digits and amounts).
 const UBER_BODY = [
   'Dec 3, 2026 , 2:05 PM', 'Thanks for your One4all Retail Therapy gift card purchase, Sam!',
