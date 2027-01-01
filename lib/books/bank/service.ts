@@ -313,7 +313,7 @@ export async function syncAllBankUsers(now = new Date(), opts: ClientOpts = {}):
   for (const r of rows) {
     try {
       if (!scheduledSyncDue(r.lastSyncAt, now) || triedSlot.get(r.userId) === slot) continue;
-      if (!(await budgetAccess(r.userId))) continue;
+      if (!(await booksEnabled(r.userId)) && !(await budgetAccess(r.userId))) continue;
       triedSlot.set(r.userId, slot);
       await syncSimpleFin(r.userId, { ...opts, now });
     } catch (e) { console.error('[books] bank sync failed for user', r.userId, e instanceof Error ? e.message : 'error'); }

@@ -120,6 +120,10 @@ test('routes: 401 signed out, 404 without access, BudgetError status, unknown er
   assert.equal((await withBudget(body)).status, 404);
   assert.equal((await withBudget(body, { allowOff: true })).status, 200);
   assert.equal(await budgetAccess(none), false);
+  const books = await user(true);
+  assert.equal(await budgetAccess(books), true, 'never touched: follows books');
+  await upsertSetting(books, 'budget.enabled', 'false');
+  assert.equal(await budgetAccess(books), false, 'switched off on its own');
   as(ok);
   assert.equal((await withBudget(body)).status, 200);
   const e = await withBudget(async () => { throw new BudgetError(409, 'name already used'); });
@@ -185,10 +189,14 @@ test('books-off sync: the scheduled run picks up a budget user, skips one with n
   const withBudgetOn = await user(false, true), neither = await user();
   await connectSimpleFin(withBudgetOn, claim, { fetch });
   await connectSimpleFin(neither, claim, { fetch });
+  const booksOnly = await user(true);
+  await upsertSetting(booksOnly, 'budget.enabled', 'false');
+  await connectSimpleFin(booksOnly, claim, { fetch });
   const now = new Date('2026-11-12T20:00:00Z');
   await syncAllBankUsers(now, { fetch });
   const syncedAt = (userId: number) => prisma.bankConnection.findFirstOrThrow({ where: { userId } }).then(c => c.lastSyncAt);
   assert.deepEqual(await syncedAt(withBudgetOn), now);
+  assert.deepEqual(await syncedAt(booksOnly), now, 'budget switched off, books still get their feed');
   assert.equal(await syncedAt(neither), null);
   assert.equal(await prisma.bankTransaction.count({ where: { userId: neither } }), 0);
   assert.equal(await prisma.bankTransaction.count({ where: { userId: withBudgetOn } }), 2);

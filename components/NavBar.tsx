@@ -22,15 +22,16 @@ const BUYERS: NavGroup = {
   ],
 };
 
-function navItems(unreadErrors: number): NavItem[] {
+function navItems(booksOn: boolean, budgetOn: boolean, unreadErrors: number): NavItem[] {
   return [
     { href: '/analytics', label: 'Analytics' },
     { href: '/buy-today', label: 'Buy today' },
     { href: '/orders', label: 'Orders' },
     BUYERS,
     { href: '/cards', label: 'Cards' },
-    { href: '/books', label: 'Books' },
-    { href: '/budget', label: 'Budget' },
+    // Money missing is a tab inside Books; someone without Books still needs it for their orders.
+    booksOn ? { href: '/books', label: 'Books' } : { href: '/money', label: 'Money missing' },
+    ...(budgetOn ? [{ href: '/budget', label: 'Budget' }] : []),
     { href: unreadErrors > 0 ? '/api-errors' : '/sync-history', label: 'Activity' },
   ];
 }
@@ -167,7 +168,7 @@ function Badge({ count }: { count: number }) {
   );
 }
 
-export default function NavBar({ version, userName }: { version: string; userName?: string }) {
+export default function NavBar({ version, userName, booksOn, budgetOn }: { version: string; userName?: string; booksOn: boolean; budgetOn: boolean }) {
   const [open, setOpen] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState<string | null>(null);
   const [unreadErrors, setUnreadErrors] = useState(0);
@@ -195,7 +196,7 @@ export default function NavBar({ version, userName }: { version: string; userNam
     return () => clearInterval(id);
   }, []);
 
-  const items = navItems(unreadErrors);
+  const items = navItems(booksOn, budgetOn, unreadErrors);
 
   async function handleSwitch() {
     await fetch('/api/auth/logout', { method: 'POST' });

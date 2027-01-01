@@ -1,13 +1,10 @@
-// Who may use the budget: anyone with books on, or who switched the budget on by itself.
+// Who may use the budget: the person's own switch decides; never touched, it follows books.
 import { getSetting, upsertSetting } from '../db';
 import { booksEnabled } from '../books/service.ts';
 
-export async function budgetEnabled(userId: number): Promise<boolean> {
-  return (await getSetting(userId, 'budget.enabled'))?.value === 'true';
-}
-
 export async function budgetAccess(userId: number): Promise<boolean> {
-  return (await booksEnabled(userId)) || (await budgetEnabled(userId));
+  const own = (await getSetting(userId, 'budget.enabled'))?.value;
+  return own ? own === 'true' : booksEnabled(userId);
 }
 
 export async function setBudgetEnabled(userId: number, on: boolean): Promise<void> {

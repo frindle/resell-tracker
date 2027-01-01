@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { SECRET_PLACEHOLDER } from '@/lib/secretPlaceholder';
 import PhoneUploads from '@/components/PhoneUploads';
 import AlertHealthPanel from '@/components/AlertHealthPanel';
+import MoneyTabs from '@/components/MoneyTabs';
 import { AMAZON_BUTTON_COMMAND } from '@/lib/amazonSync';
 import { commandTarget, commandWorker } from '@/lib/commandWorker';
 import {
@@ -1509,6 +1510,8 @@ export default function SettingsPage() {
           </div>
         )}
       </section>
+
+      <MoneyTabs />
 
       {/* Users */}
       <section className="rounded-lg border border-gray-800 p-6 space-y-4">
