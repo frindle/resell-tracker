@@ -205,7 +205,8 @@ test('the tie-out compares each account with its real figure and explains Openin
   assert.deepEqual([row(String(fresh.bank)).openingCents, row(String(fresh.bank)).realCents, row(String(fresh.bank)).differenceCents], [250000, 250000, 0], 'the bank balance of Dec 31 is used by itself');
   assert.equal(row(`card:${fresh.card}`).realCents, null);
   assert.equal(t.rows.reduce((s, r) => s + r.openingCents, 0), t.equity.fromOpeningCents, 'the rows are the whole of the equity line');
-  await assert.rejects(confirmOpening(fresh.userId, { entryId: t.entryId }), /on or after 2027-01-01/, 'the test clock is before go-live');
+  await prisma.journalEntry.update({ where: { id: t.entryId }, data: { createdAt: at('2026-12-30') } });
+  await assert.rejects(confirmOpening(fresh.userId, { entryId: t.entryId }), /on or after 2027-01-01/, 'saved before go-live');
   await prisma.journalEntry.update({ where: { id: t.entryId }, data: { createdAt: at('2027-01-02') } });
   await assert.rejects(confirmOpening(fresh.userId, { entryId: t.entryId }), /not checked or not matching/);
   const groups = Object.fromEntries(t.rows.filter(r => r.section === 'group').map(r => [r.key, r.openingCents]));

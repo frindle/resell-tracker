@@ -4,19 +4,8 @@ import { getSessionUserId } from '@/lib/auth';
 import { NextRequest } from 'next/server';
 import { listPickerCards } from '@/lib/cardPickers';
 import { setCurrentRate } from '@/lib/cardRateStore';
-
-function spendPeriodStart(card: { spendYearType: string; spendYearResetMMDD: string | null }): Date {
-  const now = new Date();
-  if (card.spendYearType === 'cardmember' && card.spendYearResetMMDD) {
-    const [mm, dd] = card.spendYearResetMMDD.split('/').map(Number);
-    if (mm && dd) {
-      let reset = new Date(now.getFullYear(), mm - 1, dd);
-      if (reset > now) reset = new Date(now.getFullYear() - 1, mm - 1, dd);
-      return reset;
-    }
-  }
-  return new Date(now.getFullYear(), 0, 1);
-}
+import { laDay } from '@/lib/books/dates';
+import { spendDay, spendPeriodStart } from '@/lib/cardSpend';
 
 export async function GET(req: Request) {
   try {
@@ -25,17 +14,29 @@ export async function GET(req: Request) {
   const keep = parseInt(new URL(req.url).searchParams.get('include') ?? '');
   const cards = await listPickerCards(userId, keep);
 
-  const spends = await Promise.all(cards.map(async (card) => {
-    const periodStart = spendPeriodStart(card);
-    const orders = await prisma.order.aggregate({
-      where: { cardId: card.id, orderDate: { gte: periodStart }, lost: false },
-      _sum: { cost: true, shippingCost: true, insuranceCost: true },
-    });
-    const spend = (orders._sum.cost ?? 0) + (orders._sum.shippingCost ?? 0) + (orders._sum.insuranceCost ?? 0);
-    return { cardId: card.id, spend };
-  }));
+  const today = laDay(new Date());
+  const starts = new Map(cards.map(c => [c.id, spendPeriodStart(c, today)]));
+  // An order can be charged well after it was placed, so look a year further back than the oldest period.
+  const from = new Date(`${[...starts.values()].reduce((a, b) => (a < b ? a : b), today)}T00:00:00Z`);
+  from.setUTCFullYear(from.getUTCFullYear() - 1);
+  const [orders, charges] = await Promise.all([
+    prisma.order.findMany({
+      where: { cardId: { in: cards.map(c => c.id) }, orderDate: { gte: from }, lost: false, cancelled: false },
+      select: { id: true, cardId: true, cost: true, shippingCost: true, insuranceCost: true, orderDate: true, shippedAt: true, trackingNumbers: true, expectedDeliveryEnd: true },
+    }),
+    prisma.bankMatch.findMany({ where: { userId: userId ?? -1, kind: 'order_charge' }, select: { refId: true, txn: { select: { postedDate: true, transactedDate: true } } } }),
+  ]);
+  const chargedOn = new Map<number, string>();
+  for (const { refId, txn } of charges) {
+    const day = txn.transactedDate ?? txn.postedDate;
+    if (day < (chargedOn.get(refId) ?? '9999')) chargedOn.set(refId, day);
+  }
+  const spendMap: Record<number, number> = {};
+  for (const o of orders) {
+    if (spendDay(o, chargedOn.get(o.id), today) < starts.get(o.cardId!)!) continue;
+    spendMap[o.cardId!] = (spendMap[o.cardId!] ?? 0) + (o.cost ?? 0) + (o.shippingCost ?? 0) + (o.insuranceCost ?? 0);
+  }
 
-  const spendMap = Object.fromEntries(spends.map(s => [s.cardId, s.spend]));
   const result = cards.map(c => ({ ...c, currentSpend: spendMap[c.id] ?? 0 }));
   return Response.json(result);
   } catch (e) {
