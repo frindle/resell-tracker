@@ -15,6 +15,7 @@ import OutlookView from './OutlookView';
 import TrendsView from './TrendsView';
 import TransactionsView from './TransactionsView';
 import YearView from './YearView';
+import TaxView from './TaxView';
 import { FOCUS, LINK, MonthPick, PANEL, plural, PRIMARY, QUIET, type AssignBody, type Tools } from './look';
 
 const TABS = [
@@ -25,6 +26,7 @@ const TABS = [
   { key: 'bills', label: 'Bills' },
   { key: 'outlook', label: 'Outlook' },
   { key: 'trends', label: 'Trends' },
+  { key: 'taxes', label: 'Taxes' },
   { key: 'setup', label: 'Setup' },
 ] as const;
 type TabKey = (typeof TABS)[number]['key'];
@@ -165,6 +167,7 @@ export default function BudgetPage() {
       {tab === 'bills' && <BillsView {...props} tools={tools} />}
       {tab === 'outlook' && <OutlookView {...props} />}
       {tab === 'trends' && <TrendsView {...props} />}
+      {tab === 'taxes' && <TaxView {...props} />}
       {tab === 'setup' && <SetupView {...props} status={status} onChange={bump} />}
       <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-4 z-40 flex justify-center px-4">
         {last && (

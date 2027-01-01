@@ -28,7 +28,7 @@ function fakeBg(over: Record<string, unknown> = {}) {
   let cm = '';
   let count = 0;
   const deps: Deps = {
-    read: async () => new Map([[cm, { commitment_id: cm, count, status: 'ACTIVE', editable: true, deal_status: true, expiry_day: '12-31-2026', deal: { key: 'dk' }, item: { key: 'ik' }, ...over } as unknown as Live]]),
+    read: async () => new Map([[cm, { commitment_id: cm, count, status: 'ACTIVE', editable: true, deal_status: true, expiry_day: '12-31-2099', deal: { key: 'dk' }, item: { key: 'ik' }, ...over } as unknown as Live]]),
     edit: async (_u, dealKey, itemKey, quantity) => { edits.push({ dealKey, itemKey, quantity }); },
   };
   return { deps, edits, bind: (id: string, n: number) => { cm = id; count = n; } };
@@ -100,7 +100,7 @@ test('BG holding fewer units than were released is skipped', async () => {
 });
 
 test('BG unreachable: falls back to the synced row to say what would happen, never edits with it', async () => {
-  const raw = JSON.stringify({ status: 'ACTIVE', editable: true, deal_status: true, expiry_day: '12-31-2026', deal: { key: 'dk' }, item: { key: 'ik' } });
+  const raw = JSON.stringify({ status: 'ACTIVE', editable: true, deal_status: true, expiry_day: '12-31-2099', deal: { key: 'dk' }, item: { key: 'ik' } });
   const { c, rel } = await setup(5, 2, []);
   await prisma.buyingGroupCommitment.update({ where: { id: c.id }, data: { raw } });
   const edits: number[] = [];
