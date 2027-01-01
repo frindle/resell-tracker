@@ -6,6 +6,22 @@ import type { CategoryRow, LimitRow, MonthCat, MonthCore, Slice } from './types.
 const RANK = { over: 0, ahead: 1, ok: 2, none: 3 } as const;
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
+/** A category's limits by month: `own` is set for that month only, `usual` is the newest "from this month on" at or before it. */
+export function limitLookup(limits: LimitRow[]) {
+  const own = new Map(limits.map(l => [`${l.categoryId}|${l.month}`, l.limitCents]));
+  const usual = new Map<number, LimitRow[]>();
+  for (const l of limits) if (l.month === '' || l.month.endsWith('+')) usual.set(l.categoryId, [...(usual.get(l.categoryId) ?? []), l]);
+  for (const list of usual.values()) list.sort((a, b) => (a.month < b.month ? 1 : -1));
+  const at = {
+    own: (id: number, m: string): number | null => own.get(`${id}|${m}`) ?? null,
+    usual: (id: number, m: string): number | null => {
+      const c = usual.get(id)?.find(l => l.month <= `${m}+`)?.limitCents;
+      return c == null || c < 0 ? null : c;
+    },
+  };
+  return { ...at, of: (id: number, m: string) => at.own(id, m) ?? at.usual(id, m) };
+}
+
 export function rolloverCarry(p: { rolloverFrom: string | null; month: string; limitFor: (m: string) => number | null; spentFor: (m: string) => number }): number {
   if (p.rolloverFrom == null || p.rolloverFrom >= p.month) return 0;
   let from = p.month;
@@ -48,8 +64,7 @@ export function monthSummary(i: { slices: Slice[]; categories: CategoryRow[]; li
   const dim = daysInMonth(month);
   const dom = isCurrent ? dayOfMonth(today) : isFuture ? 0 : dim;
   const catById = new Map(i.categories.map(c => [c.id, c]));
-  const limitOf = new Map(i.limits.map(l => [`${l.categoryId}|${l.month}`, l.limitCents]));
-  const limitFor = (id: number, m: string) => limitOf.get(`${id}|${m}`) ?? limitOf.get(`${id}|`) ?? null;
+  const lim = limitLookup(i.limits), limitFor = lim.of;
   const spentIn = (id: number, m: string) => -sum(i.slices.filter(s => s.categoryId === id && monthOf(s.date) === m).map(s => s.cents));
 
   const inMonth = i.slices.filter(s => monthOf(s.date) === month);
@@ -89,7 +104,7 @@ export function monthSummary(i: { slices: Slice[]; categories: CategoryRow[]; li
     }
     categories.push({
       id: c.id, name: c.name, groupName: c.groupName, sort: c.sort, archived: c.archived, spentCents, txnCount: e?.txns.size ?? 0, limitCents,
-      standingCents: limitOf.get(`${c.id}|`) ?? null, overrideCents: limitOf.get(`${c.id}|${month}`) ?? null,
+      standingCents: lim.usual(c.id, month), overrideCents: lim.own(c.id, month),
       carryCents, availableCents, leftCents, paceCents, status, rollover: c.rolloverFrom != null,
     });
   }

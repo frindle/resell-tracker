@@ -4,7 +4,8 @@ export type Source = 'user' | 'rule' | 'origin' | 'auto';
 export type Cadence = 'weekly' | 'biweekly' | 'semimonthly' | 'monthly' | 'quarterly' | 'yearly';   // quarterly and yearly exist only on manual or confirmed-edited bills
 
 export type CategoryRow = { id: number; groupName: string; name: string; kind: CatKind; sort: number; rolloverFrom: string | null; archived: boolean; aliases: string[] };
-export type LimitRow = { categoryId: number; month: string; limitCents: number };   // month '' = standing
+/** month: 'YYYY-MM' = that month only, 'YYYY-MM+' = from that month on, '' = from the start. limitCents -1 on a '+' row = no limit from then on. */
+export type LimitRow = { categoryId: number; month: string; limitCents: number };
 
 /** One counted bank row. amountCents = full signed row amount; countedCents = signed personal part (links) or the whole amount (all), halved when someone else pays half. date and desc are the user's when they changed them, bankDate and bankDesc the bank's. */
 export type BudgetRow = { txnId: number; accountId: number; date: string; bankDate: string; half: boolean; /** with half: how much of the charge is shared (null = all) and how much of that was paid back */ sharedCents: number | null; coveredCents: number | null; note: string | null; reviewed: boolean; hidden: boolean; /** the category Books' own mark puts it in */ booksCat: number | null; /** Books has not placed it: listed, but counted nowhere until it has a category */ open?: boolean; /** what Books suggests for an open row */ suggested?: { kind: string; txnId?: number } | null; desc: string; bankDesc: string; key: string; amountCents: number; countedCents: number };
@@ -69,7 +70,7 @@ export type AssignResult = { /** the changed charges Books has not placed */ ope
 
 // ---- request bodies shared across lanes (frozen; B's MonthView calls C's PATCH) [R12] ----
 export type CategoryPatchIn = { name?: string; groupName?: string; kind?: CatKind; sort?: number; archived?: boolean; rolloverOn?: boolean };   // PATCH /api/budget/categories/[id] -> CategoryRow
-export type LimitPutIn = { categoryId: number; month: string; limitCents: number | null };   // PUT /api/budget/limits -> { ok: true }; month '' = standing
+export type LimitPutIn = { categoryId: number; month: string; limitCents: number | null };   // PUT /api/budget/limits -> { ok: true }; month as in LimitRow
 
 // ---- import ----
 /** One mapped file row. date/amountCents are null when the user deleted those columns (store rules only). stmt = "Statement description". account = an opaque token ('a0','a1',...) the BROWSER assigns per distinct Account cell: the real account text never leaves the browser. */

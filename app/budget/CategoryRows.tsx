@@ -67,7 +67,7 @@ function LimitForm({ cat, ctx }: { cat: MonthCat; ctx: RowCtx }) {
   const name = monthOnly(ctx.month);
 
   async function save() {
-    const changes = [{ month: '', typed: toCents(every), was: cat.standingCents }, { month: ctx.month, typed: toCents(only), was: cat.overrideCents }];
+    const changes = [{ month: `${ctx.month}+`, typed: toCents(every), was: cat.standingCents }, { month: ctx.month, typed: toCents(only), was: cat.overrideCents }];
     if (changes.some(c => c.typed === undefined)) return setErr('Enter an amount like 250 or 250.50.');
     const todo = changes.filter(c => c.typed !== c.was);
     if (!todo.length) return;
@@ -91,7 +91,7 @@ function LimitForm({ cat, ctx }: { cat: MonthCat; ctx: RowCtx }) {
   return (
     <form className="space-y-3" onSubmit={e => { e.preventDefault(); save(); }}>
       <div className="flex flex-wrap items-end gap-3">
-        {box('Every month', every, setEvery)}
+        {box(`From ${name} on`, every, setEvery)}
         {box(`Only ${name}`, only, setOnly)}
         <button disabled={busy} className={QUIET}>Save limit</button>
       </div>
@@ -199,26 +199,28 @@ export function PlainRow({ cat, name, sub, amount, query, open, onToggle, ctx }:
 }
 
 /** Every category with one box, to fill in a whole budget at once. A box saves when you leave it. */
-export function LimitList({ cats, ctx }: { cats: MonthCat[]; ctx: RowCtx }) {
-  return <ul className="divide-y divide-gray-800">{cats.map(c => <LimitBox key={`${c.id}|${c.standingCents}`} cat={c} ctx={ctx} />)}</ul>;
+export function LimitList({ cats, only, ctx }: { cats: MonthCat[]; only: boolean; ctx: RowCtx }) {
+  return <ul className="divide-y divide-gray-800">{cats.map(c => <LimitBox key={`${c.id}|${only}|${ctx.month}|${c.standingCents}|${c.overrideCents}`} cat={c} only={only} ctx={ctx} />)}</ul>;
 }
-function LimitBox({ cat, ctx }: { cat: MonthCat; ctx: RowCtx }) {
-  const [v, setV] = useState(cat.standingCents == null ? '' : String(cat.standingCents / 100));
+function LimitBox({ cat, only, ctx }: { cat: MonthCat; only: boolean; ctx: RowCtx }) {
+  const was = only ? cat.overrideCents : cat.standingCents, month = only ? ctx.month : `${ctx.month}+`, name = monthOnly(ctx.month);
+  const [v, setV] = useState(was == null ? '' : String(was / 100));
   const [err, setErr] = useState('');
   async function save() {
-    const c = toCents(v), was = cat.standingCents;
+    const c = toCents(v);
     if (c === undefined) return setErr('Enter an amount like 250.');
     if (c === was) return setErr('');
-    const e = await saveLimit(cat.id, '', c);
+    const e = await saveLimit(cat.id, month, c);
     if (e) return setErr(e);
-    ctx.tools.done(c == null ? `${cat.name} has no limit now.` : `${cat.name}: ${dollars(c)} a month.`, () => saveLimit(cat.id, '', was));
+    ctx.tools.done(only ? (c == null ? `${cat.name} uses its usual limit in ${name}.` : `${cat.name}: ${dollars(c)} for ${name} only.`)
+      : c == null ? `${cat.name} has no limit from ${name} on.` : `${cat.name}: ${dollars(c)} a month from ${name} on.`, () => saveLimit(cat.id, month, was));
   }
   return (
     <li className="grid grid-cols-[auto_minmax(0,1fr)_7.5rem] items-center gap-3 px-2 py-2 sm:px-3">
       <CatIcon cat={cat} />
-      <span className="min-w-0"><span className="block truncate text-base text-white">{cat.name}</span><span className={`block truncate text-sm ${err ? 'text-red-400' : 'text-gray-400'}`} role={err ? 'alert' : undefined}>{err || `${dollars(cat.spentCents)} spent in ${monthOnly(ctx.month)}`}</span></span>
+      <span className="min-w-0"><span className="block truncate text-base text-white">{cat.name}</span><span className={`block truncate text-sm ${err ? 'text-red-400' : 'text-gray-400'}`} role={err ? 'alert' : undefined}>{err || `${dollars(cat.spentCents)} spent in ${name}${!only && cat.overrideCents != null ? `, ${dollars(cat.overrideCents)} limit for ${name} only` : ''}`}</span></span>
       <span className="relative"><span aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">$</span>
-        <input aria-label={`${cat.name}, limit every month`} inputMode="decimal" placeholder="No limit" value={v} onChange={e => setV(e.target.value)} onBlur={save} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} className="input min-h-11 pl-7!" /></span>
+        <input aria-label={`${cat.name}, limit ${only ? `for ${name} only` : `from ${name} on`}`} inputMode="decimal" placeholder={only && cat.standingCents != null ? String(cat.standingCents / 100) : 'No limit'} value={v} onChange={e => setV(e.target.value)} onBlur={save} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} className="input min-h-11 pl-7!" /></span>
     </li>
   );
 }

@@ -7,7 +7,7 @@ import { BudgetError } from './api.ts';
 import { getBills } from './billsService.ts';
 import { ensureSeed } from './categories.ts';
 import { inChunks, loadSlices } from './load.ts';
-import { monthSummary, suggestLimits } from './month.ts';
+import { limitLookup, monthSummary, suggestLimits } from './month.ts';
 import { getPrefs } from './prefs.ts';
 import { resellMemo } from './resell.ts';
 import { trends, type TrendsPayload } from './trends.ts';
@@ -57,26 +57,30 @@ export async function listTxns(userId: number, q: { month?: string; categoryId?:
 }
 
 export async function getLimits(userId: number, month: string): Promise<{ categoryId: number; standingCents: number | null; overrideCents: number | null }[]> {
-  const rows = await prisma.budgetLimit.findMany({ where: { userId, month: { in: ['', month] } } });
-  const out = new Map<number, { categoryId: number; standingCents: number | null; overrideCents: number | null }>();
-  for (const r of rows) {
-    const e = out.get(r.categoryId) ?? { categoryId: r.categoryId, standingCents: null, overrideCents: null };
-    if (r.month === '') e.standingCents = r.limitCents; else e.overrideCents = r.limitCents;
-    out.set(r.categoryId, e);
-  }
-  return [...out.values()];
+  const rows = await prisma.budgetLimit.findMany({ where: { userId } });
+  const lim = limitLookup(rows);
+  return [...new Set(rows.map(r => r.categoryId))]
+    .map(id => ({ categoryId: id, standingCents: lim.usual(id, month), overrideCents: lim.own(id, month) }))
+    .filter(l => l.standingCents != null || l.overrideCents != null);
 }
 
 /** All or nothing, so moving money between two categories can never save only one half. */
 export async function putLimits(userId: number, changes: LimitPutIn[]): Promise<void> {
   for (const { month, limitCents } of changes) {
-    if (month !== '' && !MONTH_RE.test(month)) throw new BudgetError(400, 'month must be empty or YYYY-MM');
+    if (month !== '' && !MONTH_RE.test(month.replace(/\+$/, ''))) throw new BudgetError(400, 'month must be empty, YYYY-MM or YYYY-MM+');
     if (limitCents != null && (!Number.isInteger(limitCents) || limitCents < 0 || limitCents > 100_000_000)) throw new BudgetError(400, 'limit must be a whole number of cents, from 0 to 100000000');
   }
   const ids = [...new Set(changes.map(c => c.categoryId))];
   if (await prisma.budgetCategory.count({ where: { id: { in: ids }, userId } }) !== ids.length) throw new BudgetError(404, 'not found');
-  const before = new Map((await prisma.budgetLimit.findMany({ where: { userId, categoryId: { in: ids } } })).map(l => [`${l.categoryId}|${l.month}`, l.limitCents]));
-  await prisma.$transaction(changes.flatMap(({ categoryId, month, limitCents }) => [
+  const rows = await prisma.budgetLimit.findMany({ where: { userId, categoryId: { in: ids } } });
+  const before = new Map(rows.map(l => [`${l.categoryId}|${l.month}`, l.limitCents]));
+  // "From this month on" equal to what already holds needs no row. An empty one stops an earlier limit (-1).
+  const store = ({ categoryId, month, limitCents }: LimitPutIn): number | null => {
+    if (!month.endsWith('+')) return limitCents;
+    const held = limitLookup(rows.filter(l => l.month < month)).usual(categoryId, month.slice(0, 7));
+    return limitCents === held ? null : limitCents ?? -1;
+  };
+  await prisma.$transaction(changes.map(c => ({ ...c, limitCents: store(c) })).flatMap(({ categoryId, month, limitCents }) => [
     limitCents == null
       ? prisma.budgetLimit.deleteMany({ where: { userId, categoryId, month } })
       : prisma.budgetLimit.upsert({ where: { categoryId_month: { categoryId, month } }, create: { userId, categoryId, month, limitCents }, update: { limitCents } }),
@@ -88,13 +92,13 @@ export const putLimit = (userId: number, categoryId: number, month: string, limi
 
 export async function suggestAndApply(userId: number, apply: boolean): Promise<{ suggestions: { categoryId: number; name: string; currentCents: number | null; suggestedCents: number; medianCents: number; monthsUsed: number }[]; applied: number }> {
   const { slices, categories } = await loadSlices(userId);
-  const standing = new Map((await prisma.budgetLimit.findMany({ where: { userId, month: '' } })).map(l => [l.categoryId, l.limitCents]));
+  const today = laDay(new Date()), lim = limitLookup(await prisma.budgetLimit.findMany({ where: { userId } }));
   const names = new Map(categories.map(c => [c.id, c.name]));
-  const suggestions = suggestLimits({ slices, categories, today: laDay(new Date()) })
-    .map(s => ({ categoryId: s.categoryId, name: names.get(s.categoryId) ?? '', currentCents: standing.get(s.categoryId) ?? null, suggestedCents: s.suggestedCents, medianCents: s.medianCents, monthsUsed: s.monthsUsed }));
+  const suggestions = suggestLimits({ slices, categories, today })
+    .map(s => ({ categoryId: s.categoryId, name: names.get(s.categoryId) ?? '', currentCents: lim.usual(s.categoryId, today.slice(0, 7)), suggestedCents: s.suggestedCents, medianCents: s.medianCents, monthsUsed: s.monthsUsed }));
   let applied = 0;
   // An existing limit is never changed by a suggestion.
-  if (apply) for (const s of suggestions) if (s.currentCents == null) { await putLimit(userId, s.categoryId, '', s.suggestedCents); applied++; }
+  if (apply) for (const s of suggestions) if (s.currentCents == null) { await putLimit(userId, s.categoryId, `${today.slice(0, 7)}+`, s.suggestedCents); applied++; }
   return { suggestions, applied };
 }
 

@@ -54,6 +54,14 @@ test('a one-month override beats the standing limit', () => {
   assert.equal(monthSummary({ ...args, limits: [lim(1, '', 20000)], month: '2026-12' }).categories[0].limitCents, 20000);
 });
 
+test('a limit from a month on leaves the months before it alone, and can end', () => {
+  const limits = [lim(1, '2026-03+', 20000), lim(1, '2026-05+', 30000), lim(1, '2026-06', 1000), lim(1, '2026-08+', -1)];
+  const at = (month: string) => { const c = monthSummary({ slices: [sl(`${month}-10`, 1, -100)], categories: [dining], limits, month, today: '2026-09-02' }).categories[0]; return [c.limitCents, c.standingCents, c.overrideCents]; };
+  assert.deepEqual(['02', '03', '04', '05', '06', '07', '08', '09'].map(m => at(`2026-${m}`)), [
+    [null, null, null], [20000, 20000, null], [20000, 20000, null], [30000, 30000, null], [1000, 30000, 1000], [30000, 30000, null], [null, null, null], [null, null, null],
+  ]);
+});
+
 test('pace: ok at +10% of the limit, ahead above, over past the limit', () => {
   const at = (cents: number) => monthSummary({ slices: [sl('2026-11-03', 1, -cents)], categories: [dining], limits: [lim(1, '', 30000)], month: '2026-11', today: '2026-11-15' }).categories[0];
   assert.equal(at(18000).paceCents, 15000);

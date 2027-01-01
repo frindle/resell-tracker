@@ -4,6 +4,7 @@ import { laDay } from '../books/dates.ts';
 import { BudgetError } from './api.ts';
 import { DEFAULT_CATEGORIES } from './defaults.ts';
 import { loadSlices } from './load.ts';
+import { limitLookup } from './month.ts';
 import { str } from './validate.ts';
 import type { CatKind, CategoryRow } from './types.ts';
 
@@ -41,11 +42,11 @@ export async function listCategories(userId: number, opts: { archived?: boolean 
   const [cats, used, limits] = await Promise.all([
     prisma.budgetCategory.findMany({ where: { userId, ...(opts.archived ? {} : { archivedAt: null }) }, orderBy: [{ sort: 'asc' }, { id: 'asc' }] }),
     prisma.budgetTxn.groupBy({ by: ['categoryId'], where: { userId }, _count: { _all: true } }),
-    prisma.budgetLimit.findMany({ where: { userId, month: '' } }),
+    prisma.budgetLimit.findMany({ where: { userId } }),
   ]);
   const count = new Map(used.map(u => [u.categoryId, u._count._all]));
-  const limit = new Map(limits.map(l => [l.categoryId, l.limitCents]));
-  return cats.map(c => ({ ...toRow(c), txnCount: count.get(c.id) ?? 0, limitCents: limit.get(c.id) ?? null }));
+  const lim = limitLookup(limits), now = laDay(new Date()).slice(0, 7);
+  return cats.map(c => ({ ...toRow(c), txnCount: count.get(c.id) ?? 0, limitCents: lim.usual(c.id, now) }));
 }
 
 async function nameFree(userId: number, name: string, exceptId?: number): Promise<void> {
@@ -119,9 +120,11 @@ export async function mergeCategories(userId: number, fromId: number, toId: numb
     const { count: moved } = await tx.budgetTxn.updateMany({ where: { userId, categoryId: fromId }, data: { categoryId: toId } });
     await tx.budgetStoreRule.updateMany({ where: { userId, categoryId: fromId }, data: { categoryId: toId } });
     await tx.budgetBill.updateMany({ where: { userId, categoryId: fromId }, data: { categoryId: toId } });
+    const usual = (m: string) => m === '' || m.endsWith('+');
     const has = new Set((await tx.budgetLimit.findMany({ where: { userId, categoryId: toId } })).map(l => l.month));
     for (const l of await tx.budgetLimit.findMany({ where: { userId, categoryId: fromId } })) {
-      if (!has.has(l.month)) await tx.budgetLimit.update({ where: { id: l.id }, data: { categoryId: toId } });
+      // The target's own usual limit wins as a whole, so no later change of the source takes over from it.
+      if (!has.has(l.month) && !(usual(l.month) && [...has].some(usual))) await tx.budgetLimit.update({ where: { id: l.id }, data: { categoryId: toId } });
     }
     const aliases = [...new Set([...aliasesOf(to.aliases), from.name.toLowerCase(), ...aliasesOf(from.aliases)])];
     await tx.budgetCategory.update({ where: { id: toId }, data: { aliases: JSON.stringify(aliases) } });
