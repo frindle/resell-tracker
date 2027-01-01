@@ -13,7 +13,7 @@ type Info = { configured: boolean; machines: { id: string; label: string }[]; li
  * "Darkbloom cost" on a bank row with no order: posts a cost entry to bloom-ledger with the receipt you attach (the row's
  * date and amount), or links the row to an entry the ledger already has. Undo voids an entry posted here, never a linked one.
  */
-export default function DarkbloomCostForm({ row, onDone, onCancel }: { row: Txn; onDone: (msg: string) => unknown; onCancel: () => unknown }) {
+export default function DarkbloomCostForm({ row, onDone, onCancel }: { row: Pick<Txn, 'id' | 'postedDate' | 'amountCents'>; onDone: (msg: string) => unknown; onCancel: () => unknown }) {
   const [info, setInfo] = useState<Info | null>(null);
   const [category, setCategory] = useState<string>('supplies');
   const [machineId, setMachineId] = useState('');

@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { laDay } from '@/lib/books/dates';
 import { addMonthsClamped, monthsBetween } from '@/lib/budget/dates';
 import { api } from '@/app/books/ui';
-import type { AssignResult, CategoryRow, MonthPayload, ReviewPayload, StatusPayload } from '@/lib/budget/types';
+import type { AssignResult, BooksAsk, BooksPlaced, CategoryRow, MonthPayload, ReviewPayload, StatusPayload } from '@/lib/budget/types';
+import AiPurchase from './AiPurchase';
 import BudgetShell from './BudgetShell';
 import FeedPanel from './FeedPanel';
 import SetupView from './SetupView';
@@ -44,6 +45,7 @@ export default function BudgetPage() {
   const [undos, setUndos] = useState<{ text: string; undo: () => Promise<string | null> }[]>([]);
   const [undoErr, setUndoErr] = useState('');
   const [undoing, setUndoing] = useState(false);
+  const [ask, setAsk] = useState<BooksAsk | null>(null);
   const tabs = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -110,7 +112,7 @@ export default function BudgetPage() {
       <BudgetShell>
         <div className={`max-w-xl space-y-3 ${PANEL}`}>
           <h2 className="text-base font-semibold text-white">Turn on Budget</h2>
-          <p className="text-sm text-gray-300">Budget sorts your bank charges into categories, sets monthly limits and shows whether you are ahead or behind. It never touches the books.</p>
+          <p className="text-sm text-gray-300">Budget sorts your bank charges into categories, sets monthly limits and shows whether you are ahead or behind. A charge Books has not placed yet is marked personal there when you give it a category.</p>
           <button onClick={turnOn} className={PRIMARY}>Turn on Budget</button>
           {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
         </div>
@@ -120,15 +122,16 @@ export default function BudgetPage() {
 
   const done: Tools['done'] = (text, undo) => { setUndos(u => [...u, { text, undo }]); setUndoErr(''); bump(); };
   async function assign(body: AssignBody): Promise<string | null> {
-    const r = await api<AssignResult>('/api/budget/assign', 'POST', body);
+    const r = await api<AssignResult & { books: BooksPlaced }>('/api/budget/assign', 'POST', body);
     if (!r.ok) return r.data.error ?? 'Could not save. Try again.';
-    const { changed, skipped, rule, undo } = r.data;
+    const { changed, skipped, rule, undo, books } = r.data;
     const name = cats.find(c => c.id === body.categoryId)?.name;
     const what = body.parts ? 'Split the charge.' : name ? `${plural(changed, 'charge')} now in ${name}.` : `Removed the category from ${plural(changed, 'charge')}.`;
-    done([what, rule && 'New charges from this store will follow.', skipped > 0 && `${plural(skipped, 'charge')} did not fit and stayed as they were.`].filter(Boolean).join(' '), async () => {
+    done([what, books.personal > 0 && 'Marked personal in Books.', books.payouts > 0 && 'Marked as a Darkbloom payout in Books.', books.note, rule && 'New charges from this store will follow.', skipped > 0 && `${plural(skipped, 'charge')} did not fit and stayed as they were.`].filter(Boolean).join(' '), async () => {
       const u = await api('/api/budget/assign/undo', 'POST', { undo });
       return u.ok ? null : u.data.error ?? 'Could not undo. Try again.';
     });
+    if (books.ask) setAsk(books.ask);
     return null;
   }
   const last = undos[undos.length - 1];
@@ -163,6 +166,7 @@ export default function BudgetPage() {
       {tab === 'month' && (data ? <MonthView {...props} data={data} tools={tools} go={pick} /> : !err && <p className="text-sm text-gray-400">Loading...</p>)}
       {tab === 'year' && <YearView {...props} tools={tools} />}
       {tab === 'review' && <ReviewView {...props} month={thisMonth} tools={tools} />}
+      {ask && <AiPurchase key={ask.txnId} ask={ask} done={done} onClose={() => setAsk(null)} />}
       {tab === 'transactions' && <TransactionsView {...props} tools={tools} />}
       {tab === 'bills' && <BillsView {...props} tools={tools} />}
       {tab === 'outlook' && <OutlookView {...props} />}

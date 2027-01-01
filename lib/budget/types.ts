@@ -7,7 +7,7 @@ export type CategoryRow = { id: number; groupName: string; name: string; kind: C
 export type LimitRow = { categoryId: number; month: string; limitCents: number };   // month '' = standing
 
 /** One counted bank row. amountCents = full signed row amount; countedCents = signed personal part (links) or the whole amount (all), halved when someone else pays half. date and desc are the user's when they changed them, bankDate and bankDesc the bank's. */
-export type BudgetRow = { txnId: number; accountId: number; date: string; bankDate: string; half: boolean; /** with half: how much of the charge is shared (null = all) and how much of that was paid back */ sharedCents: number | null; coveredCents: number | null; note: string | null; reviewed: boolean; hidden: boolean; /** the category Books' own mark puts it in */ booksCat: number | null; desc: string; bankDesc: string; key: string; amountCents: number; countedCents: number };
+export type BudgetRow = { txnId: number; accountId: number; date: string; bankDate: string; half: boolean; /** with half: how much of the charge is shared (null = all) and how much of that was paid back */ sharedCents: number | null; coveredCents: number | null; note: string | null; reviewed: boolean; hidden: boolean; /** the category Books' own mark puts it in */ booksCat: number | null; /** Books has not placed it: listed, but counted nowhere until it has a category */ open?: boolean; desc: string; bankDesc: string; key: string; amountCents: number; countedCents: number };
 export type AssignIn = { id: number; txnId: number; categoryId: number; amountCents: number | null; source: Source; hidden?: boolean };
 /** A piece of a counted row: categoryId null = uncategorised. cents signed, sums to countedCents per txn. */
 export type Slice = { txnId: number; accountId: number; date: string; key: string; desc: string; categoryId: number | null; cents: number; source: Source | null; /** a hidden part of a split */ hidden?: boolean };
@@ -46,7 +46,7 @@ export type MonthPayload = MonthCore & {
   reselling: { profitCents: number; drawsCents: number; contributionsCents: number; byBusiness: { business: string; profitCents: number }[] } | null;  // books on only, never added to totals
 };
 /** items = what was bought, when Books matched the charge to an order. halfStore = the whole store is set to half. */
-export type TxnListRow = { txnId: number; key: string; date: string; bankDate: string; desc: string; bankDesc: string; items: string | null; note: string | null; reviewed: boolean; hidden: boolean; /** Books marks it as business, so its category and share are not changed here */ inBooks: boolean; half: boolean; halfStore: boolean; sharedCents: number | null; coveredCents: number | null; accountName: string; amountCents: number; countedCents: number; parts: { categoryId: number | null; categoryName: string | null; cents: number; source: Source | null; hidden?: boolean }[] };
+export type TxnListRow = { txnId: number; key: string; date: string; bankDate: string; desc: string; bankDesc: string; items: string | null; note: string | null; reviewed: boolean; hidden: boolean; /** Books marks it as business, so its category and share are not changed here */ inBooks: boolean; /** not placed in Books yet, so not counted */ open: boolean; /** the part Books gives to an order or a business cost */ businessCents: number; half: boolean; halfStore: boolean; sharedCents: number | null; coveredCents: number | null; accountName: string; amountCents: number; countedCents: number; parts: { categoryId: number | null; categoryName: string | null; cents: number; source: Source | null; hidden?: boolean }[] };
 
 export type ReviewGroup = {
   key: string; sample: string; count: number; outCents: number; inCents: number; firstDate: string; lastDate: string;
@@ -59,8 +59,11 @@ export type ReviewGroup = {
   paidCents: number;                              // the whole of the money-out charges: more than outCents when Books matched part of them to orders
 };
 export type ReviewPayload = { groups: ReviewGroup[]; totalGroups: number; uncategorisedOutCents: number; uncategorisedInCents: number; hintTxnIds: number[] };
-export type UndoToken = { entries: { txnId: number; parts: { categoryId: number; amountCents: number | null; source: Source; hidden?: boolean }[] }[]; rule: { key: string; before: { categoryId: number; source: 'user' | 'origin' } | null } | null };
-export type AssignResult = { changed: number; skipped: number; rule: { key: string; categoryId: number; applied: number } | null; undo: UndoToken };
+export type UndoToken = { entries: { txnId: number; parts: { categoryId: number; amountCents: number | null; source: Source; hidden?: boolean }[] }[]; rule: { key: string; before: { categoryId: number; source: 'user' | 'origin' } | null } | null; /** what the choice changed in Books */ books?: { id: number; was: 'open' | 'personal' }[] };
+/** What a category choice did in Books. ask: an AI purchase that still needs its receipt or order there. */
+export type BooksPlaced = { personal: number; payouts: number; ask: BooksAsk | null; note: string | null };
+export type BooksAsk = { txnId: number; postedDate: string; amountCents: number; orderId: number | null; personal: boolean };
+export type AssignResult = { /** the changed charges Books has not placed */ open: number[]; changed: number; skipped: number; rule: { key: string; categoryId: number; applied: number } | null; undo: UndoToken };
 
 // ---- request bodies shared across lanes (frozen; B's MonthView calls C's PATCH) [R12] ----
 export type CategoryPatchIn = { name?: string; groupName?: string; kind?: CatKind; sort?: number; archived?: boolean; rolloverOn?: boolean };   // PATCH /api/budget/categories/[id] -> CategoryRow
