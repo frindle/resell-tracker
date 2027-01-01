@@ -72,6 +72,46 @@ function asSeries(rows: Row[], key: string, storeKey: string, dir: 'out' | 'in',
   };
 }
 
+/** The key one charge's bill is saved under: the same one detectRecurring gives its series once it has repeated enough. */
+export function billKey(key: string, cents: number): string {
+  return `${key}${isBroadKey(key) ? `|${Math.round(Math.abs(cents) / 100)}` : ''}|${cents < 0 ? 'out' : 'in'}`;
+}
+
+type Charge = { date: string; cents: number };
+/** The charges behind each possible bill, oldest first. */
+export function chargesByBill(rows: Row[]): Map<string, Charge[]> {
+  const by = new Map<string, Charge[]>();
+  for (const r of rows) {
+    if (r.categoryKind === 'excluded' || r.cents === 0) continue;
+    const k = billKey(r.key, r.cents);
+    by.set(k, [...(by.get(k) ?? []), { date: r.date, cents: r.cents }]);
+  }
+  for (const c of by.values()) c.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  return by;
+}
+
+/**
+ * Power, water and gas change with the season, so each month is expected to cost what it cost a year earlier. Without a
+ * charge from then, the amount typed for that month; without that either, the usual amount.
+ * shortcut: last year's amount as it was, with no allowance for a rate rise; upgrade when a second year of charges shows one.
+ */
+function byMonth(b: Bill, charges: Charge[], typed: (number | null)[] | null | undefined, pinned: boolean): number[] | undefined {
+  const step = { monthly: 1, quarterly: 3, yearly: 12 }[b.cadence as string];
+  if (!step) return undefined;
+  const out = Array.from({ length: 12 }, () => b.amountCents);
+  let known = false;
+  for (let k = 0; k < 12 / step; k++) {
+    const day = addCadence(b.nextDate, b.cadence, k), m = +day.slice(5, 7) - 1, before = addMonthsClamped(day, -12);
+    const near = pinned || !b.variable ? [] : charges.filter(c => Math.abs(diffDays(c.date, before)) <= 20).sort((x, y) => Math.abs(diffDays(x.date, before)) - Math.abs(diffDays(y.date, before)));
+    const cents = near[0]?.cents ?? (typed?.[m] ? (b.dir === 'out' ? -1 : 1) * typed[m]! : null);
+    if (cents != null) { out[m] = cents; known = true; }
+  }
+  return known ? out : undefined;
+}
+
+/** What a bill is expected to cost on one day. */
+export const amountOn = (b: Bill, day: string): number => b.months?.[+day.slice(5, 7) - 1] ?? b.amountCents;
+
 export function detectRecurring(i: { rows: Row[]; today: string }): Series[] {
   const groups = new Map<string, Row[]>();
   for (const r of i.rows) {
@@ -106,7 +146,7 @@ export function realDay(d: string): boolean {
   return !Number.isNaN(+t) && t.toISOString().slice(0, 10) === d && d >= '2000-01-01' && d <= '2100-12-31';
 }
 
-export function mergeBills(series: Series[], decisions: BillDecision[], today: string): { bills: Bill[]; dismissedCount: number } {
+export function mergeBills(series: Series[], decisions: BillDecision[], today: string, charges = new Map<string, Charge[]>()): { bills: Bill[]; dismissedCount: number } {
   const dec = new Map(decisions.map(d => [d.key, d]));
   const bills: Bill[] = [];
   let dismissedCount = 0;
@@ -124,13 +164,29 @@ export function mergeBills(series: Series[], decisions: BillDecision[], today: s
     }
     bills.push(b);
   }
+  const detected = new Set(series.map(s => s.key));
   for (const d of decisions) {
-    if (d.status !== 'manual' || !d.nextDate || !realDay(d.nextDate) || !d.cadence || d.amountCents == null) continue;
-    const nextDate = roll(d.nextDate, d.cadence, today);
+    if (d.status === 'dismissed' || detected.has(d.key) || !d.nextDate || !realDay(d.nextDate) || !d.cadence) continue;
+    // Marked on a charge but not detected (yet): it stays until two dates have gone by without a charge.
+    const own = d.status === 'confirmed' ? charges.get(d.key) ?? [] : [], last = own.at(-1);
+    if (d.status === 'confirmed' && (!last || addCadence(last.date, d.cadence, 2) < today)) continue;
+    const cents = d.amountCents ?? (last && Math.round(median(own.slice(-3).map(c => c.cents))));
+    if (cents == null) continue;
+    let nextDate = roll(d.nextDate, d.cadence, today);
+    // Charged a little before its date: that one is paid, so the next is a full step later.
+    const after = addCadence(nextDate, d.cadence);
+    if (last && diffDays(last.date, nextDate) < diffDays(nextDate, after) / 2) nextDate = after;
     bills.push({
-      key: d.key, storeKey: d.key, dir: d.amountCents < 0 ? 'out' : 'in', cadence: d.cadence, amountCents: d.amountCents, variable: false,
-      lastDate: nextDate, nextDate, count: 0, priceChange: null, state: 'active', status: 'manual', label: d.label ?? 'Bill', categoryId: d.categoryId,
+      key: d.key, storeKey: d.key, dir: cents < 0 ? 'out' : 'in', cadence: d.cadence, amountCents: cents, variable: own.length > 1 && spread(own.map(c => Math.abs(c.cents))) > 0.15,
+      lastDate: last?.date ?? nextDate, nextDate, count: own.length, priceChange: null, state: 'active', status: d.status, label: d.label ?? 'Bill', categoryId: d.categoryId,
     });
+  }
+  for (const b of bills) {
+    const d = b.status === 'suggested' ? undefined : dec.get(b.key), own = charges.get(b.key) ?? [];
+    if (own.length) b.paidCents = own.at(-1)!.cents;
+    if (d?.months) b.typedMonths = d.months;
+    b.months = byMonth(b, own, d?.months, d?.amountCents != null);
+    b.amountCents = amountOn(b, b.nextDate);
   }
   return { bills, dismissedCount };
 }
@@ -154,7 +210,7 @@ export function occurrences(b: Bill, from: string, to: string): string[] {
 /** What the bills calendar shows for one month: each date still to come, and the last time a detected bill was charged. */
 export function billsByDay(bills: Bill[], month: string, today: string): Map<string, { bill: Bill; paid: boolean }[]> {
   const out = new Map<string, { bill: Bill; paid: boolean }[]>();
-  const put = (day: string, bill: Bill, paid: boolean) => { if (monthOf(day) === month) out.set(day, [...(out.get(day) ?? []), { bill, paid }]); };
+  const put = (day: string, bill: Bill, paid: boolean) => { if (monthOf(day) === month) out.set(day, [...(out.get(day) ?? []), { bill: { ...bill, amountCents: paid ? bill.paidCents ?? bill.amountCents : amountOn(bill, day) }, paid }]); };
   for (const b of bills) {
     if (b.count > 0) put(b.lastDate, b, true); // count 0 = added by hand, so nothing was charged yet
     for (const d of occurrences(b, dayBefore(today), lastDayOfMonth(month))) put(d, b, false);
