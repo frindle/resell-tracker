@@ -56,7 +56,7 @@
     "test:money-alerts-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/route-register.mjs --test lib/moneyAlerts.db.test.ts",
     "test:deadline-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/deliveryDeadline.db.test.ts",
     "test:deadline-route-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/route-register.mjs --test lib/deliveryDeadlineRoute.db.test.ts",
-    "test:orders-route-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/route-register.mjs --test lib/ordersRoute.db.test.ts",
+    "test:orders-route-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/route-register.mjs --test lib/ordersRoute.db.test.ts lib/cardsRoute.db.test.ts",
     "test:year-end-routes-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/route-register.mjs --test lib/books/taxYear/routes.db.test.ts",
     "test:order-delivery-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/alias-register.mjs --test lib/orderDelivery.db.test.ts",
     "test:budget-db": "TZ=America/Los_Angeles node --experimental-strip-types --import ./lib/books/testsupport/route-register.mjs --test lib/budget/foundation.db.test.ts lib/budget/editTxns.db.test.ts lib/budget/toBooks.db.test.ts lib/budget/month.db.test.ts lib/budget/categories.db.test.ts lib/budget/import.db.test.ts lib/budget/outlook.db.test.ts lib/budget/alerts.db.test.ts lib/budget/feed.db.test.ts lib/budget/tax.db.test.ts lib/budget/taxBrokers.db.test.ts"
