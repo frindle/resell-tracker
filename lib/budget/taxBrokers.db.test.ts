@@ -15,10 +15,12 @@ execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: process.env, stdio: 
 
 const { prisma, upsertSetting } = await import('../db.ts');
 const { taxView, saveTaxInput } = await import('./taxService.ts');
+const { syncAllBrokers } = await import('./taxBrokers.ts');
 const { EMPTY_TAX } = await import('./tax.ts');
 const { maskSettings } = await import('../settingsMask.ts');
 const { POST, PATCH, PUT, DELETE } = await import('../../app/api/budget/tax/brokers/route.ts');
 const plaid = await import('../../app/api/budget/tax/brokers/plaid/route.ts');
+const mcp = await import('../../app/api/budget/tax/brokers/mcp/route.ts');
 const realFetch = globalThis.fetch;
 after(async () => { globalThis.fetch = realFetch; await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -49,8 +51,30 @@ function plaidAnswer(route: string, body: Row): Response {
   const { offset, count } = body.options as { offset: number; count: number };
   return Response.json({ investment_transactions: moves.slice(offset, offset + count), total_investment_transactions: moves.length, securities });
 }
+// A made-up brokerage with its own connection.
+let signIn: { challenge: string; codes: number; refresh: string; lastForm: URLSearchParams | null };
+beforeEach(() => { signIn = { challenge: '', codes: 0, refresh: 'made-up-refresh-1', lastForm: null }; });
+function mcpAnswer(u: URL, init?: { headers?: Record<string, string>; body?: unknown }): Response {
+  const site = 'https://broker.example.com';
+  if (u.pathname === '/.well-known/oauth-protected-resource/mcp') return Response.json({ resource: `${site}/mcp`, authorization_servers: [site] });
+  if (u.pathname === '/.well-known/oauth-authorization-server') return Response.json({ authorization_endpoint: `${site}/authorize`, token_endpoint: `${site}/token`, registration_endpoint: `${site}/register`, revocation_endpoint: `${site}/revoke`, code_challenge_methods_supported: ['S256'] });
+  if (u.pathname === '/register') return Response.json({ client_id: 'made-up-app' }, { status: 201 });
+  if (u.pathname === '/revoke') { signIn.lastForm = init!.body as URLSearchParams; return new Response(null, { status: 200 }); }
+  if (u.pathname === '/token') {
+    const f = signIn.lastForm = init!.body as URLSearchParams;
+    const ok = f.get('grant_type') === 'refresh_token' ? f.get('refresh_token') === signIn.refresh : f.get('code') === 'good' && crypto.createHash('sha256').update(f.get('code_verifier')!).digest('base64url') === signIn.challenge;
+    if (!ok) return Response.json({ error: 'invalid_grant' }, { status: 400 });
+    signIn.refresh = `made-up-refresh-${++signIn.codes + 1}`;
+    return Response.json({ access_token: `made-up-access-${signIn.codes}`, refresh_token: signIn.refresh, expires_in: 60 });
+  }
+  if (init?.headers?.Authorization !== `Bearer made-up-access-${signIn.codes}`) return new Response('no', { status: 401 });
+  const m = JSON.parse(String(init.body)), answer = (result: unknown) => JSON.stringify({ jsonrpc: '2.0', id: m.id, result });
+  if (m.method === 'tools/list') return new Response(`event: message\ndata: ${answer({ tools: [{ name: 'lots' }] })}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } });
+  return new Response(answer({ content: [{ type: 'text', text: JSON.stringify({ asked: m.params }) }] }), { headers: { 'Content-Type': 'application/json' } });
+}
 globalThis.fetch = (async (input: unknown, init?: { headers?: Record<string, string>; method?: string; body?: string }) => {
   const u = new URL(String(input)), q = u.search.slice(1);
+  if (u.hostname === 'broker.example.com') return mcpAnswer(u, init);
   if (u.hostname === 'production.plaid.com') return plaidAnswer(u.pathname, JSON.parse(String(init?.body)));
   calls.push(u.pathname);
   assert.equal(u.origin, 'https://api.snaptrade.com');
@@ -179,4 +203,45 @@ test('Plaid: a login survives a failed first read, and the message says what to 
   refuse = null;
   assert.equal((await plaid.PUT(req({}))).status, 200);
   assert.equal((await POST(req({ source: 'x' }))).status, 400);
+});
+
+test('a brokerage\'s own connection: sign in there, come back, and every renewed token is saved before it is used', async () => {
+  const u = await user(), post = (body: unknown, origin = 'https://app.example.com') => mcp.POST(new Request('http://internal.invalid/x', { method: 'POST', headers: { origin }, body: JSON.stringify(body) }) as never);
+  const back = (q: string) => mcp.GET(new Request(`http://internal.invalid/x?${q}`) as never), try_ = (body: unknown) => mcp.PUT(new Request('http://internal.invalid/x', { method: 'PUT', body: JSON.stringify(body) }) as never);
+  for (const url of ['http://broker.example.com/mcp', 'https://localhost/mcp', 'https://10.0.0.1/mcp', 'https://nas.local/mcp', 'x']) assert.equal((await post({ url })).status, 502, url);
+  assert.equal((await post({})).status, 400, 'nothing to sign in to again');
+
+  const go = new URL((await (await post({ url: 'https://broker.example.com/mcp' })).json()).go), q = go.searchParams;
+  assert.deepEqual([go.origin + go.pathname, q.get('client_id'), q.get('redirect_uri'), q.get('resource'), q.get('code_challenge_method')], ['https://broker.example.com/authorize', 'made-up-app', 'https://app.example.com/api/budget/tax/brokers/mcp', 'https://broker.example.com/mcp', 'S256']);
+  signIn.challenge = q.get('code_challenge')!;
+  assert.equal((await back('state=other&code=good')).status, 400, 'someone else\'s sign-in');
+  assert.deepEqual((await taxView(u)).brokers, [], 'not linked before it is done');
+  const done = await back(`state=${q.get('state')}&code=good`);
+  assert.deepEqual([done.status, done.headers.get('location')], [303, '/budget#taxes']);
+  assert.equal((await back(`state=${q.get('state')}&code=good`)).status, 400, 'a code works once');
+
+  // The made-up tokens last a minute, so each request below renews first. A lost refresh token would fail the second one.
+  assert.deepEqual(await (await try_({})).json(), { answer: [{ name: 'lots' }] });
+  assert.deepEqual(await (await try_({ tool: 'lots', args: { year: 2027 } })).json(), { answer: { asked: { name: 'lots', arguments: { year: 2027 } } } });
+  const text = JSON.stringify(await taxView(u)) + JSON.stringify(maskSettings(await prisma.setting.findMany({ where: { userId: u } })));
+  assert.ok(!/made-up-(access|refresh)/.test(text), 'no token on the page');
+  signIn.refresh = 'gone';
+  assert.deepEqual([(await try_({})).status, (await (await try_({})).json()).error], [502, 'The brokerage needs you to sign in again.']);
+  assert.equal((await DELETE(del('mcp'))).status, 200);
+  assert.equal(signIn.lastForm?.get('client_id'), 'made-up-app');
+  assert.deepEqual((await taxView(u)).brokers, []);
+});
+
+test('the daily read takes each link once a day, and one that fails does not stop the next', async ctx => {
+  await prisma.setting.deleteMany({});
+  ctx.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-02-03T20:00:00Z') });
+  const first = await user(); await POST(req(KEY));
+  const second = await user(); await POST(req(KEY));
+  calls = []; await syncAllBrokers();
+  assert.equal(calls.length, 0, 'already read today');
+  ctx.mock.timers.setTime(Date.parse('2027-02-04T20:00:00Z'));
+  await upsertSetting(first, 'budget.snaptrade', JSON.stringify({ ...KEY, consumerKey: 'changed', asOf: '2027-02-03', accounts: [] }));
+  ctx.mock.method(console, 'error', () => {});
+  await syncAllBrokers();
+  assert.deepEqual([(await taxView(first)).brokers[0].asOf, (await taxView(second)).brokers[0].asOf], ['2027-02-03', '2027-02-04']);
 });
