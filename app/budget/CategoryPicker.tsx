@@ -53,7 +53,7 @@ export function SplitForm({ txnId, cents, date, parts: now, tools, onDone, onBac
             <CategoryOptions cats={cats} />
           </select>
           <div className="w-24 shrink-0"><input aria-label={`Amount for part ${i + 1}`} inputMode="decimal" placeholder={i === parts.length - 1 && rest > 0 ? (rest / 100).toFixed(2) : '0.00'} className="input min-h-11" value={p.amount} onChange={e => set(i, { amount: e.target.value })} /></div>
-          <input type="date" aria-label={`Date for part ${i + 1}`} className="input min-h-11 min-w-0 flex-1" value={p.date} onChange={e => set(i, { date: e.target.value })} />
+          <input type="date" aria-label={`Date for part ${i + 1}`} className="input min-h-11 min-w-0 flex-[1_1_60%]" value={p.date} onChange={e => set(i, { date: e.target.value })} />
           <label className="flex min-h-11 w-24 shrink-0 items-center gap-2 text-sm text-gray-300"><input type="checkbox" aria-label={`Hide part ${i + 1}`} checked={p.hidden} onChange={e => set(i, { hidden: e.target.checked })} className="size-5 accent-blue-500" />Hide</label>
         </fieldset>
       ))}
