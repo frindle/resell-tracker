@@ -20,9 +20,9 @@ export type MerchantGroup = {
 };
 
 const PREFIXES = [
-  /^(?:sq|tst|sp|pp|paypal|pypl|gglpay|google pay|apple pay|cko|ach|pos|dd|bt|fs|ic)\s*[*\-]+\s*/,
+  /^(?:sq|tst|sp|pp|paypal|pypl|gglpay|google pay|apple pay|cko|ach|pos|dd|bt|fs|ic)\s*[*\-:]+\s*/,
   /^(?:debit card purchase|checkcard purchase|checkcard|debit purchase|purchase authorized on \d{1,2}\/\d{1,2}|recurring payment|recurring|purchase|pos debit|pos)\s*[-:*]?\s+/,
-  /^paypal\s+/,
+  /^(?:paypal|aplpay)\s+/,
 ];
 const STOP = new Set(['the', 'inc', 'llc', 'ltd', 'co', 'corp', 'com', 'www', 'and', 'of', 'store', 'online', 'payment', 'purchase', 'us', 'usa']);
 const STATES = new Set('al ak az ar ca co ct de fl ga hi id il in ia ks ky la me md ma mi mn ms mo mt ne nv nh nj nm ny nc nd oh ok or pa ri sc sd tn tx ut vt va wa wv wi wy dc'.split(' '));
@@ -38,10 +38,12 @@ export function merchantGroupKey(description: string): { key: string; pattern: s
     for (const re of PREFIXES) { const n = s.replace(re, ''); if (n !== s) { s = n; hit = true; } }
     if (!hit) break;
   }
-  let toks = s.replace(/[#*]/g, ' ').split(' ').map(t => t.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '')).filter(Boolean);
-  toks = toks.filter(t => !/\d/.test(t) && /^[a-z&'.-]+$/.test(t) && t.length >= 2);
-  // City and state tail: drop a trailing state code when other words remain.
-  if (toks.length > 2 && STATES.has(toks[toks.length - 1])) toks.pop();
+  let toks = s.replace(/[#*]/g, ' ').split(' ').map(t => t.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '').replace(/^www\./, '')).filter(Boolean);
+  // A word with a digit (ticket, store and reference numbers) or a masked number ("XXXX") is not the store's name.
+  toks = toks.filter(t => /^[a-z&'.@_-]{2,}$/.test(t) && !/^x+$/.test(t));
+  // A trailing state code is not the store's name. Alone, it means the name itself was dropped ("SHOP99 555-0100 CA"): take the first word as written.
+  if (STATES.has(toks[toks.length - 1])) toks.pop();
+  if (!toks.length) toks = s.split(' ').filter(t => /[a-z]/.test(t)).slice(0, 1).map(t => t.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, ''));
   const words = toks.filter(t => !STOP.has(t.replace(/\..*$/, '')));
   const use = (words.length > 0 ? words : toks).map(t => t.replace(/\.(com|net|org)$/, ''));
   const key = use.slice(0, 2).join(' ');
