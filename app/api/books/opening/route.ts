@@ -2,7 +2,9 @@ import { NextRequest } from 'next/server';
 import { withBooks } from '@/lib/books/api';
 import { PrismaStore } from '@/lib/books/prismaStore';
 import { applyOpening, getGoLive, loadOrders, readOpeningInput } from '@/lib/books/service';
-import { buildOpening, bankAccountIds, type OpeningInput } from '@/lib/books/opening';
+import { buildOpening, bankAccountIds, EMPTY_OPENING, type OpeningInput } from '@/lib/books/opening';
+import { openingFromSnapshot } from '@/lib/books/yearEnd/service';
+import { laDay } from '@/lib/books/dates';
 import { toCents } from '@/lib/books/money';
 import { prisma } from '@/lib/db';
 
@@ -20,8 +22,10 @@ export async function GET() {
       prisma.creditCard.findMany({ where: { userId }, select: { id: true, name: true } }),
       prisma.loan.findMany({ where: { userId }, select: { id: true, name: true } }),
     ]);
+    const saved = input !== EMPTY_OPENING;
     return Response.json({
-      goLive, input,
+      goLive, input, saved, early: laDay(new Date()) < goLive,
+      suggested: saved ? null : await openingFromSnapshot(userId, goLive),
       banks: accounts.filter(a => /^10\d\d$/.test(a.code)),
       cards, loans,
       preview: { inventoryCents: built.inventoryCents, receivableCents: built.receivableCents },

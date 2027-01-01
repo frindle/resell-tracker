@@ -237,6 +237,11 @@ test('reconcile check: pre-go-live paid orders not yet deposited against the ope
   await svc.applyMatchAction(u, dep.id, { action: 'deposit', orderIds: [o1.orderId] });
   assert.equal((await live()).length, 1);
   assert.equal((await pob.preGoLiveUndeposited(u, NOW)).differenceCents, 1000);
+  // paid just before the first bank row, months before go-live: deposited before the history starts, not still on its way
+  await row('g0', 100, '2026-08-31');
+  await order('G-0', 45, '2026-08-20', null, '2026-08-10');
+  const late = await pob.preGoLiveUndeposited(u, NOW);
+  assert.deepEqual([late.differenceCents, late.preFeedOrders, late.preFeedCents], [1000, 1, 4500]);
 });
 
 test('alias learning: not learned for mixed buyers; a name accepted for a second buyer becomes shared and stops narrowing', async () => {
