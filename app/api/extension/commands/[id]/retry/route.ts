@@ -8,6 +8,7 @@ import { retryMgcpLink } from '@/lib/mgcpLinkRetryDb';
 import { requireOrderUnlocked } from '@/lib/orderLock';
 import { getSessionUserId } from '@/lib/auth';
 import { queueUberForChrome } from '@/lib/uberHandoffDb';
+import { queueCostcoEgift } from '@/lib/costcoEgiftDb';
 
 // POST /api/extension/commands/:id/retry -- the Sync Status popup's
 // "Retry" (Amazon goes back to the browser extension, the rest to the sidecar). Like the DELETE beside it this is a web-UI action: it is
@@ -66,6 +67,14 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
           where: { type: cmd.type, status: { in: ['pending', 'running'] }, payload: { contains: `"linkId":${plan.linkId},` } }, select: { id: true },
         });
         return Response.json({ id: row?.id, action: 'queued', target }, { status: 201 });
+      }
+      case 'costco': {
+        const lock = await requireOrderUnlocked(plan.orderId, await getSessionUserId());
+        if (lock) return lock;
+        const q = await queueCostcoEgift(plan.orderId, plan.dryRun);
+        if (q.status === 'missing') return Response.json({ error: 'this order has no delivery link or email to read again' }, { status: 409 });
+        kickSidecarPoll();
+        return Response.json({ id: q.command.id, action: q.status === 'open' ? 'already-queued' : 'queued', target }, { status: q.status === 'open' ? 200 : 201 });
       }
       case 'create': {
         // Like POST /api/extension/commands, a pending or running copy (e.g.

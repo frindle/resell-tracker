@@ -8,6 +8,7 @@
 
 import { AMAZON_COMMAND_TYPES, COSTCO_COMMAND_TYPES } from './amazonSync.ts';
 import { commandTarget } from './commandWorker.ts';
+import { costcoPayloadInfo, FETCH_COSTCO_EGIFT } from './costcoEgift.ts';
 
 export type QueueRow = {
   id: number;
@@ -29,7 +30,7 @@ const COSTCO_TYPES: ReadonlySet<string> = new Set(COSTCO_COMMAND_TYPES);
  * for it has run, so a failed label fetch (e.g. a new page format, fixed in a
  * later extension) is only fetched again through this Retry.
  */
-const RETRY_ONLY_TYPES = new Set(['SYNC_BFMR', 'SCRAPE_EGIFT', 'FETCH_RETURN_LABEL', 'FETCH_AMAZON_EGIFT', 'FETCH_CASHSTAR_EGIFT', 'FETCH_UBER_EGIFT']);
+const RETRY_ONLY_TYPES = new Set(['SYNC_BFMR', 'SCRAPE_EGIFT', 'FETCH_RETURN_LABEL', 'FETCH_AMAZON_EGIFT', 'FETCH_CASHSTAR_EGIFT', 'FETCH_UBER_EGIFT', 'FETCH_COSTCO_EGIFT']);
 
 /** Where a retry of this type runs: the browser extension for Amazon and Costco, the sidecar for its own types, else null (keep the row's target). */
 export function retryTarget(type: string): string | null {
@@ -55,7 +56,8 @@ export type RetryPlan =
   | { kind: 'retarget'; id: number; type: string; targetBrowser: string | null }
   | { kind: 'merge'; deleteId: number; keepId: number }          // drop this pending row, a copy exists on the target
   | { kind: 'create'; type: string; payload: string | null; targetBrowser: string | null }
-  | { kind: 'link'; orderId: number; linkId: number };            // an ended eGift capture: re-read its link (the payload lost the link)
+  | { kind: 'link'; orderId: number; linkId: number }
+  | { kind: 'costco'; orderId: number; dryRun: boolean };          // an ended Costco eGift read: queue it again from the order's saved link and email            // an ended eGift capture: re-read its link (the payload lost the link)
 
 /** The target a retry of this row goes to (the row's own target when the type has no fixed worker, e.g. SYNC_BFMR). */
 export function retryTargetFor(cmd: Pick<QueueRow, 'type' | 'targetBrowser'>): string | null {
@@ -100,6 +102,12 @@ export function planRetry(cmd: QueueRow, pending: QueueRow[]): RetryPlan {
     const copy = others.find(onTarget);
     if (copy) return { kind: 'merge', deleteId: cmd.id, keepId: copy.id };
     return { kind: 'retarget', id: cmd.id, type, targetBrowser: target };
+  }
+
+  // An ended Costco read lost its link and email too: a failed one is queued again from the order.
+  if (cmd.type === FETCH_COSTCO_EGIFT) {
+    const p = costcoPayloadInfo(cmd.payload);
+    return cmd.status === 'failed' && p ? { kind: 'costco', ...p } : { kind: 'unsupported' };
   }
 
   // An ended eGift capture's payload no longer has its link (a bearer secret), so a copy of it could only fail.

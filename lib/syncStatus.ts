@@ -37,6 +37,7 @@ const TYPE_LABELS: Record<string, string> = {
   SCRAPE_CBM: 'Cashback rates',
   SCRAPE_MGCP: 'MGCP cards',
   SCRAPE_EGIFT: 'eGift cards',
+  FETCH_COSTCO_EGIFT: 'eGift cards',
   SYNC_AMAZON_PAGES: 'Sync Amazon Pages',
   TRACK_AMAZON: 'Track Amazon',
 };

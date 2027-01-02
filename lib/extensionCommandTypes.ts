@@ -39,6 +39,8 @@ export const EXTENSION_COMMAND_TYPES = [
   'FETCH_CASHSTAR_EGIFT',
   // One Uber eGift link read by the signed uberEgift plan (lib/uberEgift.ts), queued when the sidecar hands an order over.
   'FETCH_UBER_EGIFT',
+  // One order's Costco eGift cards read by the signed costcoEgiftCards plan (lib/costcoEgift.ts), queued in place of SCRAPE_EGIFT when EGIFT_RUNNER=plan.
+  'FETCH_COSTCO_EGIFT',
   // Runs a named format-2 plan with typed inputs ({plan, inputs}); the result posts to /api/extension/plan-result. The Track Carrier lookups queue it (lib/carrierQueue.ts) for an extension that runs the trackCarrier plan.
   'RUN_PLAN',
   // Daily: the Chrome extension re-reads portal rates for {merchants} (lib/portalRefresh.ts).
