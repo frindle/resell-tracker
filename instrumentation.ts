@@ -78,6 +78,10 @@ export async function register() {
   const { startWaitlistRunner } = await import('./lib/waitlistRunner');
   startWaitlistRunner();
 
+  // CardCenter auto-submit: every 30 minutes, OPT-IN per user (Setting `cc_auto_submit_enabled`).
+  const { startCcAutoSubmit } = await import('./lib/ccAutoSubmitRun');
+  startCcAutoSubmit();
+
   // CardCenter photo backfill: hourly, sends photos for cards submitted before
   // photo sending existed. Gated per user by Setting `cc_send_images`.
   const { startImageBackfill } = await import('./lib/cardcenterImagesBackfill');

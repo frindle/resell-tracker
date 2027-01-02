@@ -2,6 +2,7 @@ import { prisma } from '@/lib/db';
 import { classifyKnownMail, knownMailReason, type KnownMail } from '@/lib/inboxKnownMail';
 import { loadSharedDomains } from '@/lib/inboxTriageAuto';
 import { safeIgnoreRule } from '@/lib/inboxTriage';
+import { runAutoSubmitForReservation } from '@/lib/ccAutoSubmitRun';
 
 // Settles mail the triage model does not need to see (lib/inboxKnownMail.ts): the row is stored as handled with an
 // auto decision, like the rows lib/inboxTriageAuto.ts decides. Never deletes, moves or imports mail. Logs ids and
@@ -51,5 +52,10 @@ export async function handleKnownMail(messageId: string, base: Base, body: strin
   };
   await prisma.inboxTriage.upsert({ where: { messageId }, create: { messageId, ...data }, update: data });
   console.log(`[inbox-triage] known mail handled: ${k.type}`);
+  // The mail is only a trigger: the job re-reads the reservation from CardCenter and decides from that.
+  if (k.type === 'cc_status' && k.event.reservationId) {
+    const id = Number(k.event.reservationId);
+    if (Number.isSafeInteger(id)) void runAutoSubmitForReservation(id).catch(() => console.error('[cc-auto-submit] mail trigger failed'));
+  }
   return true;
 }

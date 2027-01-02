@@ -3,10 +3,12 @@ import { prisma, getSetting } from '@/lib/db';
 import { getSessionUserId } from '@/lib/auth';
 import { ccApiFetch } from '@/lib/cardcenter';
 import { shapeReservationDetails } from '@/lib/ccReservationDetails';
+import { resState } from '@/lib/ccAutoSubmitPlan';
 import { NextRequest } from 'next/server';
 
 // GET /api/cardcenter/reservations?brand=DoorDash&value=50
 // Returns open (Approved, not expired) CC reservations, optionally filtered by brand+value.
+// With &pending=1 it returns the PENDING ones instead (any status that is not approved or over), each with CardCenter's own status word.
 export async function GET(req: NextRequest) {
   try {
     const userId = await getSessionUserId();
@@ -43,7 +45,10 @@ export async function GET(req: NextRequest) {
       date?: string;
     }>;
 
-    const open = items.filter(r => r.status === 'Approved' && !r.expired && r.permissions?.submit !== false);
+    const pending = searchParams.get('pending') === '1';
+    const open = pending
+      ? items.filter(r => typeof r.status === 'string' && resState({ status: r.status, expired: r.expired === true }) === 'pending')
+      : items.filter(r => r.status === 'Approved' && !r.expired && r.permissions?.submit !== false);
 
     const filtered = open.filter(r => {
       if (brand) {
@@ -62,6 +67,7 @@ export async function GET(req: NextRequest) {
         quantity: r.quantity,
         submissionDeadline: r.submissionDeadline,
         buyOrderId: r.buyOrder?.id,
+        status: r.status,
         details: shapeReservationDetails(r),
       })),
     });

@@ -239,6 +239,40 @@ model BgDealSnapshot {
   @@index([group, dealId, snapshotAt])
 }
 
+// A CardCenter reservation the tracker has seen PENDING, with the rate it was pending at (the agreed rate, never overwritten),
+// and the cards planned to go with it (lib/ccAutoSubmitRun.ts). status: unlinked (no cards yet) | waiting | submitting |
+// submitted | held | cancelled. Only one atomic waiting -> submitting update may start a submit, so a row is never submitted
+// twice. reason and alerted are fixed codes, never text. source: auto | button. Plain Ints (no foreign keys).
+model CcPlannedSubmission {
+  id            Int       @id @default(autoincrement())
+  userId        Int
+  orderId       Int?
+  reservationId Int       @unique
+  quantity      Int
+  rate          Float?    // fraction; null = CardCenter gave no readable rate (row is held)
+  brand         String
+  value         Float
+  status        String    @default("unlinked")
+  source        String    @default("auto")
+  reason        String?
+  alerted       String?   // last alert code sent for this row, so each kind is sent once
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  submittedAt   DateTime?
+  cards         CcPlannedCard[]
+
+  @@index([userId, status])
+}
+
+// One card belongs to at most ONE planned submission: the unique cardId is what stops two reservations linking the same card.
+model CcPlannedCard {
+  cardId    Int                 @id
+  plannedId Int
+  planned   CcPlannedSubmission @relation(fields: [plannedId], references: [id], onDelete: Cascade)
+
+  @@index([plannedId])
+}
+
 // One row per cancelled order (or cancelled part of one), written when the cancel is recorded (lib/orderCancelLog.ts).
 // `by` is who cancelled as far as the record shows: store | self | carrier | unknown. The Buy today page reads a store's
 // cancel as a sign of a limit it does not publish. No relation to Order: deleting the order must not hide the cancel.

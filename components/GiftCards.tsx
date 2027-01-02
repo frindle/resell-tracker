@@ -1,5 +1,6 @@
 'use client';
 
+import CcAutoSubmitLink from '@/components/CcAutoSubmitLink';
 import { useEffect, useRef, useState } from 'react';
 import CommitNumberInput from '@/components/CommitNumberInput';
 import { cardCountFit, type CcReservationDetails } from '@/lib/ccReservationDetails';
@@ -273,6 +274,8 @@ function ReservationPanel({ cards, orderId, onReserved }: {
           )}
         </div>
       )}
+
+      <CcAutoSubmitLink orderId={orderId} merchant={merchant} value={value} cardIds={cards.map(c => c.id)} />
 
       {/* Reserve + submit flow */}
       {rates && rates.length === 0 && !openReservations?.length && (

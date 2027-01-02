@@ -1,0 +1,80 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+
+type Plan = { id: number; reservationId: number; status: string; reason: string | null; rate: number | null; cards: number };
+type Pending = { id: number; status: string; quantity: number; details?: { rate: number | null } };
+
+const pct = (r: number | null | undefined) => (r == null ? null : `${(r * 100).toFixed(2).replace(/\.?0+$/, '')}%`);
+
+// Order page: link this brand's unsubmitted cards to a PENDING CardCenter reservation. They are submitted once, with their
+// pictures, when it is approved at the same rate (lib/ccAutoSubmitRun.ts). Needs the setting on the Pending page.
+export default function CcAutoSubmitLink({ orderId, merchant, value, cardIds }: { orderId: number; merchant: string; value: number; cardIds: number[] }) {
+  const [enabled, setEnabled] = useState(false);
+  const [plans, setPlans] = useState<Plan[]>([]);
+  const [pending, setPending] = useState<Pending[]>([]);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [err, setErr] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const a = await fetch(`/api/cardcenter/auto-submit?orderId=${orderId}`).then(r => r.json()) as { enabled?: boolean; plans?: Plan[] };
+      setEnabled(!!a.enabled);
+      setPlans(a.plans ?? []);
+      if (!a.enabled) return;
+      const p = await fetch(`/api/cardcenter/reservations?pending=1&brand=${encodeURIComponent(merchant)}&value=${value}`).then(r => r.json()) as { reservations?: Pending[] };
+      setPending(p.reservations ?? []);
+    } catch { setErr('Could not load automatic submit'); }
+  }, [orderId, merchant, value]);
+  useEffect(() => { void load(); }, [load]);
+
+  async function link(reservationId: number) {
+    setBusy(reservationId); setErr('');
+    try {
+      const res = await fetch('/api/cardcenter/auto-submit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reservationId, cardIds }) });
+      const d = await res.json() as { error?: string };
+      if (!res.ok) setErr(`Not linked: ${d.error ?? res.status}`);
+      await load();
+    } catch { setErr('Not linked: network error'); } finally { setBusy(null); }
+  }
+  async function cancel(id: number) {
+    setBusy(id); setErr('');
+    try {
+      const res = await fetch(`/api/cardcenter/auto-submit?id=${id}`, { method: 'DELETE' });
+      if (!res.ok) setErr('Could not cancel (it may already be submitting)');
+      await load();
+    } catch { setErr('Could not cancel: network error'); } finally { setBusy(null); }
+  }
+
+  if (!enabled && plans.length === 0) return null;
+  const free = pending.filter(r => !plans.some(p => p.reservationId === r.id));
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs text-gray-500 uppercase tracking-wide">Submit when approved</p>
+      {plans.map(p => (
+        <div key={p.id} className="flex items-center justify-between gap-2 text-xs bg-blue-950/30 border border-blue-900/50 rounded px-2 py-1.5">
+          <span className="text-gray-300">
+            {p.status === 'held'
+              ? `Reservation ${p.reservationId} was held (${p.reason ?? 'unknown'}). Nothing was submitted by it.`
+              : p.status === 'submitting'
+                ? `Reservation ${p.reservationId} is submitting ${p.cards} cards.`
+                : `${p.cards} cards will be submitted when reservation ${p.reservationId} is approved at ${pct(p.rate) ?? '?'}`}
+          </span>
+          {(p.status === 'waiting' || p.status === 'held') && (
+            <button type="button" disabled={busy === p.id} onClick={() => void cancel(p.id)} className="text-gray-400 hover:text-white border border-gray-700 rounded px-2 py-0.5 disabled:opacity-40">Cancel</button>
+          )}
+        </div>
+      ))}
+      {free.map(r => (
+        <div key={r.id} className="flex items-center justify-between gap-2 text-xs bg-gray-800/60 border border-gray-700 rounded px-2 py-1.5">
+          <span className="text-gray-300">Reservation {r.id} · {r.status} · {r.quantity} × {pct(r.details?.rate) ?? 'no readable rate'}</span>
+          <button type="button" disabled={busy === r.id || r.details?.rate == null} onClick={() => void link(r.id)}
+            className="bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white rounded px-2 py-0.5">
+            Submit these {cardIds.length} cards when approved
+          </button>
+        </div>
+      ))}
+      {err && <p className="text-xs text-red-400">{err}</p>}
+    </div>
+  );
+}
