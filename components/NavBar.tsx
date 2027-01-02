@@ -172,6 +172,7 @@ export default function NavBar({ version, userName, booksOn, budgetOn }: { versi
   const [open, setOpen] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState<string | null>(null);
   const [unreadErrors, setUnreadErrors] = useState(0);
+  const [signedOut, setSignedOut] = useState(false);
   const router = useRouter();
 
   // Re-check on every page navigation, not just on mount: the NavBar lives
@@ -188,8 +189,10 @@ export default function NavBar({ version, userName, booksOn, budgetOn }: { versi
   // Poll the unread API-error count every 60s so a recent failure
   // surfaces as a badge in the nav. Cheap query (indexed count).
   useEffect(() => {
-    const fetchCount = () => fetch('/api/api-errors/unread-count').then(r => r.json()).then((d: { count?: number }) => {
-      setUnreadErrors(d.count ?? 0);
+    const fetchCount = () => fetch('/api/api-errors/unread-count', { redirect: 'manual' }).then(async r => {
+      // A redirect here is the sign-in page in front of the tracker: its session ended and every save on this page would fail.
+      setSignedOut(r.type === 'opaqueredirect');
+      if (r.type !== 'opaqueredirect') setUnreadErrors(((await r.json()) as { count?: number }).count ?? 0);
     }).catch(() => {});
     fetchCount();
     const id = setInterval(fetchCount, 60_000);
@@ -206,6 +209,12 @@ export default function NavBar({ version, userName, booksOn, budgetOn }: { versi
 
   return (
     <nav className="border-b border-gray-800 bg-gray-900">
+      {signedOut && (
+        <p role="alert" className="bg-yellow-900/60 px-4 text-center text-sm text-yellow-200">
+          Your sign-in ended, so nothing here can load or save.{' '}
+          <button onClick={() => location.reload()} className="min-h-11 font-medium text-white underline">Sign in again</button>
+        </p>
+      )}
       <div className="mx-auto max-w-7xl px-4 flex items-center h-14 gap-4">
         <div className="flex items-baseline gap-2 shrink-0">
           <Link href="/" className="font-semibold text-white text-lg tracking-tight">

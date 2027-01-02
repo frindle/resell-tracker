@@ -11,7 +11,9 @@ export const nice = (s: string) => (s === s.toLowerCase() ? s.replace(/(^|\s)[a-
 
 export async function api<T = unknown>(url: string, method = 'GET', body?: unknown): Promise<{ ok: boolean; data: T & { error?: string } }> {
   try {
-    const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+    // The sign-in page in front of the tracker answers with a redirect once its session ends; the API never redirects.
+    const r = await fetch(url, { method, redirect: 'manual', headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+    if (r.type === 'opaqueredirect') return { ok: false, data: { error: 'Your sign-in ended. Reload the page to sign in again.' } as T & { error?: string } };
     let data: unknown = {};
     try { data = await r.json(); } catch { /* empty */ }
     return { ok: r.ok, data: data as T & { error?: string } };
