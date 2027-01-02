@@ -1,18 +1,9 @@
-import { dropReconciled } from '@/lib/ccReconciledDb';
 import { prisma, getSetting } from '@/lib/db';
 import { resolveExtensionUserId } from '@/lib/extensionAuth';
 import { decryptSetting } from '@/lib/secrets';
 import { EGIFT_DEFAULT_EMAIL_KEY, pickEgiftEmail } from '@/lib/egiftEmail';
-import { egiftSecretConfigured, normalizeCardNumber, parseEgiftCard, parseEgiftImage, reviewFill } from '@/lib/egiftScrape';
-import { withKeyedLock } from '@/lib/keyedLock';
-import { scheduleBooksReconcile } from '@/lib/books/service';
-import { canonicalGiftBrand } from '@/lib/giftBrand';
-import { REVIEW_CODE_SOURCE } from '@/lib/giftCardReview';
-import { writeFile, mkdir } from 'fs/promises';
-import { join } from 'path';
-import { randomUUID } from 'crypto';
-
-const FILES_DIR = '/data/files';
+import { egiftSecretConfigured, parseEgiftCard, parseEgiftImage } from '@/lib/egiftScrape';
+import { saveEgiftCard } from '@/lib/egiftCardSaveDb';
 
 // Sidecar-only (extension-secret authenticated): what the eGift scrape needs
 // for one order, decrypted: the delivery link and the address the cards were
@@ -73,48 +64,8 @@ export async function POST(req: Request) {
     const card = parseEgiftCard(body);
     const image = parseEgiftImage(body);
     if (!card) return json({ error: 'a card number is required' }, 400);
-    const order = await prisma.order.findFirst({ where: { id: orderId, userId }, select: { id: true, locked: true } });
-    if (!order) return json({ error: 'Not found' }, 404);
-    if (order.locked) return json({ error: 'Order is locked' }, 409);
-    // One writer per order, so a retry racing the first request cannot add the card twice.
-    // Compared without spaces/dashes: stored cards may have been typed either way.
-    const result = await withKeyedLock(`egift-card:${orderId}`, async () => {
-      const wanted = normalizeCardNumber(card.cardNumber);
-      const cards = await prisma.giftCard.findMany({ where: { orderId }, select: { id: true, cardNumber: true, codeSource: true } });
-      const existing = cards.find(c => normalizeCardNumber(c.cardNumber) === wanted);
-      // The card's image rides along (one per card); a rerun adds it to a card saved without one.
-      const saveImage = async (giftCardId: number) => {
-        if (!image || (await prisma.orderAttachment.count({ where: { orderId, giftCardId } }))) return;
-        const filename = `${randomUUID()}${image.ext}`;
-        const dir = join(FILES_DIR, String(orderId));
-        await mkdir(dir, { recursive: true });
-        await writeFile(join(dir, filename), image.bytes);
-        await prisma.orderAttachment.create({ data: { orderId, giftCardId, filename, originalName: `egift-card${image.ext}`, mimeType: image.mimeType } });
-      };
-      if (existing) {
-        // A rerun fills in a card the first run held for review, and adds a missing photo.
-        const fill = reviewFill(existing, card);
-        if (fill) {
-          await prisma.giftCard.update({ where: { id: existing.id }, data: { ...fill, merchant: canonicalGiftBrand(fill.merchant) } });
-          await dropReconciled(userId);
-        }
-        await saveImage(existing.id).catch(() => undefined);
-        return { duplicateId: existing.id, created: null, filled: !!fill };
-      }
-      const row = await prisma.giftCard.create({
-        data: { orderId, merchant: canonicalGiftBrand(card.merchant), value: card.value, cardNumber: card.cardNumber, pin: card.pin, codeSource: card.codeSource },
-      });
-      await dropReconciled(userId);
-      await saveImage(row.id).catch(() => undefined); // the code is saved either way
-      return { duplicateId: null, created: row, filled: false };
-    });
-    if (result.created === null) {
-      if (result.filled) scheduleBooksReconcile(userId);
-      return json({ saved: false, duplicate: true, id: result.duplicateId, filled: result.filled });
-    }
-    const created = result.created;
-    scheduleBooksReconcile(userId);
-    return json({ saved: true, duplicate: false, id: created.id, needsReview: card.codeSource === REVIEW_CODE_SOURCE });
+    const saved = await saveEgiftCard(userId, orderId, card, image);
+    return json(saved.json, saved.status);
   } catch {
     return json({ error: 'Internal error' }, 500);
   }

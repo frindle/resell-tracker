@@ -13,7 +13,7 @@ for (const [file, write] of [
   ['app/api/cardcenter/reserve/route.ts', 'ccGiftCardId: String(match.giftCard.id)'],
   ['app/api/cardcenter/fulfill-reservation/route.ts', 'ccGiftCardId: String(match.giftCard.id)'],
   ['lib/mgcpCaptureDb.ts', 'tx.giftCard.create'],
-  ['app/api/extension/egift/route.ts', 'await prisma.giftCard.update({ where: { id: existing.id }'],
+  ['lib/egiftCardSaveDb.ts', 'await prisma.giftCard.update({ where: { id: existing.id }'],
   ['app/api/cardcenter/waitlist/route.ts', 'await runWaitlistForUser(userId'],
 ] as const) {
   test(`${file} drops the reconciled payments after it writes`, () => {

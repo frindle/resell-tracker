@@ -6,6 +6,8 @@ import { EGIFT_DEFAULT_EMAIL_KEY, normalizeEgiftEmail } from '@/lib/egiftEmail';
 import { egiftScrapeCommand } from '@/lib/egiftScrape';
 import { canonicalCommandPayload, egiftRealPayloadForms } from '@/lib/extensionCommandDedupe';
 import { egiftRunnerMode, realEgiftPayload } from '@/lib/egiftRunner';
+import { costcoRealPayloadWhere } from '@/lib/costcoEgift';
+import { queueCostcoEgift } from '@/lib/costcoEgiftDb';
 import { withKeyedLock } from '@/lib/keyedLock';
 import { decryptSetting } from '@/lib/secrets';
 import { ingestEgiftDeliveries, sweepLinkedOrders, countsLine, type IngestDeps, type SweepDeps } from '@/lib/egiftIngest';
@@ -58,7 +60,7 @@ const deps: IngestDeps = {
   },
   hasOpenScrapeCommand: async (orderId) =>
     !!(await prisma.extensionCommand.findFirst({
-      where: { type: 'SCRAPE_EGIFT', payload: realForms(orderId), status: { in: ['pending', 'running'] } }, select: { id: true },
+      where: { status: { in: ['pending', 'running'] }, OR: [{ type: 'SCRAPE_EGIFT', payload: realForms(orderId) }, costcoRealPayloadWhere(orderId)] }, select: { id: true },
     })),
   hasAnyEmail: async (order) => {
     const own = await prisma.orderEgiftEmail.findUnique({ where: { orderId: order.id }, select: { emailEnc: true } });
@@ -68,13 +70,15 @@ const deps: IngestDeps = {
   },
   hasCards: async (orderId) => (await prisma.giftCard.count({ where: { orderId } })) > 0,
   hasScrapeCommand: async (orderId) =>
-    !!(await prisma.extensionCommand.findFirst({ where: { type: 'SCRAPE_EGIFT', payload: realForms(orderId) }, select: { id: true } })),
+    !!(await prisma.extensionCommand.findFirst({ where: { OR: [{ type: 'SCRAPE_EGIFT', payload: realForms(orderId) }, costcoRealPayloadWhere(orderId)] }, select: { id: true } })),
   saveDeliveredAt: async (orderId, at) => {
     const row = await prisma.order.findUnique({ where: { id: orderId }, select: { egiftDeliveredAt: true } });
     const next = earlierTime(row?.egiftDeliveredAt, at);
     if (next) await prisma.order.update({ where: { id: orderId }, data: { egiftDeliveredAt: next } });
   },
   queueScrape: async (orderId) => {
+    // EGIFT_RUNNER=plan: the costcoEgiftCards plan command takes the place of SCRAPE_EGIFT.
+    if (egiftRunnerMode() === 'plan') { await queueCostcoEgift(orderId); return; }
     const cmd = egiftScrapeCommand(orderId);
     await prisma.extensionCommand.create({
       data: { type: cmd.type, targetBrowser: cmd.targetBrowser, payload: payloadFor(orderId) },

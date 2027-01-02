@@ -7,6 +7,7 @@ import { carrierKey } from '@/lib/carrierQueue';
 import { saveAmazonEgift } from '@/lib/amazonEgift';
 import { CASHSTAR_KIND } from '@/lib/cashstarEgift';
 import { saveUberEgift } from '@/lib/uberEgift';
+import { costcoEgiftHandler } from '@/lib/costcoEgiftDb';
 import { readFaceValueInBackground } from '@/lib/egiftFaceValueDb';
 import { commitMgcpCapture, saveOrderFile } from '@/lib/mgcpCaptureDb';
 import { checkedAsin, parseCheck } from '@/lib/buyToday/check';
@@ -40,6 +41,8 @@ export const PLAN_RESULT_HANDLERS: PlanResultRegistry = {
     saveFile: saveOrderFile,
     commitCapture: commitMgcpCapture,
   }, ctx.userId, ctx.commandId, ctx.data, ctx.files),
+  // A Costco eGift card page read by the costcoEgiftCards plan: saved like POST /api/extension/egift (a dry run saves nothing).
+  costcoEgiftCards: costcoEgiftHandler,
   amazonReturnLabel: async ctx => {
     const row = ctx.commandId == null ? null : await prisma.extensionCommand.findUnique({ where: { id: ctx.commandId }, select: { type: true, payload: true, status: true } });
     const bad = checkAmazonLabelCommand(row, ctx.data);

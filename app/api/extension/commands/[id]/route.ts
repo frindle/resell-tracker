@@ -11,6 +11,7 @@ import { reportTrackFailure } from '@/lib/amazonTrackingQueue';
 import { FETCH_AMAZON_EGIFT, scrubEgiftPayload } from '@/lib/amazonEgift';
 import { FETCH_UBER_EGIFT } from '@/lib/uberEgift';
 import { FETCH_CASHSTAR_EGIFT } from '@/lib/cashstarEgift';
+import { FETCH_COSTCO_EGIFT } from '@/lib/costcoEgift';
 import { queueNextAmazonEgift } from '@/lib/amazonGiftIngestDb';
 import { isSiteBlocked } from '@/lib/amazonEgiftBackoff';
 import { checksMustStop } from '@/lib/buyToday/check';
@@ -71,10 +72,18 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
     if (!alreadyEnded) await queueNextAmazonEgift();
   }
+  // The Costco delivery link and email are secrets too: dropped once the command ends. A failed read is queued again from the order (Retry).
+  if (command.type === FETCH_COSTCO_EGIFT && (status === 'done' || status === 'failed')) {
+    const scrubbed = scrubEgiftPayload(command.payload);
+    if (scrubbed !== command.payload) {
+      await prisma.extensionCommand.update({ where: { id: command.id }, data: { payload: scrubbed } });
+      command.payload = scrubbed;
+    }
+  }
   // A run the extension gave up on: send the failure (shaped, no ids) to the home lab queue.
   if (status === 'failed' && !alreadyEnded && !waitingOutBlock) reportCommandFailure(command.type, result);
   // eGift shadow mode: a finished real scrape queues its one dry run; a finished dry run logs the comparison.
-  if (command.type === 'SCRAPE_EGIFT' && !alreadyEnded && (status === 'done' || status === 'failed')) {
+  if ((command.type === 'SCRAPE_EGIFT' || command.type === FETCH_COSTCO_EGIFT) && !alreadyEnded && (status === 'done' || status === 'failed')) {
     await egiftCommandEnded({ type: command.type, payload: command.payload, status, result: command.result });
   }
   // Tell the user when the browser extension gives up on a tracking lookup.

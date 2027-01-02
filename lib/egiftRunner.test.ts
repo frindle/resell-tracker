@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canonicalCommandPayload, extensionCommandDedupeWhere, retryDedupeWhere, egiftRealPayloadForms } from './extensionCommandDedupe.ts';
 import {
-  egiftRunnerMode, resetEgiftRunnerWarning, realEgiftPayload, dryRunEgiftPayload, onEgiftCommandEnded, shadowLine, compareEgiftRuns, readEgiftResult,
+  egiftRunnerMode, resetEgiftRunnerWarning, realEgiftPayload, onEgiftCommandEnded, shadowLine, compareEgiftRuns, readEgiftResult,
   type ShadowDeps, type EgiftRunnerMode,
 } from './egiftRunner.ts';
 
@@ -36,7 +36,6 @@ test('real payload per mode', () => {
   assert.deepEqual(realEgiftPayload(3, 'builtin'), { orderId: 3 });
   assert.deepEqual(realEgiftPayload(3, 'shadow'), { orderId: 3 });
   assert.deepEqual(realEgiftPayload(3, 'plan'), { orderId: 3, runner: 'plan' });
-  assert.equal(canon(dryRunEgiftPayload(3)), '{"orderId":3,"runner":"plan","dryRun":true}');
 });
 
 function harness(mode: EgiftRunnerMode, builtinResult: string | null = '{"cards":2,"saved":2}') {
@@ -60,7 +59,8 @@ test('shadow: one dry run after a done real run, never a second', async () => {
 });
 
 test('no dry run after a failed real run, in builtin or plan mode, or for a plan-form real run', async () => {
-  for (const [mode, cmd] of [['shadow', real('failed')], ['builtin', real('done')], ['plan', real('done')], ['shadow', real('done', '{"orderId":9,"runner":"plan"}')]] as const) {
+  for (const [mode, cmd] of [['shadow', real('failed')], ['builtin', real('done')], ['plan', real('done')], ['shadow', real('done', '{"orderId":9,"runner":"plan"}')],
+    ['shadow', { type: 'FETCH_COSTCO_EGIFT', payload: '{"orderId":9,"dryRun":0}', status: 'done', result: null }]] as const) {
     const { st, deps } = harness(mode);
     assert.equal(await onEgiftCommandEnded(cmd, deps), 'none');
     assert.deepEqual(st.queued, []);
@@ -68,16 +68,16 @@ test('no dry run after a failed real run, in builtin or plan mode, or for a plan
 });
 
 test('a finished dry run logs one comparison line, counts and codes only', async () => {
-  const dry = (status: string, result: string) => ({ type: 'SCRAPE_EGIFT', payload: '{"orderId":9,"runner":"plan","dryRun":true}', status, result });
+  const dry = (status: string, result: string) => ({ type: 'FETCH_COSTCO_EGIFT', payload: '{"orderId":9,"dryRun":1}', status, result });
   let h = harness('shadow');
-  assert.equal(await onEgiftCommandEnded(dry('done', '{"cards":2,"saved":0,"runner":"plan v3","trace":[]}'), h.deps), 'compared');
+  assert.equal(await onEgiftCommandEnded(dry('done', '{"runner":"plan2","planVersion":3,"posted":2,"trace":[]}'), h.deps), 'compared');
   assert.deepEqual(h.st.logs, ['[egift-shadow] order=9 builtin=2 plan=2 match plan_runner=plan_v3']);
   h = harness('shadow');
-  await onEgiftCommandEnded(dry('done', '{"cards":1,"saved":0,"runner":"plan v3"}'), h.deps);
+  await onEgiftCommandEnded(dry('done', '{"runner":"plan2","planVersion":3,"posted":1}'), h.deps);
   assert.equal(h.st.logs[0], '[egift-shadow] order=9 builtin=2 plan=1 MISMATCH plan_runner=plan_v3');
   h = harness('shadow');
-  await onEgiftCommandEnded(dry('failed', '{"cards":0,"saved":0,"error":"bot-check","runner":"plan v3"}'), h.deps);
-  assert.equal(h.st.logs[0], '[egift-shadow] order=9 builtin=2 plan=0 MISMATCH plan_runner=plan_v3 bot-check');
+  await onEgiftCommandEnded(dry('failed', '{"runner":"plan2","planVersion":3,"posted":0,"error":"bot-check at cardWait"}'), h.deps);
+  assert.equal(h.st.logs[0], '[egift-shadow] order=9 builtin=2 plan=0 MISMATCH plan_runner=plan_v3 bot-check_at_cardWait');
 });
 
 test('comparison line leaks nothing but sanitised codes', () => {

@@ -24,6 +24,8 @@ import { FETCH_AMAZON_EGIFT, scrubEgiftPayload } from '@/lib/amazonEgift';
 import { FETCH_UBER_EGIFT } from '@/lib/uberEgift';
 import { FETCH_CASHSTAR_EGIFT } from '@/lib/cashstarEgift';
 import { queueUberForChrome } from '@/lib/uberHandoffDb';
+import { FETCH_COSTCO_EGIFT } from '@/lib/costcoEgift';
+import { queueCostcoEgift } from '@/lib/costcoEgiftDb';
 import { gateEgiftClaims } from '@/lib/amazonEgiftBackoffDb';
 import { oneCheckAtATime } from '@/lib/buyToday/check';
 import { kickSidecarPoll } from '@/lib/sidecarKick';
@@ -61,7 +63,7 @@ export async function GET(req: NextRequest) {
       orderBy: { createdAt: 'desc' },
       take: 20,
     });
-    return Response.json(commands.map(c => (c.type === FETCH_AMAZON_EGIFT || c.type === FETCH_UBER_EGIFT || c.type === FETCH_CASHSTAR_EGIFT ? { ...c, payload: scrubEgiftPayload(c.payload) } : c)));
+    return Response.json(commands.map(c => (c.type === FETCH_AMAZON_EGIFT || c.type === FETCH_UBER_EGIFT || c.type === FETCH_CASHSTAR_EGIFT || c.type === FETCH_COSTCO_EGIFT ? { ...c, payload: scrubEgiftPayload(c.payload) } : c)));
   }
   // This is the poller-claim path a real browser extension could otherwise
   // reach: proxy.ts only classifies a request as "extension traffic" (and
@@ -138,6 +140,13 @@ export async function POST(req: NextRequest) {
   if (type === 'SCRAPE_EGIFT' && payload && typeof payload === 'object') {
     const p = payload as { orderId?: unknown; runner?: unknown };
     if (typeof p.orderId === 'number' && Number.isInteger(p.orderId) && p.runner === undefined) {
+      // EGIFT_RUNNER=plan: the signed costcoEgiftCards plan reads the cards instead (lib/costcoEgift.ts).
+      if (egiftRunnerMode() === 'plan') {
+        const q = await queueCostcoEgift(p.orderId);
+        if (q.status === 'missing') return Response.json({ error: 'Save the delivery link and email first.' }, { status: 409 });
+        kickSidecarPoll();
+        return Response.json(q.command, { status: q.status === 'open' ? 200 : 201 });
+      }
       payload = canonicalCommandPayload(type, realEgiftPayload(p.orderId, egiftRunnerMode()));
     }
   }
