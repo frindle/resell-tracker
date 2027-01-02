@@ -35,6 +35,7 @@ import { deliveredNumbers } from '@/lib/merchantDelivery';
 import { earlierTime } from '@/lib/orderedAt';
 import { mergeEmailTracking } from '@/lib/trackingMerge';
 import { pickByOrderNumber } from '@/lib/orderPick';
+import { defaultCardCenterBuyerId, isGiftCardDescription } from '@/lib/cardCenterDefault';
 
 type ImportRow = {
   platform: string;
@@ -272,10 +273,12 @@ async function importOrders(req: NextRequest) {
     'shippingAddress', 'trackingNumbers', 'merchandiseSubtotal', 'memberReward',
   ] as const;
 
+  // Gift cards are sold to CardCenter unless the order already says otherwise.
+  const cardCenterId = defaultCardCenterBuyerId(null, await prisma.buyer.findMany({ select: { id: true, name: true } }));
   const [created, updated] = await Promise.all([
     Promise.all(
       toCreate.map(r => {
-        const resolvedBuyerId = r.buyerId ? parseInt(r.buyerId) : matchBuyerId(r.shippingAddress);
+        const resolvedBuyerId = r.buyerId ? parseInt(r.buyerId) : matchBuyerId(r.shippingAddress) ?? (isGiftCardDescription(r.itemDescription) ? cardCenterId : null);
         const blockedPattern = blockedPatternFor(r, blockedPatterns.map(b => b.pattern)) ?? matchedPickupIgnore(r.platform, r.shippingAddress, resolvedBuyerId);
         const resolvedCardId = resolveCardId(r);
         return prisma.order.create({

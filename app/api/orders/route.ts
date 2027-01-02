@@ -1,3 +1,4 @@
+import { defaultCardCenterBuyerId, isGiftCardDescription } from '@/lib/cardCenterDefault';
 import { postCardError } from '@/lib/storeCardWrite';
 import { reportRouteFailure } from '@/lib/escalationFailures';
 import { poolPhotosForOrders } from '@/lib/poolPhotosForOrders';
@@ -193,7 +194,8 @@ export async function POST(req: NextRequest) {
       insuranceCost: parseAmount(body.insuranceCost),
       salePrice: parseAmountNullable(body.salePrice),
       salePriceSynced: false,
-      buyerId: body.buyerId ? parseInt(body.buyerId) : null,
+      buyerId: body.buyerId ? parseInt(body.buyerId)
+        : isGiftCardDescription(body.itemDescription) ? defaultCardCenterBuyerId(null, await prisma.buyer.findMany({ select: { id: true, name: true } })) : null,
       cardId: body.cardId ? parseInt(body.cardId) : null,
       cashbackAmount: parseAmount(body.cashbackAmount),
       portalCashback: parseAmountNullable(body.portalCashback),

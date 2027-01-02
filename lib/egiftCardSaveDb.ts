@@ -1,3 +1,4 @@
+import { planCardCenterSale } from '@/lib/cardCenterDefaultDb';
 import { dropReconciled } from '@/lib/ccReconciledDb';
 import { prisma } from '@/lib/db';
 import { normalizeCardNumber, reviewFill, type EgiftCardData, type EgiftImage } from '@/lib/egiftScrape';
@@ -50,6 +51,7 @@ export async function saveEgiftCard(userId: number, orderId: number, card: Egift
     const row = await prisma.giftCard.create({
       data: { orderId, merchant: canonicalGiftBrand(card.merchant), value: card.value, cardNumber: card.cardNumber, pin: card.pin, codeSource: card.codeSource },
     });
+    await planCardCenterSale(orderId);
     await dropReconciled(userId);
     await saveImage(row.id).catch(() => undefined); // the code is saved either way
     return { duplicateId: null, created: row, filled: false };
