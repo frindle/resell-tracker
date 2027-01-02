@@ -14,6 +14,7 @@ import {
   unsoldCards,
   waitlistedCards,
 } from '@/lib/waitlistRunner';
+import { AUTO_SUBMIT_KEY } from '@/lib/ccAutoSubmitPlan';
 import { NextRequest } from 'next/server';
 
 // Live per-user query plus a money path — never a build-time snapshot.
@@ -57,6 +58,7 @@ export async function GET() {
     return Response.json({
       today,
       autoEnabled: (await getSetting(userId, AUTO_SETTING_KEY))?.value === 'true',
+      autoSubmitEnabled: (await getSetting(userId, AUTO_SUBMIT_KEY))?.value === 'true',
       ratesError,
       reviewCount,
       cards: cards.map(c => {
@@ -100,7 +102,13 @@ export async function PATCH(req: NextRequest) {
       targetRate?: number | null;
       maxDate?: string | null;
       autoEnabled?: boolean;
+      autoSubmitEnabled?: boolean;
     };
+
+    if (typeof body.autoSubmitEnabled === 'boolean') {
+      await upsertSetting(userId, AUTO_SUBMIT_KEY, body.autoSubmitEnabled ? 'true' : 'false');
+      return Response.json({ autoSubmitEnabled: body.autoSubmitEnabled });
+    }
 
     if (typeof body.autoEnabled === 'boolean') {
       await upsertSetting(userId, AUTO_SETTING_KEY, body.autoEnabled ? 'true' : 'false');

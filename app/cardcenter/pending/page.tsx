@@ -31,6 +31,7 @@ type Card = {
 type Payload = {
   today: string;
   autoEnabled: boolean;
+  autoSubmitEnabled?: boolean;
   ratesError: string | null;
   reviewCount: number;
   cards: Card[];
@@ -461,6 +462,15 @@ export default function PendingPage() {
     await load();
   }
 
+  async function toggleAutoSubmit(next: boolean) {
+    await fetch('/api/cardcenter/waitlist', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ autoSubmitEnabled: next }),
+    });
+    await load();
+  }
+
   if (loading) return <div className="text-gray-500 text-sm">Loading…</div>;
 
   const cards = data?.cards ?? [];
@@ -483,6 +493,11 @@ export default function PendingPage() {
             <input type="checkbox" checked={data?.autoEnabled ?? false}
               onChange={e => void toggleAuto(e.target.checked)} />
             Run automatically (hourly)
+          </label>
+          <label className="flex items-center gap-2 text-xs text-gray-400">
+            <input type="checkbox" checked={data?.autoSubmitEnabled ?? false}
+              onChange={e => void toggleAutoSubmit(e.target.checked)} />
+            Submit cards automatically when a reservation is approved
           </label>
           <button onClick={() => void run(true)} disabled={running}
             className="text-xs bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-300 px-3 py-1 rounded transition-colors disabled:opacity-50">
