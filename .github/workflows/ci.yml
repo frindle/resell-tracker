@@ -73,6 +73,11 @@ jobs:
         env:
           DATABASE_URL: file:./ci.db
 
+      - name: CardCenter automatic submit DB tests
+        run: npm run test:cc-auto-submit-db
+        env:
+          DATABASE_URL: file:./ci.db
+
       - name: Store card consolidation DB tests
         run: npm run test:store-card-db
         env:

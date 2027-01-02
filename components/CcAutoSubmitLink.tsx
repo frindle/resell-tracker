@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 // The submit started, so cards may have gone through.
 const UNSURE = ['submit_unclear', 'submit_rejected', 'partial_submit', 'stuck'];
@@ -11,24 +11,25 @@ const pct = (r: number | null | undefined) => (r == null ? null : `${(r * 100).t
 
 // Order page: link this brand's unsubmitted cards to a PENDING CardCenter reservation. They are submitted once, with their
 // pictures, when it is approved at the same rate (lib/ccAutoSubmitRun.ts). Needs the setting on the Pending page.
+type Loaded = { enabled: boolean; plans: Plan[]; pending: Pending[] };
+
+async function fetchState(orderId: number, merchant: string, value: number): Promise<Loaded> {
+  const a = await fetch(`/api/cardcenter/auto-submit?orderId=${orderId}`).then(r => r.json()) as { enabled?: boolean; plans?: Plan[] };
+  const plans = a.plans ?? [];
+  if (!a.enabled) return { enabled: false, plans, pending: [] };
+  const p = await fetch(`/api/cardcenter/reservations?pending=1&brand=${encodeURIComponent(merchant)}&value=${value}`).then(r => r.json()) as { reservations?: Pending[] };
+  return { enabled: true, plans, pending: p.reservations ?? [] };
+}
+
 export default function CcAutoSubmitLink({ orderId, merchant, value, cardIds }: { orderId: number; merchant: string; value: number; cardIds: number[] }) {
-  const [enabled, setEnabled] = useState(false);
-  const [plans, setPlans] = useState<Plan[]>([]);
-  const [pending, setPending] = useState<Pending[]>([]);
+  const [{ enabled, plans, pending }, setLoaded] = useState<Loaded>({ enabled: false, plans: [], pending: [] });
   const [busy, setBusy] = useState<number | null>(null);
   const [err, setErr] = useState('');
 
-  const load = useCallback(async () => {
-    try {
-      const a = await fetch(`/api/cardcenter/auto-submit?orderId=${orderId}`).then(r => r.json()) as { enabled?: boolean; plans?: Plan[] };
-      setEnabled(!!a.enabled);
-      setPlans(a.plans ?? []);
-      if (!a.enabled) return;
-      const p = await fetch(`/api/cardcenter/reservations?pending=1&brand=${encodeURIComponent(merchant)}&value=${value}`).then(r => r.json()) as { reservations?: Pending[] };
-      setPending(p.reservations ?? []);
-    } catch { setErr('Could not load automatic submit'); }
-  }, [orderId, merchant, value]);
-  useEffect(() => { void load(); }, [load]);
+  const loadFailed = 'Could not load automatic submit';
+  const load = () => fetchState(orderId, merchant, value).then(setLoaded, () => setErr(loadFailed));
+  // State is set in the .then callbacks, not synchronously in the effect (react-hooks/set-state-in-effect).
+  useEffect(() => { fetchState(orderId, merchant, value).then(setLoaded, () => setErr(loadFailed)); }, [orderId, merchant, value]);
 
   async function link(reservationId: number) {
     setBusy(reservationId); setErr('');
