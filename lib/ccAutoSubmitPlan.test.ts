@@ -45,6 +45,7 @@ test('cards', () => {
   assert.deepEqual(decideSubmit(base({ cards: [card(1)] })), hold('card_missing'));
   assert.deepEqual(decideSubmit(base({ cards: [card(1), card(2, { orderId: 8 })] })), hold('card_missing'));
   assert.deepEqual(decideSubmit(base({ cards: [card(1), card(2, { submitted: true })] })), hold('card_submitted'));
+  assert.deepEqual(decideSubmit(base({ cards: [card(1, { submitted: true }), card(2, { submitted: true })] })), { action: 'done' });
   assert.deepEqual(decideSubmit(base({ cards: [card(1), card(2, { review: true })] })), hold('card_review'));
   assert.deepEqual(decideSubmit(base({ cards: [card(1), card(2, { cardNumber: ' n1' })] })), hold('duplicate_code'));
   assert.deepEqual(decideSubmit(base({ cards: [card(1), card(2, { hasPhoto: false })] })), hold('picture_missing'));

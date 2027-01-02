@@ -26,7 +26,7 @@ export type Deps = {
   list: (userId: number) => Promise<unknown[]>;
   /** One reservation, raw; null when CardCenter says it does not exist. Throws on a failed call. */
   get: (userId: number, reservationId: number) => Promise<unknown | null>;
-  submit: (userId: number, reservationId: number, cardIds: number[]) => Promise<FulfillReply>;
+  submit: (userId: number, reservationId: number, cardIds: number[], rate: number) => Promise<FulfillReply>;
   alert: (userId: number, text: string) => Promise<void>;
 };
 
@@ -51,7 +51,7 @@ export const realDeps: Deps = {
     if (!res.ok) throw new Error(`get_${res.status}`);
     return res.json();
   },
-  submit: (userId, id, cardIds) => fulfillReservation(userId, id, cardIds),
+  submit: (userId, id, cardIds, rate) => fulfillReservation(userId, id, cardIds, rate),
   async alert(userId, text) {
     const [k, t] = await Promise.all([getSetting(userId, 'pushover_user_key'), getSetting(userId, 'pushover_app_token')]);
     if (!k?.value || !t?.value) { console.error(`[cc-auto-submit] alert not sent (no Pushover): ${text}`); return; }
@@ -176,6 +176,10 @@ export async function runRow(id: number, d: Deps): Promise<RowResult> {
     order: order ? { locked: order.locked, cancelled: order.cancelled, buyerName: order.buyer?.name ?? null } : null,
   });
   if (decision.action === 'wait') return 'waiting';
+  if (decision.action === 'done') {
+    if (await finish(row, 'waiting', 'submitted', 'submitted_by_hand', false)) log(`reservation ${row.reservationId} was submitted by hand`);
+    return 'submitted';
+  }
   if (decision.action === 'hold') {
     if (await finish(row, 'waiting', 'held', decision.reason, true)) {
       log(`held reservation ${row.reservationId}: ${decision.reason}`);
@@ -190,12 +194,17 @@ export async function runRow(id: number, d: Deps): Promise<RowResult> {
   log(`submitting reservation ${row.reservationId} cards ${cardIds.length}`);
 
   let reply: FulfillReply;
-  try { reply = await d.submit(uid, row.reservationId, cardIds); } catch {
+  try { reply = await d.submit(uid, row.reservationId, cardIds, row.rate!); } catch {
     await finish(row, 'submitting', 'held', 'submit_unclear', false);
     await alertOnce(uid, row.id, row.reservationId, 'submit_unclear', `the submit failed part-way and may or may not have gone through. ${CHECK}`, d);
     return 'held';
   }
-  const body = (reply.body ?? {}) as { submitted?: unknown; images?: { disabled?: boolean; error?: string; failed?: unknown[]; skippedNoPhoto?: unknown[] } };
+  const body = (reply.body ?? {}) as { error?: unknown; submitted?: unknown; images?: { disabled?: boolean; error?: string; failed?: unknown[]; skippedNoPhoto?: unknown[] } };
+  if (reply.status === 409 && body.error === 'not_offered') {
+    await finish(row, 'submitting', 'held', 'not_offered', true);
+    await alertOnce(uid, row.id, row.reservationId, 'not_offered', 'not submitted: CardCenter did not offer this reservation at the agreed rate for these cards. They are free again.', d);
+    return 'held';
+  }
   if (reply.status !== 200) {
     await finish(row, 'submitting', 'held', 'submit_rejected', false);
     await alertOnce(uid, row.id, row.reservationId, 'submit_rejected', `CardCenter or the tracker refused the submit (HTTP ${reply.status}). ${CHECK}`, d);

@@ -11,7 +11,7 @@ const after = (s: string, write: string) => { const i = s.indexOf(write); assert
 for (const [file, write] of [
   ['app/api/cardcenter/submit/route.ts', 'ccPurchasePrice: match.purchasePrice'],
   ['app/api/cardcenter/reserve/route.ts', 'ccGiftCardId: String(match.giftCard.id)'],
-  ['app/api/cardcenter/fulfill-reservation/route.ts', 'ccGiftCardId: String(match.giftCard.id)'],
+  ['lib/ccFulfill.ts', 'ccGiftCardId: String(match.giftCard.id)'],
   ['lib/mgcpCaptureDb.ts', 'tx.giftCard.create'],
   ['lib/egiftCardSaveDb.ts', 'await prisma.giftCard.update({ where: { id: existing.id }'],
   ['app/api/cardcenter/waitlist/route.ts', 'await runWaitlistForUser(userId'],

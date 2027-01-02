@@ -23,7 +23,7 @@ type Res = { id: number; status: string; expired?: boolean; rate?: number | null
 let reservations: Res[] = [];
 let submits: Array<{ id: number; cardIds: number[] }> = [];
 let alerts: string[] = [];
-let submitMode: 'ok' | 'throw' | 'reject' | 'partial' = 'ok';
+let submitMode: 'ok' | 'throw' | 'reject' | 'partial' | 'not_offered' = 'ok';
 let listFails = false;
 let listCalls = 0;
 const wire = (r: Res) => ({ rate: 0.9, brand: 'Acme', value: 50, quantity: 2, expired: false, ...r, ...(r.brand ? {} : {}), brand_: undefined });
@@ -34,6 +34,7 @@ const deps: Deps = {
   submit: async (_u, id, cardIds) => {
     submits.push({ id, cardIds });
     if (submitMode === 'throw') throw new Error('timeout');
+    if (submitMode === 'not_offered') return { status: 409, body: { error: 'not_offered' } };
     if (submitMode === 'reject') return { status: 502, body: { error: 'x' } };
     const n = submitMode === 'partial' ? cardIds.length - 1 : cardIds.length;
     await prisma.giftCard.updateMany({ where: { id: { in: cardIds } }, data: { ccSubmittedAt: new Date() } });
@@ -277,6 +278,45 @@ test('the button link wins over an automatic one and refuses a reservation witho
   assert.deepEqual(await run.linkByButton(user, 3, ids, deps), { ok: false, error: 'rate_unreadable' });
   reservations.push({ id: 4, status: 'Approved' });
   assert.deepEqual(await run.linkByButton(user, 4, ids, deps), { ok: false, error: 'not_pending' });
+});
+
+test('cards submitted by hand first: the plan closes without an alert', async () => {
+  const { ids } = await linked(); reservations[0].status = 'Approved';
+  await prisma.giftCard.updateMany({ where: { id: { in: ids } }, data: { ccSubmittedAt: new Date() } });
+  await go(); const r = await row(1);
+  assert.equal(r?.status, 'submitted'); assert.equal(r?.reason, 'submitted_by_hand');
+  assert.equal(submits.length, 0); assert.deepEqual(alerts, []);
+});
+
+test('the reservation is not offered for the cards: held, one alert, cards free again', async () => {
+  const { ids } = await linked(); reservations[0].status = 'Approved'; submitMode = 'not_offered';
+  await go(); await go(); const r = await row(1);
+  assert.equal(r?.status, 'held'); assert.equal(r?.reason, 'not_offered'); assert.equal(r?.cards.length, 0);
+  assert.equal(submits.length, 1); assert.equal(alerts.length, 1);
+  assert.equal(await prisma.giftCard.count({ where: { id: { in: ids }, ccSubmittedAt: null, ccReservationId: null } }), ids.length);
+});
+
+test('fulfillReservation never lands an automatic submit on another reservation, and two at once submit once', async () => {
+  for (const [k, v] of [['cc_email', 'a@example.invalid'], ['cc_password', 'x'], ['cc_session_cookies', 'a=b'], ['cc_session_token', 't'], ['cc_session_expires', String(Date.now() + 600_000)]]) await upsertSetting(user, k, v);
+  const o = await order(); const [c] = await cards(o.id, 1, {}, false);
+  const posts: unknown[] = []; let offered = 7; const real = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    const p = new URL(String(url)).pathname;
+    const reply = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (p.endsWith('/ParsedCards')) return reply({ cards: [{ brand: {}, value: 50, code: 'x' }], submission: { groups: [{ brand: {}, value: 50, quantity: 1, offers: [{ reservation: { id: offered, rate: 0.9, seller: { id: 1, email: 'e' } } }] }] } });
+    if (p === '/Api/Submissions' && init?.method === 'POST') { posts.push(JSON.parse(String(init.body))); return reply({ id: 's', groups: [] }); }
+    if (p.startsWith('/Api/Submissions/')) return reply({ id: 's', groups: [] });
+    return reply({ quantity: 1 });
+  }) as typeof fetch;
+  try {
+    assert.deepEqual(await fulfillReservation(user, 9, [c], 0.9), { status: 409, body: { error: 'not_offered' } });
+    assert.equal(posts.length, 0);
+    assert.equal((await prisma.giftCard.findUnique({ where: { id: c } }))?.ccReservationId, null, 'the card is not tied to it');
+    offered = 9;
+    const [a, b] = await Promise.all([fulfillReservation(user, 9, [c], 0.9), fulfillReservation(user, 9, [c])]);
+    assert.deepEqual([a.status, b.status, posts.length], [200, 200, 1]);
+    assert.deepEqual([(a.body as { submitted: number }).submitted, (b.body as { submitted: number }).submitted], [1, 0]);
+  } finally { globalThis.fetch = real; await prisma.setting.deleteMany({ where: { key: { startsWith: 'cc_' }, NOT: { key: AUTO_SUBMIT_KEY } } }); }
 });
 
 test('fulfillReservation gives the old route replies', async () => {

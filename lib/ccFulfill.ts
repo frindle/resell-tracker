@@ -4,7 +4,8 @@ import { ccApiFetch, ccJson, findDuplicateCardCodes } from '@/lib/cardcenter';
 import { requireOrderUnlocked } from '@/lib/orderLock';
 import { isReviewCard } from '@/lib/giftCardReview';
 import { autoSendImages } from '@/lib/cardcenterImages';
-import { offerFor, offerReservationId } from '@/lib/ccOffer';
+import { offerFor, offerReservationId, offersPicked } from '@/lib/ccOffer';
+import { withKeyedLock } from '@/lib/keyedLock';
 import { matchBySuffix } from '@/lib/ccCodeMatch';
 import { salePriceUpdate } from '@/lib/salePriceUpdate';
 
@@ -13,8 +14,13 @@ export type FulfillReply = { status: number; body: unknown };
 // Submits card codes against an existing approved reservation. Shared by the
 // route (POST /api/cardcenter/fulfill-reservation) and the auto-submit job
 // (lib/ccAutoSubmitRun.ts). Returns the reply the route sends; throws on an
-// unexpected error.
-export async function fulfillReservation(userId: number | null, reservationId: number, cardIds: number[]): Promise<FulfillReply> {
+// unexpected error. One at a time per user, so a click and the auto-submit job
+// can't send the same cards. `onlyAtRate` (auto-submit): submit to exactly this
+// reservation at this rate, or answer 409 `not_offered` with nothing submitted.
+export const fulfillReservation = (userId: number | null, reservationId: number, cardIds: number[], onlyAtRate?: number): Promise<FulfillReply> =>
+  withKeyedLock(`cc-fulfill:${userId}`, () => fulfill(userId, reservationId, cardIds, onlyAtRate));
+
+async function fulfill(userId: number | null, reservationId: number, cardIds: number[], onlyAtRate?: number): Promise<FulfillReply> {
   const [emailSetting, passwordSetting] = await Promise.all([
     getSetting(userId, 'cc_email'),
     getSetting(userId, 'cc_password'),
@@ -62,10 +68,11 @@ export async function fulfillReservation(userId: number | null, reservationId: n
   }
 
   // Only link the reservation to cards actually being submitted
-  await prisma.giftCard.updateMany({
+  const link = () => prisma.giftCard.updateMany({
     where: { id: { in: cardsToSubmit.map(c => c.id) } },
     data: { ccReservationId: reservationId },
   });
+  if (onlyAtRate == null) await link();
   // CC's ParsedCards endpoint parses each line as `<code>,<pin>` (verified
   // against the CC web UI 2026-06-27). Space-separated rows get rejected
   // with "Valid <brand> code not found". Rows missing a PIN are rejected
@@ -92,6 +99,11 @@ export async function fulfillReservation(userId: number | null, reservationId: n
     cards: Array<ParsedCard>;
     submission: { groups: Array<ParsedGroup>; sellerAgreement?: { agreement?: { id: string; date: string } } };
   }>(parseRes, `Reservations/${reservationId}/ParsedCards`);
+
+  if (onlyAtRate != null) {
+    if (!offersPicked(parsed.submission.groups, reservationId, onlyAtRate)) return { status: 409, body: { error: 'not_offered' } };
+    await link();
+  }
 
   const firstOffer = offerFor(parsed.submission.groups[0]?.offers, reservationId);
   if (!firstOffer?.reservation) {

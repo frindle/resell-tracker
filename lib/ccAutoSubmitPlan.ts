@@ -59,12 +59,14 @@ export type PlanInput = {
   orderId: number | null;
   order: { locked: boolean; cancelled: boolean; buyerName: string | null } | null;
 };
-export type Decision = { action: 'wait' } | { action: 'submit' } | { action: 'hold'; reason: string };
+export type Decision = { action: 'wait' } | { action: 'done' } | { action: 'submit' } | { action: 'hold'; reason: string };
 
 export const isCc = (name: string | null) => /card\s*center/i.test(name ?? '');
 
 export function decideSubmit(i: PlanInput): Decision {
   const hold = (reason: string): Decision => ({ action: 'hold', reason });
+  // The owner submitted them all by hand: nothing left to do, whatever the reservation says now.
+  if (i.linkedCount > 0 && i.cards.length === i.linkedCount && i.cards.every(c => c.submitted)) return { action: 'done' };
   const r = i.res;
   if (!r) return hold('reservation_missing');
   const st = resState(r);

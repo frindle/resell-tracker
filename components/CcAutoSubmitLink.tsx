@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+// The submit started, so cards may have gone through.
+const UNSURE = ['submit_unclear', 'submit_rejected', 'partial_submit', 'stuck'];
 type Plan = { id: number; reservationId: number; status: string; reason: string | null; rate: number | null; cards: number };
 type Pending = { id: number; status: string; quantity: number; details?: { rate: number | null } };
 
@@ -55,7 +57,7 @@ export default function CcAutoSubmitLink({ orderId, merchant, value, cardIds }: 
         <div key={p.id} className="flex items-center justify-between gap-2 text-xs bg-blue-950/30 border border-blue-900/50 rounded px-2 py-1.5">
           <span className="text-gray-300">
             {p.status === 'held'
-              ? `Reservation ${p.reservationId} was held (${p.reason ?? 'unknown'}). Nothing was submitted by it.`
+              ? `Reservation ${p.reservationId} was held (${p.reason ?? 'unknown'}). ${UNSURE.includes(p.reason ?? '') ? 'Check CardCenter: some cards may have been submitted.' : 'Nothing was submitted by it.'}`
               : p.status === 'submitting'
                 ? `Reservation ${p.reservationId} is submitting ${p.cards} cards.`
                 : `${p.cards} cards will be submitted when reservation ${p.reservationId} is approved at ${pct(p.rate) ?? '?'}`}
