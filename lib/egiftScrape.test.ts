@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { egiftScrapeCommand, egiftScrapeBlocker, egiftSecretConfigured, normalizeCardNumber, parseEgiftCard, reviewFill } from './egiftScrape.ts';
 import { REVIEW_CODE_SOURCE, REVIEWED_CODE_SOURCE } from './giftCardReview.ts';
 
@@ -68,4 +69,13 @@ test('reviewFill: a rerun that read merchant and value fills a card held for rev
   assert.equal(reviewFill({ codeSource: REVIEWED_CODE_SOURCE }, named), null);
   assert.equal(reviewFill({ codeSource: null }, named), null);
   assert.equal(reviewFill({ codeSource: 'manual' }, named), null);
+});
+
+test('a card with one code labelled PIN (DoorDash) is read and stored as the code, with no PIN', () => {
+  const src = JSON.parse(readFileSync(new URL('../config/scrape-config.json', import.meta.url), 'utf8')).sites.costcoEgift.patterns.code;
+  const code = (text: string) => new RegExp(src).exec(text)?.[1] ?? null;
+  assert.equal(code('1 of 4\nDoorDash $50 eGift Cards\nPIN: 0000111122223333\nEnter your gift card PIN\n'), '0000111122223333');
+  assert.equal(code('1 of 2\nPIN: 9988\nCode: AAAA-1111\n'), 'AAAA-1111', 'a page with both keeps the code');
+  assert.equal(code('1 of 4 DoorDash $50 eGift Cards Send Gift Access eGift'), null);
+  assert.equal(parseEgiftCard({ cardNumber: '0000111122223333', pin: '0000111122223333', merchant: 'DoorDash', value: 50 })?.pin, null);
 });

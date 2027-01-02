@@ -57,7 +57,9 @@ export function parseEgiftCard(body: unknown): EgiftCardData | null {
   const b = body as Record<string, unknown>;
   const cardNumber = clean(b.cardNumber, 64);
   if (cardNumber.length < 4) return null;
-  const pin = clean(b.pin, 32) || null;
+  // A brand with one code and no number (DoorDash) labels it PIN: the extension then sends it as both.
+  const given = clean(b.pin, 32);
+  const pin = given && given !== cardNumber ? given : null;
   const merchant = typeof b.merchant === 'string' ? b.merchant.trim().slice(0, 80) : '';
   const value = typeof b.value === 'number' && Number.isFinite(b.value) ? b.value : 0;
   if (merchant && value > 0 && value <= 10000) {
