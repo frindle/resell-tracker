@@ -37,7 +37,8 @@ export async function POST(req: NextRequest) {
     if (!Number.isInteger(reservationId) || !Array.isArray(cardIds) || !cardIds.every(Number.isInteger)) {
       return Response.json({ error: 'reservationId and cardIds are required' }, { status: 400 });
     }
-    const r = await linkByButton(userId, reservationId as number, cardIds as number[]);
+    // Number(): the id goes into a CardCenter address, so only a real number may pass (CodeQL js/request-forgery).
+    const r = await linkByButton(userId, Number(reservationId), cardIds.map(Number));
     return r.ok ? Response.json(r) : Response.json({ error: r.error }, { status: 409 });
   } catch (e) {
     reportRouteFailure('app/api/cardcenter/auto-submit/route.ts', e);
