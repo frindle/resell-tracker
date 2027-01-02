@@ -1,3 +1,4 @@
+import { planCardCenterSale } from '@/lib/cardCenterDefaultDb';
 import { dropReconciled } from '@/lib/ccReconciledDb';
 import { reportRouteFailure } from '@/lib/escalationFailures';
 import { canonicalGiftBrand } from '@/lib/giftBrand';
@@ -58,6 +59,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const card = await prisma.giftCard.create({
       data: { orderId, merchant: canonicalGiftBrand(merchant), value, cardNumber: stripWs(cardNumber), pin: pin ? stripWs(pin) || null : null },
     });
+    await planCardCenterSale(orderId);
     await dropReconciled(userId);
     // Photos already read on this order that show the new card's code get linked to it.
     try { await linkOrderPhotos(orderId); } catch (e) { console.warn(`[photo-links] order ${orderId}: ${String(e).slice(0, 200)}`); }

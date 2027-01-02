@@ -1,3 +1,4 @@
+import { isGiftCardDescription } from '@/lib/cardCenterDefault';
 import Link from 'next/link';
 import { prisma } from '@/lib/db';
 import { isGiftCardOcrEnabled } from '@/lib/giftCardOcr';
@@ -35,6 +36,8 @@ export default async function EditOrderPage({ params, searchParams }: { params: 
   const order = await prisma.order.findUnique({ where: { id: parseInt(id) }, include: { buyer: { select: { name: true } }, giftCards: { select: { value: true, ccSubmittedAt: true, ccGiftCardId: true } }, commissions: { select: { amountCents: true } } } });
   if (!order) notFound();
   const isCardCenter = /cardcenter/i.test(order.buyer?.name ?? '');
+  // Codes show on any order that has gift cards, whoever the buyer is.
+  const hasGiftCards = isCardCenter || order.giftCards.length > 0 || isGiftCardDescription(order.itemDescription);
   const isBuyingGroup = /buying\s*group/i.test(order.buyer?.name ?? '');
   const isBfmr = /bfmr/i.test(order.buyer?.name ?? '');
   const isBigSky = /big\s*sky/i.test(order.buyer?.name ?? '');
@@ -110,14 +113,14 @@ export default async function EditOrderPage({ params, searchParams }: { params: 
       <OrderCommissions orderId={order.id} />
       <div className="border-t border-gray-800 pt-6 space-y-6">
         <OrderAttachments orderId={order.id} />
-        {/* Costco eGift delivery links only exist for Costco gift-card orders sold to CardCenter. */}
-        {isCardCenter && order.platform.toLowerCase() === 'costco' && <EgiftLink orderId={order.id} />}
+        {/* Costco eGift delivery links only exist for Costco gift-card orders. */}
+        {hasGiftCards && order.platform.toLowerCase() === 'costco' && <EgiftLink orderId={order.id} />}
         {/* Gift card links, one per card. MyGiftCardsPlus ones are pasted here and scraped by the sidecar; the e-gift
             ones (Amazon, Uber, CashStar) come from their emails and are listed for Retry. */}
-        {isCardCenter && <MgcpLinks orderId={order.id} canAdd={order.platform.toLowerCase() === 'mgcp'} />}
+        {hasGiftCards && <MgcpLinks orderId={order.id} canAdd={order.platform.toLowerCase() === 'mgcp'} />}
         <CostcoReceiptLinker orderId={order.id} orderDate={order.orderDate.toISOString()} />
       </div>
-      {isCardCenter && (
+      {hasGiftCards && (
         <div className="border-t border-gray-800 pt-6 space-y-3">
           {isGiftCardOcrEnabled() && (
             <Link href={`/orders/${order.id}/giftcard-ocr`} className="inline-block text-xs bg-gray-800 hover:bg-gray-700 text-white px-2 py-1 rounded transition-colors">
