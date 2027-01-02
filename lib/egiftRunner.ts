@@ -2,12 +2,13 @@
 //
 //   builtin  today's behaviour: payload {orderId}.
 //   shadow   (default) the real command stays the built-in one and still saves the cards. When it
-//            finishes done, ONE follow-up dry run of the plan runner is queued for the same order
-//            (payload {orderId, runner:'plan', dryRun:true}, nothing is saved) and when that ends one
-//            line compares the two runs.
-//   plan     the real command's payload is {orderId, runner:'plan'}.
+//            finishes done, ONE follow-up dry run of the costcoEgiftCards plan is queued for the same order
+//            (FETCH_COSTCO_EGIFT with dryRun 1, nothing is saved) and when that ends one line compares the two runs.
+//   plan     the costcoEgiftCards plan reads and saves the cards (lib/costcoEgift.ts).
 //
 // Logs carry counts and fixed codes only: never links, emails, card numbers or PINs.
+
+import { FETCH_COSTCO_EGIFT, costcoPayloadInfo } from './costcoEgift.ts';
 
 export type EgiftRunnerMode = 'builtin' | 'shadow' | 'plan';
 
@@ -27,7 +28,6 @@ export function resetEgiftRunnerWarning(): void { warned = false; }
 export function realEgiftPayload(orderId: number, mode: EgiftRunnerMode): { orderId: number; runner?: 'plan' } {
   return mode === 'plan' ? { orderId, runner: 'plan' } : { orderId };
 }
-export const dryRunEgiftPayload = (orderId: number) => ({ orderId, runner: 'plan', dryRun: true }) as const;
 
 export type EgiftPayloadInfo = { orderId: number; dryRun: boolean; plan: boolean };
 /** Reads a stored SCRAPE_EGIFT payload string; null when it is not one. */
@@ -46,7 +46,7 @@ const safe = (v: unknown, max: number): string | null =>
 
 /** The count and code fields of a stored command result; never anything else. */
 export function readEgiftResult(status: string, result: string | null): RunResult {
-  type Raw = { cards?: unknown; runner?: unknown; error?: unknown };
+  type Raw = { cards?: unknown; posted?: unknown; planVersion?: unknown; runner?: unknown; error?: unknown };
   let r: Raw | null = null as Raw | null;
   try {
     let p: unknown = JSON.parse(result ?? 'null');
@@ -55,8 +55,9 @@ export function readEgiftResult(status: string, result: string | null): RunResul
   } catch { /* none */ }
   return {
     status,
-    cards: typeof r?.cards === 'number' && Number.isFinite(r.cards) ? r.cards : null,
-    runner: safe(r?.runner, 32),
+    // A step plan reports how many cards it posted, the built-in run how many it read.
+    cards: [r?.cards, r?.posted].find((n): n is number => typeof n === 'number' && Number.isFinite(n)) ?? null,
+    runner: safe(typeof r?.planVersion === 'number' ? `plan v${r.planVersion}` : r?.runner, 32),
     error: safe(r?.error, 48),
   };
 }
@@ -86,13 +87,14 @@ export interface ShadowDeps {
 }
 
 /**
- * Called once when a SCRAPE_EGIFT command reaches done/failed. Returns what it did, for tests.
+ * Called once when a SCRAPE_EGIFT or FETCH_COSTCO_EGIFT command reaches done/failed. Returns what it did, for tests.
  * Real built-in run done in shadow mode -> queue one dry run (never a second).
  * Dry run ended -> log the comparison.
  */
 export async function onEgiftCommandEnded(cmd: EndedCommand, deps: ShadowDeps): Promise<'queued' | 'compared' | 'none'> {
-  if (cmd.type !== 'SCRAPE_EGIFT' || (cmd.status !== 'done' && cmd.status !== 'failed')) return 'none';
-  const info = egiftPayloadInfo(cmd.payload);
+  if (cmd.status !== 'done' && cmd.status !== 'failed') return 'none';
+  const costco = cmd.type === FETCH_COSTCO_EGIFT ? costcoPayloadInfo(cmd.payload) : null;
+  const info = costco ? { ...costco, plan: true } : cmd.type === 'SCRAPE_EGIFT' ? egiftPayloadInfo(cmd.payload) : null;
   if (!info) return 'none';
   if (info.dryRun) {
     const built = await deps.findBuiltinResult(info.orderId);

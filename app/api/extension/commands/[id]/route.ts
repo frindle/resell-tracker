@@ -83,7 +83,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // A run the extension gave up on: send the failure (shaped, no ids) to the home lab queue.
   if (status === 'failed' && !alreadyEnded && !waitingOutBlock) reportCommandFailure(command.type, result);
   // eGift shadow mode: a finished real scrape queues its one dry run; a finished dry run logs the comparison.
-  if (command.type === 'SCRAPE_EGIFT' && !alreadyEnded && (status === 'done' || status === 'failed')) {
+  if ((command.type === 'SCRAPE_EGIFT' || command.type === FETCH_COSTCO_EGIFT) && !alreadyEnded && (status === 'done' || status === 'failed')) {
     await egiftCommandEnded({ type: command.type, payload: command.payload, status, result: command.result });
   }
   // Tell the user when the browser extension gives up on a tracking lookup.
