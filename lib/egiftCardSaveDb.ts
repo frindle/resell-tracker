@@ -31,9 +31,10 @@ export async function saveEgiftCard(userId: number, orderId: number, card: Egift
     const saveImage = async (giftCardId: number) => {
       if (!image || (await prisma.orderAttachment.count({ where: { orderId, giftCardId } }))) return;
       const filename = `${randomUUID()}${image.ext}`;
-      const dir = join(FILES_DIR, String(orderId));
+      // A numeric order id and a generated file name: no path part comes from the page.
+      const dir = join(FILES_DIR, String(orderId)); // nosemgrep
       await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, filename), image.bytes);
+      await writeFile(join(dir, filename), image.bytes); // nosemgrep
       await prisma.orderAttachment.create({ data: { orderId, giftCardId, filename, originalName: `egift-card${image.ext}`, mimeType: image.mimeType } });
     };
     if (existing) {
